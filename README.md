@@ -1,0 +1,154 @@
+# FigureCheck v0.15.6
+
+FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
+
+This starter repo is structured as a real project, not a single prototype file.
+
+## What is included
+
+- Native desktop GUI using PySide6
+- Startup workspace chooser for Simple mode or the complete Pro toolset
+- Background package loading while the workspace and language chooser is open
+- Workspace mode switching from Settings without changing the current graph or data
+- Live interface translation in English, Japanese, Spanish, French, German,
+  Mandarin, Cantonese, and Hindi
+- Matplotlib figure canvas embedded inside the app
+- CSV, TSV, and XLSX loading with pandas
+- Editable in-app data table and saved FigureCheck projects
+- Table row/range selection that can be highlighted on the graph
+- Dockable and floating Data table, Reference, and Comparison panels for multi-view work
+- Multiple X/Y series, categorical splitting, merged groups, and calculated axes
+- Scatter, line, and error-bar plots
+- Linear, polynomial, exponential, logarithmic, power, Gaussian, sine, and Fourier fitting
+- Optional residual panel
+- Per-series fits, residual bands, fit diagnostics, and ML-assisted overfitting checks
+- Bivariate statistics, X-adjusted two-series comparisons, effect sizes, and outlier tools
+- Rule-based figure reviewer with plain-language findings
+- PNG, JPEG, SVG, and PDF export
+- Statistical CSV export with source and build provenance
+- Reproducible Python code export
+- Light, dark, and system themes with adjustable UI size
+- Local web companion app
+- Production-ready web entry point and Render deployment configuration
+- Automated tests for data, fitting, plotting, review, statistics, ML diagnostics, and web behavior
+- Windows PyInstaller build script
+
+## Why this stack
+
+| Layer | Choice | Reason |
+|---|---|---|
+| GUI | PySide6 | Real desktop app with native windows, menus, dialogs, and packaging path |
+| Plot backend | Matplotlib | Scientific plotting standard and good publication export |
+| Data | pandas | CSV, TSV, XLSX, and tabular data operations |
+| Fitting | NumPy + SciPy | Local regression and curve fitting |
+| Packaging | PyInstaller | Practical path to a Windows executable folder |
+
+## Run on Windows
+
+```bat
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install -e .[dev,build]
+python -m figurecheck.desktop.app
+```
+
+Or use:
+
+```bat
+run_dev.bat
+```
+
+## Run on macOS or Linux
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -e '.[dev,build]'
+python -m figurecheck.desktop.app
+```
+
+Or use:
+
+```bash
+./run_dev.sh
+```
+
+## Build a Windows executable
+
+Run this on Windows, not inside WSL:
+
+```bat
+build_windows.bat
+```
+
+The versioned release folder and shareable archive appear at:
+
+```text
+output\FigureCheck-v0.15.6-windows\FigureCheck.exe
+output\FigureCheck-v0.15.6-windows.zip
+output\FigureCheck-v0.15.6-windows.zip.sha256.txt
+```
+
+Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
+
+For a rebuild using dependencies that are already installed:
+
+```bat
+build_windows.bat -SkipInstall
+```
+
+## Try the sample data
+
+Open:
+
+```text
+sample_data/light_curve.csv
+```
+
+Good first settings:
+
+- x column: `time_days`
+- y column: `magnitude`
+- y-error column: `mag_uncertainty`
+- graph type: `Error bar`
+- fit model: `Sine`
+- show residuals: on
+- invert y-axis: on, because astronomical magnitude is brighter when numerically smaller
+
+## Development commands
+
+```bash
+pytest
+ruff check src tests
+```
+
+## Publish the web app
+
+The public web build keeps the FigureCheck v0.15.6 interface and runs behind
+Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
+`render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
+
+See [`docs/WEB_DEPLOYMENT.md`](docs/WEB_DEPLOYMENT.md) for the complete Render and
+`figurecheck.app` DNS procedure. The Windows button on the startup screen uses the
+`FIGURECHECK_WINDOWS_DOWNLOAD_URL` environment variable, so the large desktop release
+can be hosted separately from the web service.
+
+## Current limitations
+
+- Statistical results are descriptive and inferential aids, not proof of causation or a substitute for a domain expert.
+- The overfitting detector is advisory and trained largely on synthetic examples; residuals and scientific justification still matter.
+- Nonlinear fitting does not yet report parameter confidence intervals or propagate measurement uncertainty through fitted parameters.
+- The visual 95% residual band is a descriptive +/- 1.96 residual-SD band, not a formal confidence or prediction interval.
+- Legacy `.xls` files are not supported; save them as `.xlsx` first.
+- The editable table intentionally previews the first 300 rows to keep large datasets responsive.
+- The web companion mirrors the desktop layout and core plotting workflow; direct point picking,
+  spreadsheet-style cell editing, and saved project archives remain desktop-only interactions.
+- Public web sessions are held in memory and expire whenever the web service restarts. Uploaded
+  tables are not intentionally persisted by FigureCheck.
+- Windows executables must be built on Windows, and public distribution still requires publisher code signing to avoid trust warnings.
+
+## Next feature targets
+
+See `docs/ROADMAP.md`.

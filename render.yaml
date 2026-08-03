@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: figurecheck
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    domains:
+      - figurecheck.app
+    envVars:
+      - key: FIGURECHECK_MAX_UPLOAD_MB
+        value: "25"
+      - key: FIGURECHECK_WEB_THREADS
+        value: "4"
+      - key: FIGURECHECK_REQUEST_TIMEOUT
+        value: "180"

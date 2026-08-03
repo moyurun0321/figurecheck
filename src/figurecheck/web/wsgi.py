@@ -1,0 +1,356 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from dataclasses import replace
+from http import HTTPStatus
+from io import BytesIO
+from typing import Any
+from urllib.parse import parse_qs, urlencode
+import json
+import uuid
+
+from matplotlib import pyplot as plt
+
+from figurecheck.core.codegen import generate_matplotlib_script
+from figurecheck.core.plotting import create_figure
+from figurecheck.desktop.translations import LANGUAGES
+from figurecheck.web.app import (
+    BUILD_TIMESTAMP,
+    SESSIONS,
+    THEMES,
+    WEB_VERSION,
+    WORKSPACE_MODES,
+    _choice,
+    _first,
+    _friendly_error,
+    _max_upload_bytes,
+    _parse_multipart,
+    _read_table_bytes,
+    _render_app_page,
+    _render_upload_page,
+    _settings_from_query,
+    _spec_from_query,
+    _stats_csv,
+    _windows_download_url,
+)
+
+StartResponse = Callable[[str, list[tuple[str, str]]], Any]
+
+
+class UploadTooLargeError(ValueError):
+    pass
+
+
+def _security_headers(content_type: str) -> list[tuple[str, str]]:
+    headers = [
+        ("Cache-Control", "no-store"),
+        ("Referrer-Policy", "strict-origin-when-cross-origin"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("X-Frame-Options", "DENY"),
+        ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+    ]
+    if content_type.startswith("text/html"):
+        headers.append(
+            (
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
+                "base-uri 'self'",
+            )
+        )
+    return headers
+
+
+def _response(
+    start_response: StartResponse,
+    payload: bytes,
+    content_type: str,
+    *,
+    status: HTTPStatus = HTTPStatus.OK,
+    filename: str | None = None,
+    extra_headers: list[tuple[str, str]] | None = None,
+) -> Iterable[bytes]:
+    headers = [
+        ("Content-Type", content_type),
+        ("Content-Length", str(len(payload))),
+        *_security_headers(content_type),
+    ]
+    if filename:
+        headers.append(("Content-Disposition", f'attachment; filename="{filename}"'))
+    if extra_headers:
+        headers.extend(extra_headers)
+    start_response(f"{status.value} {status.phrase}", headers)
+    return [payload]
+
+
+def _redirect(start_response: StartResponse, location: str) -> Iterable[bytes]:
+    return _response(
+        start_response,
+        b"",
+        "text/plain; charset=utf-8",
+        status=HTTPStatus.SEE_OTHER,
+        extra_headers=[("Location", location)],
+    )
+
+
+def _request_body(environ: dict[str, Any]) -> bytes:
+    raw_length = str(environ.get("CONTENT_LENGTH") or "0")
+    try:
+        content_length = int(raw_length)
+    except ValueError as exc:
+        raise ValueError("The upload size could not be read.") from exc
+    limit = _max_upload_bytes()
+    if content_length > limit:
+        raise UploadTooLargeError(
+            f"That upload is too large. The current limit is {limit // (1024 * 1024)} MB."
+        )
+    return environ["wsgi.input"].read(content_length)
+
+
+def _session_spec(query: dict[str, list[str]]):
+    sid = _first(query, "sid")
+    session = SESSIONS.get(sid)
+    if not session:
+        raise ValueError("The data session has expired. Open the data file again.")
+    spec = _spec_from_query(session["df"], query, session.get("filename"))
+    return session, spec, _settings_from_query(query, session)
+
+
+def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
+    path = environ.get("PATH_INFO", "/")
+    query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+
+    if path == "/healthz":
+        payload = json.dumps(
+            {"status": "ok", "version": WEB_VERSION, "build": BUILD_TIMESTAMP}
+        ).encode("utf-8")
+        return _response(start_response, payload, "application/json; charset=utf-8")
+
+    if path == "/windows":
+        download_url = _windows_download_url()
+        if not download_url:
+            return _response(
+                start_response,
+                _render_upload_page(
+                    "The Windows download is being prepared. Please use the web app for now."
+                ),
+                "text/html; charset=utf-8",
+                status=HTTPStatus.SERVICE_UNAVAILABLE,
+            )
+        return _response(
+            start_response,
+            b"",
+            "text/plain; charset=utf-8",
+            status=HTTPStatus.FOUND,
+            extra_headers=[("Location", download_url)],
+        )
+
+    if path == "/":
+        sid = _first(query, "sid")
+        session = SESSIONS.get(sid)
+        if not session:
+            settings = _settings_from_query(query)
+            payload = _render_upload_page(
+                mode=settings.workspace_mode,
+                language=settings.language,
+                theme=settings.theme,
+            )
+        else:
+            settings = _settings_from_query(query, session)
+            session["settings"] = {
+                "workspace_mode": settings.workspace_mode,
+                "language": settings.language,
+                "theme": settings.theme,
+                "ui_scale": settings.ui_scale,
+                "export_format": settings.export_format,
+                "export_dpi": settings.export_dpi,
+                "jpeg_quality": settings.jpeg_quality,
+            }
+            payload = _render_app_page(
+                sid, session["df"], query, session.get("filename"), session
+            )
+        return _response(start_response, payload, "text/html; charset=utf-8")
+
+    if path in {"/plot", "/download"}:
+        session, spec, settings = _session_spec(query)
+        if path == "/download":
+            render_spec = replace(spec, dpi=settings.export_dpi)
+            output_format = settings.export_format.casefold()
+            matplotlib_format = "jpeg" if output_format == "jpeg" else output_format
+        else:
+            render_spec = replace(
+                spec,
+                width_px=1200,
+                height_px=760,
+                font_size=min(spec.font_size, 15),
+                dpi=100,
+            )
+            matplotlib_format = "png"
+        fig, _ = create_figure(session["df"], render_spec)
+        buffer = BytesIO()
+        save_options: dict[str, Any] = {
+            "format": matplotlib_format,
+            "dpi": render_spec.dpi,
+        }
+        if matplotlib_format == "jpeg":
+            save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
+        try:
+            fig.savefig(buffer, **save_options)
+        finally:
+            plt.close(fig)
+        mime = {
+            "png": "image/png",
+            "jpeg": "image/jpeg",
+            "svg": "image/svg+xml",
+            "pdf": "application/pdf",
+        }[matplotlib_format]
+        filename = f"figurecheck-v{WEB_VERSION}-figure.{matplotlib_format}"
+        return _response(
+            start_response,
+            buffer.getvalue(),
+            mime,
+            filename=filename if path == "/download" else None,
+        )
+
+    if path == "/code":
+        session, spec, _ = _session_spec(query)
+        source = generate_matplotlib_script(
+            None,
+            spec,
+            embedded_csv=session["df"].to_csv(index=False),
+        ).encode("utf-8")
+        return _response(
+            start_response,
+            source,
+            "text/x-python; charset=utf-8",
+            filename=f"figurecheck-v{WEB_VERSION}-plot.py",
+        )
+
+    if path == "/stats.csv":
+        session, spec, settings = _session_spec(query)
+        payload = _stats_csv(session["df"], session.get("filename"), spec, settings)
+        return _response(
+            start_response,
+            payload,
+            "text/csv; charset=utf-8",
+            filename=f"figurecheck-v{WEB_VERSION}-statistics.csv",
+        )
+
+    if path == "/reference-image":
+        session = SESSIONS.get(_first(query, "sid"))
+        if not session or not session.get("reference"):
+            return _response(
+                start_response,
+                b"Reference graph not found.",
+                "text/plain; charset=utf-8",
+                status=HTTPStatus.NOT_FOUND,
+            )
+        return _response(start_response, session["reference"], "image/png")
+
+    return _response(
+        start_response,
+        b"Page not found.",
+        "text/plain; charset=utf-8",
+        status=HTTPStatus.NOT_FOUND,
+    )
+
+
+def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
+    path = environ.get("PATH_INFO", "/")
+    body = _request_body(environ)
+
+    if path == "/upload":
+        files, fields = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)
+        if "datafile" not in files:
+            raise ValueError("No uploaded data file was found.")
+        filename, payload = files["datafile"]
+        df = _read_table_bytes(filename, payload)
+        mode = _choice(fields.get("workspace_mode", "Simple"), WORKSPACE_MODES, "Simple")
+        language = fields.get("language", "English")
+        if language not in LANGUAGES:
+            language = "English"
+        theme = _choice(fields.get("theme", "System"), THEMES, "System")
+        sid = uuid.uuid4().hex
+        SESSIONS[sid] = {
+            "df": df,
+            "filename": filename,
+            "settings": {"workspace_mode": mode, "language": language, "theme": theme},
+        }
+        location = "/?" + urlencode(
+            {"sid": sid, "workspace_mode": mode, "language": language, "theme": theme}
+        )
+        return _redirect(start_response, location)
+
+    if path == "/reference":
+        query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+        session = SESSIONS.get(_first(query, "sid"))
+        if session is None:
+            raise ValueError("The data session has expired. Open the data file again.")
+        files, _ = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)
+        filename, payload = files.get("referencefile", ("", b""))
+        if not filename.lower().endswith(".png") or not payload:
+            raise ValueError("Choose a PNG reference graph.")
+        session["reference"] = payload
+        return _response(
+            start_response,
+            b"Reference graph opened.",
+            "text/plain; charset=utf-8",
+        )
+
+    if path == "/remove":
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        sid = _first(query, "sid")
+        session = SESSIONS.get(sid)
+        if session is None:
+            raise ValueError("The data session has expired. Open the data file again.")
+        rows = set(query.get("selected_outlier_rows", []))
+        if rows:
+            df = session["df"]
+            session["df"] = df.loc[~df.index.map(str).isin(rows)].copy()
+        query.pop("selected_outlier_rows", None)
+        query["active_tab"] = ["stats"]
+        location = "/?" + urlencode(
+            [(key, value) for key, values in query.items() for value in values]
+        )
+        return _redirect(start_response, location)
+
+    return _response(
+        start_response,
+        b"Page not found.",
+        "text/plain; charset=utf-8",
+        status=HTTPStatus.NOT_FOUND,
+    )
+
+
+def application(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
+    method = environ.get("REQUEST_METHOD", "GET").upper()
+    try:
+        if method == "GET":
+            return _get(environ, start_response)
+        if method == "POST":
+            return _post(environ, start_response)
+        return _response(
+            start_response,
+            b"Method not allowed.",
+            "text/plain; charset=utf-8",
+            status=HTTPStatus.METHOD_NOT_ALLOWED,
+            extra_headers=[("Allow", "GET, POST")],
+        )
+    except UploadTooLargeError as exc:
+        return _response(
+            start_response,
+            _render_upload_page(_friendly_error(exc)),
+            "text/html; charset=utf-8",
+            status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+        )
+    except Exception as exc:
+        status = HTTPStatus.BAD_REQUEST if method == "POST" else HTTPStatus.INTERNAL_SERVER_ERROR
+        return _response(
+            start_response,
+            _render_upload_page(_friendly_error(exc)),
+            "text/html; charset=utf-8",
+            status=status,
+        )
+
+
+app = application

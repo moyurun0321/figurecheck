@@ -1,0 +1,369 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
+from matplotlib.figure import Figure
+
+from figurecheck.core.data import (
+    COMBINED_ROW_LABEL_COL,
+    COMBINED_GROUP_COL,
+    COMBINED_X_COL,
+    COMBINED_X_SOURCE_COL,
+    COMBINED_Y_COL,
+    COMBINED_YERR_COL,
+    clean_combined_xy,
+    y_series_columns,
+)
+from figurecheck.core.fitting import fit_curve
+from figurecheck.core.models import FigureSpec, FitResult
+from figurecheck.core.statistics import detect_xy_outliers, trend_band
+
+DEFAULT_SERIES_COLORS = (
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#9467bd",
+    "#8c564b",
+    "#17becf",
+)
+
+
+def _px_to_points(px: int) -> float:
+    return px * 72 / 96
+
+
+def _series_color(spec: FigureSpec, series_col: str, series_index: int) -> str:
+    configured = dict(spec.series_colors)
+    if series_col in configured:
+        return configured[series_col]
+    if series_index == 0:
+        return spec.data_color
+    return DEFAULT_SERIES_COLORS[series_index % len(DEFAULT_SERIES_COLORS)]
+
+
+def _fit_color(spec: FigureSpec, series_col: str, series_index: int, analysis_y_col: str) -> str:
+    if series_col == analysis_y_col and spec.fit_color:
+        return spec.fit_color
+    return _series_color(spec, series_col, series_index)
+
+
+def _fit_label(
+    spec: FigureSpec,
+    series_col: str,
+    display_label: str,
+    grouped: bool,
+    fit: FitResult,
+    analysis_y_col: str,
+    selected_display_label: str,
+) -> str:
+    custom_label = spec.fit_label.strip()
+    if custom_label and display_label == selected_display_label:
+        return custom_label
+    if grouped:
+        return f"{display_label} fit"
+    if series_col == analysis_y_col:
+        return custom_label or fit.equation
+    return f"{series_col} fit"
+
+
+def _filter_x_range(clean: pd.DataFrame, spec: FigureSpec) -> pd.DataFrame:
+    if clean.empty:
+        return clean
+    mask = np.ones(len(clean), dtype=bool)
+    if spec.x_range_min is not None:
+        mask &= clean[COMBINED_X_COL].to_numpy(dtype=float) >= spec.x_range_min
+    if spec.x_range_max is not None:
+        mask &= clean[COMBINED_X_COL].to_numpy(dtype=float) <= spec.x_range_max
+    return clean.loc[mask].copy()
+
+
+def _attach_point_metadata(artist: object, group_data: pd.DataFrame, display_label: str, series_col: str) -> None:
+    """Attach source-row metadata so the desktop canvas can inspect exact points."""
+    if artist is None:
+        return
+    setattr(artist, "_figurecheck_rows", tuple(group_data[COMBINED_ROW_LABEL_COL].tolist()))
+    setattr(artist, "_figurecheck_x_sources", tuple(group_data[COMBINED_X_SOURCE_COL].astype(str).tolist()))
+    setattr(artist, "_figurecheck_x_values", tuple(group_data[COMBINED_X_COL].astype(float).tolist()))
+    setattr(artist, "_figurecheck_y_values", tuple(group_data[COMBINED_Y_COL].astype(float).tolist()))
+    setattr(artist, "_figurecheck_series", display_label)
+    setattr(artist, "_figurecheck_y_column", series_col)
+    if hasattr(artist, "set_picker"):
+        artist.set_picker(7)
+    if hasattr(artist, "set_pickradius"):
+        artist.set_pickradius(7)
+
+
+def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult | None]:
+    """Create a Matplotlib figure from a FigureSpec."""
+    if spec.yerr_col == "":
+        spec = replace(spec, yerr_col=None)
+
+    analysis_y_col = spec.analysis_y_col or spec.y_col
+    analysis_group = spec.analysis_group
+    analysis_yerr_col = spec.yerr_col if analysis_y_col == spec.y_col else None
+    clean = clean_combined_xy(
+        df,
+        spec.x_col,
+        analysis_y_col,
+        x_cols=spec.x_cols,
+        yerr_col=analysis_yerr_col,
+        group_col=spec.group_col,
+        group_values=spec.group_values,
+        group_label=spec.group_label,
+        group_merge_rules=spec.group_merge_rules,
+        x_calc_op=spec.x_calc_op,
+        x_calc_col=spec.x_calc_col,
+        y_calc_op=spec.y_calc_op,
+        y_calc_col=spec.y_calc_col,
+        x_transform=spec.x_transform,
+        y_transform=spec.y_transform,
+    )
+    if analysis_group is not None and COMBINED_GROUP_COL in clean.columns:
+        clean = clean[clean[COMBINED_GROUP_COL].astype(str) == analysis_group]
+    clean = _filter_x_range(clean, spec)
+    x = clean[COMBINED_X_COL].to_numpy(dtype=float)
+    y = clean[COMBINED_Y_COL].to_numpy(dtype=float)
+    row_labels = clean[COMBINED_ROW_LABEL_COL].astype(str).to_numpy()
+    y_series = y_series_columns(spec.y_col, spec.y_cols, analysis_y_col)
+    hidden_series = set(spec.hidden_series)
+
+    fit = fit_curve(x, y, spec.fit_model, spec.polynomial_degree)
+    scale = max(spec.scale, 0.1)
+    font_size = _px_to_points(spec.font_size)
+    marker_size = 4 * scale
+    scatter_size = 28 * scale * scale
+    line_width = 1.3 * scale
+    fit_line_width = 1.8 * scale
+    residual_size = 20 * scale * scale
+    cap_size = 3 * scale
+
+    has_residuals = bool(spec.show_residuals and fit is not None)
+    figsize = (spec.width_px / spec.dpi, spec.height_px / spec.dpi)
+    if has_residuals:
+        fig = Figure(figsize=figsize, dpi=spec.dpi, constrained_layout=True)
+        ax = fig.add_gridspec(2, 1, height_ratios=[3, 1], hspace=0.08).subplots()
+        main_ax = ax[0]
+        residual_ax = ax[1]
+    else:
+        fig = Figure(figsize=figsize, dpi=spec.dpi, constrained_layout=True)
+        main_ax = fig.add_subplot(111)
+        residual_ax = None
+
+    plot_index = 0
+    plotted_series: list[tuple[str, str, pd.DataFrame, str, bool]] = []
+    for series_index, series_col in enumerate(y_series):
+        if series_col not in df.columns:
+            continue
+        series_clean = clean_combined_xy(
+            df,
+            spec.x_col,
+            series_col,
+            x_cols=spec.x_cols,
+            yerr_col=spec.yerr_col if series_col == spec.y_col else None,
+            group_col=spec.group_col,
+            group_values=spec.group_values,
+            group_label=spec.group_label,
+            group_merge_rules=spec.group_merge_rules,
+            x_calc_op=spec.x_calc_op,
+            x_calc_col=spec.x_calc_col,
+            y_calc_op=spec.y_calc_op,
+            y_calc_col=spec.y_calc_col,
+            x_transform=spec.x_transform,
+            y_transform=spec.y_transform,
+        )
+        series_clean = _filter_x_range(series_clean, spec)
+        grouped_by_category = bool(spec.group_col and spec.group_col in df.columns and COMBINED_GROUP_COL in series_clean.columns)
+        if grouped_by_category:
+            grouped_series = [
+                (str(group), group_data)
+                for group, group_data in series_clean.groupby(COMBINED_GROUP_COL, sort=True, dropna=False)
+            ]
+        else:
+            label = "Data" if len(y_series) == 1 else str(series_col)
+            grouped_series = [(label, series_clean)]
+
+        for label, group_data in grouped_series:
+            series_x = group_data[COMBINED_X_COL].to_numpy(dtype=float)
+            series_y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
+            series_yerr = (
+                group_data[COMBINED_YERR_COL].to_numpy(dtype=float)
+                if series_col == spec.y_col and spec.yerr_col
+                else None
+            )
+            display_label = f"{series_col}: {label}" if grouped_by_category and len(y_series) > 1 else label
+            if display_label in hidden_series or series_col in hidden_series:
+                continue
+            color = _series_color(spec, display_label, plot_index)
+            plot_index += 1
+            plotted_series.append((series_col, display_label, group_data, color, grouped_by_category))
+            if spec.graph_type == "Line":
+                point_artist = main_ax.plot(
+                    series_x,
+                    series_y,
+                    marker="o",
+                    color=color,
+                    linewidth=line_width,
+                    markersize=marker_size,
+                    label=display_label,
+                )[0]
+            elif spec.graph_type == "Error bar" and series_yerr is not None:
+                errorbar = main_ax.errorbar(
+                    series_x,
+                    series_y,
+                    yerr=series_yerr,
+                    fmt="o",
+                    color=color,
+                    ecolor=color,
+                    capsize=cap_size,
+                    markersize=marker_size,
+                    label=display_label,
+                )
+                point_artist = errorbar.lines[0]
+            else:
+                point_artist = main_ax.scatter(series_x, series_y, color=color, s=scatter_size, label=display_label)
+            _attach_point_metadata(point_artist, group_data, display_label, series_col)
+
+    if spec.table_highlight_rows:
+        highlighted_rows = set(spec.table_highlight_rows)
+        highlight_label_used = False
+        for series_col, display_label, group_data, _color, _grouped in plotted_series:
+            row_text = group_data[COMBINED_ROW_LABEL_COL].astype(str)
+            highlighted = group_data[row_text.isin(highlighted_rows)]
+            if highlighted.empty:
+                continue
+            highlight_artist = main_ax.scatter(
+                highlighted[COMBINED_X_COL].to_numpy(dtype=float),
+                highlighted[COMBINED_Y_COL].to_numpy(dtype=float),
+                marker="D",
+                s=max(scatter_size * 2.2, 64),
+                facecolors=spec.table_highlight_color,
+                edgecolors="#ffffff",
+                linewidths=max(line_width, 1.1),
+                label=spec.table_highlight_label if not highlight_label_used else "_nolegend_",
+                zorder=6,
+            )
+            _attach_point_metadata(highlight_artist, highlighted, display_label, series_col)
+            highlight_label_used = True
+
+    baseline_x = x
+    baseline_y = None
+    baseline_observed_y = y
+    residual_label = "fit" if fit is not None else "trend"
+    if fit is not None:
+        baseline_x = np.asarray(fit.x_sorted, dtype=float)
+        baseline_y = np.asarray(fit.y_fit, dtype=float)
+        baseline_observed_y = baseline_y + np.asarray(fit.residuals, dtype=float)
+
+    if spec.show_standard_deviation_band:
+        band = trend_band(baseline_x, baseline_observed_y, "residual_sd", baseline_y)
+        if band is not None:
+            band_x, lower, upper = band
+            if not (spec.log_y and lower.min() <= 0):
+                main_ax.fill_between(
+                    band_x,
+                    lower,
+                    upper,
+                    color="#4c78a8",
+                    alpha=0.12,
+                    label=f"{residual_label.title()} +/- 1 residual SD",
+                )
+
+    if spec.show_standard_error_band:
+        band = trend_band(baseline_x, baseline_observed_y, "residual_95", baseline_y)
+        if band is not None:
+            band_x, lower, upper = band
+            if not (spec.log_y and lower.min() <= 0):
+                main_ax.fill_between(
+                    band_x,
+                    lower,
+                    upper,
+                    color="#f28e2b",
+                    alpha=0.16,
+                    label=f"{residual_label.title()} +/- visual 95% residual band",
+                )
+
+    if spec.highlight_outliers:
+        outliers = detect_xy_outliers(baseline_x, baseline_observed_y, spec.outlier_method, baseline_y)
+        if len(outliers.indices) > 0:
+            main_ax.scatter(
+                baseline_x[outliers.mask],
+                baseline_observed_y[outliers.mask],
+                s=max(scatter_size * 2.0, 48),
+                facecolors="none",
+                edgecolors=spec.outlier_color,
+                linewidths=max(line_width * 1.2, 1.2),
+                label=f"Suggested x-y outliers vs {residual_label} ({spec.outlier_method})",
+            )
+
+    if spec.selected_outlier_rows:
+        selected_rows = set(spec.selected_outlier_rows)
+        selected_mask = np.array([row_label in selected_rows for row_label in row_labels], dtype=bool)
+        if np.any(selected_mask):
+            main_ax.scatter(
+                x[selected_mask],
+                y[selected_mask],
+                s=max(scatter_size * 2.8, 72),
+                facecolors="none",
+                edgecolors=spec.selected_outlier_color,
+                linewidths=max(line_width * 1.6, 1.8),
+                label="Selected outlier",
+            )
+
+    selected_display_label = "Data" if len(y_series) == 1 else analysis_y_col
+    if analysis_group is not None:
+        selected_display_label = analysis_group if len(y_series) == 1 else f"{analysis_y_col}: {analysis_group}"
+
+    if spec.fit_model != "None":
+        for series_col, display_label, group_data, color, grouped_by_category in plotted_series:
+            series_x = group_data[COMBINED_X_COL].to_numpy(dtype=float)
+            series_y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
+            series_fit = fit_curve(series_x, series_y, spec.fit_model, spec.polynomial_degree)
+            if series_fit is None:
+                continue
+            main_ax.plot(
+                series_fit.x_sorted,
+                series_fit.y_fit,
+                color=spec.fit_color if spec.fit_color and display_label == selected_display_label else color,
+                linewidth=fit_line_width,
+                label=_fit_label(
+                    spec,
+                    series_col,
+                    display_label,
+                    grouped_by_category,
+                    series_fit,
+                    analysis_y_col,
+                    selected_display_label,
+                ),
+            )
+
+    main_ax.set_title(spec.title, fontsize=font_size + 2)
+    main_ax.set_xlabel("" if has_residuals else spec.x_label, fontsize=font_size)
+    main_ax.set_ylabel(spec.y_label, fontsize=font_size)
+    main_ax.tick_params(labelsize=max(font_size - 1, 6))
+    main_ax.grid(True, alpha=0.25)
+    main_ax.legend(loc="best", fontsize=max(font_size - 2, 6))
+
+    if spec.log_x:
+        main_ax.set_xscale("log")
+    if spec.log_y:
+        main_ax.set_yscale("log")
+    if spec.invert_y_axis:
+        main_ax.invert_yaxis()
+
+    if residual_ax is not None and fit is not None:
+        residual_ax.axhline(0, linewidth=max(line_width * 0.8, 0.8))
+        residual_ax.scatter(fit.x_sorted, fit.residuals, s=residual_size)
+        residual_ax.set_xlabel(spec.x_label, fontsize=font_size)
+        residual_ax.set_ylabel("Residual", fontsize=font_size)
+        residual_ax.tick_params(labelsize=max(font_size - 1, 6))
+        residual_ax.grid(True, alpha=0.25)
+        if spec.log_x:
+            residual_ax.set_xscale("log")
+
+    return fig, fit
+
+
+def save_figure(fig: Figure, path: str, dpi: int = 300) -> None:
+    fig.savefig(path, dpi=dpi)

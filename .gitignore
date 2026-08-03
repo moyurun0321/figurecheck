@@ -1,0 +1,17 @@
+.venv/
+.idea/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+output/
+scripts/src/
+src/*.egg-info/
+*.spec
+*.zip
+*.sha256.txt
+*.png
+*.pdf
+*.svg

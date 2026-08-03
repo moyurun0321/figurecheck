@@ -1,0 +1,233 @@
+import os
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pandas as pd
+from PySide6.QtCore import QThread
+from PySide6.QtWidgets import QApplication, QDockWidget
+
+import figurecheck.desktop.app as desktop_app
+from figurecheck.desktop.app import MainWindow, WorkspaceModeDialog
+from figurecheck.desktop.app import RuntimeDependencyWorker
+from figurecheck.desktop.translations import LANGUAGES, TRANSLATIONS, translate
+
+
+def test_workspace_chooser_returns_selected_mode() -> None:
+    app = QApplication.instance() or QApplication([])
+    dialog = WorkspaceModeDialog()
+
+    dialog.choose_mode("Pro")
+
+    assert dialog.selected_mode == "Pro"
+    assert dialog.result() == dialog.DialogCode.Accepted
+    dialog.close()
+    app.processEvents()
+
+
+def test_workspace_chooser_waits_for_background_startup() -> None:
+    app = QApplication.instance() or QApplication([])
+    dialog = WorkspaceModeDialog(runtime_loading=True)
+
+    dialog.choose_mode("Pro")
+
+    assert dialog.selected_mode == "Pro"
+    assert dialog.result() != dialog.DialogCode.Accepted
+    assert not dialog.simple_choice_button.isEnabled()
+    assert dialog.startup_status_label.text() == "Finishing startup..."
+
+    dialog.runtime_loading_finished()
+    app.processEvents()
+
+    assert dialog.result() == dialog.DialogCode.Accepted
+    assert dialog.startup_progress.value() == 100
+    dialog.close()
+    app.processEvents()
+
+
+def test_runtime_dependencies_can_load_on_background_thread() -> None:
+    app = QApplication.instance() or QApplication([])
+    thread = QThread()
+    worker = RuntimeDependencyWorker()
+    failures: list[object] = []
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+    worker.finished.connect(thread.quit)
+    worker.failed.connect(failures.append)
+    worker.failed.connect(thread.quit)
+
+    thread.start()
+    deadline = time.monotonic() + 30
+    while thread.isRunning() and time.monotonic() < deadline:
+        app.processEvents()
+        QThread.msleep(10)
+    if thread.isRunning():
+        thread.quit()
+        thread.wait()
+
+    assert not thread.isRunning()
+    assert failures == []
+    assert desktop_app.pd is not None
+
+
+def test_workspace_chooser_and_main_window_apply_language() -> None:
+    app = QApplication.instance() or QApplication([])
+    dialog = WorkspaceModeDialog()
+    dialog.language_combo.setCurrentText("日本語")
+
+    assert dialog.title_label.text() == "作業モードを選択"
+    assert dialog.simple_choice_button.text().startswith("シンプル")
+
+    window = MainWindow(initial_language="Español")
+    assert window.tabs.tabText(window.data_tab_index) == "Datos"
+    assert window.open_button.text() == "Abrir archivo de datos"
+
+    window.language_combo.setCurrentText("Deutsch")
+    assert window.tabs.tabText(window.settings_tab_index) == "Einstellungen"
+    assert window.open_button.text() == "Datendatei öffnen"
+    assert window.add_table_selection_button.text() == "Auswahl im Diagramm hervorheben"
+
+    dialog.close()
+    window.close()
+    app.processEvents()
+
+
+def test_new_language_packs_are_complete_and_available() -> None:
+    new_languages = ("中文（普通话）", "廣東話（粵語）", "हिन्दी")
+    reference_keys = set(next(iter(TRANSLATIONS.values())))
+
+    assert all(language in LANGUAGES for language in new_languages)
+    for language in new_languages:
+        assert set(TRANSLATIONS[language]) == reference_keys
+        assert all(TRANSLATIONS[language].values())
+
+
+def test_new_languages_update_startup_and_main_navigation() -> None:
+    app = QApplication.instance() or QApplication([])
+    dialog = WorkspaceModeDialog()
+    startup_titles = {
+        "中文（普通话）": "选择工作区",
+        "廣東話（粵語）": "揀選工作區",
+        "हिन्दी": "अपना कार्यक्षेत्र चुनें",
+    }
+
+    for language, title in startup_titles.items():
+        dialog.language_combo.setCurrentText(language)
+        assert dialog.title_label.text() == title
+        assert dialog.simple_choice_button.text().startswith(
+            translate("Simple", language)
+        )
+
+    window = MainWindow(initial_language="中文（普通话）")
+    assert window.tabs.tabText(window.data_tab_index) == "数据"
+    assert window.open_button.text() == "打开数据文件"
+
+    window.language_combo.setCurrentText("廣東話（粵語）")
+    assert window.tabs.tabText(window.settings_tab_index) == "設定"
+    assert window.open_button.text() == "開啟數據檔案"
+
+    window.language_combo.setCurrentText("हिन्दी")
+    assert window.tabs.tabText(window.stats_tab_index) == "सांख्यिकी"
+    assert window.open_button.text() == "डेटा फ़ाइल खोलें"
+
+    dialog.close()
+    window.close()
+    app.processEvents()
+
+
+def test_simple_and_pro_modes_control_advanced_ui_visibility() -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+
+    assert window.workspace_mode == "Simple"
+    assert window.simple_mode_button.isChecked()
+    assert window.reference_button.isHidden()
+    assert window.data_series_group.isHidden()
+    assert window.graph_range_group.isHidden()
+    assert window.fit_series_combo.isHidden()
+    assert window.export_code_button.isHidden()
+    assert window.stats_mode_tabs.tabBar().isTabVisible(window.stats_outlier_tab_index)
+    assert not window.open_table_button.isHidden()
+    assert window.data_table_panel_action.isVisible()
+    assert not window.reference_panel_action.isVisible()
+
+    window.set_workspace_mode("Pro", update_status=False)
+
+    assert window.workspace_mode == "Pro"
+    assert window.pro_mode_button.isChecked()
+    assert not window.reference_button.isHidden()
+    assert not window.data_series_group.isHidden()
+    assert not window.graph_range_group.isHidden()
+    assert not window.fit_series_combo.isHidden()
+    assert not window.export_code_button.isHidden()
+    assert window.stats_mode_tabs.tabBar().isTabVisible(window.stats_outlier_tab_index)
+    assert window.data_table_panel_action.isVisible()
+    assert window.reference_panel_action.isVisible()
+
+    window.close()
+    app.processEvents()
+
+
+def test_left_scrollbar_only_appears_for_tall_active_tabs() -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(initial_workspace_mode="Pro")
+    window.resize(1180, 760)
+    window.show()
+    scrollbar = window.controls_panel.verticalScrollBar()
+
+    window.set_workspace_mode("Simple", update_status=False)
+    window.tabs.setCurrentIndex(window.data_tab_index)
+    app.processEvents()
+    app.processEvents()
+    assert scrollbar.maximum() == 0
+    assert not scrollbar.isVisible()
+
+    window.set_workspace_mode("Pro", update_status=False)
+    window.tabs.setCurrentIndex(window.export_tab_index)
+    app.processEvents()
+    app.processEvents()
+    assert scrollbar.maximum() == 0
+    assert not scrollbar.isVisible()
+
+    window.tabs.setCurrentIndex(window.stats_tab_index)
+    app.processEvents()
+    app.processEvents()
+    assert scrollbar.maximum() > 0
+    assert scrollbar.isVisible()
+
+    window.close()
+    app.processEvents()
+
+
+def test_table_rows_can_be_added_to_graph_and_panels_can_show_together() -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(initial_workspace_mode="Pro")
+    window._set_loaded_dataframe(
+        pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]}),
+        None,
+    )
+    window.data_table.selectRow(1)
+
+    window.add_table_selection_to_graph()
+
+    assert window.table_highlight_row_labels == {"1"}
+    assert window.make_spec().table_highlight_rows == ("1",)
+
+    window.show()
+    window._show_workspace_panel(window.data_table_dock)
+    window._show_workspace_panel(window.reference_dock)
+    app.processEvents()
+
+    assert window.canvas_container.isVisible()
+    assert window.data_table_dock.isVisible()
+    assert window.reference_dock.isVisible()
+    assert (
+        window.data_table_dock.features()
+        & QDockWidget.DockWidgetFeature.DockWidgetFloatable
+    )
+
+    window.data_table_dock.setFloating(True)
+    app.processEvents()
+    window.close()
+    app.processEvents()
+    assert not window.data_table_dock.isVisible()

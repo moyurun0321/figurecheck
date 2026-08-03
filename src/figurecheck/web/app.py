@@ -1,0 +1,1374 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from email.parser import BytesParser
+from email.policy import default
+from html import escape
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO, StringIO
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlencode, urlparse
+import argparse
+import csv
+import json
+import os
+import uuid
+import webbrowser
+
+import numpy as np
+import pandas as pd
+
+from figurecheck import __build_timestamp__, __version__
+from figurecheck.core.classification_study import compare_series_distributions
+from figurecheck.core.codegen import generate_matplotlib_script
+from figurecheck.core.data import (
+    AXIS_OPERATIONS,
+    AXIS_TRANSFORMS,
+    COMBINED_GROUP_COL,
+    COMBINED_ROW_LABEL_COL,
+    COMBINED_X_COL,
+    COMBINED_Y_COL,
+    clean_combined_xy,
+    guess_label,
+    numeric_columns,
+    y_series_columns,
+)
+from figurecheck.core.fitting import fit_curve
+from figurecheck.core.inference import infer_figure_spec
+from figurecheck.core.models import FigureSpec
+from figurecheck.core.overfitting import assess_fit_overfitting
+from figurecheck.core.plotting import create_figure
+from figurecheck.core.reviewer import review_figure
+from figurecheck.core.statistics import describe_xy, detect_xy_outliers
+from figurecheck.desktop.translations import LANGUAGES, translate
+from figurecheck.web.ui import brand_row, build_label, page
+
+WEB_VERSION = __version__
+BUILD_TIMESTAMP = __build_timestamp__
+
+SESSIONS: dict[str, dict[str, Any]] = {}
+
+GRAPH_TYPES = ("Scatter", "Line", "Error bar")
+FIT_MODELS = (
+    "None",
+    "Linear",
+    "Polynomial",
+    "Exponential",
+    "Logarithmic",
+    "Power",
+    "Gaussian",
+    "Sine",
+    "Fourier",
+)
+OUTLIER_METHODS = (
+    "Residual 1.5 IQR",
+    "Residual 3 z-score",
+    "Mahalanobis 97.5%",
+    "Cook's distance",
+)
+EXPORT_FORMATS = ("PNG", "JPEG", "SVG", "PDF")
+THEMES = ("System", "Light", "Dark")
+WORKSPACE_MODES = ("Simple", "Pro")
+DEFAULT_MAX_UPLOAD_MB = 25
+
+
+def _max_upload_bytes() -> int:
+    try:
+        configured_mb = int(os.getenv("FIGURECHECK_MAX_UPLOAD_MB", DEFAULT_MAX_UPLOAD_MB))
+    except ValueError:
+        configured_mb = DEFAULT_MAX_UPLOAD_MB
+    return min(max(configured_mb, 1), 200) * 1024 * 1024
+
+
+def _windows_download_url() -> str:
+    configured = os.getenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", "").strip()
+    parsed = urlparse(configured)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return ""
+    return configured
+
+
+@dataclass(frozen=True)
+class WebSettings:
+    workspace_mode: str = "Simple"
+    theme: str = "System"
+    language: str = "English"
+    ui_scale: int = 100
+    export_format: str = "PNG"
+    export_dpi: int = 300
+    jpeg_quality: int = 95
+    active_tab: str = "data"
+    stats_trend: str = "Linear trend"
+    study_series_a: str = ""
+    study_series_b: str = ""
+    paired_data: bool = False
+
+
+@dataclass(frozen=True)
+class SeriesChoice:
+    token: str
+    label: str
+    y_col: str
+    group: str | None
+
+
+def _read_table_bytes(filename: str, payload: bytes) -> pd.DataFrame:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".xlsx":
+        df = pd.read_excel(BytesIO(payload))
+    elif suffix == ".xls":
+        raise ValueError("Legacy .xls files are not supported. Save the workbook as .xlsx and upload it again.")
+    elif suffix in {".tsv", ".tab"}:
+        try:
+            df = pd.read_csv(BytesIO(payload), sep="\t", encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            df = pd.read_csv(BytesIO(payload), sep="\t", encoding="cp932")
+    elif suffix == ".csv":
+        try:
+            df = pd.read_csv(BytesIO(payload), encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            df = pd.read_csv(BytesIO(payload), encoding="cp932")
+    else:
+        raise ValueError("Choose a CSV, TSV, TAB, or XLSX data file.")
+    cleaned = df.dropna(how="all").dropna(axis=1, how="all")
+    if cleaned.empty:
+        raise ValueError("The selected file does not contain any usable rows.")
+    return cleaned
+
+
+def _first(values: dict[str, list[str]], key: str, default_value: str = "") -> str:
+    found = values.get(key, [])
+    return found[-1] if found else default_value
+
+
+def _checked(values: dict[str, list[str]], key: str) -> bool:
+    return any(value.casefold() in {"1", "true", "on", "yes"} for value in values.get(key, []))
+
+
+def _int_value(values: dict[str, list[str]], key: str, fallback: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(float(_first(values, key, str(fallback))))
+    except (TypeError, ValueError):
+        value = fallback
+    return max(minimum, min(maximum, value))
+
+
+def _float_value(
+    values: dict[str, list[str]],
+    key: str,
+    fallback: float,
+    minimum: float,
+    maximum: float,
+) -> float:
+    try:
+        value = float(_first(values, key, str(fallback)))
+    except (TypeError, ValueError):
+        value = fallback
+    if not np.isfinite(value):
+        value = fallback
+    return max(minimum, min(maximum, value))
+
+
+def _optional_float(values: dict[str, list[str]], key: str) -> float | None:
+    raw = _first(values, key).strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if np.isfinite(value) else None
+
+
+def _choice(value: str, allowed: tuple[str, ...], fallback: str) -> str:
+    return value if value in allowed else fallback
+
+
+def _parse_group_merge_rules(encoded_rules: list[str]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    rules: list[tuple[str, tuple[str, ...]]] = []
+    for encoded in encoded_rules:
+        if "::" not in encoded:
+            continue
+        label, values_text = encoded.split("::", 1)
+        values = tuple(value for value in values_text.split("||") if value)
+        if label.strip() and values:
+            rules.append((label.strip(), values))
+    return tuple(rules)
+
+
+def _format_group_merge_rule(label: str, values: tuple[str, ...]) -> str:
+    return f"{label}::{'||'.join(values)}"
+
+
+def _encode_series_choice(y_col: str, group: str | None) -> str:
+    return json.dumps([y_col, group], ensure_ascii=False, separators=(",", ":"))
+
+
+def _decode_series_choice(value: str) -> tuple[str, str | None] | None:
+    if not value:
+        return None
+    try:
+        decoded = json.loads(value)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(decoded, list) or len(decoded) != 2 or not isinstance(decoded[0], str):
+        return None
+    group = decoded[1] if isinstance(decoded[1], str) else None
+    return decoded[0], group
+
+
+def _settings_from_query(query: dict[str, list[str]], session: dict[str, Any] | None = None) -> WebSettings:
+    defaults = (session or {}).get("settings", {})
+    workspace_mode = _choice(
+        _first(query, "workspace_mode", str(defaults.get("workspace_mode", "Simple"))),
+        WORKSPACE_MODES,
+        "Simple",
+    )
+    theme = _choice(_first(query, "theme", str(defaults.get("theme", "System"))), THEMES, "System")
+    language = _first(query, "language", str(defaults.get("language", "English")))
+    if language not in LANGUAGES:
+        language = "English"
+    export_format = _choice(
+        _first(query, "export_format", str(defaults.get("export_format", "PNG"))),
+        EXPORT_FORMATS,
+        "PNG",
+    )
+    active_tab = _first(query, "active_tab", "data")
+    if active_tab not in {"data", "graph", "fit", "stats", "review", "export"}:
+        active_tab = "data"
+    stats_trend = _choice(
+        _first(query, "stats_trend", "Linear trend"),
+        ("Linear trend", "Selected fit model"),
+        "Linear trend",
+    )
+    return WebSettings(
+        workspace_mode=workspace_mode,
+        theme=theme,
+        language=language,
+        ui_scale=_int_value(query, "ui_scale", int(defaults.get("ui_scale", 100)), 50, 200),
+        export_format=export_format,
+        export_dpi=_int_value(query, "export_dpi", int(defaults.get("export_dpi", 300)), 72, 600),
+        jpeg_quality=_int_value(query, "jpeg_quality", int(defaults.get("jpeg_quality", 95)), 1, 100),
+        active_tab=active_tab,
+        stats_trend=stats_trend,
+        study_series_a=_first(query, "study_series_a"),
+        study_series_b=_first(query, "study_series_b"),
+        paired_data=_checked(query, "paired_data"),
+    )
+
+
+def _default_spec(df: pd.DataFrame, filename: str | None) -> FigureSpec:
+    try:
+        return infer_figure_spec(df, filename).spec
+    except Exception:
+        cols = numeric_columns(df)
+        if len(cols) < 2:
+            raise ValueError("This file needs at least two numeric columns.")
+        return FigureSpec(
+            x_col=cols[0],
+            y_col=cols[1],
+            title=f"{guess_label(cols[1])} vs {guess_label(cols[0])}",
+            x_label=guess_label(cols[0]),
+            y_label=guess_label(cols[1]),
+        )
+
+
+def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: str | None = None) -> FigureSpec:
+    cols = numeric_columns(df)
+    all_cols = [str(column) for column in df.columns]
+    if len(cols) < 2:
+        raise ValueError("This file needs at least two numeric columns.")
+
+    default_spec = _default_spec(df, filename)
+    initial_request = not any(key in query for key in ("x_col", "y_col", "settings_present"))
+    x_col = _first(query, "x_col", default_spec.x_col)
+    y_col = _first(query, "y_col", default_spec.y_col)
+    if x_col not in cols:
+        x_col = cols[0]
+    if y_col not in cols:
+        y_col = cols[1] if len(cols) > 1 else cols[0]
+
+    x_cols = tuple(col for col in query.get("x_cols", []) if col in cols and col != x_col)
+    y_cols = tuple(col for col in query.get("y_cols", []) if col in cols and col not in {x_col, y_col})
+    analysis_y_col = _first(query, "analysis_y_col", y_col)
+    analysis_group = _first(query, "analysis_group") or None
+    encoded_analysis = _decode_series_choice(_first(query, "analysis_series"))
+    if encoded_analysis is not None:
+        analysis_y_col, analysis_group = encoded_analysis
+    if analysis_y_col not in (y_col, *y_cols):
+        analysis_y_col = y_col
+        analysis_group = None
+
+    group_col = _first(query, "group_col", default_spec.group_col or "")
+    if group_col not in all_cols:
+        group_col = ""
+    group_values = tuple(query.get("group_values", []))
+    group_label = _first(query, "group_label")
+    group_merge_rules = _parse_group_merge_rules(query.get("group_merge_rules", []))
+
+    yerr_col = _first(query, "yerr_col", default_spec.yerr_col or "")
+    if yerr_col not in cols:
+        yerr_col = ""
+    x_calc_op = _choice(_first(query, "x_calc_op", default_spec.x_calc_op), tuple(AXIS_OPERATIONS), "None")
+    x_calc_col = _first(query, "x_calc_col", default_spec.x_calc_col or "")
+    if x_calc_col not in cols:
+        x_calc_col = ""
+    y_calc_op = _choice(_first(query, "y_calc_op", default_spec.y_calc_op), tuple(AXIS_OPERATIONS), "None")
+    y_calc_col = _first(query, "y_calc_col", default_spec.y_calc_col or "")
+    if y_calc_col not in cols:
+        y_calc_col = ""
+    x_transform = _choice(_first(query, "x_transform", default_spec.x_transform), tuple(AXIS_TRANSFORMS), "None")
+    y_transform = _choice(_first(query, "y_transform", default_spec.y_transform), tuple(AXIS_TRANSFORMS), "None")
+
+    spec = FigureSpec(
+        x_col=x_col,
+        y_col=y_col,
+        x_cols=x_cols,
+        y_cols=y_cols,
+        analysis_y_col=analysis_y_col,
+        analysis_group=analysis_group,
+        group_col=group_col or None,
+        group_values=group_values,
+        group_label=group_label,
+        group_merge_rules=group_merge_rules,
+        x_calc_op=x_calc_op,  # type: ignore[arg-type]
+        x_calc_col=x_calc_col or None,
+        y_calc_op=y_calc_op,  # type: ignore[arg-type]
+        y_calc_col=y_calc_col or None,
+        x_transform=x_transform,  # type: ignore[arg-type]
+        y_transform=y_transform,  # type: ignore[arg-type]
+        yerr_col=yerr_col or None,
+        graph_type=_choice(_first(query, "graph_type", default_spec.graph_type), GRAPH_TYPES, "Scatter"),  # type: ignore[arg-type]
+        fit_model=_choice(_first(query, "fit_model", "None"), FIT_MODELS, "None"),  # type: ignore[arg-type]
+        polynomial_degree=_int_value(query, "degree", default_spec.polynomial_degree, 1, 999),
+        fit_label=_first(query, "fit_label"),
+        show_residuals=default_spec.show_residuals if initial_request else _checked(query, "show_residuals"),
+        title=_first(query, "title", default_spec.title),
+        x_label=_first(query, "x_label", default_spec.x_label),
+        y_label=_first(query, "y_label", default_spec.y_label),
+        dpi=100,
+        scale=_float_value(query, "scale", 1.0, 0.5, 3.0),
+        font_size=_int_value(query, "font_size", 16, 8, 48),
+        width_px=_int_value(query, "width_px", 1600, 400, 8000),
+        height_px=_int_value(query, "height_px", 1000, 300, 8000),
+        log_x=default_spec.log_x if initial_request else _checked(query, "log_x"),
+        log_y=default_spec.log_y if initial_request else _checked(query, "log_y"),
+        invert_y_axis=default_spec.invert_y_axis if initial_request else _checked(query, "invert_y_axis"),
+        x_range_min=_optional_float(query, "x_range_min"),
+        x_range_max=_optional_float(query, "x_range_max"),
+        show_standard_deviation_band=(
+            default_spec.show_standard_deviation_band if initial_request else _checked(query, "show_sd")
+        ),
+        show_standard_error_band=(
+            default_spec.show_standard_error_band if initial_request else _checked(query, "show_95")
+        ),
+        highlight_outliers=default_spec.highlight_outliers if initial_request else _checked(query, "highlight_outliers"),
+        outlier_method=_choice(
+            _first(query, "outlier_method", "Residual 1.5 IQR"), OUTLIER_METHODS, "Residual 1.5 IQR"
+        ),  # type: ignore[arg-type]
+        selected_outlier_rows=tuple(query.get("selected_outlier_rows", [])),
+        table_highlight_rows=tuple(query.get("table_highlight_rows", [])),
+        data_color=_first(query, "data_color", "#1f77b4"),
+        fit_color=_first(query, "fit_color"),
+        outlier_color=_first(query, "outlier_color", "#d62728"),
+        hidden_series=tuple(query.get("hidden_series", [])),
+    )
+    if "series_visibility_present" in query:
+        visible = set(query.get("visible_series", []))
+        all_series = _plot_series_keys(df, spec)
+        spec = replace(spec, hidden_series=tuple(key for key in all_series if key not in visible))
+    return spec
+
+
+def _settings_pairs(settings: WebSettings) -> list[tuple[str, str]]:
+    return [
+        ("workspace_mode", settings.workspace_mode),
+        ("theme", settings.theme),
+        ("language", settings.language),
+        ("ui_scale", str(settings.ui_scale)),
+        ("export_format", settings.export_format),
+        ("export_dpi", str(settings.export_dpi)),
+        ("jpeg_quality", str(settings.jpeg_quality)),
+        ("active_tab", settings.active_tab),
+        ("stats_trend", settings.stats_trend),
+        ("study_series_a", settings.study_series_a),
+        ("study_series_b", settings.study_series_b),
+    ] + ([("paired_data", "1")] if settings.paired_data else [])
+
+
+def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = None) -> str:
+    pairs: list[tuple[str, str]] = [
+        ("sid", sid),
+        ("settings_present", "1"),
+        ("x_col", spec.x_col),
+        ("y_col", spec.y_col),
+        ("analysis_y_col", spec.analysis_y_col or spec.y_col),
+        ("analysis_group", spec.analysis_group or ""),
+        ("group_col", spec.group_col or ""),
+        ("group_label", spec.group_label),
+        ("x_calc_op", spec.x_calc_op),
+        ("x_calc_col", spec.x_calc_col or ""),
+        ("y_calc_op", spec.y_calc_op),
+        ("y_calc_col", spec.y_calc_col or ""),
+        ("x_transform", spec.x_transform),
+        ("y_transform", spec.y_transform),
+        ("yerr_col", spec.yerr_col or ""),
+        ("graph_type", spec.graph_type),
+        ("fit_model", spec.fit_model),
+        ("degree", str(spec.polynomial_degree)),
+        ("fit_label", spec.fit_label),
+        ("title", spec.title),
+        ("x_label", spec.x_label),
+        ("y_label", spec.y_label),
+        ("scale", str(spec.scale)),
+        ("font_size", str(spec.font_size)),
+        ("width_px", str(spec.width_px)),
+        ("height_px", str(spec.height_px)),
+        ("x_range_min", "" if spec.x_range_min is None else str(spec.x_range_min)),
+        ("x_range_max", "" if spec.x_range_max is None else str(spec.x_range_max)),
+        ("outlier_method", spec.outlier_method),
+        ("data_color", spec.data_color),
+        ("fit_color", spec.fit_color),
+        ("outlier_color", spec.outlier_color),
+    ]
+    pairs.extend(("x_cols", col) for col in spec.x_cols)
+    pairs.extend(("y_cols", col) for col in spec.y_cols)
+    pairs.extend(("group_values", value) for value in spec.group_values)
+    pairs.extend(
+        ("group_merge_rules", _format_group_merge_rule(label, values))
+        for label, values in spec.group_merge_rules
+    )
+    pairs.extend(("hidden_series", value) for value in spec.hidden_series)
+    pairs.extend(("selected_outlier_rows", value) for value in spec.selected_outlier_rows)
+    pairs.extend(("table_highlight_rows", value) for value in spec.table_highlight_rows)
+    for key, enabled in [
+        ("show_residuals", spec.show_residuals),
+        ("log_x", spec.log_x),
+        ("log_y", spec.log_y),
+        ("invert_y_axis", spec.invert_y_axis),
+        ("show_sd", spec.show_standard_deviation_band),
+        ("show_95", spec.show_standard_error_band),
+        ("highlight_outliers", spec.highlight_outliers),
+    ]:
+        if enabled:
+            pairs.append((key, "1"))
+    if settings is not None:
+        pairs.extend(_settings_pairs(settings))
+    return urlencode(pairs, doseq=True)
+
+
+def _selected(value: str, current: str) -> str:
+    return " selected" if value == current else ""
+
+
+def _checked_attr(enabled: bool) -> str:
+    return " checked" if enabled else ""
+
+
+def _options(
+    values: tuple[str, ...] | list[str],
+    current: str,
+    allow_blank: bool = False,
+    labels: dict[str, str] | None = None,
+) -> str:
+    parts = ["<option value=''></option>"] if allow_blank else []
+    for value in values:
+        label = (labels or {}).get(value, value)
+        parts.append(
+            f"<option value='{escape(value, quote=True)}'{_selected(value, current)}>{escape(label)}</option>"
+        )
+    return "\n".join(parts)
+
+
+def _checkboxes(name: str, values: list[str], selected: tuple[str, ...], excluded: set[str]) -> str:
+    selected_set = set(selected)
+    parts = []
+    for value in values:
+        if value in excluded:
+            continue
+        parts.append(
+            "<label class='check-row'>"
+            f"<input type='checkbox' name='{name}' value='{escape(value, quote=True)}'"
+            f"{_checked_attr(value in selected_set)}>"
+            f"<span>{escape(value)}</span></label>"
+        )
+    return "".join(parts) or "<p class='muted'>No additional numeric columns.</p>"
+
+
+def _group_value_checkboxes(df: pd.DataFrame, spec: FigureSpec) -> str:
+    if not spec.group_col or spec.group_col not in df.columns:
+        return "<p class='muted'>Choose a split column first.</p>"
+    values = [str(value) if not pd.isna(value) else "(blank)" for value in pd.unique(df[spec.group_col])]
+    values = sorted(dict.fromkeys(values))
+    selected = set(spec.group_values)
+    return "".join(
+        "<label class='check-row'>"
+        f"<input type='checkbox' name='group_values' value='{escape(value, quote=True)}'"
+        f"{_checked_attr(value in selected)}><span>{escape(value)}</span></label>"
+        for value in values
+    ) or "<p class='muted'>No values found.</p>"
+
+
+def _clean_series(df: pd.DataFrame, spec: FigureSpec, y_col: str, group: str | None) -> pd.DataFrame:
+    clean = clean_combined_xy(
+        df,
+        spec.x_col,
+        y_col,
+        x_cols=spec.x_cols,
+        yerr_col=spec.yerr_col if y_col == spec.y_col else None,
+        group_col=spec.group_col,
+        group_values=spec.group_values,
+        group_label=spec.group_label,
+        group_merge_rules=spec.group_merge_rules,
+        x_calc_op=spec.x_calc_op,
+        x_calc_col=spec.x_calc_col,
+        y_calc_op=spec.y_calc_op,
+        y_calc_col=spec.y_calc_col,
+        x_transform=spec.x_transform,
+        y_transform=spec.y_transform,
+    )
+    if group is not None and COMBINED_GROUP_COL in clean.columns:
+        clean = clean[clean[COMBINED_GROUP_COL].astype(str) == group]
+    if spec.x_range_min is not None:
+        clean = clean[clean[COMBINED_X_COL] >= spec.x_range_min]
+    if spec.x_range_max is not None:
+        clean = clean[clean[COMBINED_X_COL] <= spec.x_range_max]
+    return clean
+
+
+def _series_choices(df: pd.DataFrame, spec: FigureSpec, *, visible_only: bool = True) -> tuple[SeriesChoice, ...]:
+    choices: list[SeriesChoice] = []
+    y_series = y_series_columns(spec.y_col, spec.y_cols, spec.analysis_y_col)
+    hidden = set(spec.hidden_series)
+    for y_col in y_series:
+        if y_col not in df.columns:
+            continue
+        clean = _clean_series(df, spec, y_col, None)
+        grouped = bool(spec.group_col and COMBINED_GROUP_COL in clean.columns)
+        groups: list[str | None]
+        if grouped:
+            groups = [str(value) for value in pd.unique(clean[COMBINED_GROUP_COL])]
+        else:
+            groups = [None]
+        for group in groups:
+            label = group or ("Data" if len(y_series) == 1 else y_col)
+            display = f"{y_col}: {label}" if group is not None and len(y_series) > 1 else label
+            if visible_only and (display in hidden or y_col in hidden):
+                continue
+            choices.append(SeriesChoice(_encode_series_choice(y_col, group), display, y_col, group))
+    return tuple(choices)
+
+
+def _plot_series_keys(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, ...]:
+    return tuple(choice.label for choice in _series_choices(df, replace(spec, hidden_series=()), visible_only=False))
+
+
+def _series_select_options(choices: tuple[SeriesChoice, ...], current: str) -> str:
+    return "".join(
+        f"<option value='{escape(choice.token, quote=True)}'{_selected(choice.token, current)}>{escape(choice.label)}</option>"
+        for choice in choices
+    )
+
+
+def _current_series_token(spec: FigureSpec) -> str:
+    return _encode_series_choice(spec.analysis_y_col or spec.y_col, spec.analysis_group)
+
+
+def _selected_choice(choices: tuple[SeriesChoice, ...], token: str) -> SeriesChoice | None:
+    return next((choice for choice in choices if choice.token == token), choices[0] if choices else None)
+
+
+def _fit_check_text(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, str]:
+    if spec.fit_model not in {"Polynomial", "Fourier"}:
+        return "Fit check is available for Polynomial and Fourier models.", "neutral"
+    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    if len(clean) < 5:
+        return "Fit check needs at least five usable points.", "neutral"
+    assessment = assess_fit_overfitting(
+        clean[COMBINED_X_COL].to_numpy(dtype=float),
+        clean[COMBINED_Y_COL].to_numpy(dtype=float),
+        spec.fit_model,
+        spec.polynomial_degree,
+    )
+    reasons = "; ".join(assessment.reasons[:2]) or "the selected complexity looks reasonable"
+    if assessment.diagnosis == "overfit":
+        state = "danger" if assessment.score >= 0.55 else "warning"
+        signal = "overfitting evidence"
+    elif assessment.diagnosis == "underfit":
+        state = "warning"
+        signal = "underfitting evidence"
+    else:
+        state = "good" if assessment.score < 0.25 else "warning"
+        signal = "fit evidence"
+    ml_note = ""
+    if assessment.diagnosis == "underfit" and assessment.underfit_signal is not None:
+        ml_note = f" ML underfitting signal: {assessment.underfit_signal:.0%}."
+    elif assessment.ml_signal is not None:
+        ml_note = f" ML overfitting signal: {assessment.ml_signal:.0%}."
+    return f"Validation {signal}: {assessment.score:.0%}.{ml_note} Evidence: {reasons}.", state
+
+
+def _fmt(value: float | None, digits: int = 4) -> str:
+    if value is None or not np.isfinite(value):
+        return "n/a"
+    return f"{value:.{digits}g}"
+
+
+def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
+    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    fit = fit_curve(
+        clean[COMBINED_X_COL].to_numpy(dtype=float),
+        clean[COMBINED_Y_COL].to_numpy(dtype=float),
+        spec.fit_model,
+        spec.polynomial_degree,
+    )
+    if fit is None:
+        return "<p><b>Fit quality</b><br>No fitted line selected.</p>", None
+    quality = "Strong fit to the selected data." if (fit.r_squared or 0) >= 0.9 else "Inspect residuals and plot shape."
+    html = (
+        "<p><b>Fit quality</b></p>"
+        f"<p>R<sup>2</sup> = {_fmt(fit.r_squared)} &nbsp;|&nbsp; Pearson r = {_fmt(fit.pearson_r)}</p>"
+        f"<p>{escape(quality)}</p>"
+    )
+    return html, fit
+
+
+def _statistics_html(
+    df: pd.DataFrame,
+    spec: FigureSpec,
+    fit: Any,
+    stats_trend: str = "Selected fit model",
+) -> tuple[str, str, tuple[str, ...]]:
+    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    x = clean[COMBINED_X_COL].to_numpy(dtype=float)
+    y = clean[COMBINED_Y_COL].to_numpy(dtype=float)
+    baseline = None
+    if stats_trend == "Selected fit model" and fit is not None and len(fit.y_fit) == len(y):
+        baseline = np.asarray(fit.y_fit, dtype=float)
+    summary = describe_xy(x, y, baseline)
+    overview = f"""
+    <div class="metric-grid">
+      <div class="metric"><b>Usable points</b><span>{summary.count}</span></div>
+      <div class="metric"><b>Pearson r</b><span>{_fmt(summary.pearson_r)}</span></div>
+      <div class="metric"><b>Spearman rho</b><span>{_fmt(summary.spearman_r)}</span></div>
+      <div class="metric"><b>Residual RMSE</b><span>{_fmt(summary.residual_rmse)}</span></div>
+    </div>
+    <p class="note">Residual spread is measured relative to the selected fit when available; otherwise a linear trend is used.</p>
+    """
+    outliers = detect_xy_outliers(x, y, spec.outlier_method, baseline)
+    row_labels = clean[COMBINED_ROW_LABEL_COL].astype(str).to_numpy()
+    candidates = tuple(row_labels[list(outliers.indices)]) if outliers.indices else ()
+    if candidates:
+        candidate_html = "".join(
+            "<label class='check-row'>"
+            f"<input type='checkbox' name='selected_outlier_rows' value='{escape(row, quote=True)}'"
+            f"{_checked_attr(row in spec.selected_outlier_rows)}><span>Row {escape(row)}</span></label>"
+            for row in candidates
+        )
+    else:
+        candidate_html = "<p class='muted'>No points are suggested by this method.</p>"
+    return overview, candidate_html, candidates
+
+
+def _comparison_html(
+    df: pd.DataFrame,
+    spec: FigureSpec,
+    choices: tuple[SeriesChoice, ...],
+    settings: WebSettings,
+) -> str:
+    if len(choices) < 2:
+        return "<p class='muted'>At least two visible series are needed.</p>"
+    choice_a = _selected_choice(choices, settings.study_series_a)
+    choice_b = _selected_choice(choices, settings.study_series_b)
+    if choice_a is None or choice_b is None or choice_a.token == choice_b.token:
+        return "<p class='muted'>Choose two different visible series.</p>"
+    clean_a = _clean_series(df, spec, choice_a.y_col, choice_a.group)
+    clean_b = _clean_series(df, spec, choice_b.y_col, choice_b.group)
+    paired_a = paired_b = None
+    if settings.paired_data:
+        joined = clean_a[[COMBINED_ROW_LABEL_COL, COMBINED_Y_COL]].merge(
+            clean_b[[COMBINED_ROW_LABEL_COL, COMBINED_Y_COL]],
+            on=COMBINED_ROW_LABEL_COL,
+            suffixes=("_a", "_b"),
+        )
+        paired_a = joined[f"{COMBINED_Y_COL}_a"].to_numpy(dtype=float)
+        paired_b = joined[f"{COMBINED_Y_COL}_b"].to_numpy(dtype=float)
+    result = compare_series_distributions(
+        clean_a[COMBINED_Y_COL].to_numpy(dtype=float),
+        clean_b[COMBINED_Y_COL].to_numpy(dtype=float),
+        series_a=choice_a.label,
+        series_b=choice_b.label,
+        x_a_values=clean_a[COMBINED_X_COL].to_numpy(dtype=float),
+        x_b_values=clean_b[COMBINED_X_COL].to_numpy(dtype=float),
+        paired_a_values=paired_a,
+        paired_b_values=paired_b,
+    )
+    significant = [
+        value
+        for value in (result.welch_p, result.mann_whitney_p, result.ks_p, result.residual_welch_p)
+        if value is not None and value < 0.05
+    ]
+    conclusion = (
+        "Several tests find evidence that the selected series differ."
+        if len(significant) >= 2
+        else "The tests do not consistently show a difference between the selected series."
+    )
+    paired_row = ""
+    if settings.paired_data:
+        paired_row = (
+            f"<div class='metric'><b>Matched-row p</b><span>{_fmt(result.paired_p)}</span></div>"
+        )
+    return f"""
+    <div class="stats-card">
+      <p><b>{escape(choice_a.label)} versus {escape(choice_b.label)}</b></p>
+      <p>{escape(conclusion)}</p>
+      <div class="metric-grid">
+        <div class="metric"><b>Welch average p</b><span>{_fmt(result.welch_p)}</span></div>
+        <div class="metric"><b>Mann-Whitney p</b><span>{_fmt(result.mann_whitney_p)}</span></div>
+        <div class="metric"><b>KS distribution p</b><span>{_fmt(result.ks_p)}</span></div>
+        <div class="metric"><b>Trend-adjusted p</b><span>{_fmt(result.residual_welch_p)}</span></div>
+        <div class="metric"><b>Hedges' g</b><span>{_fmt(result.hedges_g)}</span></div>
+        <div class="metric"><b>Rank effect</b><span>{_fmt(result.rank_biserial)}</span></div>
+        {paired_row}
+      </div>
+      <p class="note">These tests describe the loaded data. They do not establish causation, and scientific importance depends on context.</p>
+    </div>
+    """
+
+
+def _review_html(df: pd.DataFrame, spec: FigureSpec) -> str:
+    findings = review_figure(df, spec)
+    if not findings:
+        return "<li><b>No major issues found.</b><br><span>The current figure passes the available checks.</span></li>"
+    return "".join(
+        f"<li><b>{escape(item.title)}</b><br><span>{escape(item.detail)}</span>"
+        + (f"<br><span class='muted'>{escape(item.suggested_fix)}</span>" if item.suggested_fix else "")
+        + "</li>"
+        for item in findings
+    )
+
+
+def _range_bounds(df: pd.DataFrame, spec: FigureSpec) -> tuple[float, float]:
+    try:
+        clean = _clean_series(df, replace(spec, x_range_min=None, x_range_max=None), spec.y_col, None)
+        values = clean[COMBINED_X_COL].to_numpy(dtype=float)
+        if len(values):
+            return float(np.min(values)), float(np.max(values))
+    except Exception:
+        pass
+    return 0.0, 1.0
+
+
+def _data_table_html(df: pd.DataFrame, spec: FigureSpec) -> str:
+    preview = df.head(250)
+    header = "".join(f"<th>{escape(str(column))}</th>" for column in preview.columns)
+    selected = set(spec.table_highlight_rows)
+    rows = []
+    for index, row in preview.iterrows():
+        row_label = str(index)
+        cells = "".join(f"<td>{escape('' if pd.isna(value) else str(value))}</td>" for value in row)
+        rows.append(
+            "<tr>"
+            f"<td><input type='checkbox' name='table_highlight_rows' value='{escape(row_label, quote=True)}'"
+            f"{_checked_attr(row_label in selected)} aria-label='Highlight row {escape(row_label, quote=True)}'></td>"
+            f"<td>{escape(row_label)}</td>{cells}</tr>"
+        )
+    note = ""
+    if len(df) > len(preview):
+        note = f"<p class='note'>Showing the first {len(preview):,} of {len(df):,} rows.</p>"
+    return (
+        f"<div><div class='table-wrap'><table class='data-table'><thead><tr><th>Highlight</th><th>Row</th>{header}</tr>"
+        f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
+    )
+
+
+def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str = "English", theme: str = "System") -> bytes:
+    language = language if language in LANGUAGES else "English"
+
+    def t(text: str) -> str:
+        return translate(text, language)
+
+    error_html = f"<div class='alert'>{escape(error)}</div>" if error else ""
+    body = f"""
+    <main class="upload-page">
+      <section class="startup">
+        <div class="startup-brand"><span class="brand-title">FigureCheck</span><span class="version-badge">v{escape(WEB_VERSION)}</span></div>
+        <div class="startup-card">
+          <h1>{escape(t('Choose your workspace'))}</h1>
+          <p class="startup-intro">{escape(t('Start with the essentials or open the complete FigureCheck toolset. You can change this later in Settings.'))}</p>
+          {error_html}
+          <form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
+            <input type="hidden" name="workspace_mode" id="startup-mode" value="{escape(mode, quote=True)}">
+            <div class="mode-choices startup-mode">
+              <label class="mode-choice"><input type="radio" name="mode_choice" value="Simple"{_checked_attr(mode == 'Simple')}><span><strong>{escape(t('Simple'))}</strong><small>{escape(t('Core plotting and export'))}</small></span></label>
+              <label class="mode-choice"><input type="radio" name="mode_choice" value="Pro"{_checked_attr(mode == 'Pro')}><span><strong>{escape(t('Pro'))}</strong><small>{escape(t('All tools and statistics'))}</small></span></label>
+            </div>
+            <div class="startup-grid">
+              <div class="stack-field"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), language)}</select></div>
+              <div class="stack-field"><label>{escape(t('Theme'))}</label><select name="theme" id="startup-theme">{_options(list(THEMES), theme)}</select></div>
+            </div>
+            <div class="stack-field"><label>{escape(t('Open data file'))}</label><input type="file" name="datafile" accept=".csv,.tsv,.tab,.xlsx" required></div>
+            <button class="button primary" type="submit">{escape(t('Open data file'))}</button>
+          </form>
+          <div class="startup-divider"><span>{escape(t('or'))}</span></div>
+          <div class="download-panel">
+            <div><strong>{escape(t('FigureCheck for Windows'))}</strong><small>{escape(t('Use the desktop app without installing Python.'))}</small></div>
+            <a class="button download-button" href="/windows">{escape(t('Download for Windows (.exe)'))}</a>
+          </div>
+        </div>
+        <p class="build-note">FigureCheck Web {escape(build_label())}</p>
+      </section>
+    </main>
+    """
+    return page(
+        f"FigureCheck Web v{WEB_VERSION}", body, theme=theme, mode=mode
+    ).encode("utf-8")
+
+
+def _render_app_page(
+    sid: str,
+    df: pd.DataFrame,
+    query: dict[str, list[str]],
+    filename: str | None,
+    session: dict[str, Any] | None = None,
+) -> bytes:
+    settings = _settings_from_query(query, session)
+    spec = _spec_from_query(df, query, filename)
+
+    def t(text: str) -> str:
+        return translate(text, settings.language)
+
+    choices = _series_choices(df, spec)
+    current_token = _current_series_token(spec)
+    if choices and current_token not in {choice.token for choice in choices}:
+        choice = choices[0]
+        spec = replace(spec, analysis_y_col=choice.y_col, analysis_group=choice.group)
+        current_token = choice.token
+
+    if choices:
+        default_a = settings.study_series_a if settings.study_series_a in {choice.token for choice in choices} else choices[0].token
+        default_b = settings.study_series_b if settings.study_series_b in {choice.token for choice in choices} else choices[min(1, len(choices) - 1)].token
+        settings = replace(settings, study_series_a=default_a, study_series_b=default_b)
+
+    query_string = _query_from_spec(sid, spec, settings)
+    cols = numeric_columns(df)
+    all_cols = [str(column) for column in df.columns]
+    fit_summary, fit = _fit_summary(df, spec)
+    fit_check, fit_state = _fit_check_text(df, spec)
+    stats_overview, outlier_candidates, _ = _statistics_html(df, spec, fit, settings.stats_trend)
+    comparison = _comparison_html(df, spec, choices, settings)
+    findings_html = _review_html(df, spec)
+    minimum, maximum = _range_bounds(df, spec)
+    lower = minimum if spec.x_range_min is None else max(minimum, spec.x_range_min)
+    upper = maximum if spec.x_range_max is None else min(maximum, spec.x_range_max)
+    if lower > upper:
+        lower, upper = minimum, maximum
+    range_step = max((maximum - minimum) / 1000.0, 1e-9)
+    reference_available = bool((session or {}).get("reference"))
+
+    series_visibility = "".join(
+        "<label class='check-row'>"
+        f"<input type='checkbox' name='visible_series' value='{escape(choice.label, quote=True)}'"
+        f"{_checked_attr(choice.label not in spec.hidden_series and choice.y_col not in spec.hidden_series)}>"
+        f"<span>{escape(choice.label)}</span></label>"
+        for choice in _series_choices(df, replace(spec, hidden_series=()), visible_only=False)
+    ) or "<p class='muted'>No plotted series.</p>"
+
+    body = f"""
+    <form class="app-shell" id="figure-form" method="get" action="/">
+      <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
+      <input type="hidden" name="settings_present" value="1">
+      <input type="hidden" name="series_visibility_present" value="1">
+      <input type="hidden" name="active_tab" id="active-tab" value="{escape(settings.active_tab, quote=True)}">
+      <aside class="controls">
+        <div class="controls-inner">
+          {brand_row(t('Settings'))}
+          <nav class="control-tabs" aria-label="FigureCheck controls">
+            <button class="tab-button" type="button" data-tab="data">{escape(t('Data'))}</button>
+            <button class="tab-button" type="button" data-tab="graph">{escape(t('Graph'))}</button>
+            <button class="tab-button" type="button" data-tab="fit">{escape(t('Fit'))}</button>
+            <button class="tab-button" type="button" data-tab="stats">{escape(t('Stats'))}</button>
+            <button class="tab-button" type="button" data-tab="review">{escape(t('Review'))}</button>
+            <button class="tab-button" type="button" data-tab="export">{escape(t('Export'))}</button>
+          </nav>
+
+          <section class="control-page" data-page="data">
+            <a class="button primary" href="/">{escape(t('Open data file'))}</a>
+            <button class="button pro-only" id="reference-button" type="button">{escape(t('Open reference graph PNG'))}</button>
+            <input id="reference-file" type="file" accept=".png,image/png" hidden data-no-auto="true">
+            <a class="button" href="/?{urlencode([('sid', sid), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
+
+            <fieldset class="control-section"><legend>X</legend>
+              <div class="field-row"><label>{escape(t('Column'))}</label><select name="x_col">{_options(cols, spec.x_col)}</select></div>
+              <div class="field-row pro-only"><label>{escape(t('Function'))}</label><select name="x_transform">{_options(list(AXIS_TRANSFORMS), spec.x_transform)}</select></div>
+              <div class="field-row pro-only"><label>{escape(t('Combine with'))}</label><div class="color-line"><select name="x_calc_op">{_options(list(AXIS_OPERATIONS), spec.x_calc_op)}</select><select name="x_calc_col">{_options(cols, spec.x_calc_col or '', True)}</select></div></div>
+            </fieldset>
+
+            <fieldset class="control-section"><legend>Y</legend>
+              <div class="field-row"><label>{escape(t('Column'))}</label><select name="y_col">{_options(cols, spec.y_col)}</select></div>
+              <div class="field-row pro-only"><label>{escape(t('Function'))}</label><select name="y_transform">{_options(list(AXIS_TRANSFORMS), spec.y_transform)}</select></div>
+              <div class="field-row pro-only"><label>{escape(t('Combine with'))}</label><div class="color-line"><select name="y_calc_op">{_options(list(AXIS_OPERATIONS), spec.y_calc_op)}</select><select name="y_calc_col">{_options(cols, spec.y_calc_col or '', True)}</select></div></div>
+              <div class="field-row"><label>{escape(t('Error bars'))}</label><select name="yerr_col">{_options(cols, spec.yerr_col or '', True)}</select></div>
+            </fieldset>
+
+            <fieldset class="control-section pro-only"><legend>{escape(t('Series'))}</legend>
+              <div class="field-row"><label>{escape(t('Split by'))}</label><select name="group_col">{_options(all_cols, spec.group_col or '', True)}</select></div>
+              <div class="field-row"><label>{escape(t('Merge label'))}</label><input type="text" name="group_label" value="{escape(spec.group_label, quote=True)}" placeholder="Example: Animals"></div>
+              <h3>{escape(t('Values for this merge group'))}</h3><div class="checks">{_group_value_checkboxes(df, spec)}</div>
+              <h3>{escape(t('Additional x columns'))}</h3><div class="checks">{_checkboxes('x_cols', cols, spec.x_cols, {spec.x_col, spec.y_col, spec.yerr_col or ''})}</div>
+              <h3>{escape(t('Additional y plots'))}</h3><div class="checks">{_checkboxes('y_cols', cols, spec.y_cols, {spec.x_col, *spec.x_cols, spec.y_col})}</div>
+            </fieldset>
+            <button class="button" type="button" data-open-workspace="data">{escape(t('Open data table'))}</button>
+          </section>
+
+          <section class="control-page" data-page="graph">
+            <fieldset class="control-section"><legend>{escape(t('Graph'))}</legend>
+              <div class="field-row"><label>{escape(t('Type'))}</label><select name="graph_type">{_options(list(GRAPH_TYPES), spec.graph_type)}</select></div>
+              <div class="field-row"><label>{escape(t('Title'))}</label><input type="text" name="title" value="{escape(spec.title, quote=True)}"></div>
+              <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
+              <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>
+            </fieldset>
+            <fieldset class="control-section pro-only"><legend>{escape(t('Visible data range'))}</legend>
+              <div class="range-line"><span>{escape(t('From'))}</span><input type="range" name="x_range_min" min="{minimum}" max="{maximum}" step="{range_step}" value="{lower}"><span class="range-value" data-range-output="x_range_min">{_fmt(lower, 6)}</span></div>
+              <div class="range-line"><span>{escape(t('To'))}</span><input type="range" name="x_range_max" min="{minimum}" max="{maximum}" step="{range_step}" value="{upper}"><span class="range-value" data-range-output="x_range_max">{_fmt(upper, 6)}</span></div>
+            </fieldset>
+            <fieldset class="control-section"><legend>{escape(t('Canvas'))}</legend>
+              <div class="field-row"><label>{escape(t('Image width'))}</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
+              <div class="field-row"><label>{escape(t('Image height'))}</label><input type="number" name="height_px" value="{spec.height_px}" min="300" max="8000" step="100"></div>
+              <div class="field-row"><label>{escape(t('Font size'))}</label><input type="number" name="font_size" value="{spec.font_size}" min="8" max="48"></div>
+              <div class="field-row"><label>{escape(t('Plot size'))}</label><input type="number" name="scale" value="{spec.scale}" min="0.5" max="3" step="0.1"></div>
+            </fieldset>
+            <fieldset class="control-section"><legend>{escape(t('Series style'))}</legend>
+              <div class="field-row"><label>Data color</label><input type="color" name="data_color" value="{escape(spec.data_color, quote=True)}"></div>
+              <div class="field-row"><label>Fit color</label><input type="color" name="fit_color" value="{escape(spec.fit_color or spec.data_color, quote=True)}"></div>
+              <div class="field-row pro-only"><label>Outlier color</label><input type="color" name="outlier_color" value="{escape(spec.outlier_color, quote=True)}"></div>
+            </fieldset>
+            <fieldset class="control-section"><legend>{escape(t('Axes and visibility'))}</legend>
+              <label class="check-row"><input type="checkbox" name="log_x" value="1"{_checked_attr(spec.log_x)}><span>{escape(t('Log x'))}</span></label>
+              <label class="check-row"><input type="checkbox" name="log_y" value="1"{_checked_attr(spec.log_y)}><span>{escape(t('Log y'))}</span></label>
+              <label class="check-row"><input type="checkbox" name="invert_y_axis" value="1"{_checked_attr(spec.invert_y_axis)}><span>{escape(t('Invert y-axis'))}</span></label>
+              <div class="pro-only"><h3>{escape(t('Visible series'))}</h3><div class="checks">{series_visibility}</div></div>
+            </fieldset>
+          </section>
+
+          <section class="control-page" data-page="fit">
+            <div class="field-row pro-only"><label>{escape(t('Series'))}</label><select name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
+            <div class="field-row"><label>{escape(t('Fit model'))}</label><select name="fit_model">{_options(list(FIT_MODELS), spec.fit_model)}</select></div>
+            <div class="field-row"><label>{escape(t('Degree / terms'))}</label><input type="number" name="degree" value="{spec.polynomial_degree}" min="1" max="999"></div>
+            <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>
+            <button class="button pro-only" type="button" data-copy-fit="{escape(fit.equation if fit else '', quote=True)}">{escape(t('Copy fitted function'))}</button>
+            <p class="note">Above 6 is available, but not recommended unless the data strongly justifies it.</p>
+            <label class="check-row"><input type="checkbox" name="show_residuals" value="1"{_checked_attr(spec.show_residuals)}><span>{escape(t('Show residuals'))}</span></label>
+            <p class="note">The machine-learning fit check estimates whether a polynomial or Fourier fit is underfitting or overfitting the selected data.</p>
+            <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>
+          </section>
+
+          <section class="control-page" data-page="stats">
+            <fieldset class="control-section"><legend>{escape(t('Analysis setup'))}</legend>
+              <div class="field-row"><label>{escape(t('Series to inspect'))}</label><select name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
+              <div class="field-row pro-only"><label>{escape(t('Trend for residuals'))}</label><select name="stats_trend">{_options(['Linear trend', 'Selected fit model'], settings.stats_trend)}</select></div>
+              <p class="note">Only series currently visible on the graph are available.</p>
+            </fieldset>
+            <div class="stats-subtabs">
+              <button class="stats-subtab active" type="button" data-stats-tab="overview">{escape(t('Overview'))}</button>
+              <button class="stats-subtab" type="button" data-stats-tab="outliers">{escape(t('Outliers'))}</button>
+              <button class="stats-subtab pro-tab" type="button" data-stats-tab="compare">{escape(t('Compare'))}</button>
+            </div>
+            <div class="stats-subpage active" data-stats-page="overview">{stats_overview}</div>
+            <div class="stats-subpage" data-stats-page="outliers">
+              <fieldset class="control-section"><legend>{escape(t('Find unusual points'))}</legend>
+                <div class="field-row"><label>{escape(t('Detection method'))}</label><select name="outlier_method">{_options(list(OUTLIER_METHODS), spec.outlier_method)}</select></div>
+                <p class="note">Candidates are measured relative to the selected trend and are not automatically bad data.</p>
+              </fieldset>
+              <fieldset class="control-section"><legend>{escape(t('Show on graph'))}</legend>
+                <label class="check-row"><input type="checkbox" name="highlight_outliers" value="1"{_checked_attr(spec.highlight_outliers)}><span>Highlight suggested x-y outliers relative to baseline</span></label>
+                <label class="check-row"><input type="checkbox" name="show_sd" value="1"{_checked_attr(spec.show_standard_deviation_band)}><span>{escape(t('Show fit/trend +/- 1 residual SD'))}</span></label>
+                <label class="check-row"><input type="checkbox" name="show_95" value="1"{_checked_attr(spec.show_standard_error_band)}><span>{escape(t('Show visual 95% residual band'))}</span></label>
+              </fieldset>
+              <fieldset class="control-section"><legend>{escape(t('Suggested points'))}</legend><div class="checks">{outlier_candidates}</div><button class="button danger" type="submit" formaction="/remove" formmethod="post" data-show-busy="Removing selected rows...">{escape(t('Remove checked outliers'))}</button></fieldset>
+            </div>
+            <div class="stats-subpage pro-only" data-stats-page="compare">
+              <p class="note">Choose two visible series once. FigureCheck runs every comparison only on Series A and Series B.</p>
+              <fieldset class="control-section"><legend>{escape(t('Choose the two series'))}</legend>
+                <div class="field-row"><label>{escape(t('Series A'))}</label><select name="study_series_a">{_series_select_options(choices, settings.study_series_a)}</select></div>
+                <div class="field-row"><label>{escape(t('Series B'))}</label><select name="study_series_b">{_series_select_options(choices, settings.study_series_b)}</select></div>
+                <label class="check-row"><input type="checkbox" name="paired_data" value="1"{_checked_attr(settings.paired_data)}><span>{escape(t('Data are intentionally matched'))}</span></label>
+              </fieldset>
+              {comparison}
+            </div>
+          </section>
+
+          <section class="control-page" data-page="review"><h2>{escape(t('Figure reviewer'))}</h2><div class="review-card"><ul class="review-list">{findings_html}</ul></div></section>
+
+          <section class="control-page" data-page="export">
+            <a class="button primary" href="/download?{query_string}" data-show-busy="Preparing figure export...">{escape(t('Export figure'))} {escape(settings.export_format)}</a>
+            <a class="button pro-only" href="/code?{query_string}">{escape(t('Export Python code'))}</a>
+            <a class="button pro-only" href="/stats.csv?{query_string}">{escape(t('Export stat data'))}</a>
+          </section>
+
+          <section class="settings-page">
+            <div class="settings-header"><button class="icon-button back-button" id="settings-back" type="button" title="Back" aria-label="Back">&#8592;</button><h2>{escape(t('Settings'))}</h2></div>
+            <fieldset class="control-section"><legend>{escape(t('Appearance'))}</legend>
+              <div class="field-row"><label>{escape(t('Workspace mode'))}</label><div class="mode-switch"><label><input type="radio" name="workspace_mode" value="Simple"{_checked_attr(settings.workspace_mode == 'Simple')}><span>{escape(t('Simple'))}</span></label><label><input type="radio" name="workspace_mode" value="Pro"{_checked_attr(settings.workspace_mode == 'Pro')}><span>{escape(t('Pro'))}</span></label></div></div>
+              <div class="field-row"><label>{escape(t('Theme'))}</label><select name="theme">{_options(list(THEMES), settings.theme)}</select></div>
+              <div class="field-row"><label>{escape(t('UI size'))}</label><input type="number" name="ui_scale" value="{settings.ui_scale}" min="50" max="200" step="5"></div>
+            </fieldset>
+            <fieldset class="control-section"><legend>{escape(t('Language'))}</legend><div class="field-row"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), settings.language)}</select></div></fieldset>
+            <fieldset class="control-section"><legend>{escape(t('Export'))}</legend>
+              <div class="field-row"><label>{escape(t('Default image type'))}</label><select name="export_format">{_options(list(EXPORT_FORMATS), settings.export_format)}</select></div>
+              <div class="field-row"><label>{escape(t('Export resolution'))}</label><input type="number" name="export_dpi" value="{settings.export_dpi}" min="72" max="600" step="25"></div>
+              <div class="field-row"><label>{escape(t('JPEG quality'))}</label><input type="number" name="jpeg_quality" value="{settings.jpeg_quality}" min="1" max="100"></div>
+            </fieldset>
+          </section>
+
+          <div class="fit-card">{fit_summary}</div>
+          <div class="status-card"><strong>{escape(filename or 'Loaded file')}</strong><br>{len(df):,} rows, {len(df.columns):,} columns. Changes update automatically.</div>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <nav class="workspace-toolbar" aria-label="Workspace panels"><strong>{escape(t('Panels'))}</strong>
+          <button class="workspace-tab" type="button" data-workspace-tab="figure">{escape(t('Figure'))}</button>
+          <button class="workspace-tab" type="button" data-workspace-tab="data">{escape(t('Data table'))}</button>
+          <button class="workspace-tab pro-only" type="button" data-workspace-tab="reference">{escape(t('Reference'))}</button>
+          <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
+        </nav>
+        <section class="workspace-page figure-workspace" data-workspace-page="figure"><div class="figure-surface"><img id="plot-preview" src="/plot?{query_string}" alt="Figure preview"></div></section>
+        <section class="workspace-page table-workspace" data-workspace-page="data">{_data_table_html(df, spec)}</section>
+        <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference">{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
+        <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><div style="width:100%">{comparison}</div></section>
+      </main>
+    </form>
+    """
+    return page(
+        f"FigureCheck Web v{WEB_VERSION}",
+        body,
+        theme=settings.theme,
+        ui_scale=settings.ui_scale,
+        mode=settings.workspace_mode,
+    ).encode("utf-8")
+
+
+def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, tuple[str, bytes]], dict[str, str]]:
+    message = BytesParser(policy=default).parsebytes(
+        b"Content-Type: " + content_type.encode("utf-8") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body
+    )
+    if not message.is_multipart():
+        raise ValueError("Expected a file upload.")
+    files: dict[str, tuple[str, bytes]] = {}
+    fields: dict[str, str] = {}
+    for part in message.iter_parts():
+        if "form-data" not in part.get("Content-Disposition", ""):
+            continue
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            continue
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True) or b""
+        if filename:
+            files[name] = (filename, payload)
+        else:
+            fields[name] = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+    return files, fields
+
+
+def _parse_upload(content_type: str, body: bytes) -> tuple[str, bytes]:
+    files, _ = _parse_multipart(content_type, body)
+    if "datafile" not in files:
+        raise ValueError("No uploaded data file was found.")
+    return files["datafile"]
+
+
+def _friendly_error(exc: Exception) -> str:
+    if isinstance(exc, ZeroDivisionError):
+        return "The calculation tried to divide by zero. Check the selected columns or function."
+    if isinstance(exc, OverflowError):
+        return "The calculation produced values that are too large. Try a smaller range or another function."
+    if isinstance(exc, KeyError):
+        return "A selected column is no longer available. Reopen the file or choose another column."
+    text = str(exc).strip()
+    return text or "FigureCheck could not complete that action. Please review the selected options."
+
+
+def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, settings: WebSettings) -> bytes:
+    fit_summary, fit = _fit_summary(df, spec)
+    del fit_summary
+    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    stats = describe_xy(
+        clean[COMBINED_X_COL].to_numpy(dtype=float),
+        clean[COMBINED_Y_COL].to_numpy(dtype=float),
+        np.asarray(fit.y_fit, dtype=float) if fit is not None and len(fit.y_fit) == len(clean) else None,
+    )
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["FigureCheck version", WEB_VERSION])
+    writer.writerow(["Build timestamp", BUILD_TIMESTAMP])
+    writer.writerow(["Source file", filename or "Uploaded data"])
+    writer.writerow(["Rows", len(df)])
+    writer.writerow(["Columns", len(df.columns)])
+    writer.writerow(["Workspace mode", settings.workspace_mode])
+    writer.writerow([])
+    writer.writerow(["Metric", "Value"])
+    for key, value in vars(stats).items():
+        writer.writerow([key, "" if value is None else value])
+    return output.getvalue().encode("utf-8-sig")
+
+
+class FigureCheckHandler(BaseHTTPRequestHandler):
+    server_version = f"FigureCheckWeb/{WEB_VERSION}"
+
+    def do_GET(self) -> None:
+        try:
+            parsed = urlparse(self.path)
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            if parsed.path == "/plot":
+                self._handle_plot(query, download=False)
+            elif parsed.path == "/download":
+                self._handle_plot(query, download=True)
+            elif parsed.path == "/code":
+                self._handle_code(query)
+            elif parsed.path == "/stats.csv":
+                self._handle_stats(query)
+            elif parsed.path == "/reference-image":
+                self._handle_reference_image(query)
+            elif parsed.path == "/windows":
+                self._handle_windows_download()
+            elif parsed.path == "/healthz":
+                self._send_bytes(
+                    json.dumps(
+                        {"status": "ok", "version": WEB_VERSION, "build": BUILD_TIMESTAMP}
+                    ).encode("utf-8"),
+                    "application/json; charset=utf-8",
+                )
+            elif parsed.path == "/":
+                self._handle_index(query)
+            else:
+                self.send_error(HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self._send_html(_render_upload_page(_friendly_error(exc)), HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            if content_length > _max_upload_bytes():
+                raise ValueError(
+                    f"That upload is too large. The current limit is "
+                    f"{_max_upload_bytes() // (1024 * 1024)} MB."
+                )
+            body = self.rfile.read(content_length)
+            if parsed.path == "/upload":
+                self._handle_upload(body)
+            elif parsed.path == "/reference":
+                self._handle_reference_upload(parse_qs(parsed.query), body)
+            elif parsed.path == "/remove":
+                self._handle_remove(body)
+            else:
+                self.send_error(HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self._send_html(_render_upload_page(_friendly_error(exc)), HTTPStatus.BAD_REQUEST)
+
+    def _handle_upload(self, body: bytes) -> None:
+        files, fields = _parse_multipart(self.headers.get("Content-Type", ""), body)
+        if "datafile" not in files:
+            raise ValueError("No uploaded data file was found.")
+        filename, payload = files["datafile"]
+        df = _read_table_bytes(filename, payload)
+        mode = _choice(fields.get("workspace_mode", "Simple"), WORKSPACE_MODES, "Simple")
+        language = fields.get("language", "English")
+        if language not in LANGUAGES:
+            language = "English"
+        theme = _choice(fields.get("theme", "System"), THEMES, "System")
+        sid = uuid.uuid4().hex
+        SESSIONS[sid] = {
+            "df": df,
+            "filename": filename,
+            "settings": {"workspace_mode": mode, "language": language, "theme": theme},
+        }
+        self._redirect("/?" + urlencode({"sid": sid, "workspace_mode": mode, "language": language, "theme": theme}))
+
+    def _handle_reference_upload(self, query: dict[str, list[str]], body: bytes) -> None:
+        sid = _first(query, "sid")
+        session = SESSIONS.get(sid)
+        if session is None:
+            raise ValueError("The data session has expired. Open the data file again.")
+        files, _ = _parse_multipart(self.headers.get("Content-Type", ""), body)
+        filename, payload = files.get("referencefile", ("", b""))
+        if Path(filename).suffix.lower() != ".png" or not payload:
+            raise ValueError("Choose a PNG reference graph.")
+        session["reference"] = payload
+        self._send_bytes(b"Reference graph opened.", "text/plain; charset=utf-8")
+
+    def _handle_remove(self, body: bytes) -> None:
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        sid = _first(query, "sid")
+        session = SESSIONS.get(sid)
+        if session is None:
+            raise ValueError("The data session has expired. Open the data file again.")
+        rows = set(query.get("selected_outlier_rows", []))
+        if rows:
+            df = session["df"]
+            session["df"] = df.loc[~df.index.map(str).isin(rows)].copy()
+        query.pop("selected_outlier_rows", None)
+        query["active_tab"] = ["stats"]
+        self._redirect("/?" + urlencode([(key, value) for key, values in query.items() for value in values]))
+
+    def _handle_index(self, query: dict[str, list[str]]) -> None:
+        sid = _first(query, "sid")
+        session = SESSIONS.get(sid)
+        if not session:
+            settings = _settings_from_query(query)
+            self._send_html(
+                _render_upload_page(
+                    mode=settings.workspace_mode,
+                    language=settings.language,
+                    theme=settings.theme,
+                )
+            )
+            return
+        settings = _settings_from_query(query, session)
+        session["settings"] = {
+            "workspace_mode": settings.workspace_mode,
+            "language": settings.language,
+            "theme": settings.theme,
+            "ui_scale": settings.ui_scale,
+            "export_format": settings.export_format,
+            "export_dpi": settings.export_dpi,
+            "jpeg_quality": settings.jpeg_quality,
+        }
+        self._send_html(_render_app_page(sid, session["df"], query, session.get("filename"), session))
+
+    def _session_spec(
+        self, query: dict[str, list[str]]
+    ) -> tuple[dict[str, Any], FigureSpec, WebSettings]:
+        sid = _first(query, "sid")
+        session = SESSIONS.get(sid)
+        if not session:
+            raise ValueError("The data session has expired. Open the data file again.")
+        spec = _spec_from_query(session["df"], query, session.get("filename"))
+        return session, spec, _settings_from_query(query, session)
+
+    def _handle_plot(self, query: dict[str, list[str]], download: bool) -> None:
+        session, spec, settings = self._session_spec(query)
+        if download:
+            render_spec = replace(spec, dpi=settings.export_dpi)
+            output_format = settings.export_format.casefold()
+            matplotlib_format = "jpeg" if output_format == "jpeg" else output_format
+        else:
+            render_spec = replace(spec, width_px=1200, height_px=760, font_size=min(spec.font_size, 15), dpi=100)
+            matplotlib_format = "png"
+        fig, _ = create_figure(session["df"], render_spec)
+        buffer = BytesIO()
+        save_options: dict[str, Any] = {"format": matplotlib_format, "dpi": render_spec.dpi}
+        if matplotlib_format == "jpeg":
+            save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
+        fig.savefig(buffer, **save_options)
+        fig.clear()
+        mime = {
+            "png": "image/png",
+            "jpeg": "image/jpeg",
+            "svg": "image/svg+xml",
+            "pdf": "application/pdf",
+        }[matplotlib_format]
+        filename = f"figurecheck-v{WEB_VERSION}-figure.{matplotlib_format}"
+        self._send_bytes(buffer.getvalue(), mime, filename if download else None)
+
+    def _handle_code(self, query: dict[str, list[str]]) -> None:
+        session, spec, _ = self._session_spec(query)
+        source = generate_matplotlib_script(
+            None,
+            spec,
+            embedded_csv=session["df"].to_csv(index=False),
+        ).encode("utf-8")
+        self._send_bytes(source, "text/x-python; charset=utf-8", f"figurecheck-v{WEB_VERSION}-plot.py")
+
+    def _handle_stats(self, query: dict[str, list[str]]) -> None:
+        session, spec, settings = self._session_spec(query)
+        payload = _stats_csv(session["df"], session.get("filename"), spec, settings)
+        self._send_bytes(payload, "text/csv; charset=utf-8", f"figurecheck-v{WEB_VERSION}-statistics.csv")
+
+    def _handle_reference_image(self, query: dict[str, list[str]]) -> None:
+        session = SESSIONS.get(_first(query, "sid"))
+        if not session or not session.get("reference"):
+            self.send_error(HTTPStatus.NOT_FOUND, "Reference graph not found")
+            return
+        self._send_bytes(session["reference"], "image/png")
+
+    def _handle_windows_download(self) -> None:
+        download_url = _windows_download_url()
+        if not download_url:
+            self._send_html(
+                _render_upload_page(
+                    "The Windows download is being prepared. Please use the web app for now."
+                ),
+                HTTPStatus.SERVICE_UNAVAILABLE,
+            )
+            return
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", download_url)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Location", location)
+        self.end_headers()
+
+    def _send_html(self, payload: bytes, status: HTTPStatus = HTTPStatus.OK) -> None:
+        self._send_bytes(payload, "text/html; charset=utf-8", status=status)
+
+    def _send_bytes(
+        self,
+        payload: bytes,
+        content_type: str,
+        filename: str | None = None,
+        status: HTTPStatus = HTTPStatus.OK,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if content_type.startswith("text/html"):
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
+                "base-uri 'self'",
+            )
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run FigureCheck as a local web app.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8765, type=int)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+
+    server = ThreadingHTTPServer((args.host, args.port), FigureCheckHandler)
+    url = f"http://{args.host}:{args.port}"
+    print(f"FigureCheck Web v{WEB_VERSION} ({BUILD_TIMESTAMP}) running at {url}")
+    if not args.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

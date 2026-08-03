@@ -1,0 +1,364 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+COMBINED_X_COL = "__figurecheck_x__"
+COMBINED_Y_COL = "__figurecheck_y__"
+COMBINED_YERR_COL = "__figurecheck_yerr__"
+COMBINED_X_SOURCE_COL = "__figurecheck_x_source__"
+COMBINED_ROW_LABEL_COL = "__figurecheck_row_label__"
+COMBINED_GROUP_COL = "__figurecheck_group__"
+AXIS_OPERATIONS = ("None", "+", "-", "*", "/")
+AXIS_TRANSFORMS = ("None", "sin(x)", "cos(x)", "tan(x)", "ln(x)", "log10(x)", "e^x", "sqrt(x)", "x^2", "1/x", "abs(x)")
+
+
+def axis_validation_messages(
+    df: pd.DataFrame,
+    base_col: str,
+    op: str = "None",
+    other_col: str | None = None,
+    transform: str = "None",
+    axis_name: str = "axis",
+) -> list[str]:
+    """Return readable warnings for axis calculations that would create invalid values."""
+    if base_col not in df.columns:
+        return [f"{axis_name}: column '{base_col}' is not available."]
+
+    messages: list[str] = []
+    values = pd.to_numeric(df[base_col], errors="coerce")
+    expression = str(base_col)
+
+    if op in AXIS_OPERATIONS and op != "None" and other_col:
+        expression = f"{base_col} {op} {other_col}"
+        if other_col not in df.columns:
+            messages.append(f"{axis_name}: column '{other_col}' is not available for '{expression}'.")
+        else:
+            other = pd.to_numeric(df[other_col], errors="coerce")
+            if op == "/":
+                zero_count = int((other == 0).sum())
+                if zero_count:
+                    messages.append(
+                        f"{axis_name}: '{expression}' divides by zero in {zero_count} row"
+                        f"{'s' if zero_count != 1 else ''}. Choose another denominator or edit those cells."
+                    )
+            if op == "+":
+                values = values + other
+            elif op == "-":
+                values = values - other
+            elif op == "*":
+                values = values * other
+            elif op == "/":
+                values = values / other.where(other != 0)
+
+    if transform == "ln(x)":
+        invalid_count = int((values <= 0).sum())
+        if invalid_count:
+            messages.append(f"{axis_name}: ln({expression}) needs positive values; {invalid_count} row{'s' if invalid_count != 1 else ''} are <= 0.")
+    elif transform == "log10(x)":
+        invalid_count = int((values <= 0).sum())
+        if invalid_count:
+            messages.append(f"{axis_name}: log10({expression}) needs positive values; {invalid_count} row{'s' if invalid_count != 1 else ''} are <= 0.")
+    elif transform == "sqrt(x)":
+        invalid_count = int((values < 0).sum())
+        if invalid_count:
+            messages.append(f"{axis_name}: sqrt({expression}) needs non-negative values; {invalid_count} row{'s' if invalid_count != 1 else ''} are < 0.")
+    elif transform == "1/x":
+        zero_count = int((values == 0).sum())
+        if zero_count:
+            messages.append(f"{axis_name}: 1/({expression}) divides by zero in {zero_count} row{'s' if zero_count != 1 else ''}.")
+
+    return messages
+
+
+def load_table(path: str | Path) -> pd.DataFrame:
+    """Load a CSV, TSV, or Excel table and drop completely empty rows/columns."""
+    table_path = Path(path)
+    suffix = table_path.suffix.lower()
+
+    def read_delimited(separator: str) -> pd.DataFrame:
+        try:
+            return pd.read_csv(table_path, sep=separator, encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            # Common for CSV files exported by Japanese-language Windows software.
+            return pd.read_csv(table_path, sep=separator, encoding="cp932")
+
+    if suffix in {".tsv", ".tab"}:
+        df = read_delimited("\t")
+    elif suffix == ".xlsx":
+        df = pd.read_excel(table_path)
+    elif suffix == ".xls":
+        raise ValueError("Legacy .xls files are not supported. Save the workbook as .xlsx and open it again.")
+    else:
+        df = read_delimited(",")
+    df = df.dropna(how="all").dropna(axis=1, how="all")
+    return df
+
+
+def load_csv(path: str | Path) -> pd.DataFrame:
+    """Load a tabular data file. Kept for compatibility with older GUI code."""
+    return load_table(path)
+
+
+def numeric_columns(df: pd.DataFrame) -> list[str]:
+    """Return columns that can be treated as numeric."""
+    numeric: list[str] = []
+    for col in df.columns:
+        converted = pd.to_numeric(df[col], errors="coerce")
+        if converted.notna().sum() >= max(2, int(0.5 * len(df))):
+            numeric.append(str(col))
+    return numeric
+
+
+def axis_expression_label(
+    base_col: str,
+    op: str = "None",
+    other_col: str | None = None,
+    transform: str = "None",
+) -> str:
+    """Return a readable label for a calculated axis."""
+    if op not in AXIS_OPERATIONS or op == "None" or not other_col:
+        expression = guess_label(base_col)
+    else:
+        expression = f"{guess_label(base_col)} {op} {guess_label(other_col)}"
+    if transform not in AXIS_TRANSFORMS or transform == "None":
+        return expression
+    return transform.replace("x", expression)
+
+
+def apply_axis_transform(values: pd.Series, transform: str = "None") -> pd.Series:
+    """Apply a numeric transform to an axis series."""
+    if transform not in AXIS_TRANSFORMS or transform == "None":
+        return values
+    values = pd.to_numeric(values, errors="coerce")
+    if transform == "sin(x)":
+        return np.sin(values)
+    if transform == "cos(x)":
+        return np.cos(values)
+    if transform == "tan(x)":
+        return np.tan(values)
+    if transform == "ln(x)":
+        return np.log(values.where(values > 0))
+    if transform == "log10(x)":
+        return np.log10(values.where(values > 0))
+    if transform == "e^x":
+        return np.exp(values)
+    if transform == "sqrt(x)":
+        return np.sqrt(values.where(values >= 0))
+    if transform == "x^2":
+        return values**2
+    if transform == "1/x":
+        return 1 / values.where(values != 0)
+    if transform == "abs(x)":
+        return values.abs()
+    return values
+
+
+def compute_axis_values(
+    df: pd.DataFrame,
+    base_col: str,
+    op: str = "None",
+    other_col: str | None = None,
+    transform: str = "None",
+) -> pd.Series:
+    """Coerce one column, optionally combined with another numeric column."""
+    if base_col not in df.columns:
+        return pd.Series(np.nan, index=df.index, dtype="float64")
+
+    values = pd.to_numeric(df[base_col], errors="coerce")
+    if op not in AXIS_OPERATIONS or op == "None" or not other_col:
+        return apply_axis_transform(values, transform)
+    if other_col not in df.columns:
+        return apply_axis_transform(values, transform)
+
+    other = pd.to_numeric(df[other_col], errors="coerce")
+    if op == "+":
+        values = values + other
+    elif op == "-":
+        values = values - other
+    elif op == "*":
+        values = values * other
+    elif op == "/":
+        denominator = other.where(other != 0)
+        values = values / denominator
+    return apply_axis_transform(values, transform)
+
+
+def clean_xy(
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    yerr_col: str | None = None,
+    group_col: str | None = None,
+    group_values: tuple[str, ...] = (),
+    group_label: str = "",
+    group_merge_rules: tuple[tuple[str, tuple[str, ...]], ...] = (),
+    x_calc_op: str = "None",
+    x_calc_col: str | None = None,
+    y_calc_op: str = "None",
+    y_calc_col: str | None = None,
+    x_transform: str = "None",
+    y_transform: str = "None",
+) -> pd.DataFrame:
+    """Coerce selected columns to numeric and keep rows needed for plotting."""
+    extra_cols = [col for col in [x_calc_col, y_calc_col] if col]
+    columns = [
+        col
+        for col in dict.fromkeys([x_col, y_col, *extra_cols] + ([yerr_col] if yerr_col else []))
+        if col in df.columns
+    ]
+    out = df[columns].copy()
+    for col in columns:
+        if col is not None:
+            out[col] = pd.to_numeric(out[col], errors="coerce")
+    out[x_col] = compute_axis_values(df, x_col, x_calc_op, x_calc_col, x_transform)
+    out[y_col] = compute_axis_values(df, y_col, y_calc_op, y_calc_col, y_transform)
+    out = out.dropna(subset=[x_col, y_col])
+    if yerr_col:
+        out = out[out[yerr_col].isna() | (out[yerr_col] >= 0)]
+    return out.sort_values(x_col)
+
+
+def clean_combined_xy(
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    x_cols: tuple[str, ...] = (),
+    yerr_col: str | None = None,
+    group_col: str | None = None,
+    group_values: tuple[str, ...] = (),
+    group_label: str = "",
+    group_merge_rules: tuple[tuple[str, tuple[str, ...]], ...] = (),
+    x_calc_op: str = "None",
+    x_calc_col: str | None = None,
+    y_calc_op: str = "None",
+    y_calc_col: str | None = None,
+    x_transform: str = "None",
+    y_transform: str = "None",
+) -> pd.DataFrame:
+    """Return one y series paired with the selected x column that owns it."""
+    series_x_col = series_x_column_for_y(df, x_col, y_col, x_cols)
+    if series_x_col not in df.columns or y_col not in df.columns:
+        return pd.DataFrame(
+            columns=[
+                COMBINED_X_COL,
+                COMBINED_Y_COL,
+                COMBINED_YERR_COL,
+                COMBINED_X_SOURCE_COL,
+                COMBINED_ROW_LABEL_COL,
+                COMBINED_GROUP_COL,
+            ]
+        )
+
+    columns = [series_x_col, y_col]
+    for candidate in [x_calc_col, y_calc_col, yerr_col, group_col]:
+        if candidate and candidate in df.columns:
+            columns.append(candidate)
+    columns = list(dict.fromkeys(columns))
+    combined = df[columns].copy()
+    combined[COMBINED_X_COL] = compute_axis_values(df, series_x_col, x_calc_op, x_calc_col, x_transform)
+    combined[COMBINED_Y_COL] = compute_axis_values(df, y_col, y_calc_op, y_calc_col, y_transform)
+    combined[COMBINED_X_SOURCE_COL] = str(series_x_col)
+    combined[COMBINED_ROW_LABEL_COL] = combined.index
+    if group_col and group_col in combined.columns:
+        group_text = combined[group_col].astype("string").fillna("(blank)")
+        group_text = apply_group_merge_rules(group_text, group_values, group_label, group_merge_rules)
+        combined[COMBINED_GROUP_COL] = group_text
+    else:
+        combined[COMBINED_GROUP_COL] = pd.NA
+    if yerr_col and yerr_col in combined.columns:
+        combined[COMBINED_YERR_COL] = pd.to_numeric(combined[yerr_col], errors="coerce")
+    else:
+        combined[COMBINED_YERR_COL] = pd.NA
+
+    combined = combined[
+        [
+            COMBINED_X_COL,
+            COMBINED_Y_COL,
+            COMBINED_YERR_COL,
+            COMBINED_X_SOURCE_COL,
+            COMBINED_ROW_LABEL_COL,
+            COMBINED_GROUP_COL,
+        ]
+    ].dropna(subset=[COMBINED_X_COL, COMBINED_Y_COL])
+    if yerr_col:
+        combined = combined[combined[COMBINED_YERR_COL].isna() | (combined[COMBINED_YERR_COL] >= 0)]
+    return combined.sort_values(COMBINED_X_COL)
+
+
+def apply_group_merge_rules(
+    group_text: pd.Series,
+    group_values: tuple[str, ...] = (),
+    group_label: str = "",
+    group_merge_rules: tuple[tuple[str, tuple[str, ...]], ...] = (),
+) -> pd.Series:
+    """Map category values into one or more user-defined group labels."""
+    mapped = group_text.astype("string").fillna("(blank)")
+    rules = list(group_merge_rules)
+    if group_values and group_label.strip():
+        rules.append((group_label.strip(), tuple(group_values)))
+    for label, values in rules:
+        clean_label = str(label).strip()
+        selected_groups = {str(value) for value in values}
+        if clean_label and selected_groups:
+            mapped = mapped.map(lambda value, label=clean_label, selected=selected_groups: label if str(value) in selected else str(value))
+    return mapped
+
+
+def series_x_column_for_y(df: pd.DataFrame, x_col: str, y_col: str, x_cols: tuple[str, ...] = ()) -> str:
+    """Choose the x column that governs a y column based on table order."""
+    selected_x_cols = tuple(dict.fromkeys((x_col, *x_cols)))
+    column_order = [str(column) for column in df.columns]
+    if y_col not in column_order:
+        return x_col
+
+    y_position = column_order.index(y_col)
+    best_x_col = x_col
+    best_position = -1
+    for selected_x_col in selected_x_cols:
+        if selected_x_col not in column_order:
+            continue
+        selected_position = column_order.index(selected_x_col)
+        if selected_position < y_position and selected_position > best_position:
+            best_x_col = selected_x_col
+            best_position = selected_position
+    return best_x_col
+
+
+def y_series_columns(y_col: str, y_cols: tuple[str, ...] = (), analysis_y_col: str | None = None) -> tuple[str, ...]:
+    """Return the visible y series, preserving user order and uniqueness."""
+    columns = [y_col, *y_cols]
+    if analysis_y_col:
+        columns.append(analysis_y_col)
+    return tuple(dict.fromkeys(col for col in columns if col))
+
+
+def likely_uncertainty_columns(df: pd.DataFrame, y_col: str) -> list[str]:
+    """Guess columns that may represent uncertainty/error bars for a selected y column."""
+    tokens = ["err", "error", "unc", "uncert", "uncertainty", "sigma", "std", "sd"]
+    y_lower = y_col.lower()
+    guesses: list[str] = []
+    for col in df.columns:
+        c = str(col).lower()
+        if col == y_col:
+            continue
+        if any(token in c for token in tokens):
+            guesses.append(str(col))
+            continue
+        prefix = y_lower.split("_")[0]
+        if prefix and prefix in c and any(token in c for token in tokens):
+            guesses.append(str(col))
+    return guesses
+
+
+def guess_label(col: str) -> str:
+    """Convert a raw column name into a readable axis label."""
+    return col.replace("_", " ").strip().capitalize()
+
+
+def label_has_unit(label: str) -> bool:
+    """Heuristic for labels such as 'Flux / mJy', 'Temperature (K)', or 'Time [days]'."""
+    text = label.strip()
+    return any(marker in text for marker in ["/", "(", ")", "[", "]"])

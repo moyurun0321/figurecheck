@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from figurecheck.core.models import FigureSpec
+from figurecheck.web.app import (
+    _query_from_spec,
+    _read_table_bytes,
+    _render_app_page,
+    _render_upload_page,
+    _series_choices,
+    _settings_from_query,
+    _spec_from_query,
+)
+
+
+def test_web_reads_csv_bytes():
+    df = _read_table_bytes("data.csv", b"x,y\n1,2\n3,4\n")
+
+    assert list(df.columns) == ["x", "y"]
+    assert len(df) == 2
+
+
+def test_web_reads_windows_cp932_csv_bytes():
+    payload = "name,value\n\u6e2c\u5b9a,1\n".encode("cp932")
+
+    df = _read_table_bytes("data.csv", payload)
+
+    assert df.to_dict(orient="records") == [{"name": "\u6e2c\u5b9a", "value": 1}]
+
+
+def test_web_rejects_legacy_xls_with_conversion_guidance():
+    with pytest.raises(ValueError, match=r"Save the workbook as \.xlsx"):
+        _read_table_bytes("legacy.xls", b"not-an-excel-workbook")
+
+
+def test_web_query_round_trips_basic_spec():
+    df = pd.DataFrame({"x": [0, 1, 2], "y1": [1, 2, 3], "y2": [3, 5, 7], "group": ["A", "B", "A"]})
+    query = {
+        "x_col": ["x"],
+        "y_col": ["y1"],
+        "y_cols": ["y2"],
+        "analysis_y_col": ["y2"],
+        "analysis_group": ["A"],
+        "group_col": ["group"],
+        "group_values": ["A", "B"],
+        "group_label": ["Merged"],
+        "group_merge_rules": ["Animals::A||B"],
+        "fit_model": ["Linear"],
+        "degree": ["3"],
+        "show_residuals": ["1"],
+        "x_calc_op": ["/"],
+        "x_calc_col": ["y1"],
+        "y_calc_op": ["-"],
+        "y_calc_col": ["x"],
+        "x_transform": ["log10(x)"],
+        "y_transform": ["sin(x)"],
+        "hidden_series": ["A"],
+    }
+
+    spec = _spec_from_query(df, query, "data.csv")
+
+    assert spec.x_col == "x"
+    assert spec.y_col == "y1"
+    assert spec.y_cols == ("y2",)
+    assert spec.analysis_y_col == "y2"
+    assert spec.analysis_group == "A"
+    assert spec.group_col == "group"
+    assert spec.group_values == ("A", "B")
+    assert spec.group_label == "Merged"
+    assert spec.group_merge_rules == (("Animals", ("A", "B")),)
+    assert spec.fit_model == "Linear"
+    assert spec.polynomial_degree == 3
+    assert spec.show_residuals is True
+    assert spec.x_calc_op == "/"
+    assert spec.x_calc_col == "y1"
+    assert spec.y_calc_op == "-"
+    assert spec.y_calc_col == "x"
+    assert spec.x_transform == "log10(x)"
+    assert spec.y_transform == "sin(x)"
+    assert spec.hidden_series == ("A",)
+    assert "analysis_y_col=y2" in _query_from_spec("abc", spec)
+    assert "analysis_group=A" in _query_from_spec("abc", spec)
+    assert "group_col=group" in _query_from_spec("abc", spec)
+    assert "group_values=A" in _query_from_spec("abc", spec)
+    assert "group_label=Merged" in _query_from_spec("abc", spec)
+    assert "group_merge_rules=Animals%3A%3AA%7C%7CB" in _query_from_spec("abc", spec)
+    assert "x_calc_op=%2F" in _query_from_spec("abc", spec)
+    assert "x_transform=log10%28x%29" in _query_from_spec("abc", spec)
+    assert "hidden_series=A" in _query_from_spec("abc", spec)
+
+
+def test_web_app_page_renders_plot_link():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 2, 3]})
+    spec = FigureSpec(x_col="x", y_col="y")
+    query = {"x_col": [spec.x_col], "y_col": [spec.y_col]}
+
+    html = _render_app_page("abc", df, query, "data.csv").decode("utf-8")
+
+    assert "FigureCheck Web" in html
+    assert "/plot?" in html
+    assert "Export figure" in html
+
+
+def test_web_matches_desktop_shell_and_updates_automatically():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 2, 3]})
+
+    html = _render_app_page("abc", df, {"x_col": ["x"], "y_col": ["y"]}, "data.csv").decode("utf-8")
+
+    assert 'class="brand-title">FigureCheck' in html
+    assert 'id="settings-button"' in html
+    assert 'class="app-shell"' in html
+    assert 'class="controls"' in html
+    assert 'class="workspace"' in html
+    assert 'data-tab="data"' in html
+    assert 'data-tab="stats"' in html
+    assert 'data-workspace-tab="data"' in html
+    assert "scheduleSubmit" in html
+    assert ">Update figure</button>" not in html
+
+
+def test_web_split_groups_are_separate_visible_analysis_series():
+    df = pd.DataFrame(
+        {
+            "x": [0, 1, 2, 3],
+            "y": [2, 3, 7, 8],
+            "kind": ["FP", "FP", "Planets", "Planets"],
+        }
+    )
+    spec = _spec_from_query(
+        df,
+        {
+            "settings_present": ["1"],
+            "x_col": ["x"],
+            "y_col": ["y"],
+            "group_col": ["kind"],
+            "fit_model": ["Linear"],
+        },
+        "data.csv",
+    )
+
+    choices = _series_choices(df, spec)
+
+    assert [choice.label for choice in choices] == ["FP", "Planets"]
+    assert {choice.group for choice in choices} == {"FP", "Planets"}
+    html = _render_app_page(
+        "abc",
+        df,
+        {
+            "settings_present": ["1"],
+            "workspace_mode": ["Pro"],
+            "x_col": ["x"],
+            "y_col": ["y"],
+            "group_col": ["kind"],
+            "fit_model": ["Linear"],
+        },
+        "data.csv",
+    ).decode("utf-8")
+    assert html.count(">FP</option>") >= 3
+    assert html.count(">Planets</option>") >= 3
+
+
+def test_web_hidden_series_are_removed_from_fit_and_stats_choices():
+    df = pd.DataFrame({"x": [0, 1, 2, 3], "y": [2, 3, 7, 8], "kind": ["A", "A", "B", "B"]})
+    spec = _spec_from_query(
+        df,
+        {
+            "settings_present": ["1"],
+            "x_col": ["x"],
+            "y_col": ["y"],
+            "group_col": ["kind"],
+            "hidden_series": ["B"],
+        },
+        "data.csv",
+    )
+
+    assert [choice.label for choice in _series_choices(df, spec)] == ["A"]
+
+
+def test_web_settings_include_modes_theme_language_and_export():
+    settings = _settings_from_query(
+        {
+            "workspace_mode": ["Pro"],
+            "theme": ["Dark"],
+            "language": ["English"],
+            "ui_scale": ["130"],
+            "export_format": ["SVG"],
+            "export_dpi": ["450"],
+        }
+    )
+
+    assert settings.workspace_mode == "Pro"
+    assert settings.theme == "Dark"
+    assert settings.ui_scale == 130
+    assert settings.export_format == "SVG"
+    assert settings.export_dpi == 450
+
+    upload_html = _render_upload_page(mode="Pro", theme="Dark").decode("utf-8")
+    assert "Choose your workspace" in upload_html
+    assert 'value="Pro" checked' in upload_html
+    assert 'data-theme="dark"' in upload_html

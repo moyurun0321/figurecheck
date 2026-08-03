@@ -1,0 +1,371 @@
+import pandas as pd
+
+from figurecheck.core.models import FigureSpec
+from figurecheck.core.plotting import create_figure
+
+
+def test_custom_fit_label_is_used_in_legend():
+    df = pd.DataFrame({"x": [0, 1, 2, 3], "y": [1, 3, 5, 7]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        fit_model="Linear",
+        fit_label="My fitted line",
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    assert fit is not None
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "My fitted line" in labels
+
+
+def test_statistics_overlays_are_added_to_plot():
+    df = pd.DataFrame({"x": [0, 1, 2, 3, 4, 5, 6], "y": [10, 11, 12, 40, 14, 15, 16]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        show_standard_deviation_band=True,
+        show_standard_error_band=True,
+        highlight_outliers=True,
+        outlier_method="Residual 1.5 IQR",
+    )
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "Trend +/- 1 residual SD" in labels
+    assert "Trend +/- visual 95% residual band" in labels
+    assert "Suggested x-y outliers vs trend (Residual 1.5 IQR)" in labels
+
+
+def test_statistics_overlays_follow_curved_fit():
+    df = pd.DataFrame({"x": [0, 1, 2, 3, 4, 5, 6], "y": [1, 2, 5, 10, 17, 26, 37]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        fit_model="Polynomial",
+        polynomial_degree=2,
+        show_standard_deviation_band=True,
+        show_standard_error_band=True,
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    assert fit is not None
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "Fit +/- 1 residual SD" in labels
+    assert "Fit +/- visual 95% residual band" in labels
+
+
+def test_selected_outlier_rows_are_highlighted():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 4, 9]})
+    spec = FigureSpec(x_col="x", y_col="y", selected_outlier_rows=("1",))
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "Selected outlier" in labels
+
+
+def test_table_selected_rows_are_added_as_highlighted_graph_layer():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 4, 9]})
+    spec = FigureSpec(x_col="x", y_col="y", table_highlight_rows=("0", "2"))
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "Table selection" in labels
+    selection_artist = next(
+        collection
+        for collection in fig.axes[0].collections
+        if collection.get_label() == "Table selection"
+    )
+    assert selection_artist.get_offsets().shape[0] == 2
+
+
+def test_multiple_y_columns_are_plotted():
+    df = pd.DataFrame({"x": [0, 1, 2], "y1": [1, 2, 3], "y2": [3, 2, 1]})
+    spec = FigureSpec(x_col="x", y_col="y1", y_cols=("y2",))
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "y1" in labels
+    assert "y2" in labels
+
+
+def test_hidden_series_are_not_plotted():
+    df = pd.DataFrame({"x": [0, 1, 2], "y1": [1, 2, 3], "y2": [3, 2, 1]})
+    spec = FigureSpec(x_col="x", y_col="y1", y_cols=("y2",), hidden_series=("y2",))
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "y1" in labels
+    assert "y2" not in labels
+
+
+def test_category_column_splits_one_xy_series_into_colored_groups():
+    df = pd.DataFrame(
+        {
+            "Type": ["Dog", "Cat", "Dog", "Cat"],
+            "Weight": [10, 4, 14, 5],
+            "Height": [50, 25, 60, 30],
+        }
+    )
+    spec = FigureSpec(x_col="Weight", y_col="Height", group_col="Type")
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert labels == ["Cat", "Dog"]
+    assert len(fig.axes[0].collections) == 2
+
+
+def test_grouped_series_get_separate_fit_lines():
+    df = pd.DataFrame(
+        {
+            "Type": ["FP", "FP", "FP", "Planet", "Planet", "Planet"],
+            "x": [1, 2, 3, 1, 2, 3],
+            "y": [2, 4, 6, 4, 7, 10],
+        }
+    )
+    spec = FigureSpec(x_col="x", y_col="y", group_col="Type", fit_model="Linear")
+
+    fig, fit = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    fit_lines = [line for line in fig.axes[0].lines if line.get_label().endswith(" fit")]
+    group_colors = {
+        label: collection.get_facecolors()[0]
+        for label, collection in zip(labels[:2], fig.axes[0].collections, strict=False)
+    }
+    assert fit is not None
+    assert "FP fit" in labels
+    assert "Planet fit" in labels
+    assert len(fit_lines) == 2
+    assert fit_lines[0].get_color() == "#1f77b4"
+    assert fit_lines[1].get_color() == "#ff7f0e"
+    assert len(group_colors) == 2
+
+
+def test_selected_group_fit_summary_uses_only_that_group():
+    df = pd.DataFrame(
+        {
+            "Type": ["FP", "FP", "FP", "Planet", "Planet", "Planet"],
+            "x": [1, 2, 3, 1, 2, 3],
+            "y": [2, 4, 6, 10, 10, 10],
+        }
+    )
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        group_col="Type",
+        analysis_group="Planet",
+        fit_model="Linear",
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert fit is not None
+    assert len(fit.residuals) == 3
+    assert abs(fit.params[0]) < 1e-10
+    assert "FP fit" in labels
+    assert "Planet fit" in labels
+
+
+def test_hidden_grouped_series_are_not_plotted_or_fitted():
+    df = pd.DataFrame(
+        {
+            "Type": ["FP", "FP", "FP", "Planet", "Planet", "Planet"],
+            "x": [1, 2, 3, 1, 2, 3],
+            "y": [2, 4, 6, 4, 7, 10],
+        }
+    )
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        group_col="Type",
+        fit_model="Linear",
+        hidden_series=("Planet",),
+    )
+
+    fig, _fit = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "FP" in labels
+    assert "FP fit" in labels
+    assert "Planet" not in labels
+    assert "Planet fit" not in labels
+
+
+def test_visible_x_range_filters_points_and_fit():
+    df = pd.DataFrame({"x": [0, 1, 2, 3, 4, 5], "y": [0, 1, 4, 9, 16, 25]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        fit_model="Linear",
+        x_range_min=1.5,
+        x_range_max=4.2,
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert offsets[:, 0].tolist() == [2.0, 3.0, 4.0]
+    assert fit is not None
+    assert fit.x_sorted == [2.0, 3.0, 4.0]
+
+
+def test_plotted_points_keep_source_metadata_for_canvas_inspection():
+    df = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]}, index=["a", "b", "c"])
+    spec = FigureSpec(x_col="x", y_col="y")
+
+    fig, _ = create_figure(df, spec)
+
+    artist = fig.axes[0].collections[0]
+    assert artist._figurecheck_rows == ("a", "b", "c")
+    assert artist._figurecheck_x_sources == ("x", "x", "x")
+    assert artist._figurecheck_series == "Data"
+    assert artist._figurecheck_y_column == "y"
+
+
+def test_selected_category_values_can_be_merged_under_custom_label():
+    df = pd.DataFrame(
+        {
+            "status": ["APC", "CP", "FP", "APC"],
+            "x": [1, 2, 3, 4],
+            "y": [10, 20, 30, 40],
+        }
+    )
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        group_col="status",
+        group_values=("APC", "CP"),
+        group_label="Candidates",
+    )
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert labels == ["Candidates", "FP"]
+    assert len(fig.axes[0].collections) == 2
+
+
+def test_multiple_category_merge_rules_create_multiple_grouped_series():
+    df = pd.DataFrame(
+        {
+            "Type": ["Dog", "Cat", "Tomato", "Apple", "Dog"],
+            "Weight": [10, 4, 2, 1, 14],
+            "Height": [50, 25, 8, 6, 60],
+        }
+    )
+    spec = FigureSpec(
+        x_col="Weight",
+        y_col="Height",
+        group_col="Type",
+        group_merge_rules=(
+            ("Animals", ("Dog", "Cat")),
+            ("Plants", ("Tomato", "Apple")),
+        ),
+    )
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert labels == ["Animals", "Plants"]
+    assert len(fig.axes[0].collections) == 2
+
+
+def test_multiple_x_columns_own_following_y_series_on_one_axis():
+    df = pd.DataFrame(
+        {
+            "x": [0, 1, 2],
+            "y1": [1, 2, 3],
+            "y2": [4, 5, 6],
+            "x2": [10, 11, 12],
+            "y3": [7, 8, 9],
+        }
+    )
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y1",
+        x_cols=("x2",),
+        y_cols=("y2", "y3"),
+        analysis_y_col="y3",
+        fit_model="Linear",
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    y1_offsets = fig.axes[0].collections[0].get_offsets()
+    y2_offsets = fig.axes[0].collections[1].get_offsets()
+    y3_offsets = fig.axes[0].collections[2].get_offsets()
+    assert fit is not None
+    assert len(fit.residuals) == 3
+    assert labels[:3] == ["y1", "y2", "y3"]
+    assert max(y1_offsets[:, 0]) == 2
+    assert max(y2_offsets[:, 0]) == 2
+    assert min(y3_offsets[:, 0]) == 10
+    assert max(fit.x_sorted) == 12
+    assert "y1 fit" in labels
+    assert "y2 fit" in labels
+
+
+def test_calculated_axis_values_are_plotted():
+    df = pd.DataFrame({"x": [2, 4, 8], "scale": [2, 2, 4], "y": [3, 6, 9], "offset": [1, 2, 3]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        x_calc_op="/",
+        x_calc_col="scale",
+        y_calc_op="-",
+        y_calc_col="offset",
+    )
+
+    fig, _ = create_figure(df, spec)
+
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert offsets[:, 0].tolist() == [1.0, 2.0, 2.0]
+    assert offsets[:, 1].tolist() == [2.0, 4.0, 6.0]
+
+
+def test_custom_data_and_fit_colors_are_used():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 3, 5]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        fit_model="Linear",
+        data_color="#123456",
+        fit_color="#654321",
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    assert fit is not None
+    collection_color = fig.axes[0].collections[0].get_facecolors()[0]
+    fit_line = [line for line in fig.axes[0].lines if line.get_label() != "Data"][0]
+    assert tuple(round(value, 3) for value in collection_color[:3]) == (0.071, 0.204, 0.337)
+    assert fit_line.get_color() == "#654321"
+
+
+def test_fit_color_defaults_to_selected_series_color():
+    df = pd.DataFrame({"x": [0, 1, 2], "y1": [1, 2, 3], "y2": [3, 5, 7]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y1",
+        y_cols=("y2",),
+        analysis_y_col="y2",
+        fit_model="Linear",
+        series_colors=(("y1", "#123456"), ("y2", "#abcdef")),
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    assert fit is not None
+    fit_line = [line for line in fig.axes[0].lines if line.get_label().startswith("y = ")][0]
+    assert fit_line.get_color() == "#abcdef"

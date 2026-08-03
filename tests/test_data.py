@@ -1,0 +1,110 @@
+import pandas as pd
+import pytest
+
+from figurecheck.core.data import (
+    COMBINED_GROUP_COL,
+    COMBINED_X_COL,
+    COMBINED_Y_COL,
+    axis_validation_messages,
+    clean_combined_xy,
+    load_table,
+)
+
+
+def test_clean_combined_xy_can_calculate_x_and_y_axes():
+    df = pd.DataFrame(
+        {
+            "x": [2, 4, 6],
+            "period": [2, 2, 3],
+            "signal": [10, 12, 14],
+            "background": [1, 2, 4],
+        }
+    )
+
+    clean = clean_combined_xy(
+        df,
+        "x",
+        "signal",
+        x_calc_op="/",
+        x_calc_col="period",
+        y_calc_op="-",
+        y_calc_col="background",
+    )
+
+    assert clean[COMBINED_X_COL].tolist() == [1.0, 2.0, 2.0]
+    assert clean[COMBINED_Y_COL].tolist() == [9, 10, 10]
+
+
+def test_clean_combined_xy_can_transform_axis_values():
+    df = pd.DataFrame({"x": [1.0, 2.0, 4.0], "y": [0.0, 1.57079632679, 3.14159265359]})
+
+    clean = clean_combined_xy(df, "x", "y", x_transform="ln(x)", y_transform="sin(x)")
+
+    assert [round(value, 6) for value in clean[COMBINED_X_COL].tolist()] == [0.0, 0.693147, 1.386294]
+    assert [round(value, 6) for value in clean[COMBINED_Y_COL].tolist()] == [0.0, 1.0, 0.0]
+
+
+def test_clean_combined_xy_can_apply_multiple_group_merge_rules():
+    df = pd.DataFrame(
+        {
+            "kind": ["Dog", "Cat", "Tomato", "Apple", "Dog"],
+            "x": [1, 2, 3, 4, 5],
+            "y": [10, 20, 30, 40, 50],
+        }
+    )
+
+    clean = clean_combined_xy(
+        df,
+        "x",
+        "y",
+        group_col="kind",
+        group_merge_rules=(
+            ("Animals", ("Dog", "Cat")),
+            ("Plants", ("Tomato", "Apple")),
+        ),
+    )
+
+    assert clean[COMBINED_GROUP_COL].tolist() == ["Animals", "Animals", "Plants", "Plants", "Animals"]
+
+
+def test_axis_validation_reports_division_by_zero():
+    df = pd.DataFrame({"x": [1, 2, 3], "denom": [1, 0, 0]})
+
+    messages = axis_validation_messages(df, "x", "/", "denom", "None", "X axis")
+
+    assert messages == ["X axis: 'x / denom' divides by zero in 2 rows. Choose another denominator or edit those cells."]
+
+
+def test_axis_validation_reports_invalid_log_transform():
+    df = pd.DataFrame({"x": [1, 0, -2]})
+
+    messages = axis_validation_messages(df, "x", "None", None, "ln(x)", "X axis")
+
+    assert messages == ["X axis: ln(x) needs positive values; 2 rows are <= 0."]
+
+
+def test_load_table_falls_back_to_windows_cp932_csv(tmp_path):
+    path = tmp_path / "measurements.csv"
+    path.write_bytes("name,value\n\u6e2c\u5b9a,1\n".encode("cp932"))
+
+    loaded = load_table(path)
+
+    assert loaded.to_dict(orient="records") == [{"name": "\u6e2c\u5b9a", "value": 1}]
+
+
+def test_load_table_reads_xlsx_workbook(tmp_path):
+    path = tmp_path / "measurements.xlsx"
+    expected = pd.DataFrame({"time": [1, 2], "value": [3.5, 4.5]})
+    expected.to_excel(path, index=False)
+
+    loaded = load_table(path)
+
+    pd.testing.assert_frame_equal(loaded, expected)
+
+
+def test_load_table_rejects_legacy_xls_with_conversion_guidance(tmp_path):
+    path = tmp_path / "legacy.xls"
+    path.write_bytes(b"not-an-excel-workbook")
+
+    with pytest.raises(ValueError, match=r"Save the workbook as \.xlsx"):
+        load_table(path)

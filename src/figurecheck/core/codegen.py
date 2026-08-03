@@ -1,0 +1,420 @@
+from __future__ import annotations
+
+from pathlib import Path
+from textwrap import dedent
+
+from figurecheck.core.models import FigureSpec
+
+
+def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_csv: str | None = None) -> str:
+    """Generate a reproducible Python script for the current figure."""
+    yerr_line = "None" if not spec.yerr_col else repr(spec.yerr_col)
+    x_cols = tuple(dict.fromkeys((spec.x_col, *spec.x_cols)))
+    analysis_y_col = spec.analysis_y_col or spec.y_col
+    y_cols = tuple(dict.fromkeys((spec.y_col, *spec.y_cols, analysis_y_col)))
+    if embedded_csv is not None:
+        data_loader = f"embedded_csv = {embedded_csv!r}\n        df = pd.read_csv(StringIO(embedded_csv))"
+    else:
+        suffix = Path(csv_path or "").suffix.lower()
+        if suffix == ".xlsx":
+            data_loader = f"table_path = {csv_path!r}\n        df = pd.read_excel(table_path)"
+        elif suffix in {".tsv", ".tab"}:
+            data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path, sep='\\t')"
+        else:
+            data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path)"
+    return dedent(
+        f'''
+        from io import StringIO
+        import numpy as np
+        import pandas as pd
+        import matplotlib.pyplot as plt
+        from scipy.optimize import curve_fit
+
+        {data_loader}
+
+        x_col = {spec.x_col!r}
+        y_col = {spec.y_col!r}
+        analysis_y_col = {analysis_y_col!r}
+        analysis_group = {spec.analysis_group!r}
+        group_col = {spec.group_col!r}
+        group_values = {list(spec.group_values)!r}
+        group_label = {spec.group_label!r}
+        group_merge_rules = {[(label, list(values)) for label, values in spec.group_merge_rules]!r}
+        x_calc_op = {spec.x_calc_op!r}
+        x_calc_col = {spec.x_calc_col!r}
+        y_calc_op = {spec.y_calc_op!r}
+        y_calc_col = {spec.y_calc_col!r}
+        x_transform = {spec.x_transform!r}
+        y_transform = {spec.y_transform!r}
+        x_range_min = {spec.x_range_min!r}
+        x_range_max = {spec.x_range_max!r}
+        hidden_series = set({list(spec.hidden_series)!r})
+        table_highlight_rows = set({list(spec.table_highlight_rows)!r})
+        table_highlight_label = {spec.table_highlight_label!r}
+        table_highlight_color = {spec.table_highlight_color!r}
+        x_cols = {list(x_cols)!r}
+        y_cols = {list(y_cols)!r}
+        yerr_col = {yerr_line}
+
+        cols = list(dict.fromkeys([x_col] + x_cols + y_cols + [col for col in [x_calc_col, y_calc_col, yerr_col, group_col] if col]))
+        data = df[cols].copy()
+        for col in cols:
+            data[col] = pd.to_numeric(data[col], errors="coerce")
+
+        column_order = [str(column) for column in df.columns]
+
+        def x_column_for_y(selected_y_col):
+            if selected_y_col not in column_order:
+                return x_col
+            y_position = column_order.index(selected_y_col)
+            best_x_col = x_col
+            best_position = -1
+            for selected_x_col in x_cols:
+                if selected_x_col not in column_order:
+                    continue
+                selected_position = column_order.index(selected_x_col)
+                if selected_position < y_position and selected_position > best_position:
+                    best_x_col = selected_x_col
+                    best_position = selected_position
+            return best_x_col
+
+        def apply_transform(values, transform="None"):
+            if transform == "sin(x)":
+                return np.sin(values)
+            if transform == "cos(x)":
+                return np.cos(values)
+            if transform == "tan(x)":
+                return np.tan(values)
+            if transform == "ln(x)":
+                return np.log(values.where(values > 0))
+            if transform == "log10(x)":
+                return np.log10(values.where(values > 0))
+            if transform == "e^x":
+                return np.exp(values)
+            if transform == "sqrt(x)":
+                return np.sqrt(values.where(values >= 0))
+            if transform == "x^2":
+                return values**2
+            if transform == "1/x":
+                return 1 / values.where(values != 0)
+            if transform == "abs(x)":
+                return values.abs()
+            return values
+
+        def axis_values(base_col, op="None", other_col=None, transform="None"):
+            values = pd.to_numeric(df[base_col], errors="coerce")
+            if op == "None" or not other_col or other_col not in df.columns:
+                return apply_transform(values, transform)
+            other = pd.to_numeric(df[other_col], errors="coerce")
+            if op == "+":
+                values = values + other
+            elif op == "-":
+                values = values - other
+            elif op == "*":
+                values = values * other
+            elif op == "/":
+                values = values / other.where(other != 0)
+            return apply_transform(values, transform)
+
+        def clean_combined_data(selected_y_col, selected_yerr_col=None):
+            selected_x_col = x_column_for_y(selected_y_col)
+            if selected_x_col not in data.columns or selected_y_col not in data.columns:
+                return pd.DataFrame(columns=["x", "y", "yerr", "x_source", "row_label"])
+            combined = pd.DataFrame({{
+                "x": axis_values(selected_x_col, x_calc_op, x_calc_col, x_transform),
+                "y": axis_values(selected_y_col, y_calc_op, y_calc_col, y_transform),
+                "x_source": selected_x_col,
+                "row_label": data.index,
+            }})
+            if group_col and group_col in data.columns:
+                group_text = data[group_col].astype("string").fillna("(blank)")
+                for rule_label, rule_values in group_merge_rules:
+                    if str(rule_label).strip() and rule_values:
+                        selected_groups = set(str(value) for value in rule_values)
+                        group_text = group_text.map(lambda value, label=str(rule_label).strip(), selected=selected_groups: label if str(value) in selected else str(value))
+                if group_values and group_label.strip():
+                    selected_groups = set(str(value) for value in group_values)
+                    group_text = group_text.map(lambda value: group_label.strip() if str(value) in selected_groups else str(value))
+                combined["group"] = group_text
+            else:
+                combined["group"] = pd.NA
+            if selected_yerr_col:
+                combined["yerr"] = data[selected_yerr_col]
+            else:
+                combined["yerr"] = np.nan
+            combined = combined.dropna(subset=["x", "y"])
+            if x_range_min is not None:
+                combined = combined[combined["x"] >= x_range_min]
+            if x_range_max is not None:
+                combined = combined[combined["x"] <= x_range_max]
+            if selected_yerr_col:
+                combined = combined[combined["yerr"].isna() | (combined["yerr"] >= 0)]
+            return combined.sort_values("x")
+
+        combined_data = clean_combined_data(analysis_y_col, yerr_col if analysis_y_col == y_col else None)
+        if analysis_group is not None and "group" in combined_data.columns:
+            combined_data = combined_data[combined_data["group"].astype(str) == analysis_group]
+        x = combined_data["x"].to_numpy(dtype=float)
+        y = combined_data["y"].to_numpy(dtype=float)
+        yerr = combined_data["yerr"].to_numpy(dtype=float) if yerr_col else None
+        data_color = {spec.data_color!r}
+        fit_color_override = {spec.fit_color!r}
+        outlier_color = {spec.outlier_color!r}
+        series_color_map = {dict(spec.series_colors)!r}
+        series_colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#8c564b", "#17becf"]
+
+        def series_color(series_col, series_index):
+            if series_col in series_color_map:
+                return series_color_map[series_col]
+            if series_index == 0:
+                return data_color
+            return series_colors[series_index % len(series_colors)]
+
+        analysis_index = y_cols.index(analysis_y_col) if analysis_y_col in y_cols else 0
+        fit_color = fit_color_override or series_color(analysis_y_col, analysis_index)
+
+        scale = {spec.scale!r}
+        marker_size = 4 * scale
+        scatter_size = 28 * scale * scale
+        line_width = 1.3 * scale
+        fit_line_width = 1.8 * scale
+        cap_size = 3 * scale
+        dpi = {spec.dpi}
+
+        def linear_trend(x_values, y_values):
+            design = np.column_stack([x_values, np.ones_like(x_values)])
+            slope, intercept = np.linalg.lstsq(design, y_values, rcond=None)[0]
+            fitted = slope * x_values + intercept
+            return float(slope), float(intercept), fitted
+
+        def residual_band(x_values, y_values, spread, baseline=None):
+            if len(x_values) < 3:
+                return None
+            if baseline is None:
+                slope, intercept, fitted = linear_trend(x_values, y_values)
+            else:
+                fitted = baseline
+            residuals = y_values - fitted
+            band = float(np.std(residuals, ddof=1))
+            if spread == "95":
+                band *= 1.96
+            order = np.argsort(x_values)
+            x_sorted = x_values[order]
+            trend = slope * x_sorted + intercept if baseline is None else baseline[order]
+            return x_sorted, trend - band, trend + band
+
+        def xy_outlier_mask(x_values, y_values, method, baseline=None):
+            mask = np.zeros(y_values.shape, dtype=bool)
+            if len(y_values) < 4:
+                return mask
+            if method == "Mahalanobis 97.5%":
+                xy = np.column_stack([x_values, y_values])
+                centered = xy - np.mean(xy, axis=0)
+                inverse_covariance = np.linalg.pinv(np.cov(xy, rowvar=False))
+                distances_squared = np.einsum("ij,jk,ik->i", centered, inverse_covariance, centered)
+                return distances_squared > 7.377758908227871
+
+            if baseline is None:
+                _, _, fitted = linear_trend(x_values, y_values)
+            else:
+                fitted = baseline
+            residuals = y_values - fitted
+            if method == "Cook's distance":
+                n = len(x_values)
+                x_centered = x_values - np.mean(x_values)
+                leverage = (1.0 / n) + (x_centered**2 / (np.sum(x_centered**2) + 1e-12))
+                mse = float(np.sum(residuals**2) / max(n - 2, 1))
+                cooks = (residuals**2 / (2 * max(mse, 1e-12))) * (
+                    leverage / np.maximum((1 - leverage) ** 2, 1e-12)
+                )
+                return cooks > (4.0 / n)
+            if method == "Residual 3 z-score":
+                residual_sd = float(np.std(residuals, ddof=1))
+                if residual_sd <= 0:
+                    return mask
+                return np.abs(residuals / residual_sd) > 3.0
+
+            q1, q3 = np.percentile(residuals, [25, 75])
+            iqr = float(q3 - q1)
+            if iqr <= 0:
+                return mask
+            return (residuals < q1 - 1.5 * iqr) | (residuals > q3 + 1.5 * iqr)
+
+        fig, ax = plt.subplots(
+            figsize=({spec.width_px} / dpi, {spec.height_px} / dpi),
+            dpi=dpi,
+            constrained_layout=True,
+        )
+
+        graph_type = {spec.graph_type!r}
+        plot_index = 0
+        table_highlight_label_used = False
+        for series_index, series_col in enumerate(y_cols):
+            series_data = clean_combined_data(series_col, yerr_col if series_col == y_col else None)
+            if group_col and group_col in data.columns:
+                grouped = [(str(group), group_data) for group, group_data in series_data.groupby("group", sort=True, dropna=False)]
+            else:
+                grouped = [("Data" if len(y_cols) == 1 else series_col, series_data)]
+            for label, group_data in grouped:
+                series_x = group_data["x"].to_numpy(dtype=float)
+                series_y = group_data["y"].to_numpy(dtype=float)
+                series_yerr = group_data["yerr"].to_numpy(dtype=float) if series_col == y_col and yerr_col else None
+                display_label = label if len(y_cols) == 1 else f"{{series_col}}: {{label}}"
+                if display_label in hidden_series or series_col in hidden_series:
+                    continue
+                color = series_color(display_label, plot_index)
+                plot_index += 1
+                if graph_type == "Line":
+                    ax.plot(series_x, series_y, marker="o", color=color, linewidth=line_width, markersize=marker_size, label=display_label)
+                elif graph_type == "Error bar" and series_yerr is not None:
+                    ax.errorbar(series_x, series_y, yerr=series_yerr, fmt="o", color=color, ecolor=color, capsize=cap_size, markersize=marker_size, label=display_label)
+                else:
+                    ax.scatter(series_x, series_y, color=color, s=scatter_size, label=display_label)
+                highlighted = group_data[
+                    group_data["row_label"].astype(str).isin(table_highlight_rows)
+                ]
+                if not highlighted.empty:
+                    ax.scatter(
+                        highlighted["x"].to_numpy(dtype=float),
+                        highlighted["y"].to_numpy(dtype=float),
+                        marker="D",
+                        s=max(scatter_size * 2.2, 64),
+                        facecolors=table_highlight_color,
+                        edgecolors="#ffffff",
+                        linewidths=max(line_width, 1.1),
+                        label=table_highlight_label if not table_highlight_label_used else "_nolegend_",
+                        zorder=6,
+                    )
+                    table_highlight_label_used = True
+
+        fit_model = {spec.fit_model!r}
+        fit_label = {spec.fit_label.strip()!r}
+        baseline_y = None
+        residual_label = "Trend"
+        if fit_model == "Linear":
+            m, b = np.polyfit(x, y, 1)
+            y_fit = m * x + b
+            baseline_y = y_fit
+            residual_label = "Fit"
+            ax.plot(x, y_fit, color=fit_color, linewidth=fit_line_width, label=fit_label or f"y = {{m:.4g}}x + {{b:.4g}}")
+        elif fit_model == "Polynomial":
+            degree = max(2, min({spec.polynomial_degree}, len(x) - 1))
+            coeffs = np.polyfit(x, y, degree)
+            y_fit = np.polyval(coeffs, x)
+            baseline_y = y_fit
+            residual_label = "Fit"
+            ax.plot(x, y_fit, color=fit_color, linewidth=fit_line_width, label=fit_label or f"Polynomial degree {{degree}}")
+        elif fit_model == "Exponential":
+            def exponential(x, a, b, c):
+                return a * np.exp(b * x) + c
+            p0 = (float(np.max(y) - np.min(y)) or 1.0, 0.1, float(np.min(y)))
+            params, _ = curve_fit(exponential, x, y, p0=p0, maxfev=20000)
+            baseline_y = exponential(x, *params)
+            residual_label = "Fit"
+            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Exponential fit")
+        elif fit_model == "Logarithmic" and np.all(x > 0):
+            def logarithmic(x, a, b):
+                return a * np.log(x) + b
+            params, _ = curve_fit(logarithmic, x, y, p0=(1.0, float(np.mean(y))), maxfev=20000)
+            baseline_y = logarithmic(x, *params)
+            residual_label = "Fit"
+            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Logarithmic fit")
+        elif fit_model == "Power" and np.all(x > 0):
+            def power(x, a, b, c):
+                return a * np.power(x, b) + c
+            p0 = (float(np.max(y) - np.min(y)) or 1.0, 1.0, float(np.min(y)))
+            params, _ = curve_fit(power, x, y, p0=p0, maxfev=20000)
+            baseline_y = power(x, *params)
+            residual_label = "Fit"
+            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Power fit")
+        elif fit_model == "Gaussian":
+            def gaussian(x, a, mu, sigma, c):
+                sigma = max(abs(float(sigma)), 1e-9)
+                return a * np.exp(-0.5 * ((x - mu) / sigma) ** 2) + c
+            p0 = (
+                float(np.max(y) - np.min(y)) or 1.0,
+                float(x[int(np.argmax(y))]),
+                (float(np.max(x) - np.min(x)) or 1.0) / 4,
+                float(np.min(y)),
+            )
+            params, _ = curve_fit(gaussian, x, y, p0=p0, maxfev=20000)
+            baseline_y = gaussian(x, *params)
+            residual_label = "Fit"
+            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Gaussian fit")
+        elif fit_model == "Sine":
+            def sine(x, a, f, phi, c):
+                return a * np.sin(2 * np.pi * f * x + phi) + c
+            p0 = ((float(np.max(y) - np.min(y)) / 2) or 1.0, 1.0 / (float(np.max(x) - np.min(x)) or 1.0), 0.0, float(np.mean(y)))
+            params, _ = curve_fit(sine, x, y, p0=p0, maxfev=20000)
+            baseline_y = sine(x, *params)
+            residual_label = "Fit"
+            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Sine fit")
+        elif fit_model == "Fourier":
+            def fourier_design_matrix(x, terms):
+                span = float(np.max(x) - np.min(x)) or 1.0
+                phase = 2 * np.pi * (x - float(np.min(x))) / span
+                columns = [np.ones_like(x)]
+                for term in range(1, terms + 1):
+                    columns.append(np.sin(term * phase))
+                    columns.append(np.cos(term * phase))
+                return np.column_stack(columns)
+            terms = max(1, min({spec.polynomial_degree}, (len(x) - 2) // 2))
+            design = fourier_design_matrix(x, terms)
+            params, *_ = np.linalg.lstsq(design, y, rcond=None)
+            baseline_y = design @ params
+            residual_label = "Fit"
+            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or f"Fourier series ({{terms}} terms)")
+
+        if {spec.show_standard_deviation_band!r}:
+            band = residual_band(x, y, "sd", baseline_y)
+            if band is not None:
+                band_x, lower, upper = band
+                ax.fill_between(
+                    band_x,
+                    lower,
+                    upper,
+                    color="#4c78a8",
+                    alpha=0.12,
+                    label=f"{{residual_label}} +/- 1 residual SD",
+                )
+
+        if {spec.show_standard_error_band!r}:
+            band = residual_band(x, y, "95", baseline_y)
+            if band is not None:
+                band_x, lower, upper = band
+                ax.fill_between(
+                    band_x,
+                    lower,
+                    upper,
+                    color="#f28e2b",
+                    alpha=0.16,
+                    label=f"{{residual_label}} +/- visual 95% residual band",
+                )
+
+        if {spec.highlight_outliers!r}:
+            outlier_method = {spec.outlier_method!r}
+            outlier_mask = xy_outlier_mask(x, y, outlier_method, baseline_y)
+            if np.any(outlier_mask):
+                ax.scatter(
+                    x[outlier_mask],
+                    y[outlier_mask],
+                    s=max(scatter_size * 2.0, 48),
+                    facecolors="none",
+                    edgecolors=outlier_color,
+                    linewidths=max(line_width * 1.2, 1.2),
+                    label=f"Suggested x-y outliers vs {{residual_label.lower()}} ({{outlier_method}})",
+                )
+
+        font_size = {spec.font_size} * 72 / 96
+        ax.set_title({spec.title!r}, fontsize=font_size + 2)
+        ax.set_xlabel({spec.x_label!r}, fontsize=font_size)
+        ax.set_ylabel({spec.y_label!r}, fontsize=font_size)
+        ax.tick_params(labelsize=max(font_size - 1, 6))
+        ax.grid(True, alpha=0.25)
+        ax.legend(loc="best", fontsize=max(font_size - 2, 6))
+        {"ax.set_xscale('log')" if spec.log_x else ""}
+        {"ax.set_yscale('log')" if spec.log_y else ""}
+        {"ax.invert_yaxis()" if spec.invert_y_axis else ""}
+        plt.show()
+        '''
+    ).strip() + "\n"

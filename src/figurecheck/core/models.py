@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+GraphType = Literal["Scatter", "Line", "Error bar"]
+OutlierMethod = Literal[
+    "Residual 1.5 IQR",
+    "Residual 3 z-score",
+    "Mahalanobis 97.5%",
+    "Cook's distance",
+]
+FitModel = Literal[
+    "None",
+    "Linear",
+    "Polynomial",
+    "Exponential",
+    "Logarithmic",
+    "Power",
+    "Gaussian",
+    "Sine",
+    "Fourier",
+]
+Severity = Literal["error", "warning", "info"]
+AxisOperation = Literal["None", "+", "-", "*", "/"]
+AxisTransform = Literal["None", "sin(x)", "cos(x)", "tan(x)", "ln(x)", "log10(x)", "e^x", "sqrt(x)", "x^2", "1/x", "abs(x)"]
+
+
+@dataclass(frozen=True)
+class FigureSpec:
+    x_col: str
+    y_col: str
+    x_cols: tuple[str, ...] = ()
+    y_cols: tuple[str, ...] = ()
+    analysis_y_col: str | None = None
+    analysis_group: str | None = None
+    group_col: str | None = None
+    group_values: tuple[str, ...] = ()
+    group_label: str = ""
+    group_merge_rules: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    x_calc_op: AxisOperation = "None"
+    x_calc_col: str | None = None
+    y_calc_op: AxisOperation = "None"
+    y_calc_col: str | None = None
+    x_transform: AxisTransform = "None"
+    y_transform: AxisTransform = "None"
+    yerr_col: str | None = None
+    graph_type: GraphType = "Scatter"
+    fit_model: FitModel = "None"
+    polynomial_degree: int = 2
+    fit_label: str = ""
+    show_residuals: bool = False
+    title: str = ""
+    x_label: str = ""
+    y_label: str = ""
+    dpi: int = 100
+    scale: float = 1.0
+    font_size: int = 16
+    width_px: int = 1600
+    height_px: int = 1000
+    log_x: bool = False
+    log_y: bool = False
+    invert_y_axis: bool = False
+    x_range_min: float | None = None
+    x_range_max: float | None = None
+    show_standard_deviation_band: bool = False
+    show_standard_error_band: bool = False
+    highlight_outliers: bool = False
+    outlier_method: OutlierMethod = "Residual 1.5 IQR"
+    selected_outlier_rows: tuple[str, ...] = ()
+    table_highlight_rows: tuple[str, ...] = ()
+    table_highlight_label: str = "Table selection"
+    table_highlight_color: str = "#7c3aed"
+    data_color: str = "#1f77b4"
+    fit_color: str = ""
+    series_colors: tuple[tuple[str, str], ...] = ()
+    hidden_series: tuple[str, ...] = ()
+    outlier_color: str = "#d62728"
+    selected_outlier_color: str = "#ff9f1c"
+
+
+@dataclass(frozen=True)
+class FitResult:
+    model: FitModel
+    params: tuple[float, ...]
+    x_sorted: list[float]
+    y_fit: list[float]
+    residuals: list[float]
+    r_squared: float | None
+    pearson_r: float | None
+    equation: str
+
+
+@dataclass(frozen=True)
+class ReviewFinding:
+    severity: Severity
+    title: str
+    detail: str
+    suggested_fix: str | None = None
