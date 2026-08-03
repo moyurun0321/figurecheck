@@ -6,8 +6,11 @@ from figurecheck.core.data import (
     COMBINED_X_COL,
     COMBINED_Y_COL,
     axis_validation_messages,
+    blank_data_table,
     clean_combined_xy,
     load_table,
+    normalize_edited_table,
+    numeric_columns,
 )
 
 
@@ -108,3 +111,31 @@ def test_load_table_rejects_legacy_xls_with_conversion_guidance(tmp_path):
 
     with pytest.raises(ValueError, match=r"Save the workbook as \.xlsx"):
         load_table(path)
+
+
+def test_blank_data_table_is_ready_for_xy_selection_without_fake_values():
+    df = blank_data_table()
+
+    assert list(df.columns) == ["X", "Y"]
+    assert len(df) == 8
+    assert df.isna().all().all()
+    assert numeric_columns(df) == ["X", "Y"]
+
+
+def test_normalize_edited_table_drops_spare_rows_and_recovers_numeric_types():
+    draft = pd.DataFrame(
+        {
+            "X": ["1", "2", "", ""],
+            "Y": ["3.5", "4.5", "", ""],
+            "Group": ["A", "B", "", ""],
+        }
+    )
+
+    normalized = normalize_edited_table(draft)
+
+    assert normalized.to_dict(orient="list") == {
+        "X": [1.0, 2.0],
+        "Y": [3.5, 4.5],
+        "Group": ["A", "B"],
+    }
+    assert numeric_columns(normalized) == ["X", "Y"]

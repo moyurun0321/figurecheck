@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from figurecheck.core.data import blank_data_table
 from figurecheck.core.models import FigureSpec
 from figurecheck.web.app import (
     _query_from_spec,
@@ -12,6 +13,7 @@ from figurecheck.web.app import (
     _series_choices,
     _settings_from_query,
     _spec_from_query,
+    _updated_table_from_query,
 )
 
 
@@ -200,3 +202,37 @@ def test_web_settings_include_modes_theme_language_and_export():
     assert "Choose your workspace" in upload_html
     assert 'value="Pro" checked' in upload_html
     assert 'data-theme="dark"' in upload_html
+
+
+def test_web_blank_table_page_is_editable_without_a_csv():
+    df = blank_data_table()
+    upload_html = _render_upload_page().decode("utf-8")
+    app_html = _render_app_page("blank", df, {"workspace": ["data"]}, "Untitled table").decode("utf-8")
+
+    assert 'formaction="/new"' in upload_html
+    assert "Start with blank table" in upload_html
+    assert "data-table-name='table_column'" in app_html
+    assert "data-table-name='table_cell'" in app_html
+    assert "Apply table changes" in app_html
+    assert app_html.count("formnovalidate") == 3
+    assert 'id="active-workspace" value="data"' in app_html
+
+
+def test_web_table_update_converts_entered_values_and_preserves_unshown_rows():
+    df = pd.DataFrame({"X": range(5), "Y": range(1000, 1005)})
+    cells: list[str] = []
+    for row in range(3):
+        cells.extend([str(row), "9999" if row == 0 else str(1000 + row)])
+    query = {
+        "table_column": ["X", "Y"],
+        "table_row_position": [str(row) for row in range(3)],
+        "table_cell": cells,
+        "table_action": ["apply"],
+    }
+
+    updated, rename_map = _updated_table_from_query(df, query)
+
+    assert rename_map == {}
+    assert len(updated) == 5
+    assert updated.loc[0, "Y"] == 9999
+    assert updated.loc[4, "Y"] == 1004

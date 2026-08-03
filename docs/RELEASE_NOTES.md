@@ -1,39 +1,34 @@
-# FigureCheck v0.15.6 Release Notes
+# FigureCheck v0.16.0 Release Notes
 
-Build timestamp: `20260803-223710`
+Build timestamp: `20260804-020907`
 
-FigureCheck v0.15.6 brings the local web companion onto the same release metadata,
-workspace structure, and design language as the desktop application.
-
-The same v0.15.6 build now also includes production web deployment files for
-`figurecheck.app`; this deployment-only work does not change the release version or build stamp.
+FigureCheck v0.16.0 lets users begin a plotting project without preparing a CSV first. The
+desktop app, local web companion, and public `figurecheck.app` release now share the same
+blank-table creation workflow.
 
 ## Release highlights
 
-- Matching FigureCheck branding, left-side control tabs, right-side workspace, and settings gear.
-- Simple and Pro workspace selection with switching from Settings.
-- System, light, and dark themes plus adjustable interface size.
-- Automatic, debounced figure updates with a visible working state.
-- Desktop-style X, Y, Series, Graph, Fit, Stats, Review, Export, and Settings sections.
-- Split graph groups remain distinct in Fit and Stats; hidden series are excluded from analysis.
-- Separate fitted lines for each visible plotted series.
-- Fit quality, ML-assisted polynomial/Fourier checks, bivariate summaries, outlier suggestions,
-  and two-visible-series comparisons.
-- Data-table row highlighting, removable suggested outliers, and reference PNG viewing.
-- PNG, JPEG, SVG, PDF, Python-code, and provenance-bearing statistical CSV exports.
-- Responsive desktop and narrow-screen layouts with content-aware scrolling.
-- Production WSGI entry point, container health check, upload limit, security headers,
-  Render Blueprint, and configurable Windows download action on the startup screen.
+- A new **Start with blank table** action creates an untitled X/Y workspace with no invented data.
+- The desktop opens its built-in table immediately, where rows and columns can be entered,
+  added, renamed, or removed before updating the figure.
+- The web data table now supports direct cell editing, editable column names, adding rows,
+  adding columns, and an explicit **Apply table changes** action.
+- Empty draft columns remain selectable as X and Y, while completed numeric entries are
+  converted safely before plotting.
+- Desktop edits preserve source rows beyond the 300-row editor preview; web edits preserve
+  rows beyond the 250-row browser preview.
+- Blank-table creation respects the selected Simple/Pro mode, language, and theme.
+- The desktop left-panel resize timer is now owned by its Qt widget, preventing a delayed
+  callback from running after the panel has closed.
 
 ## Scientific scope
 
-FigureCheck is an analysis aid, not an automated scientific authority. Fit checks,
-outlier suggestions, and statistical tests must be interpreted with the data-collection
-method and relevant domain knowledge. The visual 95% residual band is descriptive,
-not a formal confidence or prediction interval.
+FigureCheck does not populate a blank table with sample measurements. Users remain responsible
+for the meaning, units, and quality of values they enter. Fit checks, outlier suggestions, and
+statistical tests remain advisory and require scientific context.
 
 ## Distribution note
 
-The generated Windows v0.15.5 release candidate remains the most recent packaged
-desktop artifact until v0.15.6 is rebuilt and signed. The web application runs locally
-with `python -m figurecheck.web.app` and does not require a separate executable.
+The generated Windows v0.15.5 release candidate remains the most recent packaged desktop
+artifact until v0.16.0 is rebuilt and signed. The web application runs locally with
+`python -m figurecheck.web.app` and is deployed from the same v0.16.0 source.

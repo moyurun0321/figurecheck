@@ -30,8 +30,10 @@ from figurecheck.core.data import (
     COMBINED_ROW_LABEL_COL,
     COMBINED_X_COL,
     COMBINED_Y_COL,
+    blank_data_table,
     clean_combined_xy,
     guess_label,
+    normalize_edited_table,
     numeric_columns,
     y_series_columns,
 )
@@ -72,6 +74,7 @@ EXPORT_FORMATS = ("PNG", "JPEG", "SVG", "PDF")
 THEMES = ("System", "Light", "Dark")
 WORKSPACE_MODES = ("Simple", "Pro")
 DEFAULT_MAX_UPLOAD_MB = 25
+TABLE_PREVIEW_ROWS = 250
 
 
 def _max_upload_bytes() -> int:
@@ -135,6 +138,160 @@ def _read_table_bytes(filename: str, payload: bytes) -> pd.DataFrame:
     cleaned = df.dropna(how="all").dropna(axis=1, how="all")
     if cleaned.empty:
         raise ValueError("The selected file does not contain any usable rows.")
+    return cleaned
+
+
+def _startup_choices(fields: dict[str, str]) -> tuple[str, str, str]:
+    mode = _choice(fields.get("workspace_mode", "Simple"), WORKSPACE_MODES, "Simple")
+    language = fields.get("language", "English")
+    if language not in LANGUAGES:
+        language = "English"
+    theme = _choice(fields.get("theme", "System"), THEMES, "System")
+    return mode, language, theme
+
+
+def _create_web_session(
+    df: pd.DataFrame,
+    filename: str,
+    fields: dict[str, str],
+) -> tuple[str, str]:
+    mode, language, theme = _startup_choices(fields)
+    sid = uuid.uuid4().hex
+    SESSIONS[sid] = {
+        "df": df,
+        "filename": filename,
+        "settings": {"workspace_mode": mode, "language": language, "theme": theme},
+    }
+    location = "/?" + urlencode(
+        {
+            "sid": sid,
+            "workspace_mode": mode,
+            "language": language,
+            "theme": theme,
+            "workspace": "data",
+        }
+    )
+    return sid, location
+
+
+def _unique_row_index(df: pd.DataFrame) -> int:
+    existing = {str(index) for index in df.index}
+    candidate = 0
+    while str(candidate) in existing:
+        candidate += 1
+    return candidate
+
+
+def _updated_table_from_query(
+    df: pd.DataFrame,
+    query: dict[str, list[str]],
+) -> tuple[pd.DataFrame, dict[str, str]]:
+    column_names = [name.strip() for name in query.get("table_column", [])]
+    if len(column_names) != len(df.columns):
+        raise ValueError("The table columns changed unexpectedly. Reload the page and try again.")
+    if any(not name for name in column_names):
+        raise ValueError("Every table column needs a name.")
+    if len(set(column_names)) != len(column_names):
+        raise ValueError("Table column names must be unique.")
+
+    row_positions = query.get("table_row_position", [])
+    cells = query.get("table_cell", [])
+    expected_cells = len(row_positions) * len(column_names)
+    if len(cells) != expected_cells:
+        raise ValueError("Some edited table cells were missing. Reload the page and try again.")
+
+    positions: list[int] = []
+    for value in row_positions:
+        try:
+            position = int(value)
+        except ValueError as exc:
+            raise ValueError("A table row could not be identified.") from exc
+        if position < 0 or position >= len(df):
+            raise ValueError("A table row is no longer available. Reload the page and try again.")
+        positions.append(position)
+    if len(set(positions)) != len(positions):
+        raise ValueError("The edited table contains duplicate rows.")
+
+    records = [
+        cells[offset : offset + len(column_names)]
+        for offset in range(0, len(cells), len(column_names))
+    ]
+    edited_index = [df.index[position] for position in positions]
+    edited = pd.DataFrame(records, columns=column_names, index=edited_index)
+    edited = normalize_edited_table(edited, blank_row_count=max(1, len(positions)))
+
+    position_set = set(positions)
+    untouched = df.iloc[[position for position in range(len(df)) if position not in position_set]]
+    if not untouched.empty:
+        preserved = pd.DataFrame(index=untouched.index)
+        for position, name in enumerate(column_names):
+            source = df.columns[position]
+            preserved[name] = untouched[source]
+        updated = pd.concat([edited, preserved], axis=0)
+    else:
+        updated = edited
+
+    action = _first(query, "table_action", "apply")
+    if action == "add_row":
+        new_index = _unique_row_index(updated)
+        new_row = pd.DataFrame(
+            {column: [np.nan] for column in updated.columns},
+            index=[new_index],
+        )
+        updated = (
+            pd.concat([new_row, updated], axis=0)
+            if len(updated) >= TABLE_PREVIEW_ROWS
+            else pd.concat([updated, new_row], axis=0)
+        )
+    elif action == "add_column":
+        new_column = _first(query, "new_column").strip()
+        if not new_column:
+            raise ValueError("Enter a name for the new column first.")
+        if new_column in updated.columns:
+            raise ValueError(f"A column named '{new_column}' already exists.")
+        updated[new_column] = np.nan
+    elif action != "apply":
+        raise ValueError("That table action is not available.")
+
+    rename_map = {
+        str(old): new
+        for old, new in zip(df.columns, column_names, strict=True)
+        if str(old) != new
+    }
+    return updated, rename_map
+
+
+def _clean_table_query(
+    query: dict[str, list[str]],
+    rename_map: dict[str, str],
+) -> dict[str, list[str]]:
+    cleaned = {key: list(values) for key, values in query.items()}
+    for key in (
+        "table_column",
+        "table_row_position",
+        "table_cell",
+        "table_action",
+        "new_column",
+        "x_range_min",
+        "x_range_max",
+        "analysis_series",
+        "selected_outlier_rows",
+    ):
+        cleaned.pop(key, None)
+    for key in (
+        "x_col",
+        "y_col",
+        "yerr_col",
+        "group_col",
+        "x_calc_col",
+        "y_calc_col",
+        "x_cols",
+        "y_cols",
+        "analysis_y_col",
+    ):
+        if key in cleaned:
+            cleaned[key] = [rename_map.get(value, value) for value in cleaned[key]]
+    cleaned["workspace"] = ["data"]
     return cleaned
 
 
@@ -762,24 +919,45 @@ def _range_bounds(df: pd.DataFrame, spec: FigureSpec) -> tuple[float, float]:
 
 
 def _data_table_html(df: pd.DataFrame, spec: FigureSpec) -> str:
-    preview = df.head(250)
-    header = "".join(f"<th>{escape(str(column))}</th>" for column in preview.columns)
+    preview = df.head(TABLE_PREVIEW_ROWS)
+    header = "".join(
+        "<th><input class='table-header-input' type='text' "
+        f"data-table-name='table_column' data-no-auto='true' value='{escape(str(column), quote=True)}' "
+        f"aria-label='Column {position + 1} name'></th>"
+        for position, column in enumerate(preview.columns)
+    )
     selected = set(spec.table_highlight_rows)
     rows = []
-    for index, row in preview.iterrows():
+    for position, (index, row) in enumerate(preview.iterrows()):
         row_label = str(index)
-        cells = "".join(f"<td>{escape('' if pd.isna(value) else str(value))}</td>" for value in row)
+        cells = "".join(
+            "<td><input class='table-cell-input' type='text' data-table-name='table_cell' "
+            f"data-no-auto='true' value='{escape('' if pd.isna(value) else str(value), quote=True)}' "
+            f"aria-label='Row {escape(row_label, quote=True)}, {escape(str(column), quote=True)}'></td>"
+            for column, value in row.items()
+        )
         rows.append(
             "<tr>"
             f"<td><input type='checkbox' name='table_highlight_rows' value='{escape(row_label, quote=True)}'"
-            f"{_checked_attr(row_label in selected)} aria-label='Highlight row {escape(row_label, quote=True)}'></td>"
-            f"<td>{escape(row_label)}</td>{cells}</tr>"
+            f"{_checked_attr(row_label in selected)} data-no-auto='true' aria-label='Highlight row {escape(row_label, quote=True)}'></td>"
+            f"<td>{escape(row_label)}<input type='hidden' data-table-name='table_row_position' "
+            f"data-no-auto='true' value='{position}'></td>{cells}</tr>"
         )
     note = ""
     if len(df) > len(preview):
         note = f"<p class='note'>Showing the first {len(preview):,} of {len(df):,} rows.</p>"
     return (
-        f"<div><div class='table-wrap'><table class='data-table'><thead><tr><th>Highlight</th><th>Row</th>{header}</tr>"
+        "<div class='table-editor'>"
+        "<div class='table-toolbar'>"
+        "<button class='button primary compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
+        "name='table_action' value='apply' data-table-submit data-show-busy='Updating figure from table...'>Apply table changes</button>"
+        "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
+        "name='table_action' value='add_row' data-table-submit>Add row</button>"
+        "<input class='new-column-input' type='text' data-table-name='new_column' data-no-auto='true' placeholder='New column name' aria-label='New column name'>"
+        "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
+        "name='table_action' value='add_column' data-table-submit>Add column</button>"
+        "</div><p class='note table-note'>Edit cells or column names, then apply the table to update the figure. Checked rows are highlighted.</p>"
+        f"<div class='table-wrap'><table class='data-table'><thead><tr><th>Highlight</th><th>Row</th>{header}</tr>"
         f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
     )
 
@@ -811,6 +989,8 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             </div>
             <div class="stack-field"><label>{escape(t('Open data file'))}</label><input type="file" name="datafile" accept=".csv,.tsv,.tab,.xlsx" required></div>
             <button class="button primary" type="submit">{escape(t('Open data file'))}</button>
+            <div class="startup-divider"><span>{escape(t('or'))}</span></div>
+            <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true">{escape(t('Start with blank table'))}</button>
           </form>
           <div class="startup-divider"><span>{escape(t('or'))}</span></div>
           <div class="download-panel">
@@ -867,6 +1047,11 @@ def _render_app_page(
         lower, upper = minimum, maximum
     range_step = max((maximum - minimum) / 1000.0, 1e-9)
     reference_available = bool((session or {}).get("reference"))
+    requested_workspace = _choice(
+        _first(query, "workspace", "figure"),
+        ("figure", "data", "reference", "results"),
+        "figure",
+    )
 
     series_visibility = "".join(
         "<label class='check-row'>"
@@ -882,6 +1067,7 @@ def _render_app_page(
       <input type="hidden" name="settings_present" value="1">
       <input type="hidden" name="series_visibility_present" value="1">
       <input type="hidden" name="active_tab" id="active-tab" value="{escape(settings.active_tab, quote=True)}">
+      <input type="hidden" name="workspace" id="active-workspace" value="{escape(requested_workspace, quote=True)}">
       <aside class="controls">
         <div class="controls-inner">
           {brand_row(t('Settings'))}
@@ -1024,7 +1210,7 @@ def _render_app_page(
           </section>
 
           <div class="fit-card">{fit_summary}</div>
-          <div class="status-card"><strong>{escape(filename or 'Loaded file')}</strong><br>{len(df):,} rows, {len(df.columns):,} columns. Changes update automatically.</div>
+          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><br>{len(df):,} rows, {len(df.columns):,} columns. Graph controls update automatically; table edits use the apply button.</div>
         </div>
       </aside>
 
@@ -1161,6 +1347,10 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             body = self.rfile.read(content_length)
             if parsed.path == "/upload":
                 self._handle_upload(body)
+            elif parsed.path == "/new":
+                self._handle_new(body)
+            elif parsed.path == "/table":
+                self._handle_table(body)
             elif parsed.path == "/reference":
                 self._handle_reference_upload(parse_qs(parsed.query), body)
             elif parsed.path == "/remove":
@@ -1176,18 +1366,29 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             raise ValueError("No uploaded data file was found.")
         filename, payload = files["datafile"]
         df = _read_table_bytes(filename, payload)
-        mode = _choice(fields.get("workspace_mode", "Simple"), WORKSPACE_MODES, "Simple")
-        language = fields.get("language", "English")
-        if language not in LANGUAGES:
-            language = "English"
-        theme = _choice(fields.get("theme", "System"), THEMES, "System")
-        sid = uuid.uuid4().hex
-        SESSIONS[sid] = {
-            "df": df,
-            "filename": filename,
-            "settings": {"workspace_mode": mode, "language": language, "theme": theme},
-        }
-        self._redirect("/?" + urlencode({"sid": sid, "workspace_mode": mode, "language": language, "theme": theme}))
+        _, location = _create_web_session(df, filename, fields)
+        self._redirect(location)
+
+    def _handle_new(self, body: bytes) -> None:
+        _, fields = _parse_multipart(self.headers.get("Content-Type", ""), body)
+        _, location = _create_web_session(blank_data_table(), "Untitled table", fields)
+        self._redirect(location)
+
+    def _handle_table(self, body: bytes) -> None:
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        sid = _first(query, "sid")
+        session = SESSIONS.get(sid)
+        if session is None:
+            raise ValueError("The data session has expired. Open a data file or start a new table again.")
+        updated, rename_map = _updated_table_from_query(session["df"], query)
+        session["df"] = updated
+        session["filename"] = session.get("filename") or "Untitled table"
+        clean_query = _clean_table_query(query, rename_map)
+        self._redirect(
+            "/?" + urlencode(
+                [(key, value) for key, values in clean_query.items() for value in values]
+            )
+        )
 
     def _handle_reference_upload(self, query: dict[str, list[str]], body: bytes) -> None:
         sid = _first(query, "sid")

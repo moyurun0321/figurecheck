@@ -231,3 +231,31 @@ def test_table_rows_can_be_added_to_graph_and_panels_can_show_together() -> None
     window.close()
     app.processEvents()
     assert not window.data_table_dock.isVisible()
+
+
+def test_blank_table_can_start_without_a_file_and_build_a_figure_dataset() -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.update_figure = lambda: None
+
+    window.start_blank_table()
+
+    assert window.csv_path is None
+    assert list(window.df.columns) == ["X", "Y"]
+    assert window.data_table.rowCount() == 8
+    assert window.open_table_button.isEnabled()
+    assert not window.auto_detect_button.isEnabled()
+
+    for row, values in enumerate(((1, 4), (2, 5), (3, 6))):
+        for column, value in enumerate(values):
+            window.data_table.item(row, column).setText(str(value))
+    window.update_figure_from_table()
+
+    assert window.df.to_dict(orient="list") == {
+        "X": [1.0, 2.0, 3.0],
+        "Y": [4.0, 5.0, 6.0],
+    }
+    assert window.auto_detect_button.isEnabled()
+
+    window.close()
+    app.processEvents()

@@ -905,6 +905,20 @@ for _language, _strings in _STARTUP_TRANSLATIONS.items():
     TRANSLATIONS[_language].update(_strings)
 
 
+_BLANK_TABLE_TRANSLATIONS = {
+    "日本語": {"Start with blank table": "空の表から始める", "or": "または"},
+    "Español": {"Start with blank table": "Empezar con una tabla vacía", "or": "o"},
+    "Français": {"Start with blank table": "Commencer avec une table vide", "or": "ou"},
+    "Deutsch": {"Start with blank table": "Mit leerer Tabelle beginnen", "or": "oder"},
+    "中文（普通话）": {"Start with blank table": "从空白数据表开始", "or": "或"},
+    "廣東話（粵語）": {"Start with blank table": "由空白數據表開始", "or": "或者"},
+    "हिन्दी": {"Start with blank table": "खाली डेटा तालिका से शुरू करें", "or": "या"},
+}
+
+for _language, _strings in _BLANK_TABLE_TRANSLATIONS.items():
+    TRANSLATIONS[_language].update(_strings)
+
+
 TRANSLATABLE_TEXTS = frozenset(
     text for language_strings in TRANSLATIONS.values() for text in language_strings
 )

@@ -71,6 +71,8 @@ generate_matplotlib_script = None
 guess_label = None
 load_csv = None
 numeric_columns = None
+blank_data_table = None
+normalize_edited_table = None
 axis_validation_messages = None
 infer_figure_spec = None
 assess_fit_overfitting = None
@@ -109,6 +111,8 @@ def _load_runtime_dependencies() -> None:
     global guess_label
     global load_csv
     global numeric_columns
+    global blank_data_table
+    global normalize_edited_table
     global axis_validation_messages
     global infer_figure_spec
     global assess_fit_overfitting
@@ -156,10 +160,12 @@ def _load_runtime_dependencies() -> None:
     from figurecheck.core.data import AXIS_TRANSFORMS as AXIS_TRANSFORMS_value
     from figurecheck.core.data import axis_expression_label as axis_expression_label_func
     from figurecheck.core.data import axis_validation_messages as axis_validation_messages_func
+    from figurecheck.core.data import blank_data_table as blank_data_table_func
     from figurecheck.core.data import guess_label as guess_label_func
     from figurecheck.core.data import clean_combined_xy as clean_combined_xy_func
     from figurecheck.core.data import load_csv as load_csv_func
     from figurecheck.core.data import numeric_columns as numeric_columns_func
+    from figurecheck.core.data import normalize_edited_table as normalize_edited_table_func
     from figurecheck.core.data import series_x_column_for_y as series_x_column_for_y_func
     from figurecheck.core.data import y_series_columns as y_series_columns_func
     from figurecheck.core.inference import infer_figure_spec as infer_figure_spec_func
@@ -185,6 +191,8 @@ def _load_runtime_dependencies() -> None:
     guess_label = guess_label_func
     load_csv = load_csv_func
     numeric_columns = numeric_columns_func
+    blank_data_table = blank_data_table_func
+    normalize_edited_table = normalize_edited_table_func
     axis_validation_messages = axis_validation_messages_func
     infer_figure_spec = infer_figure_spec_func
     assess_fit_overfitting = assess_fit_overfitting_func
@@ -1083,6 +1091,9 @@ class ContentAwareScrollArea(QScrollArea):
         super().__init__()
         self._size_sync_scheduled = False
         self._syncing_size = False
+        self._size_sync_timer = QTimer(self)
+        self._size_sync_timer.setSingleShot(True)
+        self._size_sync_timer.timeout.connect(self._sync_widget_size)
 
     def setWidget(self, widget: QWidget) -> None:
         previous = self.widget()
@@ -1106,7 +1117,7 @@ class ContentAwareScrollArea(QScrollArea):
         if self._size_sync_scheduled:
             return
         self._size_sync_scheduled = True
-        QTimer.singleShot(0, self._sync_widget_size)
+        self._size_sync_timer.start(0)
 
     def _sync_widget_size(self) -> None:
         self._size_sync_scheduled = False
@@ -1721,6 +1732,8 @@ class MainWindow(QMainWindow):
         self.open_button = QPushButton("Open data file")
         self.open_button.setObjectName("PrimaryButton")
 
+        self.new_table_button = QPushButton("Start with blank table")
+
         self.auto_detect_button = QPushButton("Auto-detect graph setup")
         self.auto_detect_button.setEnabled(False)
 
@@ -2121,6 +2134,7 @@ class MainWindow(QMainWindow):
         self._point_annotation = None
         self._current_canvas = None
         self._table_row_labels: list[object] = []
+        self._table_source_row_labels: list[object] = []
         self._table_dirty = False
         self.table_highlight_row_labels: set[str] = set()
         self.reference_graph_path: str | None = None
@@ -2745,6 +2759,7 @@ class MainWindow(QMainWindow):
         data_layout.setContentsMargins(0, 10, 0, 0)
         data_layout.setSpacing(10)
         data_layout.addWidget(self.open_button)
+        data_layout.addWidget(self.new_table_button)
         data_layout.addWidget(self.reference_button)
         data_layout.addWidget(self.auto_detect_button)
 
@@ -3173,6 +3188,7 @@ class MainWindow(QMainWindow):
         self.simple_mode_button.clicked.connect(lambda: self.set_workspace_mode("Simple"))
         self.pro_mode_button.clicked.connect(lambda: self.set_workspace_mode("Pro"))
         self.open_button.clicked.connect(self.open_csv)
+        self.new_table_button.clicked.connect(self.start_blank_table)
         self.auto_detect_button.clicked.connect(self.apply_auto_detect)
         self.reference_button.clicked.connect(self.open_reference_graph)
         self.export_figure_button.clicked.connect(self.export_figure)
@@ -4479,6 +4495,22 @@ class MainWindow(QMainWindow):
 
         self.apply_auto_detect()
 
+    def start_blank_table(self) -> None:
+        self._set_loaded_dataframe(blank_data_table(), None)
+        self.title_edit.setText("Y vs X")
+        self.x_label_edit.setText("X")
+        self.y_label_edit.setText("Y")
+        self._last_auto_x_label = "X"
+        self._last_auto_y_label = "Y"
+        self.auto_detect_button.setEnabled(False)
+        self._show_workspace_panel(self.data_table_dock)
+        self.status_label.setText(
+            "Blank table ready. Enter X and Y values, then click Update figure from table."
+        )
+        first_item = self.data_table.item(0, 0)
+        if first_item is not None:
+            self.data_table.setCurrentItem(first_item)
+
     def populate_y_series_list(self, cols: list[str]) -> None:
         checked = set(self._checked_y_series())
         primary_y = self.y_combo.currentText()
@@ -5006,6 +5038,7 @@ class MainWindow(QMainWindow):
             self.data_table.setRowCount(0)
             self.data_table.setColumnCount(0)
             self._table_row_labels = []
+            self._table_source_row_labels = []
             self._table_dirty = False
             self.update_from_table_button.setEnabled(False)
             self.data_table.blockSignals(False)
@@ -5018,9 +5051,13 @@ class MainWindow(QMainWindow):
         self.data_table.clear()
         self.data_table.setRowCount(len(preview))
         self.data_table.setColumnCount(len(preview.columns))
-        self.data_table.setHorizontalHeaderLabels([str(column) for column in preview.columns])
+        for column_number, column in enumerate(preview.columns):
+            header = QTableWidgetItem(str(column))
+            header.setData(Qt.ItemDataRole.UserRole, column)
+            self.data_table.setHorizontalHeaderItem(column_number, header)
         self.data_table.setVerticalHeaderLabels([str(index) for index in preview.index])
         self._table_row_labels = list(preview.index)
+        self._table_source_row_labels = list(preview.index)
         for row_number, (_, row) in enumerate(preview.iterrows()):
             for column_number, value in enumerate(row):
                 item = QTableWidgetItem("" if pd.isna(value) else str(value))
@@ -5068,7 +5105,24 @@ class MainWindow(QMainWindow):
                 values.append(np.nan if text == "" else text)
             rows.append(values)
 
-        self.df = pd.DataFrame(rows, columns=column_names, index=self._table_row_labels[: len(rows)])
+        edited = pd.DataFrame(
+            rows,
+            columns=column_names,
+            index=self._table_row_labels[: len(rows)],
+        )
+        edited = normalize_edited_table(edited, blank_row_count=max(1, len(rows)))
+
+        source_rows = {str(label) for label in self._table_source_row_labels}
+        untouched = self.df.loc[~self.df.index.map(str).isin(source_rows)].copy()
+        if not untouched.empty:
+            preserved = pd.DataFrame(index=untouched.index)
+            for column, name in enumerate(column_names):
+                header = self.data_table.horizontalHeaderItem(column)
+                source = header.data(Qt.ItemDataRole.UserRole) if header else None
+                preserved[name] = untouched[source] if source in untouched.columns else np.nan
+            self.df = pd.concat([edited, preserved], axis=0)
+        else:
+            self.df = edited
         available_rows = {str(index) for index in self.df.index}
         self.table_highlight_row_labels.intersection_update(available_rows)
         self._table_dirty = False
@@ -5076,14 +5130,19 @@ class MainWindow(QMainWindow):
         self._refresh_column_controls()
         self.populate_data_table()
         self._show_workspace_panel(self.data_table_dock)
-        self.status_label.setText("Updated figure from data table.")
+        self.auto_detect_button.setEnabled(len(numeric_columns(self.df)) >= 2)
+        self.status_label.setText(
+            f"Updated figure from data table: {len(self.df)} row"
+            f"{'s' if len(self.df) != 1 else ''}."
+        )
         self.update_figure()
 
     def add_table_row(self) -> None:
         if self.df is None:
             return
         new_index = 0
-        existing_labels = set(str(label) for label in self._table_row_labels)
+        existing_labels = set(str(label) for label in self.df.index)
+        existing_labels.update(str(label) for label in self._table_row_labels)
         while str(new_index) in existing_labels:
             new_index += 1
         row = self.data_table.rowCount()
@@ -5166,6 +5225,8 @@ class MainWindow(QMainWindow):
 
         table_columns = self._table_column_names()
         old_name = table_columns[columns[0]]
+        old_header = self.data_table.horizontalHeaderItem(columns[0])
+        source_column = old_header.data(Qt.ItemDataRole.UserRole) if old_header else None
         new_name, ok = QInputDialog.getText(self, "Rename column", "Column name", text=old_name)
         if not ok or not new_name.strip() or new_name.strip() == old_name:
             return
@@ -5173,7 +5234,9 @@ class MainWindow(QMainWindow):
         if column in table_columns:
             QMessageBox.warning(self, "Column exists", "A column with that name already exists.")
             return
-        self.data_table.setHorizontalHeaderItem(columns[0], QTableWidgetItem(column))
+        header = QTableWidgetItem(column)
+        header.setData(Qt.ItemDataRole.UserRole, source_column)
+        self.data_table.setHorizontalHeaderItem(columns[0], header)
         self._show_workspace_panel(self.data_table_dock)
         self.mark_table_dirty(f"Renamed column {old_name} to {column}. Click Update figure from table to apply changes.")
 

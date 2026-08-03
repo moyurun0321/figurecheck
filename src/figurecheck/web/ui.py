@@ -285,7 +285,28 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .data-table th, .data-table td { padding: 6px 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; }
 .data-table th { position: sticky; top: 0; z-index: 1; background: var(--panel-soft); }
 .data-table tr:nth-child(even) td { background: color-mix(in srgb, var(--panel-soft) 55%, var(--panel)); }
-.data-table input { width: 16px; height: 16px; accent-color: var(--accent); }
+.data-table input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+.table-editor { width: 100%; }
+.table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 5px; }
+.table-toolbar .button { flex: 0 0 auto; }
+.new-column-input { width: min(220px, 100%) !important; min-height: 32px !important; padding: 5px 8px !important; }
+.table-note { margin-bottom: 9px; }
+.data-table .table-header-input,
+.data-table .table-cell-input {
+    width: max(112px, 100%);
+    min-height: 30px;
+    padding: 4px 7px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--text);
+    cursor: text;
+}
+.data-table .table-header-input { min-width: 130px; font-weight: 700; }
+.data-table .table-header-input:hover,
+.data-table .table-cell-input:hover { border-color: var(--line-strong); background: var(--panel); }
+.data-table .table-header-input:focus,
+.data-table .table-cell-input:focus { border-color: var(--focus); background: var(--panel); }
 .reference-image { display: block; max-width: 100%; max-height: calc(100vh - 100px); margin: 0 auto; object-fit: contain; background: #fff; }
 
 .busy-overlay { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; background: rgba(15, 21, 29, 0.28); backdrop-filter: blur(1px); }
@@ -395,7 +416,15 @@ APP_JS = r"""
         document.querySelectorAll(".workspace-page").forEach(function (page) {
             page.classList.toggle("active", page.dataset.workspacePage === name);
         });
+        const active = document.getElementById("active-workspace");
+        if (active) active.value = name;
         try { sessionStorage.setItem("figurecheck-workspace-tab", name); } catch (_) {}
+    }
+
+    function prepareTableFields() {
+        document.querySelectorAll("[data-table-name]").forEach(function (field) {
+            field.setAttribute("name", field.dataset.tableName);
+        });
     }
 
     function openSettings() {
@@ -463,8 +492,25 @@ APP_JS = r"""
                 scheduleSubmit("Updating figure...");
             }
         });
-        form.addEventListener("submit", function () { showBusy("Checking figure and fit..."); });
+        form.addEventListener("submit", function (event) {
+            const submitter = event.submitter;
+            if (submitter instanceof HTMLElement && submitter.matches("[data-table-submit]")) {
+                prepareTableFields();
+                showBusy(submitter.dataset.showBusy || "Updating table...");
+                return;
+            }
+            showBusy("Checking figure and fit...");
+        });
     }
+
+    document.querySelectorAll("[data-table-submit]").forEach(function (button) {
+        button.addEventListener("click", prepareTableFields);
+    });
+    document.querySelectorAll("[data-table-name]").forEach(function (field) {
+        field.addEventListener("keydown", function (event) {
+            if (event.key === "Enter") event.preventDefault();
+        });
+    });
 
     document.getElementById("plot-preview")?.addEventListener("load", hideBusy);
     document.getElementById("plot-preview")?.addEventListener("error", hideBusy);
@@ -476,7 +522,8 @@ APP_JS = r"""
     const requestedControl = document.getElementById("active-tab")?.value;
     activateControlTab(requestedControl || savedControl || "data");
     const savedWorkspace = (function () { try { return sessionStorage.getItem("figurecheck-workspace-tab"); } catch (_) { return null; } })();
-    activateWorkspaceTab(savedWorkspace || "figure");
+    const requestedWorkspace = document.getElementById("active-workspace")?.value;
+    activateWorkspaceTab(requestedWorkspace || savedWorkspace || "figure");
     const savedStats = (function () { try { return sessionStorage.getItem("figurecheck-stats-tab"); } catch (_) { return null; } })();
     if (savedStats) document.querySelector(".stats-subtab[data-stats-tab='" + savedStats + "']")?.click();
     const settingsOpen = (function () { try { return sessionStorage.getItem("figurecheck-settings-open") === "1"; } catch (_) { return false; } })();
@@ -540,7 +587,10 @@ APP_JS = r"""
         });
     });
     document.getElementById("startup-theme")?.addEventListener("change", function (event) { setTheme(event.target.value); });
-    document.getElementById("upload-form")?.addEventListener("submit", function () { showBusy("Opening data file..."); });
+    document.getElementById("upload-form")?.addEventListener("submit", function (event) {
+        const blank = event.submitter instanceof HTMLElement && event.submitter.dataset.startBlank === "true";
+        showBusy(blank ? "Creating blank table..." : "Opening data file...");
+    });
 
     window.addEventListener("pageshow", hideBusy);
 })();

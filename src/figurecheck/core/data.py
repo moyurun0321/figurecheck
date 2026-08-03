@@ -106,10 +106,48 @@ def numeric_columns(df: pd.DataFrame) -> list[str]:
     """Return columns that can be treated as numeric."""
     numeric: list[str] = []
     for col in df.columns:
+        if pd.api.types.is_numeric_dtype(df[col]):
+            numeric.append(str(col))
+            continue
         converted = pd.to_numeric(df[col], errors="coerce")
         if converted.notna().sum() >= max(2, int(0.5 * len(df))):
             numeric.append(str(col))
     return numeric
+
+
+def blank_data_table(row_count: int = 8, columns: tuple[str, ...] = ("X", "Y")) -> pd.DataFrame:
+    """Create an editable numeric starter table without inventing measurements."""
+    safe_rows = max(1, int(row_count))
+    safe_columns = tuple(str(column).strip() for column in columns if str(column).strip())
+    if len(set(safe_columns)) != len(safe_columns) or len(safe_columns) < 2:
+        raise ValueError("A blank data table needs at least two uniquely named columns.")
+    return pd.DataFrame(
+        {column: pd.Series([np.nan] * safe_rows, dtype=float) for column in safe_columns}
+    )
+
+
+def normalize_edited_table(df: pd.DataFrame, *, blank_row_count: int = 1) -> pd.DataFrame:
+    """Clean table-editor text while retaining numeric columns and a usable blank state."""
+    normalized = df.copy()
+    for column in normalized.columns:
+        values = normalized[column].map(
+            lambda value: np.nan
+            if pd.isna(value) or (isinstance(value, str) and not value.strip())
+            else value.strip()
+            if isinstance(value, str)
+            else value
+        )
+        converted = pd.to_numeric(values, errors="coerce")
+        populated = values.notna()
+        if not populated.any() or converted[populated].notna().all():
+            normalized[column] = converted.astype(float)
+        else:
+            normalized[column] = values
+
+    normalized = normalized.dropna(how="all")
+    if normalized.empty:
+        return blank_data_table(blank_row_count, tuple(str(column) for column in df.columns))
+    return normalized
 
 
 def axis_expression_label(

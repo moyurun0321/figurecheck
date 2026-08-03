@@ -7,20 +7,17 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qs, urlencode
 import json
-import uuid
 
 from matplotlib import pyplot as plt
 
 from figurecheck.core.codegen import generate_matplotlib_script
 from figurecheck.core.plotting import create_figure
-from figurecheck.desktop.translations import LANGUAGES
 from figurecheck.web.app import (
     BUILD_TIMESTAMP,
     SESSIONS,
-    THEMES,
     WEB_VERSION,
-    WORKSPACE_MODES,
-    _choice,
+    _clean_table_query,
+    _create_web_session,
     _first,
     _friendly_error,
     _max_upload_bytes,
@@ -31,7 +28,9 @@ from figurecheck.web.app import (
     _settings_from_query,
     _spec_from_query,
     _stats_csv,
+    _updated_table_from_query,
     _windows_download_url,
+    blank_data_table,
 )
 
 StartResponse = Callable[[str, list[tuple[str, str]]], Any]
@@ -265,19 +264,26 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
             raise ValueError("No uploaded data file was found.")
         filename, payload = files["datafile"]
         df = _read_table_bytes(filename, payload)
-        mode = _choice(fields.get("workspace_mode", "Simple"), WORKSPACE_MODES, "Simple")
-        language = fields.get("language", "English")
-        if language not in LANGUAGES:
-            language = "English"
-        theme = _choice(fields.get("theme", "System"), THEMES, "System")
-        sid = uuid.uuid4().hex
-        SESSIONS[sid] = {
-            "df": df,
-            "filename": filename,
-            "settings": {"workspace_mode": mode, "language": language, "theme": theme},
-        }
+        _, location = _create_web_session(df, filename, fields)
+        return _redirect(start_response, location)
+
+    if path == "/new":
+        _, fields = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)
+        _, location = _create_web_session(blank_data_table(), "Untitled table", fields)
+        return _redirect(start_response, location)
+
+    if path == "/table":
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        sid = _first(query, "sid")
+        session = SESSIONS.get(sid)
+        if session is None:
+            raise ValueError("The data session has expired. Open a data file or start a new table again.")
+        updated, rename_map = _updated_table_from_query(session["df"], query)
+        session["df"] = updated
+        session["filename"] = session.get("filename") or "Untitled table"
+        clean_query = _clean_table_query(query, rename_map)
         location = "/?" + urlencode(
-            {"sid": sid, "workspace_mode": mode, "language": language, "theme": theme}
+            [(key, value) for key, values in clean_query.items() for value in values]
         )
         return _redirect(start_response, location)
 

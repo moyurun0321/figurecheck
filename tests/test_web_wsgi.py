@@ -2,11 +2,19 @@ from __future__ import annotations
 
 from io import BytesIO
 import json
+from urllib.parse import parse_qs, urlencode, urlparse
 
+from figurecheck.web.app import SESSIONS
 from figurecheck.web.wsgi import application
 
 
-def _request(path: str, *, method: str = "GET", body: bytes = b""):
+def _request(
+    path: str,
+    *,
+    method: str = "GET",
+    body: bytes = b"",
+    content_type: str = "application/x-www-form-urlencoded",
+):
     captured: dict[str, object] = {}
 
     def start_response(status, headers):
@@ -19,7 +27,7 @@ def _request(path: str, *, method: str = "GET", body: bytes = b""):
         "PATH_INFO": path_info,
         "QUERY_STRING": query,
         "CONTENT_LENGTH": str(len(body)),
-        "CONTENT_TYPE": "application/x-www-form-urlencoded",
+        "CONTENT_TYPE": content_type,
         "wsgi.input": BytesIO(body),
     }
     payload = b"".join(application(environ, start_response))
@@ -33,8 +41,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.15.6",
-        "build": "20260803-223710",
+        "version": "0.16.0",
+        "build": "20260804-020907",
     }
 
 
@@ -51,7 +59,7 @@ def test_production_root_has_windows_download_and_security_headers():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.15.6-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.16.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -81,3 +89,60 @@ def test_production_upload_limit_returns_friendly_error(monkeypatch):
     assert str(captured["status"]).startswith("413 ")
     assert "That upload is too large" in payload
     assert "Traceback" not in payload
+
+
+def test_production_blank_table_can_be_created_and_edited_without_upload():
+    boundary = "figurecheck-test-boundary"
+    multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="workspace_mode"\r\n\r\n'
+        "Simple\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="language"\r\n\r\n'
+        "English\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="theme"\r\n\r\n'
+        "System\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+
+    status, headers, _ = _request(
+        "/new",
+        method="POST",
+        body=multipart,
+        content_type=f"multipart/form-data; boundary={boundary}",
+    )
+
+    assert status == "303 See Other"
+    location = str(headers["Location"])
+    sid = parse_qs(urlparse(location).query)["sid"][0]
+    assert SESSIONS[sid]["df"].isna().all().all()
+
+    cells: list[str] = []
+    for row in range(8):
+        cells.extend([str(row + 1) if row < 3 else "", str((row + 1) * 10) if row < 3 else ""])
+    table_body = urlencode(
+        [
+            ("sid", sid),
+            ("x_col", "X"),
+            ("y_col", "Y"),
+            ("table_column", "X"),
+            ("table_column", "Y"),
+            *(("table_row_position", str(row)) for row in range(8)),
+            *(("table_cell", value) for value in cells),
+            ("table_action", "apply"),
+        ]
+    ).encode("utf-8")
+    status, headers, _ = _request("/table", method="POST", body=table_body)
+
+    assert status == "303 See Other"
+    assert SESSIONS[sid]["df"].to_dict(orient="list") == {
+        "X": [1.0, 2.0, 3.0],
+        "Y": [10.0, 20.0, 30.0],
+    }
+    assert "workspace=data" in str(headers["Location"])
+
+    status, headers, payload = _request(f"/plot?sid={sid}&x_col=X&y_col=Y")
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "image/png"
+    assert payload.startswith(b"\x89PNG\r\n\x1a\n")

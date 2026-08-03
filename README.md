@@ -1,4 +1,4 @@
-# FigureCheck v0.15.6
+# FigureCheck v0.16.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -14,6 +14,7 @@ This starter repo is structured as a real project, not a single prototype file.
   Mandarin, Cantonese, and Hindi
 - Matplotlib figure canvas embedded inside the app
 - CSV, TSV, and XLSX loading with pandas
+- Blank-table project creation without importing a data file
 - Editable in-app data table and saved FigureCheck projects
 - Table row/range selection that can be highlighted on the graph
 - Dockable and floating Data table, Reference, and Comparison panels for multi-view work
@@ -86,9 +87,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v0.15.6-windows\FigureCheck.exe
-output\FigureCheck-v0.15.6-windows.zip
-output\FigureCheck-v0.15.6-windows.zip.sha256.txt
+output\FigureCheck-v0.16.0-windows\FigureCheck.exe
+output\FigureCheck-v0.16.0-windows.zip
+output\FigureCheck-v0.16.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -126,7 +127,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v0.15.6 interface and runs behind
+The public web build keeps the FigureCheck v0.16.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
@@ -142,9 +143,10 @@ can be hosted separately from the web service.
 - Nonlinear fitting does not yet report parameter confidence intervals or propagate measurement uncertainty through fitted parameters.
 - The visual 95% residual band is a descriptive +/- 1.96 residual-SD band, not a formal confidence or prediction interval.
 - Legacy `.xls` files are not supported; save them as `.xlsx` first.
-- The editable table intentionally previews the first 300 rows to keep large datasets responsive.
-- The web companion mirrors the desktop layout and core plotting workflow; direct point picking,
-  spreadsheet-style cell editing, and saved project archives remain desktop-only interactions.
+- The desktop editor previews the first 300 rows and the web editor previews the first 250 rows
+  to keep large datasets responsive; table updates preserve rows outside those previews.
+- The web companion supports spreadsheet-style cell and column editing, but direct point picking
+  and saved FigureCheck project archives remain desktop-only interactions.
 - Public web sessions are held in memory and expire whenever the web service restarts. Uploaded
   tables are not intentionally persisted by FigureCheck.
 - Windows executables must be built on Windows, and public distribution still requires publisher code signing to avoid trust warnings.
