@@ -89,6 +89,17 @@ OUTLIER_METHODS = (
 EXPORT_FORMATS = ("PNG", "JPEG", "SVG", "PDF")
 THEMES = ("System", "Light", "Dark")
 WORKSPACE_MODES = ("Simple", "Pro")
+LEGEND_LOCATIONS = (
+    "best",
+    "upper right",
+    "upper left",
+    "lower left",
+    "lower right",
+    "center right",
+    "center left",
+    "upper center",
+    "lower center",
+)
 DEFAULT_MAX_UPLOAD_MB = 25
 TABLE_PREVIEW_ROWS = 250
 
@@ -404,6 +415,8 @@ def _clean_table_query(
         "table_error",
         "x_range_min",
         "x_range_max",
+        "y_range_min",
+        "y_range_max",
         "analysis_series",
         "selected_outlier_rows",
     ):
@@ -611,9 +624,9 @@ def _settings_from_query(query: dict[str, list[str]], session: dict[str, Any] | 
     if active_tab not in {"data", "graph", "fit", "stats", "review", "export"}:
         active_tab = "data"
     stats_trend = _choice(
-        _first(query, "stats_trend", "Linear trend"),
+        _first(query, "stats_trend", "Selected fit model"),
         ("Linear trend", "Selected fit model"),
-        "Linear trend",
+        "Selected fit model",
     )
     return WebSettings(
         workspace_mode=workspace_mode,
@@ -730,6 +743,13 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         invert_y_axis=default_spec.invert_y_axis if initial_request else _checked(query, "invert_y_axis"),
         x_range_min=_optional_float(query, "x_range_min"),
         x_range_max=_optional_float(query, "x_range_max"),
+        y_range_min=_optional_float(query, "y_range_min"),
+        y_range_max=_optional_float(query, "y_range_max"),
+        legend_location=_choice(
+            _first(query, "legend_location", default_spec.legend_location),
+            LEGEND_LOCATIONS,
+            "best",
+        ),  # type: ignore[arg-type]
         show_standard_deviation_band=(
             default_spec.show_standard_deviation_band if initial_request else _checked(query, "show_sd")
         ),
@@ -744,6 +764,11 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         highlight_outliers=default_spec.highlight_outliers if initial_request else _checked(query, "highlight_outliers"),
         outlier_method=_choice(
             _first(query, "outlier_method", "Residual 1.5 IQR"), OUTLIER_METHODS, "Residual 1.5 IQR"
+        ),  # type: ignore[arg-type]
+        outlier_baseline=_choice(
+            _first(query, "stats_trend", "Selected fit model"),
+            ("Linear trend", "Selected fit model"),
+            "Selected fit model",
         ),  # type: ignore[arg-type]
         outlier_iqr_multiplier=_float_value(query, "outlier_iqr_multiplier", 1.5, 0.5, 5.0),
         selected_outlier_rows=tuple(query.get("selected_outlier_rows", [])),
@@ -806,6 +831,9 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("height_px", str(spec.height_px)),
         ("x_range_min", "" if spec.x_range_min is None else str(spec.x_range_min)),
         ("x_range_max", "" if spec.x_range_max is None else str(spec.x_range_max)),
+        ("y_range_min", "" if spec.y_range_min is None else str(spec.y_range_min)),
+        ("y_range_max", "" if spec.y_range_max is None else str(spec.y_range_max)),
+        ("legend_location", spec.legend_location),
         ("outlier_method", spec.outlier_method),
         ("outlier_iqr_multiplier", str(spec.outlier_iqr_multiplier)),
         ("data_color", spec.data_color),
@@ -915,6 +943,10 @@ def _clean_series(df: pd.DataFrame, spec: FigureSpec, y_col: str, group: str | N
         clean = clean[clean[COMBINED_X_COL] >= spec.x_range_min]
     if spec.x_range_max is not None:
         clean = clean[clean[COMBINED_X_COL] <= spec.x_range_max]
+    if spec.y_range_min is not None:
+        clean = clean[clean[COMBINED_Y_COL] >= spec.y_range_min]
+    if spec.y_range_max is not None:
+        clean = clean[clean[COMBINED_Y_COL] <= spec.y_range_max]
     return clean
 
 
@@ -1048,13 +1080,12 @@ def _statistics_html(
     df: pd.DataFrame,
     spec: FigureSpec,
     fit: Any,
-    stats_trend: str = "Selected fit model",
 ) -> tuple[str, str, tuple[str, ...]]:
     clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
     x = clean[COMBINED_X_COL].to_numpy(dtype=float)
     y = clean[COMBINED_Y_COL].to_numpy(dtype=float)
     baseline = None
-    if stats_trend == "Selected fit model" and fit is not None and len(fit.y_fit) == len(y):
+    if spec.outlier_baseline == "Selected fit model" and fit is not None and len(fit.y_fit) == len(y):
         baseline = np.asarray(fit.y_fit, dtype=float)
     summary = describe_xy(x, y, baseline)
     analysis_y_col = spec.analysis_y_col or spec.y_col
@@ -1112,14 +1143,16 @@ def _statistics_html(
         spec.outlier_iqr_multiplier,
     )
     row_labels = clean[COMBINED_ROW_LABEL_COL].astype(str).to_numpy()
-    candidates = tuple(row_labels[list(outliers.indices)]) if outliers.indices else ()
-    if candidates:
+    candidate_indices = tuple(int(index) for index in outliers.indices)
+    candidates = tuple(row_labels[list(candidate_indices)]) if candidate_indices else ()
+    if candidate_indices:
         candidate_html = "".join(
             "<label class='check-row'>"
             f"<input type='checkbox' name='selected_outlier_rows' value='{escape(row, quote=True)}'"
             f"{_checked_attr(row in spec.selected_outlier_rows)} data-no-auto='true' data-outlier-choice>"
-            f"<span>Row {escape(row)}</span></label>"
-            for row in candidates
+            f"<span><b>Row {escape(row)}</b><small>x = {_fmt(float(x[index]), 7)}, "
+            f"y = {_fmt(float(y[index]), 7)}</small></span></label>"
+            for index, row in zip(candidate_indices, candidates, strict=True)
         )
     else:
         candidate_html = "<p class='muted'>No points are suggested by this method.</p>"
@@ -1235,15 +1268,77 @@ def _review_html(df: pd.DataFrame, spec: FigureSpec) -> str:
     )
 
 
-def _range_bounds(df: pd.DataFrame, spec: FigureSpec) -> tuple[float, float]:
+def _axis_range_bounds(df: pd.DataFrame, spec: FigureSpec, axis: str) -> tuple[float, float]:
     try:
-        clean = _clean_series(df, replace(spec, x_range_min=None, x_range_max=None), spec.y_col, None)
-        values = clean[COMBINED_X_COL].to_numpy(dtype=float)
+        unrestricted = replace(
+            spec,
+            x_range_min=None,
+            x_range_max=None,
+            y_range_min=None,
+            y_range_max=None,
+        )
+        clean = _clean_series(df, unrestricted, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+        column = COMBINED_X_COL if axis == "x" else COMBINED_Y_COL
+        values = clean[column].to_numpy(dtype=float)
+        if (axis == "x" and spec.log_x) or (axis == "y" and spec.log_y):
+            values = values[values > 0]
         if len(values):
-            return float(np.min(values)), float(np.max(values))
+            minimum = float(np.min(values))
+            maximum = float(np.max(values))
+            if minimum == maximum:
+                padding = max(abs(minimum) * 0.05, 0.5)
+                minimum -= padding
+                maximum += padding
+                if ((axis == "x" and spec.log_x) or (axis == "y" and spec.log_y)) and minimum <= 0:
+                    minimum = max(maximum / 1000.0, np.finfo(float).tiny)
+            return minimum, maximum
     except Exception:
         pass
-    return 0.0, 1.0
+    return (0.1, 1.0) if ((axis == "x" and spec.log_x) or (axis == "y" and spec.log_y)) else (0.0, 1.0)
+
+
+def _range_position(value: float, minimum: float, maximum: float, logarithmic: bool) -> int:
+    if logarithmic:
+        minimum, maximum, value = np.log10([minimum, maximum, value])
+    if maximum <= minimum:
+        return 0
+    return int(round(np.clip((value - minimum) / (maximum - minimum), 0.0, 1.0) * 1000))
+
+
+def _axis_range_control(
+    axis: str,
+    minimum: float,
+    maximum: float,
+    lower: float,
+    upper: float,
+    logarithmic: bool,
+) -> str:
+    lower_position = _range_position(lower, minimum, maximum, logarithmic)
+    upper_position = _range_position(upper, minimum, maximum, logarithmic)
+    scale_name = "Logarithmic scale" if logarithmic else "Linear scale"
+    return f"""
+    <div class="axis-range" data-axis-range data-range-min="{minimum:.17g}" data-range-max="{maximum:.17g}" data-range-log="{str(logarithmic).lower()}">
+      <div class="axis-range-heading"><b>{axis.upper()} range</b><span>{scale_name}</span></div>
+      <div class="dual-range" style="--range-start:{lower_position / 10:.1f}%;--range-end:{upper_position / 10:.1f}%">
+        <div class="dual-range-track" aria-hidden="true"></div>
+        <input type="range" min="0" max="1000" step="1" value="{lower_position}" data-range-handle="lower" data-no-auto="true" aria-label="{axis.upper()} lower bound">
+        <input type="range" min="0" max="1000" step="1" value="{upper_position}" data-range-handle="upper" data-no-auto="true" aria-label="{axis.upper()} upper bound">
+      </div>
+      <div class="range-bound-inputs">
+        <label><span>Lower</span><input type="number" name="{axis}_range_min" value="{lower:.12g}" min="{minimum:.17g}" max="{maximum:.17g}" step="any" data-range-bound="lower"></label>
+        <label><span>Upper</span><input type="number" name="{axis}_range_max" value="{upper:.12g}" min="{minimum:.17g}" max="{maximum:.17g}" step="any" data-range-bound="upper"></label>
+      </div>
+    </div>
+    """
+
+
+def _legend_options(selected: str) -> str:
+    labels = {"best": "Automatic (best fit)"}
+    return "".join(
+        f"<option value='{location}'{_selected(location, selected)}>"
+        f"{escape(labels.get(location, location.title()))}</option>"
+        for location in LEGEND_LOCATIONS
+    )
 
 
 def _spreadsheet_column_name(position: int) -> str:
@@ -1470,7 +1565,6 @@ def _render_app_page(
         default_b = settings.study_series_b if settings.study_series_b in {choice.token for choice in choices} else choices[min(1, len(choices) - 1)].token
         settings = replace(settings, study_series_a=default_a, study_series_b=default_b)
 
-    query_string = _query_from_spec(sid, spec, settings)
     image_extension = settings.export_format.casefold()
     figure_download_name = f"figurecheck-v{WEB_VERSION}-figure.{image_extension}"
     code_download_name = f"figurecheck-v{WEB_VERSION}-plot.py"
@@ -1479,9 +1573,16 @@ def _render_app_page(
     all_cols = [str(column) for column in df.columns]
     fit_summary, fit = _fit_summary(df, spec)
     fit_check, fit_state = _fit_check_text(df, spec)
-    stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(
-        df, spec, fit, settings.stats_trend
-    )
+    stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(df, spec, fit)
+    suggested_row_set = set(suggested_outlier_rows)
+    if any(row not in suggested_row_set for row in spec.selected_outlier_rows):
+        spec = replace(
+            spec,
+            selected_outlier_rows=tuple(
+                row for row in spec.selected_outlier_rows if row in suggested_row_set
+            ),
+        )
+    query_string = _query_from_spec(sid, spec, settings)
     suggested_outlier_fields = "".join(
         f"<input type='hidden' name='suggested_outlier_rows' value='{escape(row, quote=True)}'>"
         for row in suggested_outlier_rows
@@ -1489,12 +1590,18 @@ def _render_app_page(
     removed_outliers = _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
     findings_html = _review_html(df, spec)
-    minimum, maximum = _range_bounds(df, spec)
-    lower = minimum if spec.x_range_min is None else max(minimum, spec.x_range_min)
-    upper = maximum if spec.x_range_max is None else min(maximum, spec.x_range_max)
-    if lower > upper:
-        lower, upper = minimum, maximum
-    range_step = max((maximum - minimum) / 1000.0, 1e-9)
+    x_minimum, x_maximum = _axis_range_bounds(df, spec, "x")
+    y_minimum, y_maximum = _axis_range_bounds(df, spec, "y")
+    x_lower = x_minimum if spec.x_range_min is None else float(np.clip(spec.x_range_min, x_minimum, x_maximum))
+    x_upper = x_maximum if spec.x_range_max is None else float(np.clip(spec.x_range_max, x_minimum, x_maximum))
+    y_lower = y_minimum if spec.y_range_min is None else float(np.clip(spec.y_range_min, y_minimum, y_maximum))
+    y_upper = y_maximum if spec.y_range_max is None else float(np.clip(spec.y_range_max, y_minimum, y_maximum))
+    if x_lower > x_upper:
+        x_lower, x_upper = x_minimum, x_maximum
+    if y_lower > y_upper:
+        y_lower, y_upper = y_minimum, y_maximum
+    x_range_control = _axis_range_control("x", x_minimum, x_maximum, x_lower, x_upper, spec.log_x)
+    y_range_control = _axis_range_control("y", y_minimum, y_maximum, y_lower, y_upper, spec.log_y)
     reference_available = bool((session or {}).get("reference"))
     tutorial_slug = str((session or {}).get("tutorial_slug") or "")
     tour_steps = tutorial_tour_steps(tutorial_slug)
@@ -1546,6 +1653,16 @@ def _render_app_page(
         f"<span>{escape(choice.label)}</span></label>"
         for choice in _series_choices(df, replace(spec, hidden_series=()), visible_only=False)
     ) or "<p class='muted'>No plotted series.</p>"
+    extra_figure_panes = "".join(
+        f'<section class="workspace-page figure-workspace" data-workspace-page="figure-{number}">'
+        f'<header class="workspace-pane-header"><strong>{escape(t("Figure"))} {number}</strong>'
+        f'<button type="button" data-close-workspace-pane="figure-{number}" '
+        f'aria-label="Close Figure {number} pane" title="Close pane">&#215;</button></header>'
+        f'<div class="figure-surface"><img class="plot-preview" id="plot-preview-{number}" '
+        f'src="/plot?{query_string}" data-live-src="/plot?{query_string}" '
+        f'alt="Figure preview {number}"></div></section>'
+        for number in range(2, 5)
+    )
 
     body = f"""
     <form class="app-shell" id="figure-form" method="get" action="/">
@@ -1602,9 +1719,9 @@ def _render_app_page(
               <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>
             </fieldset>
-            <fieldset class="control-section pro-only"><legend>{escape(t('Visible data range'))}</legend>
-              <div class="range-line"><span>{escape(t('From'))}</span><input type="range" name="x_range_min" min="{minimum}" max="{maximum}" step="{range_step}" value="{lower}"><span class="range-value" data-range-output="x_range_min">{_fmt(lower, 6)}</span></div>
-              <div class="range-line"><span>{escape(t('To'))}</span><input type="range" name="x_range_max" min="{minimum}" max="{maximum}" step="{range_step}" value="{upper}"><span class="range-value" data-range-output="x_range_max">{_fmt(upper, 6)}</span></div>
+            <fieldset class="control-section"><legend>{escape(t('Visible data range'))}</legend>
+              {x_range_control}
+              {y_range_control}
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Canvas'))}</legend>
               <div class="field-row"><label>{escape(t('Image width'))}</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
@@ -1621,6 +1738,7 @@ def _render_app_page(
               <label class="check-row"><input type="checkbox" name="log_x" value="1"{_checked_attr(spec.log_x)}><span>{escape(t('Log x'))}</span></label>
               <label class="check-row"><input type="checkbox" name="log_y" value="1"{_checked_attr(spec.log_y)}><span>{escape(t('Log y'))}</span></label>
               <label class="check-row"><input type="checkbox" name="invert_y_axis" value="1"{_checked_attr(spec.invert_y_axis)}><span>{escape(t('Invert y-axis'))}</span></label>
+              <div class="field-row"><label>Legend position</label><select name="legend_location">{_legend_options(spec.legend_location)}</select></div>
               <div class="pro-only"><h3>{escape(t('Visible series'))}</h3><div class="checks">{series_visibility}</div></div>
             </fieldset>
           </section>
@@ -1719,7 +1837,8 @@ def _render_app_page(
           <button class="workspace-add-pane" id="workspace-add-pane" type="button">+ {escape(t('Add pane'))}</button>
         </nav>
         <div class="workspace-pane-grid" id="workspace-pane-grid">
-          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img id="plot-preview" src="/plot?{query_string}" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>
+          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" src="/plot?{query_string}" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>
+          {extra_figure_panes}
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(df, spec, table_formulas, t)}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
           <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div style="width:100%">{comparison}</div></section>

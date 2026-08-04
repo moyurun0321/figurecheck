@@ -27,3 +27,23 @@ def test_codegen_preserves_gradient_bound_overlay() -> None:
     assert "Minimum gradient (m_min =" in script
     assert "Maximum gradient (m_max =" in script
     compile(script, "generated_figure.py", "exec")
+
+
+def test_codegen_preserves_y_range_legend_and_outlier_baseline() -> None:
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        y_range_min=2.0,
+        y_range_max=8.0,
+        legend_location="lower right",
+        highlight_outliers=True,
+        outlier_baseline="Linear trend",
+    )
+
+    script = generate_matplotlib_script("measurements.csv", spec)
+
+    assert "y_range_min = 2.0" in script
+    assert "y_range_max = 8.0" in script
+    assert "outlier_baseline = baseline_y if False else None" in script
+    assert "ax.legend(loc='lower right'" in script
+    compile(script, "generated_figure.py", "exec")

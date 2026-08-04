@@ -68,7 +68,7 @@ def _fit_label(
     return f"{series_col} fit"
 
 
-def _filter_x_range(clean: pd.DataFrame, spec: FigureSpec) -> pd.DataFrame:
+def _filter_visible_range(clean: pd.DataFrame, spec: FigureSpec) -> pd.DataFrame:
     if clean.empty:
         return clean
     mask = np.ones(len(clean), dtype=bool)
@@ -76,6 +76,10 @@ def _filter_x_range(clean: pd.DataFrame, spec: FigureSpec) -> pd.DataFrame:
         mask &= clean[COMBINED_X_COL].to_numpy(dtype=float) >= spec.x_range_min
     if spec.x_range_max is not None:
         mask &= clean[COMBINED_X_COL].to_numpy(dtype=float) <= spec.x_range_max
+    if spec.y_range_min is not None:
+        mask &= clean[COMBINED_Y_COL].to_numpy(dtype=float) >= spec.y_range_min
+    if spec.y_range_max is not None:
+        mask &= clean[COMBINED_Y_COL].to_numpy(dtype=float) <= spec.y_range_max
     return clean.loc[mask].copy()
 
 
@@ -122,7 +126,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
     )
     if analysis_group is not None and COMBINED_GROUP_COL in clean.columns:
         clean = clean[clean[COMBINED_GROUP_COL].astype(str) == analysis_group]
-    clean = _filter_x_range(clean, spec)
+    clean = _filter_visible_range(clean, spec)
     x = clean[COMBINED_X_COL].to_numpy(dtype=float)
     y = clean[COMBINED_Y_COL].to_numpy(dtype=float)
     row_labels = clean[COMBINED_ROW_LABEL_COL].astype(str).to_numpy()
@@ -173,7 +177,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
             x_transform=spec.x_transform,
             y_transform=spec.y_transform,
         )
-        series_clean = _filter_x_range(series_clean, spec)
+        series_clean = _filter_visible_range(series_clean, spec)
         grouped_by_category = bool(spec.group_col and spec.group_col in df.columns and COMBINED_GROUP_COL in series_clean.columns)
         if grouped_by_category:
             grouped_series = [
@@ -338,11 +342,17 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
             )
 
     if spec.highlight_outliers:
+        outlier_baseline = (
+            baseline_y
+            if spec.outlier_baseline == "Selected fit model" and fit is not None
+            else None
+        )
+        outlier_baseline_label = "fit" if outlier_baseline is not None else "linear trend"
         outliers = detect_xy_outliers(
             baseline_x,
             baseline_observed_y,
             spec.outlier_method,
-            baseline_y,
+            outlier_baseline,
             spec.outlier_iqr_multiplier,
         )
         if len(outliers.indices) > 0:
@@ -353,7 +363,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                 facecolors="none",
                 edgecolors=spec.outlier_color,
                 linewidths=max(line_width * 1.2, 1.2),
-                label=f"Suggested x-y outliers vs {residual_label} ({spec.outlier_method})",
+                label=f"Suggested x-y outliers vs {outlier_baseline_label} ({spec.outlier_method})",
             )
 
     if spec.selected_outlier_rows:
@@ -402,7 +412,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
     main_ax.set_ylabel(spec.y_label, fontsize=font_size)
     main_ax.tick_params(labelsize=max(font_size - 1, 6))
     main_ax.grid(True, alpha=0.25)
-    main_ax.legend(loc="best", fontsize=max(font_size - 2, 6))
+    main_ax.legend(loc=spec.legend_location, fontsize=max(font_size - 2, 6))
 
     if spec.log_x:
         main_ax.set_xscale("log")

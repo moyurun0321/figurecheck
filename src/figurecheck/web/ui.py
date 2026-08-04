@@ -286,6 +286,19 @@ textarea { min-height: 110px; resize: vertical; }
 .range-line { display: grid; grid-template-columns: 42px 1fr 78px; align-items: center; gap: 8px; margin: 7px 0; }
 input[type="range"] { width: 100%; min-height: 20px; accent-color: var(--accent); }
 .range-value { color: var(--accent); font-size: 12px; font-weight: 700; text-align: right; }
+.axis-range + .axis-range { margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); }
+.axis-range-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.axis-range-heading span { color: var(--muted); font-size: 11px; }
+.dual-range { position: relative; height: 32px; margin: 5px 4px 2px; }
+.dual-range-track { position: absolute; top: 13px; right: 0; left: 0; height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--line-strong) 0 var(--range-start), var(--accent) var(--range-start) var(--range-end), var(--line-strong) var(--range-end) 100%); }
+.dual-range input[type="range"] { position: absolute; inset: 0; height: 32px; margin: 0; pointer-events: none; appearance: none; background: transparent; }
+.dual-range input[type="range"]::-webkit-slider-runnable-track { height: 5px; background: transparent; }
+.dual-range input[type="range"]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -7px; border: 2px solid var(--panel); border-radius: 50%; appearance: none; background: var(--accent); box-shadow: 0 0 0 1px var(--accent); pointer-events: auto; }
+.dual-range input[type="range"]::-moz-range-track { height: 5px; background: transparent; }
+.dual-range input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 2px solid var(--panel); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent); pointer-events: auto; }
+.range-bound-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.range-bound-inputs label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+.range-bound-inputs input { min-width: 0; min-height: 32px; padding: 5px 7px; color: var(--text); }
 .color-line { display: grid; grid-template-columns: 1fr 46px; gap: 8px; }
 input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--panel); }
 
@@ -763,6 +776,7 @@ APP_JS = r"""
     const frozenFigureStorageKey = "figurecheck-frozen-figure:" + workspaceSessionId;
     let openWorkspacePanes = [];
     let focusedWorkspacePane = "figure";
+    let contextFigurePane = "figure";
 
     function showBusy(message) {
         if (!busy) return;
@@ -806,9 +820,19 @@ APP_JS = r"""
         });
     }
 
+    function workspacePaneKind(name) {
+        return String(name || "").startsWith("figure-") ? "figure" : String(name || "");
+    }
+
+    function workspacePaneIsAvailable(name, available) {
+        return available.includes(workspacePaneKind(name));
+    }
+
     function renderWorkspacePanes(panes, focused, persist) {
         const available = availableWorkspaceButtons().map(function (button) { return button.dataset.workspaceTab; });
-        const unique = Array.from(new Set((panes || []).filter(function (name) { return available.includes(name); }))).slice(0, 4);
+        const unique = Array.from(new Set((panes || []).filter(function (name) {
+            return workspacePaneIsAvailable(name, available);
+        }))).slice(0, 4);
         if (!unique.length) unique.push(available[0] || "figure");
         openWorkspacePanes = unique;
         focusedWorkspacePane = unique.includes(focused) ? focused : unique[unique.length - 1];
@@ -821,8 +845,8 @@ APP_JS = r"""
         document.querySelectorAll(".workspace-tab").forEach(function (button) {
             const name = button.dataset.workspaceTab;
             button.hidden = !workspacePanelIsAvailable(button);
-            button.classList.toggle("active", name === focusedWorkspacePane);
-            button.classList.toggle("pane-open", unique.includes(name));
+            button.classList.toggle("active", name === workspacePaneKind(focusedWorkspacePane));
+            button.classList.toggle("pane-open", unique.some(function (pane) { return workspacePaneKind(pane) === name; }));
         });
         document.querySelectorAll(".workspace-page").forEach(function (page) {
             page.classList.toggle("active", unique.includes(page.dataset.workspacePage));
@@ -1856,8 +1880,11 @@ APP_JS = r"""
         const choices = Array.from(layer.querySelectorAll("[data-add-workspace-pane]"));
         choices.forEach(function (choice) {
             const alreadyOpen = openWorkspacePanes.includes(choice.dataset.addWorkspacePane);
-            choice.disabled = alreadyOpen;
-            choice.title = alreadyOpen ? "This pane is already open." : "Add this pane beside the current panes.";
+            const canAddAnotherFigure = choice.dataset.addWorkspacePane === "figure" &&
+                openWorkspacePanes.length < 4 &&
+                openWorkspacePanes.filter(function (pane) { return workspacePaneKind(pane) === "figure"; }).length < 4;
+            choice.disabled = alreadyOpen && !canAddAnotherFigure;
+            choice.title = choice.disabled ? "This pane is already open." : "Add this pane beside the current panes.";
         });
         const availableChoices = choices.filter(function (choice) {
             return workspacePanelIsAvailable(choice) && !choice.disabled;
@@ -1878,8 +1905,19 @@ APP_JS = r"""
     async function addWorkspacePane(name) {
         const button = document.querySelector(".workspace-tab[data-workspace-tab='" + name + "']");
         if (!workspacePanelIsAvailable(button)) return;
-        if (openWorkspacePanes.includes(name)) {
-            renderWorkspacePanes(openWorkspacePanes, name, true);
+        let paneName = name;
+        if (name === "figure" && openWorkspacePanes.includes("figure")) {
+            paneName = ["figure-2", "figure-3", "figure-4"].find(function (candidate) {
+                return !openWorkspacePanes.includes(candidate);
+            }) || "";
+        }
+        if (!paneName) {
+            const status = document.getElementById("workspace-pane-dialog-status");
+            if (status) status.textContent = "All four Figure panes are already open.";
+            return;
+        }
+        if (openWorkspacePanes.includes(paneName)) {
+            renderWorkspacePanes(openWorkspacePanes, paneName, true);
             closeWorkspacePaneDialog();
             return;
         }
@@ -1888,12 +1926,16 @@ APP_JS = r"""
             if (status) status.textContent = "Up to four panes can be open at once. Close one to continue.";
             return;
         }
-        const next = openWorkspacePanes.concat(name);
-        renderWorkspacePanes(next, name, true);
+        const next = openWorkspacePanes.concat(paneName);
+        renderWorkspacePanes(next, paneName, true);
         closeWorkspacePaneDialog();
-        if (name !== "data" && next.includes("data") && typeof window.figurecheckCommitTable === "function") {
-            const committed = await window.figurecheckCommitTable(name, true);
-            if (!committed) renderWorkspacePanes(next.filter(function (pane) { return pane !== name; }), "data", true);
+        if (paneName.startsWith("figure-") && !(await freezeFigurePane(paneName))) {
+            renderWorkspacePanes(next.filter(function (pane) { return pane !== paneName; }), focusedWorkspacePane, true);
+            return;
+        }
+        if (paneName !== "data" && next.includes("data") && typeof window.figurecheckCommitTable === "function") {
+            const committed = await window.figurecheckCommitTable(paneName, true);
+            if (!committed) renderWorkspacePanes(next.filter(function (pane) { return pane !== paneName; }), "data", true);
         }
     }
 
@@ -1902,15 +1944,20 @@ APP_JS = r"""
         const next = openWorkspacePanes.filter(function (pane) { return pane !== name; });
         const focused = next.includes(focusedWorkspacePane) ? focusedWorkspacePane : next[next.length - 1];
         renderWorkspacePanes(next, focused, true);
+        if (name.startsWith("figure-")) sessionStorage.removeItem(frozenFigureKey(name));
         if (name === "data" && typeof window.figurecheckCommitTable === "function") {
             const committed = await window.figurecheckCommitTable(focused, true);
             if (!committed) renderWorkspacePanes(openWorkspacePanes.concat("data"), "data", true);
         }
     }
 
-    function readFrozenFigure() {
+    function frozenFigureKey(paneName) {
+        return paneName === "figure" ? frozenFigureStorageKey : frozenFigureStorageKey + ":" + paneName;
+    }
+
+    function readFrozenFigure(paneName) {
         try {
-            const stored = JSON.parse(sessionStorage.getItem(frozenFigureStorageKey) || "null");
+            const stored = JSON.parse(sessionStorage.getItem(frozenFigureKey(paneName || "figure")) || "null");
             return stored && stored.dataUrl && stored.location ? stored : null;
         } catch (_) {
             return null;
@@ -1922,12 +1969,22 @@ APP_JS = r"""
         if (status) status.textContent = message || "";
     }
 
-    function syncFrozenFigure() {
-        const frozen = readFrozenFigure();
-        const preview = document.getElementById("plot-preview");
+    function figurePreview(paneName) {
+        const pane = document.querySelector("[data-workspace-page='" + paneName + "']");
+        return pane?.querySelector(".plot-preview") || null;
+    }
+
+    function syncFrozenFigure(paneName) {
+        const targetPane = paneName || "figure";
+        const frozen = readFrozenFigure(targetPane);
+        const preview = figurePreview(targetPane);
         const figureTab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
         if (preview) preview.src = frozen?.dataUrl || preview.dataset.liveSrc || preview.src;
-        figureTab?.classList.toggle("figure-frozen", Boolean(frozen));
+        document.querySelector("[data-workspace-page='" + targetPane + "']")?.classList.toggle("figure-frozen", Boolean(frozen));
+        const anyFrozen = ["figure", "figure-2", "figure-3", "figure-4"].some(function (name) {
+            return Boolean(readFrozenFigure(name));
+        });
+        figureTab?.classList.toggle("figure-frozen", anyFrozen);
         if (figureTab) figureTab.title = frozen ? "Figure is frozen. Right-click for options." : "Right-click for figure options.";
         const revert = document.querySelector("[data-figure-action='revert']");
         const follow = document.querySelector("[data-figure-action='follow']");
@@ -1945,25 +2002,33 @@ APP_JS = r"""
         });
     }
 
-    async function freezeCurrentFigure() {
-        const preview = document.getElementById("plot-preview");
-        if (!preview) return;
+    async function freezeFigurePane(paneName) {
+        const targetPane = paneName || "figure";
+        const preview = figurePreview(targetPane);
+        if (!preview) return false;
         setFigureContextStatus("Freezing figure...");
         try {
             const response = await fetch(preview.src, { credentials: "same-origin" });
             if (!response.ok) throw new Error("Figure image could not be read.");
             const dataUrl = await imageBlobAsDataUrl(await response.blob());
             const location = window.location.pathname + window.location.search;
-            sessionStorage.setItem(frozenFigureStorageKey, JSON.stringify({ dataUrl: dataUrl, location: location }));
-            syncFrozenFigure();
+            sessionStorage.setItem(frozenFigureKey(targetPane), JSON.stringify({ dataUrl: dataUrl, location: location }));
+            syncFrozenFigure(targetPane);
             setFigureContextStatus("Figure frozen. Settings can now change independently.");
+            return true;
         } catch (error) {
             setFigureContextStatus(error instanceof Error ? error.message : String(error));
+            return false;
         }
     }
 
-    async function revertToFrozenFigure() {
-        const frozen = readFrozenFigure();
+    async function freezeCurrentFigure(paneName) {
+        return freezeFigurePane(paneName || contextFigurePane || "figure");
+    }
+
+    async function revertToFrozenFigure(paneName) {
+        const targetPane = paneName || contextFigurePane || "figure";
+        const frozen = readFrozenFigure(targetPane);
         if (!frozen) return;
         if (typeof window.figurecheckSaveTableOnly === "function") {
             const saved = await window.figurecheckSaveTableOnly();
@@ -1972,17 +2037,18 @@ APP_JS = r"""
                 return;
             }
         }
-        sessionStorage.removeItem(frozenFigureStorageKey);
+        sessionStorage.removeItem(frozenFigureKey(targetPane));
         const destination = new URL(frozen.location, window.location.origin);
         destination.searchParams.set("workspace", "figure");
-        renderWorkspacePanes(["figure"], "figure", true);
+        renderWorkspacePanes(openWorkspacePanes, targetPane, true);
         showBusy("Restoring the frozen figure settings...");
         window.location.assign(destination.pathname + destination.search);
     }
 
-    function followCurrentFigureSettings() {
-        sessionStorage.removeItem(frozenFigureStorageKey);
-        syncFrozenFigure();
+    function followCurrentFigureSettings(paneName) {
+        const targetPane = paneName || contextFigurePane || "figure";
+        sessionStorage.removeItem(frozenFigureKey(targetPane));
+        syncFrozenFigure(targetPane);
         setFigureContextStatus("Figure now follows the current settings.");
     }
 
@@ -1991,7 +2057,11 @@ APP_JS = r"""
         const tab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
         if (!menu || !tab) return;
         event.preventDefault();
-        syncFrozenFigure();
+        const pane = event.currentTarget?.closest?.("[data-workspace-page]")?.dataset.workspacePage;
+        contextFigurePane = pane && workspacePaneKind(pane) === "figure"
+            ? pane
+            : (workspacePaneKind(focusedWorkspacePane) === "figure" ? focusedWorkspacePane : "figure");
+        syncFrozenFigure(contextFigurePane);
         menu.hidden = false;
         const rect = tab.getBoundingClientRect();
         const left = event.clientX || rect.left;
@@ -2016,21 +2086,98 @@ APP_JS = r"""
         }, 420);
     }
 
+    function setupAxisRanges() {
+        document.querySelectorAll("[data-axis-range]").forEach(function (control) {
+            const minimum = Number(control.dataset.rangeMin);
+            const maximum = Number(control.dataset.rangeMax);
+            const logarithmic = control.dataset.rangeLog === "true";
+            const lowerHandle = control.querySelector("[data-range-handle='lower']");
+            const upperHandle = control.querySelector("[data-range-handle='upper']");
+            const lowerInput = control.querySelector("[data-range-bound='lower']");
+            const upperInput = control.querySelector("[data-range-bound='upper']");
+            const track = control.querySelector(".dual-range");
+            if (!lowerHandle || !upperHandle || !lowerInput || !upperInput || !track) return;
+
+            function valueFromPosition(position) {
+                const ratio = Number(position) / 1000;
+                if (logarithmic) {
+                    const low = Math.log10(minimum);
+                    return 10 ** (low + ratio * (Math.log10(maximum) - low));
+                }
+                return minimum + ratio * (maximum - minimum);
+            }
+
+            function positionFromValue(value) {
+                const bounded = Math.min(maximum, Math.max(minimum, Number(value)));
+                if (logarithmic) {
+                    return 1000 * (Math.log10(bounded) - Math.log10(minimum)) /
+                        (Math.log10(maximum) - Math.log10(minimum));
+                }
+                return 1000 * (bounded - minimum) / (maximum - minimum);
+            }
+
+            function formatValue(value) {
+                return Number(value.toPrecision(8)).toString();
+            }
+
+            function paintTrack() {
+                track.style.setProperty("--range-start", (Number(lowerHandle.value) / 10) + "%");
+                track.style.setProperty("--range-end", (Number(upperHandle.value) / 10) + "%");
+            }
+
+            lowerHandle.addEventListener("input", function () {
+                lowerHandle.value = String(Math.min(Number(lowerHandle.value), Number(upperHandle.value)));
+                lowerInput.value = formatValue(valueFromPosition(lowerHandle.value));
+                paintTrack();
+                scheduleSubmit("Updating visible range...");
+            });
+            upperHandle.addEventListener("input", function () {
+                upperHandle.value = String(Math.max(Number(upperHandle.value), Number(lowerHandle.value)));
+                upperInput.value = formatValue(valueFromPosition(upperHandle.value));
+                paintTrack();
+                scheduleSubmit("Updating visible range...");
+            });
+
+            function syncTypedBounds() {
+                const lower = Number(lowerInput.value);
+                const upper = Number(upperInput.value);
+                if (!Number.isFinite(lower) || !Number.isFinite(upper)) return;
+                const validLower = logarithmic && lower <= 0 ? minimum : lower;
+                const validUpper = logarithmic && upper <= 0 ? maximum : upper;
+                lowerHandle.value = String(Math.min(positionFromValue(validLower), positionFromValue(validUpper)));
+                upperHandle.value = String(Math.max(positionFromValue(validLower), positionFromValue(validUpper)));
+                paintTrack();
+            }
+            lowerInput.addEventListener("input", syncTypedBounds);
+            upperInput.addEventListener("input", syncTypedBounds);
+            paintTrack();
+        });
+    }
+
+    setupAxisRanges();
+
     document.querySelectorAll(".tab-button").forEach(function (button) {
         button.addEventListener("click", function () { activateControlTab(button.dataset.tab); });
     });
     document.querySelectorAll(".workspace-tab").forEach(function (button) {
         button.addEventListener("click", function () {
             const name = button.dataset.workspaceTab;
+            const matchingPane = openWorkspacePanes.find(function (pane) {
+                return workspacePaneKind(pane) === name;
+            });
             if (openWorkspacePanes.length > 1) {
-                if (openWorkspacePanes.includes(name)) {
-                    renderWorkspacePanes(openWorkspacePanes, name, true);
+                if (matchingPane) {
+                    renderWorkspacePanes(openWorkspacePanes, matchingPane, true);
                     if (name !== "data" && typeof window.figurecheckCommitTable === "function") {
                         window.figurecheckCommitTable(name, true);
                     }
                 } else {
                     addWorkspacePane(name);
                 }
+                return;
+            }
+            if (matchingPane) {
+                renderWorkspacePanes(openWorkspacePanes, matchingPane, true);
                 return;
             }
             if (name !== "data" && typeof window.figurecheckCommitTable === "function") {
@@ -2065,12 +2212,15 @@ APP_JS = r"""
     figureTab?.addEventListener("keydown", function (event) {
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openFigureContextMenu(event);
     });
+    document.querySelectorAll(".figure-workspace .workspace-pane-header").forEach(function (header) {
+        header.addEventListener("contextmenu", openFigureContextMenu);
+    });
     document.querySelectorAll("[data-figure-action]").forEach(function (button) {
         button.addEventListener("click", function () {
             const action = button.dataset.figureAction;
-            if (action === "freeze") freezeCurrentFigure();
-            if (action === "revert") revertToFrozenFigure();
-            if (action === "follow") followCurrentFigureSettings();
+            if (action === "freeze") freezeCurrentFigure(contextFigurePane);
+            if (action === "revert") revertToFrozenFigure(contextFigurePane);
+            if (action === "follow") followCurrentFigureSettings(contextFigurePane);
         });
     });
     document.addEventListener("pointerdown", function (event) {
@@ -2198,8 +2348,10 @@ APP_JS = r"""
         });
     });
 
-    document.getElementById("plot-preview")?.addEventListener("load", hideBusy);
-    document.getElementById("plot-preview")?.addEventListener("error", hideBusy);
+    document.querySelectorAll(".plot-preview").forEach(function (preview) {
+        preview.addEventListener("load", hideBusy);
+        preview.addEventListener("error", hideBusy);
+    });
     document.querySelectorAll("[data-show-busy]").forEach(function (element) {
         element.addEventListener("click", function () { showBusy(element.dataset.showBusy || "Working..."); });
     });
@@ -2226,7 +2378,7 @@ APP_JS = r"""
     if (themeControl) setTheme(themeControl.value);
     if (scaleControl) setScale(scaleControl.value);
     if (modeControl) setMode(modeControl.value);
-    syncFrozenFigure();
+    ["figure", "figure-2", "figure-3", "figure-4"].forEach(syncFrozenFigure);
     setupTutorialTour();
 
     document.querySelectorAll("select[name='analysis_series']").forEach(function (select) {

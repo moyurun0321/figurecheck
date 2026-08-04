@@ -445,7 +445,7 @@ def test_web_matches_desktop_shell_and_updates_automatically():
     assert "Up to four panes can be open at once" in html
     assert "Your open panes will stay in place" in html
     assert 'grid.classList.toggle("four-panes", unique.length === 4)' in html
-    assert "renderWorkspacePanes(openWorkspacePanes, name, true)" in html
+    assert "renderWorkspacePanes(openWorkspacePanes, matchingPane, true)" in html
     assert "window.figurecheckCommitTable(name, true)" in html
     assert 'id="workspace-panel-menu"' not in html
     assert 'id="figure-context-menu"' in html
@@ -454,6 +454,11 @@ def test_web_matches_desktop_shell_and_updates_automatically():
     assert 'data-figure-action="follow"' in html
     assert "figurecheck-frozen-figure:" in html
     assert "data-live-src=" in html
+    assert 'data-workspace-page="figure-2"' in html
+    assert 'data-workspace-page="figure-3"' in html
+    assert 'data-workspace-page="figure-4"' in html
+    assert "freezeFigurePane(paneName)" in html
+    assert 'openWorkspacePanes.includes("figure")' in html
     assert 'target.matches("select[name=\'yerr_col\']")' in html
     assert 'graphType.value = "Error bar"' in html
     assert "scheduleSubmit" in html
@@ -638,11 +643,66 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.25.0-figure.png" in app_html
-    assert "figurecheck-v0.25.0-plot.py" in app_html
+    assert "figurecheck-v0.26.0-figure.png" in app_html
+    assert "figurecheck-v0.26.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
+
+
+def test_web_suggested_points_show_coordinates_and_share_the_fit_baseline():
+    x = list(range(30))
+    y = [value**2 for value in x]
+    y[15] += 400
+    df = pd.DataFrame({"x": x, "y": y}, index=range(100, 130))
+
+    html = _render_app_page(
+        "coordinate-outliers",
+        df,
+        {
+            "x_col": ["x"],
+            "y_col": ["y"],
+            "fit_model": ["Polynomial"],
+            "degree": ["2"],
+            "stats_trend": ["Selected fit model"],
+            "highlight_outliers": ["1"],
+            "active_tab": ["stats"],
+        },
+        "data.csv",
+    ).decode("utf-8")
+
+    assert "Row 115" in html
+    assert "x = 15" in html
+    assert "y = 625" in html
+
+
+def test_web_simple_mode_has_dual_log_aware_x_and_y_ranges_and_legend_position():
+    df = pd.DataFrame({"x": [1.0, 10.0, 100.0], "y": [2.0, 20.0, 200.0]})
+
+    html = _render_app_page(
+        "simple-ranges",
+        df,
+        {
+            "x_col": ["x"],
+            "y_col": ["y"],
+            "workspace_mode": ["Simple"],
+            "log_x": ["1"],
+            "log_y": ["1"],
+            "legend_location": ["lower left"],
+            "active_tab": ["graph"],
+        },
+        "data.csv",
+    ).decode("utf-8")
+
+    assert html.count('<div class="axis-range" data-axis-range') == 2
+    assert html.count('data-range-log="true"') == 2
+    assert 'name="x_range_min"' in html
+    assert 'name="x_range_max"' in html
+    assert 'name="y_range_min"' in html
+    assert 'name="y_range_max"' in html
+    assert 'name="legend_location"' in html
+    assert "Automatic (best fit)" in html
+    assert "setupAxisRanges" in html
 
 
 def test_web_table_update_converts_entered_values_and_preserves_unshown_rows():
@@ -779,4 +839,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.25.0-plot.py"' in python_link
+    assert 'download="figurecheck-v0.26.0-plot.py"' in python_link

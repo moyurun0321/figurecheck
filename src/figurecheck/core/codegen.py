@@ -48,6 +48,8 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         y_transform = {spec.y_transform!r}
         x_range_min = {spec.x_range_min!r}
         x_range_max = {spec.x_range_max!r}
+        y_range_min = {spec.y_range_min!r}
+        y_range_max = {spec.y_range_max!r}
         hidden_series = set({list(spec.hidden_series)!r})
         table_highlight_rows = set({list(spec.table_highlight_rows)!r})
         table_highlight_label = {spec.table_highlight_label!r}
@@ -147,6 +149,10 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
                 combined = combined[combined["x"] >= x_range_min]
             if x_range_max is not None:
                 combined = combined[combined["x"] <= x_range_max]
+            if y_range_min is not None:
+                combined = combined[combined["y"] >= y_range_min]
+            if y_range_max is not None:
+                combined = combined[combined["y"] <= y_range_max]
             if selected_yerr_col:
                 combined = combined[combined["yerr"].isna() | (combined["yerr"] >= 0)]
             return combined.sort_values("x")
@@ -462,7 +468,9 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
 
         if {spec.highlight_outliers!r}:
             outlier_method = {spec.outlier_method!r}
-            outlier_mask = xy_outlier_mask(x, y, outlier_method, baseline_y)
+            outlier_baseline = baseline_y if {spec.outlier_baseline == "Selected fit model"!r} else None
+            outlier_baseline_label = "fit" if outlier_baseline is not None else "linear trend"
+            outlier_mask = xy_outlier_mask(x, y, outlier_method, outlier_baseline)
             if np.any(outlier_mask):
                 ax.scatter(
                     x[outlier_mask],
@@ -471,7 +479,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
                     facecolors="none",
                     edgecolors=outlier_color,
                     linewidths=max(line_width * 1.2, 1.2),
-                    label=f"Suggested x-y outliers vs {{residual_label.lower()}} ({{outlier_method}})",
+                    label=f"Suggested x-y outliers vs {{outlier_baseline_label}} ({{outlier_method}})",
                 )
 
         font_size = {spec.font_size} * 72 / 96
@@ -480,7 +488,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         ax.set_ylabel({spec.y_label!r}, fontsize=font_size)
         ax.tick_params(labelsize=max(font_size - 1, 6))
         ax.grid(True, alpha=0.25)
-        ax.legend(loc="best", fontsize=max(font_size - 2, 6))
+        ax.legend(loc={spec.legend_location!r}, fontsize=max(font_size - 2, 6))
         {"ax.set_xscale('log')" if spec.log_x else ""}
         {"ax.set_yscale('log')" if spec.log_y else ""}
         {"ax.invert_yaxis()" if spec.invert_y_axis else ""}

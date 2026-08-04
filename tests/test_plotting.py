@@ -37,7 +37,7 @@ def test_statistics_overlays_are_added_to_plot():
     labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
     assert "Trend +/- 1 residual SD" in labels
     assert "Trend +/- visual 95% residual band" in labels
-    assert "Suggested x-y outliers vs trend (Residual 1.5 IQR)" in labels
+    assert "Suggested x-y outliers vs linear trend (Residual 1.5 IQR)" in labels
 
 
 def test_gradient_bounds_are_drawn_from_reported_error_bar_endpoints():
@@ -265,6 +265,52 @@ def test_visible_x_range_filters_points_and_fit():
     assert offsets[:, 0].tolist() == [2.0, 3.0, 4.0]
     assert fit is not None
     assert fit.x_sorted == [2.0, 3.0, 4.0]
+
+
+def test_visible_y_range_filters_points_and_fit():
+    df = pd.DataFrame({"x": [0, 1, 2, 3, 4], "y": [0, 2, 4, 6, 8]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        fit_model="Linear",
+        y_range_min=1.5,
+        y_range_max=6.2,
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert offsets[:, 1].tolist() == [2.0, 4.0, 6.0]
+    assert fit is not None
+    assert fit.x_sorted == [1.0, 2.0, 3.0]
+
+
+def test_legend_location_is_configurable():
+    df = pd.DataFrame({"x": [1, 2, 3], "y": [2, 4, 6]})
+
+    fig, _ = create_figure(df, FigureSpec(x_col="x", y_col="y", legend_location="lower left"))
+
+    assert fig.axes[0].get_legend()._loc == 3
+
+
+def test_outlier_overlay_uses_the_selected_fit_baseline():
+    x = np.arange(30, dtype=float)
+    y = x**2
+    y[15] += 400
+    df = pd.DataFrame({"x": x, "y": y})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        fit_model="Polynomial",
+        polynomial_degree=2,
+        highlight_outliers=True,
+        outlier_baseline="Selected fit model",
+    )
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "Suggested x-y outliers vs fit (Residual 1.5 IQR)" in labels
 
 
 def test_plotted_points_keep_source_metadata_for_canvas_inspection():

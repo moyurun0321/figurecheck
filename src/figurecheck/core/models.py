@@ -24,6 +24,18 @@ FitModel = Literal[
 Severity = Literal["error", "warning", "info"]
 AxisOperation = Literal["None", "+", "-", "*", "/"]
 AxisTransform = Literal["None", "sin(x)", "cos(x)", "tan(x)", "ln(x)", "log10(x)", "e^x", "sqrt(x)", "x^2", "1/x", "abs(x)"]
+OutlierBaseline = Literal["Linear trend", "Selected fit model"]
+LegendLocation = Literal[
+    "best",
+    "upper right",
+    "upper left",
+    "lower left",
+    "lower right",
+    "center right",
+    "center left",
+    "upper center",
+    "lower center",
+]
 
 
 @dataclass(frozen=True)
@@ -63,11 +75,15 @@ class FigureSpec:
     invert_y_axis: bool = False
     x_range_min: float | None = None
     x_range_max: float | None = None
+    y_range_min: float | None = None
+    y_range_max: float | None = None
+    legend_location: LegendLocation = "best"
     show_standard_deviation_band: bool = False
     show_standard_error_band: bool = False
     show_gradient_bounds: bool = False
     highlight_outliers: bool = False
     outlier_method: OutlierMethod = "Residual 1.5 IQR"
+    outlier_baseline: OutlierBaseline = "Selected fit model"
     outlier_iqr_multiplier: float = 1.5
     selected_outlier_rows: tuple[str, ...] = ()
     table_highlight_rows: tuple[str, ...] = ()
