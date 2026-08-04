@@ -424,11 +424,25 @@ def test_web_matches_desktop_shell_and_updates_automatically():
     assert 'data-tab="data"' in html
     assert 'data-tab="stats"' in html
     assert 'data-workspace-tab="data"' in html
-    assert 'id="workspace-panel-menu"' in html
-    assert 'data-workspace-panel-toggle="figure"' in html
-    assert 'data-workspace-panel-toggle="data"' in html
-    assert 'id="workspace-panel-reset"' in html
-    assert "figurecheck-hidden-workspace-panels" in html
+    assert 'id="workspace-add-pane"' in html
+    assert 'id="workspace-pane-dialog"' in html
+    assert 'id="workspace-pane-grid"' in html
+    assert 'data-add-workspace-pane="figure"' in html
+    assert 'data-add-workspace-pane="data"' in html
+    assert 'data-add-workspace-pane="reference"' in html
+    assert 'data-add-workspace-pane="results"' in html
+    assert 'data-close-workspace-pane="figure"' in html
+    assert "figurecheck-open-workspace-panes" in html
+    assert "Up to three panes can be open at once" in html
+    assert 'id="workspace-panel-menu"' not in html
+    assert 'id="figure-context-menu"' in html
+    assert 'data-figure-action="freeze"' in html
+    assert 'data-figure-action="revert"' in html
+    assert 'data-figure-action="follow"' in html
+    assert "figurecheck-frozen-figure:" in html
+    assert "data-live-src=" in html
+    assert 'target.matches("select[name=\'yerr_col\']")' in html
+    assert 'graphType.value = "Error bar"' in html
     assert "scheduleSubmit" in html
     assert ">Update figure</button>" not in html
 
@@ -492,6 +506,7 @@ def test_web_hidden_series_are_removed_from_fit_and_stats_choices():
 
 
 def test_web_settings_include_modes_theme_language_and_export():
+    assert _settings_from_query({}).export_dpi == 100
     settings = _settings_from_query(
         {
             "workspace_mode": ["Pro"],
@@ -602,8 +617,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.22.0-figure.png" in app_html
-    assert "figurecheck-v0.22.0-plot.py" in app_html
+    assert "figurecheck-v0.23.0-figure.png" in app_html
+    assert "figurecheck-v0.23.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -668,4 +683,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.22.0-plot.py"' in python_link
+    assert 'download="figurecheck-v0.23.0-plot.py"' in python_link

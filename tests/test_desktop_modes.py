@@ -279,6 +279,8 @@ def test_desktop_stats_reports_and_exports_gradient_uncertainty() -> None:
     window.x_combo.setCurrentText("x")
     window.y_combo.setCurrentText("y")
     window.yerr_combo.setCurrentText("dy")
+    assert window.graph_combo.currentText() == "Error bar"
+    assert window.export_dpi_spin.value() == 100
     window.populate_analysis_series_combos()
     spec = window.make_spec()
 

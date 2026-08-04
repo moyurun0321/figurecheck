@@ -2154,7 +2154,7 @@ class MainWindow(QMainWindow):
 
         self.export_dpi_spin = ButtonSpinBox()
         self.export_dpi_spin.setRange(72, 600)
-        self.export_dpi_spin.setValue(300)
+        self.export_dpi_spin.setValue(100)
         self.export_dpi_spin.setSingleStep(25)
         self.export_dpi_spin.setSuffix(" px/25.4 mm")
 
@@ -3630,6 +3630,7 @@ class MainWindow(QMainWindow):
 
         self.x_combo.currentTextChanged.connect(self.auto_fill_labels)
         self.y_combo.currentTextChanged.connect(self.auto_fill_labels)
+        self.yerr_combo.currentTextChanged.connect(self._select_error_bar_plot)
         self.yerr_combo.currentTextChanged.connect(self.auto_fill_labels)
         self.x_calc_op_combo.currentTextChanged.connect(self.auto_fill_labels)
         self.x_calc_col_combo.currentTextChanged.connect(self.auto_fill_labels)
@@ -3642,6 +3643,10 @@ class MainWindow(QMainWindow):
         self.x_calc_op_combo.currentTextChanged.connect(self.refresh_data_range)
         self.x_calc_col_combo.currentTextChanged.connect(self.refresh_data_range)
         self.x_transform_combo.currentTextChanged.connect(self.refresh_data_range)
+
+    def _select_error_bar_plot(self, uncertainty_column: str) -> None:
+        if uncertainty_column and self.graph_combo.currentText() != "Error bar":
+            self.graph_combo.setCurrentText("Error bar")
 
     @staticmethod
     def _set_form_row_visible(form: QFormLayout, field: QWidget, visible: bool) -> None:
@@ -4759,7 +4764,7 @@ class MainWindow(QMainWindow):
                 self.ui_size_spin.setValue(int(settings.get("ui_size", 100)))
                 self._set_combo_text(self.language_combo, str(settings.get("language", "English")))
                 self._set_combo_text(self.export_format_combo, str(settings.get("export_format", "PNG")))
-                self.export_dpi_spin.setValue(int(settings.get("export_dpi", 300)))
+                self.export_dpi_spin.setValue(int(settings.get("export_dpi", 100)))
                 self.jpeg_quality_spin.setValue(int(settings.get("jpeg_quality", 95)))
                 self.update_export_settings_visibility()
 

@@ -1,25 +1,26 @@
-# FigureCheck v0.22.0 Release Notes
+# FigureCheck v0.23.0 Release Notes
 
-Build timestamp: `20260804-182409`
+Build timestamp: `20260804-184509`
 
-FigureCheck v0.22.0 makes graph setup work directly from the spreadsheet.
+FigureCheck v0.23.0 adds multi-pane workspaces, frozen figures, and more automatic uncertainty handling.
 
 ## Release highlights
 
-- Select a column by clicking its spreadsheet letter.
-- Use Shift to select a continuous range or Ctrl/Command to select columns individually.
-- Choose **Make chart** to use the first selected column as X and every remaining column as a Y series.
-- Assign individual columns with **Set as X**, **Set as Y**, **Add series**, **Use as uncertainty**, and **Split by**.
-- Show X, Y, uncertainty, and split roles directly beside each column letter.
-- Update ordinary column controls and graph labels automatically after a spreadsheet assignment.
-- Keep spreadsheet edits saved before rebuilding the graph from the selected columns.
+- Replaces the old Panels dropdown with a clear **Add pane** dialog.
+- Displays up to three Figure, Data table, Reference, or Results panes together.
+- Keeps normal workspace tabs for users who prefer one view at a time.
+- Adds per-pane close controls and remembers the pane arrangement during the browser session.
+- Adds a right-click Figure menu for freezing the current image, reverting settings to it, or returning to live settings.
+- Stores the frozen bitmap so later data and settings changes cannot silently redraw it.
+- Automatically changes the graph type to Error bar when an uncertainty column is selected in the web or desktop app.
+- Changes the default export resolution to 100 px per 25.4 mm.
 
 ## Accessibility and behavior
 
-Categorical columns can be used for **Split by**. X, Y, uncertainty, and additional plotted
-series remain numeric-only, with a clear inline message when a categorical column is selected.
+Adding or closing a Figure-side pane saves pending spreadsheet edits first. Pro-only panes remain
+unavailable in Simple mode, and narrow screens keep each pane usable with horizontal workspace scrolling.
 
 ## Distribution note
 
-The public web application and local source use v0.22.0. The Windows package remains the most
-recent separately built desktop artifact until v0.22.0 is rebuilt and signed.
+The public web application and local source use v0.23.0. The Windows package remains the most
+recent separately built desktop artifact until v0.23.0 is rebuilt and signed.

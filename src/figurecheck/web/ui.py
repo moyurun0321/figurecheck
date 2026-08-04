@@ -302,53 +302,46 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .workspace { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; background: var(--bg); }
 .workspace-toolbar { display: flex; align-items: center; min-height: 43px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .workspace-tabs { display: flex; min-width: 0; align-self: stretch; align-items: stretch; overflow-x: auto; }
-.workspace-panel-menu { position: relative; z-index: 20; flex: 0 0 auto; margin-right: 6px; }
-.workspace-panel-menu > summary {
-    display: flex;
-    min-height: 32px;
-    padding: 6px 9px;
-    border: 1px solid var(--line-strong);
-    border-radius: 4px;
-    background: var(--panel);
-    color: var(--text);
-    list-style: none;
-    align-items: center;
-    gap: 7px;
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 700;
-}
-.workspace-panel-menu > summary::-webkit-details-marker { display: none; }
-.workspace-panel-menu > summary:hover, .workspace-panel-menu[open] > summary { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-.workspace-panel-menu > summary span { font-size: 15px; line-height: 1; transition: transform 140ms ease; }
-.workspace-panel-menu[open] > summary span { transform: rotate(180deg); }
-.workspace-panel-popover {
-    position: absolute;
-    top: calc(100% + 7px);
-    left: 0;
-    width: 245px;
-    padding: 12px;
-    border: 1px solid var(--line-strong);
-    border-radius: 6px;
-    background: var(--panel);
-    box-shadow: 0 12px 30px rgba(15, 23, 42, .2);
-}
-.workspace-panel-popover > strong { display: block; margin: 0 0 3px; color: var(--text); font-size: 13px; }
-.workspace-panel-popover > p { margin: 0 0 9px; color: var(--muted); font-size: 11px; line-height: 1.4; }
-.workspace-panel-popover label { display: flex; min-height: 34px; padding: 6px 7px; border-radius: 4px; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; }
-.workspace-panel-popover label:hover { background: var(--panel-soft); }
-.workspace-panel-popover input { width: 16px; height: 16px; accent-color: var(--accent); }
-.workspace-panel-reset { width: 100%; min-height: 32px; margin-top: 7px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); font-size: 12px; }
-.workspace-panel-reset:hover { border-color: var(--accent); color: var(--accent); }
-.workspace-panel-status { display: block; min-height: 15px; margin-top: 6px; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.workspace-toolbar-spacer { flex: 1; }
+.workspace-add-pane { min-height: 32px; flex: 0 0 auto; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--panel); color: var(--text); font-size: 12px; font-weight: 700; }
+.workspace-add-pane:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .workspace-tab { min-height: 42px; padding: 9px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); }
 .workspace-tab[hidden] { display: none !important; }
 .workspace-tab:hover { background: var(--accent-soft); color: var(--accent); }
 .workspace-tab.active { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; }
-.workspace-page { display: none; min-height: 0; flex: 1; overflow: auto; padding: 16px; }
+.workspace-tab.pane-open:not(.active) { color: var(--text); }
+.workspace-tab.figure-frozen::after { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: #7c3aed; content: ""; }
+.workspace-pane-grid { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+.workspace-pane-grid.multi-pane { grid-template-columns: repeat(var(--pane-count), minmax(0, 1fr)); gap: 1px; background: var(--line); }
+.workspace-page { display: none; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: auto; padding: 16px; }
 .workspace-page.active { display: flex; }
-.figure-workspace { align-items: center; justify-content: center; }
-.figure-surface { position: relative; width: 100%; min-height: 320px; }
+.workspace-pane-grid.multi-pane .workspace-page.active { min-width: 0; background: var(--bg); }
+.workspace-pane-header { display: none; min-height: 35px; flex: 0 0 auto; align-items: center; gap: 8px; margin: -16px -16px 14px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.workspace-pane-grid.multi-pane .workspace-pane-header { display: flex; }
+.workspace-pane-header strong { min-width: 0; flex: 1; overflow: hidden; color: var(--text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-pane-header button { display: grid; width: 24px; height: 24px; place-items: center; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: 17px; }
+.workspace-pane-header button:hover { background: var(--danger-bg); color: var(--danger); }
+.workspace-pane-dialog-layer { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 18px; background: rgba(10, 18, 28, .48); }
+.workspace-pane-dialog-layer[hidden] { display: none; }
+.workspace-pane-dialog { width: min(580px, 100%); padding: 18px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); box-shadow: var(--shadow); }
+.workspace-pane-dialog > header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.workspace-pane-dialog > header > div { min-width: 0; flex: 1; }
+.workspace-pane-dialog h2 { margin: 0 0 3px; font-size: 19px; }
+.workspace-pane-dialog p { margin: 0; color: var(--muted); font-size: 12px; }
+.workspace-pane-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.workspace-pane-choices > button { min-height: 76px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--panel-soft); color: var(--text); text-align: left; }
+.workspace-pane-choices > button:hover { border-color: var(--accent); background: var(--accent-soft); }
+.workspace-pane-choices strong, .workspace-pane-choices span { display: block; }
+.workspace-pane-choices span { margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.workspace-pane-dialog-status { min-height: 18px; margin-top: 10px !important; color: var(--warning) !important; }
+.figure-context-menu { position: fixed; z-index: 96; display: grid; width: 250px; padding: 5px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--panel); box-shadow: 0 12px 30px rgba(15, 23, 42, .24); }
+.figure-context-menu[hidden] { display: none; }
+.figure-context-menu button { min-height: 34px; padding: 7px 9px; border: 0; border-radius: 3px; background: transparent; color: var(--text); text-align: left; }
+.figure-context-menu button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+.figure-context-menu button:disabled { color: var(--muted); opacity: .55; }
+.figure-context-menu span { min-height: 0; padding: 4px 9px; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.figure-workspace { align-items: stretch; justify-content: flex-start; }
+.figure-surface { position: relative; display: flex; width: 100%; min-height: 320px; flex: 1; align-items: center; justify-content: center; }
 .figure-surface img { display: block; width: 100%; height: auto; max-height: calc(100vh - 80px); object-fit: contain; background: #fff; }
 .workspace-empty { width: 100%; padding: 50px 20px; color: var(--muted); text-align: center; }
 .table-workspace, .reference-workspace, .results-workspace { display: none; align-items: flex-start; }
@@ -708,6 +701,7 @@ html[data-theme="dark"] .tutorial-tour-progress { color: #c9bcff; }
     .controls-inner { width: 100%; min-width: 0; min-height: 0; }
     .control-page, .control-section, .stats-subpage, .workspace { min-width: 0; }
     .workspace { width: 100%; min-height: 62vh; }
+    .workspace-pane-grid.multi-pane { grid-template-columns: repeat(var(--pane-count), minmax(320px, 1fr)); overflow-x: auto; }
     .workspace-page { min-height: 56vh; }
     .figure-surface img { max-height: none; }
 }
@@ -737,8 +731,9 @@ html[data-theme="dark"] .tutorial-tour-progress { color: #c9bcff; }
     .download-button { width: 100%; }
     .tab-button { padding-inline: 9px; }
     .workspace-toolbar { padding-inline: 8px; }
-    .workspace-panel-popover { position: fixed; top: 52px; left: 8px; width: min(280px, calc(100vw - 16px)); }
     .workspace-page { padding: 10px; }
+    .workspace-pane-header { margin: -10px -10px 10px; }
+    .workspace-pane-choices { grid-template-columns: 1fr; }
     .tutorial-tour-popover { inset: auto 12px 12px 12px !important; width: auto; transform: none !important; }
 }
 """
@@ -752,7 +747,11 @@ APP_JS = r"""
     const busy = document.getElementById("busy-overlay");
     const busyText = document.getElementById("busy-text");
     let submitTimer = null;
-    const workspacePanelStorageKey = "figurecheck-hidden-workspace-panels";
+    const workspacePaneStorageKey = "figurecheck-open-workspace-panes";
+    const workspaceSessionId = form?.querySelector("input[name='sid']")?.value || "session";
+    const frozenFigureStorageKey = "figurecheck-frozen-figure:" + workspaceSessionId;
+    let openWorkspacePanes = [];
+    let focusedWorkspacePane = "figure";
 
     function showBusy(message) {
         if (!busy) return;
@@ -773,64 +772,69 @@ APP_JS = r"""
         html.style.setProperty("--ui-scale", String(numeric / 100));
     }
 
-    function readHiddenWorkspacePanels() {
+    function readStoredWorkspacePanes() {
         try {
-            const stored = JSON.parse(localStorage.getItem(workspacePanelStorageKey) || "[]");
-            return new Set(Array.isArray(stored) ? stored.map(String) : []);
+            const stored = JSON.parse(sessionStorage.getItem(workspacePaneStorageKey) || "[]");
+            return Array.isArray(stored) ? stored.map(String) : [];
         } catch (_) {
-            return new Set();
+            return [];
         }
     }
 
-    function writeHiddenWorkspacePanels(hidden) {
-        try { localStorage.setItem(workspacePanelStorageKey, JSON.stringify(Array.from(hidden))); } catch (_) {}
+    function writeStoredWorkspacePanes(panes) {
+        try { sessionStorage.setItem(workspacePaneStorageKey, JSON.stringify(panes)); } catch (_) {}
     }
 
     function workspacePanelIsAvailable(button) {
         return Boolean(button) && !(body.classList.contains("simple-mode") && button.classList.contains("pro-only"));
     }
 
-    function visibleWorkspaceButtons() {
+    function availableWorkspaceButtons() {
         return Array.from(document.querySelectorAll(".workspace-tab")).filter(function (button) {
-            return workspacePanelIsAvailable(button) && !button.hidden;
+            return workspacePanelIsAvailable(button);
         });
     }
 
-    function syncWorkspacePanelVisibility(activateFallback) {
-        const hidden = readHiddenWorkspacePanels();
-        const available = Array.from(document.querySelectorAll(".workspace-tab")).filter(workspacePanelIsAvailable);
-        if (available.length && !available.some(function (button) { return !hidden.has(button.dataset.workspaceTab); })) {
-            hidden.delete(available[0].dataset.workspaceTab);
-            writeHiddenWorkspacePanels(hidden);
+    function renderWorkspacePanes(panes, focused, persist) {
+        const available = availableWorkspaceButtons().map(function (button) { return button.dataset.workspaceTab; });
+        const unique = Array.from(new Set((panes || []).filter(function (name) { return available.includes(name); }))).slice(0, 3);
+        if (!unique.length) unique.push(available[0] || "figure");
+        openWorkspacePanes = unique;
+        focusedWorkspacePane = unique.includes(focused) ? focused : unique[unique.length - 1];
+        const grid = document.getElementById("workspace-pane-grid");
+        if (grid) {
+            grid.classList.toggle("multi-pane", unique.length > 1);
+            grid.style.setProperty("--pane-count", String(unique.length));
         }
         document.querySelectorAll(".workspace-tab").forEach(function (button) {
-            button.hidden = hidden.has(button.dataset.workspaceTab);
+            const name = button.dataset.workspaceTab;
+            button.hidden = !workspacePanelIsAvailable(button);
+            button.classList.toggle("active", name === focusedWorkspacePane);
+            button.classList.toggle("pane-open", unique.includes(name));
         });
-        document.querySelectorAll("[data-workspace-panel-toggle]").forEach(function (input) {
-            input.checked = !hidden.has(input.dataset.workspacePanelToggle);
+        document.querySelectorAll(".workspace-page").forEach(function (page) {
+            page.classList.toggle("active", unique.includes(page.dataset.workspacePage));
         });
-        if (activateFallback !== false) {
-            const activeName = document.getElementById("active-workspace")?.value;
-            const activeButton = document.querySelector(".workspace-tab[data-workspace-tab='" + activeName + "']");
-            if (!workspacePanelIsAvailable(activeButton) || activeButton?.hidden) {
-                const fallback = visibleWorkspaceButtons()[0];
-                if (fallback) activateWorkspaceTab(fallback.dataset.workspaceTab);
-            }
-        }
+        const active = document.getElementById("active-workspace");
+        if (active) active.value = focusedWorkspacePane;
+        try { sessionStorage.setItem("figurecheck-workspace-tab", focusedWorkspacePane); } catch (_) {}
+        if (persist !== false) writeStoredWorkspacePanes(unique);
+    }
+
+    function syncWorkspacePanelVisibility() {
+        renderWorkspacePanes(openWorkspacePanes.length ? openWorkspacePanes : readStoredWorkspacePanes(), focusedWorkspacePane, true);
     }
 
     function showWorkspacePanel(name) {
-        const hidden = readHiddenWorkspacePanels();
-        hidden.delete(String(name));
-        writeHiddenWorkspacePanels(hidden);
-        syncWorkspacePanelVisibility(false);
+        const button = document.querySelector(".workspace-tab[data-workspace-tab='" + name + "']");
+        if (workspacePanelIsAvailable(button)) button.hidden = false;
     }
 
     function setMode(value) {
         const mode = String(value || "Simple").toLowerCase() === "pro" ? "Pro" : "Simple";
         body.classList.toggle("simple-mode", mode === "Simple");
         body.classList.toggle("pro-mode", mode === "Pro");
-        syncWorkspacePanelVisibility(true);
+        syncWorkspacePanelVisibility();
     }
 
     function activateControlTab(name) {
@@ -848,18 +852,10 @@ APP_JS = r"""
     function activateWorkspaceTab(name) {
         let target = document.querySelector(".workspace-tab[data-workspace-tab='" + name + "']");
         if (!workspacePanelIsAvailable(target) || target?.hidden) {
-            target = visibleWorkspaceButtons()[0] || null;
+            target = availableWorkspaceButtons()[0] || null;
             name = target?.dataset.workspaceTab || "figure";
         }
-        document.querySelectorAll(".workspace-tab").forEach(function (button) {
-            button.classList.toggle("active", button.dataset.workspaceTab === name);
-        });
-        document.querySelectorAll(".workspace-page").forEach(function (page) {
-            page.classList.toggle("active", page.dataset.workspacePage === name);
-        });
-        const active = document.getElementById("active-workspace");
-        if (active) active.value = name;
-        try { sessionStorage.setItem("figurecheck-workspace-tab", name); } catch (_) {}
+        renderWorkspacePanes([name], name, true);
     }
 
     function prepareTableFields() {
@@ -1062,6 +1058,7 @@ APP_JS = r"""
                 setMultiValues("y_cols", selectedMultiValues("y_cols").concat(additions));
             } else if (role === "uncertainty") {
                 setSelectValue("yerr_col", names[0]);
+                setSelectValue("graph_type", "Error bar");
             } else if (role === "group") {
                 setSelectValue("group_col", names[0]);
             }
@@ -1424,7 +1421,8 @@ APP_JS = r"""
             return savePromise;
         }
 
-        window.figurecheckCommitTable = async function (workspaceName) {
+        window.figurecheckSaveTableOnly = saveTableNow;
+        window.figurecheckCommitTable = async function (workspaceName, preservePanes) {
             const saved = await saveTableNow();
             if (!saved) return false;
             if (graphLocation) {
@@ -1434,7 +1432,7 @@ APP_JS = r"""
                 window.location.assign(destination.pathname + destination.search);
                 return true;
             }
-            activateWorkspaceTab(workspaceName || "figure");
+            if (!preservePanes) activateWorkspaceTab(workspaceName || "figure");
             return true;
         };
 
@@ -1820,6 +1818,155 @@ APP_JS = r"""
         if (!hasSeenTour) window.setTimeout(openTour, 450);
     }
 
+    function openWorkspacePaneDialog() {
+        const layer = document.getElementById("workspace-pane-dialog");
+        if (!layer) return;
+        const status = document.getElementById("workspace-pane-dialog-status");
+        if (status) status.textContent = openWorkspacePanes.length >= 3 ? "Close a pane before adding another." : "";
+        layer.hidden = false;
+        body.classList.add("modal-open");
+        layer.querySelector("[data-add-workspace-pane]")?.focus();
+    }
+
+    function closeWorkspacePaneDialog() {
+        const layer = document.getElementById("workspace-pane-dialog");
+        if (layer) layer.hidden = true;
+        body.classList.remove("modal-open");
+        document.getElementById("workspace-add-pane")?.focus();
+    }
+
+    async function addWorkspacePane(name) {
+        const button = document.querySelector(".workspace-tab[data-workspace-tab='" + name + "']");
+        if (!workspacePanelIsAvailable(button)) return;
+        if (openWorkspacePanes.includes(name)) {
+            renderWorkspacePanes(openWorkspacePanes, name, true);
+            closeWorkspacePaneDialog();
+            return;
+        }
+        if (openWorkspacePanes.length >= 3) {
+            const status = document.getElementById("workspace-pane-dialog-status");
+            if (status) status.textContent = "Up to three panes can be open at once. Close one to continue.";
+            return;
+        }
+        const next = openWorkspacePanes.concat(name);
+        renderWorkspacePanes(next, name, true);
+        closeWorkspacePaneDialog();
+        if (name !== "data" && next.includes("data") && typeof window.figurecheckCommitTable === "function") {
+            const committed = await window.figurecheckCommitTable(name, true);
+            if (!committed) renderWorkspacePanes(next.filter(function (pane) { return pane !== name; }), "data", true);
+        }
+    }
+
+    async function closeWorkspacePane(name) {
+        if (openWorkspacePanes.length <= 1) return;
+        const next = openWorkspacePanes.filter(function (pane) { return pane !== name; });
+        const focused = next.includes(focusedWorkspacePane) ? focusedWorkspacePane : next[next.length - 1];
+        renderWorkspacePanes(next, focused, true);
+        if (name === "data" && typeof window.figurecheckCommitTable === "function") {
+            const committed = await window.figurecheckCommitTable(focused, true);
+            if (!committed) renderWorkspacePanes(openWorkspacePanes.concat("data"), "data", true);
+        }
+    }
+
+    function readFrozenFigure() {
+        try {
+            const stored = JSON.parse(sessionStorage.getItem(frozenFigureStorageKey) || "null");
+            return stored && stored.dataUrl && stored.location ? stored : null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function setFigureContextStatus(message) {
+        const status = document.getElementById("figure-context-status");
+        if (status) status.textContent = message || "";
+    }
+
+    function syncFrozenFigure() {
+        const frozen = readFrozenFigure();
+        const preview = document.getElementById("plot-preview");
+        const figureTab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
+        if (preview) preview.src = frozen?.dataUrl || preview.dataset.liveSrc || preview.src;
+        figureTab?.classList.toggle("figure-frozen", Boolean(frozen));
+        if (figureTab) figureTab.title = frozen ? "Figure is frozen. Right-click for options." : "Right-click for figure options.";
+        const revert = document.querySelector("[data-figure-action='revert']");
+        const follow = document.querySelector("[data-figure-action='follow']");
+        if (revert) revert.disabled = !frozen;
+        if (follow) follow.disabled = !frozen;
+        setFigureContextStatus(frozen ? "Frozen figure is being shown." : "");
+    }
+
+    function imageBlobAsDataUrl(blob) {
+        return new Promise(function (resolve, reject) {
+            const reader = new FileReader();
+            reader.onload = function () { resolve(String(reader.result || "")); };
+            reader.onerror = function () { reject(reader.error || new Error("The figure could not be frozen.")); };
+            reader.readAsDataURL(blob);
+        });
+    }
+
+    async function freezeCurrentFigure() {
+        const preview = document.getElementById("plot-preview");
+        if (!preview) return;
+        setFigureContextStatus("Freezing figure...");
+        try {
+            const response = await fetch(preview.src, { credentials: "same-origin" });
+            if (!response.ok) throw new Error("Figure image could not be read.");
+            const dataUrl = await imageBlobAsDataUrl(await response.blob());
+            const location = window.location.pathname + window.location.search;
+            sessionStorage.setItem(frozenFigureStorageKey, JSON.stringify({ dataUrl: dataUrl, location: location }));
+            syncFrozenFigure();
+            setFigureContextStatus("Figure frozen. Settings can now change independently.");
+        } catch (error) {
+            setFigureContextStatus(error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    async function revertToFrozenFigure() {
+        const frozen = readFrozenFigure();
+        if (!frozen) return;
+        if (typeof window.figurecheckSaveTableOnly === "function") {
+            const saved = await window.figurecheckSaveTableOnly();
+            if (!saved) {
+                setFigureContextStatus("Table edits must be saved before settings can be reverted.");
+                return;
+            }
+        }
+        sessionStorage.removeItem(frozenFigureStorageKey);
+        const destination = new URL(frozen.location, window.location.origin);
+        destination.searchParams.set("workspace", "figure");
+        renderWorkspacePanes(["figure"], "figure", true);
+        showBusy("Restoring the frozen figure settings...");
+        window.location.assign(destination.pathname + destination.search);
+    }
+
+    function followCurrentFigureSettings() {
+        sessionStorage.removeItem(frozenFigureStorageKey);
+        syncFrozenFigure();
+        setFigureContextStatus("Figure now follows the current settings.");
+    }
+
+    function openFigureContextMenu(event) {
+        const menu = document.getElementById("figure-context-menu");
+        const tab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
+        if (!menu || !tab) return;
+        event.preventDefault();
+        syncFrozenFigure();
+        menu.hidden = false;
+        const rect = tab.getBoundingClientRect();
+        const left = event.clientX || rect.left;
+        const top = event.clientY || rect.bottom;
+        const menuRect = menu.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(left, window.innerWidth - menuRect.width - 8)) + "px";
+        menu.style.top = Math.max(8, Math.min(top, window.innerHeight - menuRect.height - 8)) + "px";
+        menu.querySelector("button:not(:disabled)")?.focus();
+    }
+
+    function closeFigureContextMenu() {
+        const menu = document.getElementById("figure-context-menu");
+        if (menu) menu.hidden = true;
+    }
+
     function scheduleSubmit(message) {
         if (!form) return;
         window.clearTimeout(submitTimer);
@@ -1836,7 +1983,10 @@ APP_JS = r"""
         button.addEventListener("click", function () {
             const name = button.dataset.workspaceTab;
             if (name !== "data" && typeof window.figurecheckCommitTable === "function") {
-                window.figurecheckCommitTable(name);
+                renderWorkspacePanes([name], name, true);
+                window.figurecheckCommitTable(name, true).then(function (committed) {
+                    if (!committed) activateWorkspaceTab("data");
+                });
                 return;
             }
             activateWorkspaceTab(name);
@@ -1848,52 +1998,38 @@ APP_JS = r"""
             activateWorkspaceTab(button.dataset.openWorkspace);
         });
     });
-    document.querySelectorAll("[data-workspace-panel-toggle]").forEach(function (input) {
-        input.addEventListener("change", async function () {
-            const name = input.dataset.workspacePanelToggle;
-            const status = document.getElementById("workspace-panel-status");
-            const hidden = readHiddenWorkspacePanels();
-            const activeName = document.getElementById("active-workspace")?.value;
-            if (input.checked) hidden.delete(name); else hidden.add(name);
-            writeHiddenWorkspacePanels(hidden);
-            syncWorkspacePanelVisibility(false);
-
-            if (!visibleWorkspaceButtons().length) {
-                hidden.delete(name);
-                writeHiddenWorkspacePanels(hidden);
-                syncWorkspacePanelVisibility(false);
-                input.checked = true;
-                if (status) status.textContent = "Keep at least one panel visible.";
-                return;
-            }
-
-            if (!input.checked && activeName === name) {
-                const fallback = visibleWorkspaceButtons()[0]?.dataset.workspaceTab || "figure";
-                if (name === "data" && typeof window.figurecheckCommitTable === "function") {
-                    const committed = await window.figurecheckCommitTable(fallback);
-                    if (!committed) {
-                        showWorkspacePanel("data");
-                        activateWorkspaceTab("data");
-                        input.checked = true;
-                        if (status) status.textContent = "The table is still open because its latest edits could not be saved.";
-                        return;
-                    }
-                } else {
-                    activateWorkspaceTab(fallback);
-                }
-            }
-            if (status) status.textContent = input.checked ? "Panel shown." : "Panel hidden. Reopen it here at any time.";
+    document.getElementById("workspace-add-pane")?.addEventListener("click", openWorkspacePaneDialog);
+    document.getElementById("workspace-pane-dialog-close")?.addEventListener("click", closeWorkspacePaneDialog);
+    document.getElementById("workspace-pane-dialog")?.addEventListener("click", function (event) {
+        if (event.target === event.currentTarget) closeWorkspacePaneDialog();
+    });
+    document.querySelectorAll("[data-add-workspace-pane]").forEach(function (button) {
+        button.addEventListener("click", function () { addWorkspacePane(button.dataset.addWorkspacePane); });
+    });
+    document.querySelectorAll("[data-close-workspace-pane]").forEach(function (button) {
+        button.addEventListener("click", function () { closeWorkspacePane(button.dataset.closeWorkspacePane); });
+    });
+    const figureTab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
+    figureTab?.addEventListener("contextmenu", openFigureContextMenu);
+    figureTab?.addEventListener("keydown", function (event) {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openFigureContextMenu(event);
+    });
+    document.querySelectorAll("[data-figure-action]").forEach(function (button) {
+        button.addEventListener("click", function () {
+            const action = button.dataset.figureAction;
+            if (action === "freeze") freezeCurrentFigure();
+            if (action === "revert") revertToFrozenFigure();
+            if (action === "follow") followCurrentFigureSettings();
         });
     });
-    document.getElementById("workspace-panel-reset")?.addEventListener("click", function () {
-        writeHiddenWorkspacePanels(new Set());
-        syncWorkspacePanelVisibility(true);
-        const status = document.getElementById("workspace-panel-status");
-        if (status) status.textContent = "All available panels are shown.";
-    });
     document.addEventListener("pointerdown", function (event) {
-        const menu = document.getElementById("workspace-panel-menu");
-        if (menu?.open && !menu.contains(event.target)) menu.open = false;
+        const menu = document.getElementById("figure-context-menu");
+        if (menu && !menu.hidden && !menu.contains(event.target) && event.target !== figureTab) closeFigureContextMenu();
+    });
+    document.addEventListener("keydown", function (event) {
+        if (event.key !== "Escape") return;
+        closeFigureContextMenu();
+        if (!document.getElementById("workspace-pane-dialog")?.hidden) closeWorkspacePaneDialog();
     });
     document.getElementById("settings-button")?.addEventListener("click", openSettings);
     document.getElementById("settings-back")?.addEventListener("click", closeSettings);
@@ -1914,6 +2050,10 @@ APP_JS = r"""
             if (target.matches("input[name='workspace_mode']")) setMode(target.value);
             if (target.matches("select[name='theme']")) setTheme(target.value);
             if (target.matches("input[name='ui_scale']")) setScale(target.value);
+            if (target.matches("select[name='yerr_col']") && target.value) {
+                const graphType = form.querySelector("select[name='graph_type']");
+                if (graphType) graphType.value = "Error bar";
+            }
             scheduleSubmit("Updating figure...");
         });
         form.addEventListener("input", function (event) {
@@ -2011,8 +2151,12 @@ APP_JS = r"""
     activateControlTab(requestedControl || savedControl || "data");
     const savedWorkspace = (function () { try { return sessionStorage.getItem("figurecheck-workspace-tab"); } catch (_) { return null; } })();
     const requestedWorkspace = document.getElementById("active-workspace")?.value;
-    syncWorkspacePanelVisibility(false);
-    activateWorkspaceTab(requestedWorkspace || savedWorkspace || "figure");
+    const storedWorkspacePanes = readStoredWorkspacePanes();
+    if (storedWorkspacePanes.length) {
+        renderWorkspacePanes(storedWorkspacePanes, requestedWorkspace || savedWorkspace || storedWorkspacePanes[0], true);
+    } else {
+        activateWorkspaceTab(requestedWorkspace || savedWorkspace || "figure");
+    }
     const savedStats = (function () { try { return sessionStorage.getItem("figurecheck-stats-tab"); } catch (_) { return null; } })();
     if (savedStats) document.querySelector(".stats-subtab[data-stats-tab='" + savedStats + "']")?.click();
     const settingsOpen = (function () { try { return sessionStorage.getItem("figurecheck-settings-open") === "1"; } catch (_) { return false; } })();
@@ -2024,6 +2168,7 @@ APP_JS = r"""
     if (themeControl) setTheme(themeControl.value);
     if (scaleControl) setScale(scaleControl.value);
     if (modeControl) setMode(modeControl.value);
+    syncFrozenFigure();
     setupTutorialTour();
 
     document.querySelectorAll("select[name='analysis_series']").forEach(function (select) {

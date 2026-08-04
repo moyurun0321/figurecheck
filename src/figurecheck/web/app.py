@@ -125,7 +125,7 @@ class WebSettings:
     language: str = "English"
     ui_scale: int = 100
     export_format: str = "PNG"
-    export_dpi: int = 300
+    export_dpi: int = 100
     jpeg_quality: int = 95
     active_tab: str = "data"
     stats_trend: str = "Linear trend"
@@ -534,7 +534,7 @@ def _settings_from_query(query: dict[str, list[str]], session: dict[str, Any] | 
         language=language,
         ui_scale=_int_value(query, "ui_scale", int(defaults.get("ui_scale", 100)), 50, 200),
         export_format=export_format,
-        export_dpi=_int_value(query, "export_dpi", int(defaults.get("export_dpi", 300)), 72, 600),
+        export_dpi=_int_value(query, "export_dpi", int(defaults.get("export_dpi", 100)), 72, 600),
         jpeg_quality=_int_value(query, "jpeg_quality", int(defaults.get("jpeg_quality", 95)), 1, 100),
         active_tab=active_tab,
         stats_trend=stats_trend,
@@ -1554,30 +1554,39 @@ def _render_app_page(
 
       <main class="workspace">
         <nav class="workspace-toolbar" aria-label="Workspace panels">
-          <details class="workspace-panel-menu" id="workspace-panel-menu">
-            <summary aria-label="{escape(t('Show or hide panels'), quote=True)}">{escape(t('Panels'))}<span aria-hidden="true">&#8964;</span></summary>
-            <div class="workspace-panel-popover">
-              <strong>{escape(t('Visible panels'))}</strong>
-              <p>{escape(t('Choose which workspace sections appear above.'))}</p>
-              <label><input type="checkbox" data-workspace-panel-toggle="figure" data-no-auto="true" checked> {escape(t('Figure'))}</label>
-              <label><input type="checkbox" data-workspace-panel-toggle="data" data-no-auto="true" checked> {escape(t('Data table'))}</label>
-              <label class="pro-only"><input type="checkbox" data-workspace-panel-toggle="reference" data-no-auto="true" checked> {escape(t('Reference'))}</label>
-              <label class="pro-only"><input type="checkbox" data-workspace-panel-toggle="results" data-no-auto="true" checked> {escape(t('Results'))}</label>
-              <button class="workspace-panel-reset" id="workspace-panel-reset" type="button">{escape(t('Show all panels'))}</button>
-              <span class="workspace-panel-status" id="workspace-panel-status" role="status" aria-live="polite"></span>
-            </div>
-          </details>
           <div class="workspace-tabs">
             <button class="workspace-tab" type="button" data-workspace-tab="figure">{escape(t('Figure'))}</button>
             <button class="workspace-tab" type="button" data-workspace-tab="data">{escape(t('Data table'))}</button>
             <button class="workspace-tab pro-only" type="button" data-workspace-tab="reference">{escape(t('Reference'))}</button>
             <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
           </div>
+          <span class="workspace-toolbar-spacer"></span>
+          <button class="workspace-add-pane" id="workspace-add-pane" type="button">+ {escape(t('Add pane'))}</button>
         </nav>
-        <section class="workspace-page figure-workspace" data-workspace-page="figure"><div class="figure-surface"><img id="plot-preview" src="/plot?{query_string}" alt="Figure preview"></div></section>
-        <section class="workspace-page table-workspace" data-workspace-page="data">{table_error_html}{_data_table_html(df, spec, table_formulas, t)}</section>
-        <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference">{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
-        <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><div style="width:100%">{comparison}</div></section>
+        <div class="workspace-pane-grid" id="workspace-pane-grid">
+          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img id="plot-preview" src="/plot?{query_string}" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>
+          <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(df, spec, table_formulas, t)}</section>
+          <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
+          <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div style="width:100%">{comparison}</div></section>
+        </div>
+        <div class="workspace-pane-dialog-layer" id="workspace-pane-dialog" hidden>
+          <section class="workspace-pane-dialog" role="dialog" aria-modal="true" aria-labelledby="workspace-pane-dialog-title">
+            <header><div><h2 id="workspace-pane-dialog-title">{escape(t('Add pane'))}</h2><p>{escape(t('Choose another view to place beside the current pane.'))}</p></div><button class="icon-button" id="workspace-pane-dialog-close" type="button" aria-label="Close add pane dialog" title="Close">&#215;</button></header>
+            <div class="workspace-pane-choices">
+              <button type="button" data-add-workspace-pane="figure"><strong>{escape(t('Figure'))}</strong><span>Graph preview and point selection</span></button>
+              <button type="button" data-add-workspace-pane="data"><strong>{escape(t('Data table'))}</strong><span>Spreadsheet values and formulas</span></button>
+              <button class="pro-only" type="button" data-add-workspace-pane="reference"><strong>{escape(t('Reference'))}</strong><span>Uploaded reference graph</span></button>
+              <button class="pro-only" type="button" data-add-workspace-pane="results"><strong>{escape(t('Results'))}</strong><span>Advanced comparison results</span></button>
+            </div>
+            <p class="workspace-pane-dialog-status" id="workspace-pane-dialog-status" role="status"></p>
+          </section>
+        </div>
+        <div class="figure-context-menu" id="figure-context-menu" role="menu" hidden>
+          <button type="button" role="menuitem" data-figure-action="freeze">Freeze current figure</button>
+          <button type="button" role="menuitem" data-figure-action="revert">Revert settings to frozen figure</button>
+          <button type="button" role="menuitem" data-figure-action="follow">Unfreeze and show current settings</button>
+          <span id="figure-context-status" role="status"></span>
+        </div>
       </main>
     </form>
     {tour_html}
