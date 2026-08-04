@@ -28,6 +28,16 @@ class TutorialSection:
     tutorial_slugs: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class TutorialPractice:
+    description: str
+    button_label: str
+    columns: tuple[str, ...]
+    rows: tuple[tuple[object, ...], ...]
+    query: tuple[tuple[str, str], ...]
+    mode: str = "Simple"
+
+
 TUTORIALS = (
     Tutorial(
         slug="getting-started",
@@ -663,6 +673,203 @@ TUTORIALS = (
 )
 
 
+LINEAR_PRACTICE_COLUMNS = ("Time (s)", "Measurement", "Uncertainty", "Group")
+LINEAR_PRACTICE_ROWS = (
+    (1, 2.2, 0.35, "Control"),
+    (2, 4.1, 0.30, "Treatment"),
+    (3, 5.8, 0.40, "Control"),
+    (4, 8.2, 0.35, "Treatment"),
+    (5, 10.1, 0.45, "Control"),
+    (6, 12.0, 0.40, "Treatment"),
+    (7, 14.3, 0.50, "Control"),
+    (8, 15.9, 0.45, "Treatment"),
+)
+
+CURVE_PRACTICE_COLUMNS = ("Input", "Response", "Uncertainty")
+CURVE_PRACTICE_ROWS = (
+    (0, 1.1, 0.5),
+    (1, 2.0, 0.5),
+    (2, 5.2, 0.6),
+    (3, 9.8, 0.7),
+    (4, 17.1, 0.8),
+    (5, 26.2, 0.9),
+    (6, 48.0, 1.0),
+    (7, 50.1, 1.1),
+    (8, 65.0, 1.2),
+)
+
+LOG_PRACTICE_COLUMNS = ("Step", "Signal")
+LOG_PRACTICE_ROWS = (
+    (1, 1.0),
+    (2, 3.2),
+    (3, 10.0),
+    (4, 31.6),
+    (5, 100.0),
+    (6, 316.2),
+    (7, 1000.0),
+)
+
+GROUP_PRACTICE_COLUMNS = ("Observation", "Measurement", "Group")
+GROUP_PRACTICE_ROWS = (
+    (1, 8.1, "Control"),
+    (2, 8.6, "Control"),
+    (3, 9.0, "Control"),
+    (4, 9.3, "Control"),
+    (5, 9.8, "Control"),
+    (6, 10.1, "Control"),
+    (1, 10.0, "Treatment"),
+    (2, 10.6, "Treatment"),
+    (3, 10.9, "Treatment"),
+    (4, 11.3, "Treatment"),
+    (5, 11.8, "Treatment"),
+    (6, 12.2, "Treatment"),
+)
+
+
+def _practice(
+    description: str,
+    button_label: str,
+    *,
+    tab: str,
+    workspace: str = "figure",
+    mode: str = "Simple",
+    dataset: str = "linear",
+    extra_query: tuple[tuple[str, str], ...] = (),
+) -> TutorialPractice:
+    datasets = {
+        "linear": (LINEAR_PRACTICE_COLUMNS, LINEAR_PRACTICE_ROWS, "Time (s)", "Measurement"),
+        "curve": (CURVE_PRACTICE_COLUMNS, CURVE_PRACTICE_ROWS, "Input", "Response"),
+        "log": (LOG_PRACTICE_COLUMNS, LOG_PRACTICE_ROWS, "Step", "Signal"),
+        "groups": (GROUP_PRACTICE_COLUMNS, GROUP_PRACTICE_ROWS, "Observation", "Measurement"),
+    }
+    columns, rows, x_col, y_col = datasets[dataset]
+    query = (
+        ("workspace", workspace),
+        ("active_tab", tab),
+        ("x_col", x_col),
+        ("y_col", y_col),
+        ("title", "Tutorial practice data"),
+        ("x_label", x_col),
+        ("y_label", y_col),
+        *extra_query,
+    )
+    return TutorialPractice(description, button_label, columns, rows, query, mode)
+
+
+TUTORIAL_PRACTICES = {
+    "getting-started": _practice(
+        "Open a ready-made table, choose the axes, and turn it into your first editable figure.",
+        "Create a first figure",
+        tab="data",
+    ),
+    "data-and-series": _practice(
+        "Open the example spreadsheet, edit values, and split Measurement into Control and Treatment series.",
+        "Practice with data and series",
+        tab="data",
+        workspace="data",
+        mode="Pro",
+        extra_query=(("group_col", "Group"),),
+    ),
+    "spreadsheet-editing": _practice(
+        "Select a range, copy and paste it, then drag the blue fill handle to extend a pattern.",
+        "Practice spreadsheet editing",
+        tab="data",
+        workspace="data",
+    ),
+    "spreadsheet-formulas": _practice(
+        "Add a calculated column and try formulas such as =AVERAGE(B1:B8) or =B1/C1.",
+        "Practice formulas",
+        tab="data",
+        workspace="data",
+    ),
+    "better-graphs": _practice(
+        "Improve the sample figure's title, labels, colors, dimensions, and visual hierarchy.",
+        "Improve an example graph",
+        tab="graph",
+    ),
+    "scatter-plots-and-error-bars": _practice(
+        "Compare a scatter plot with an error-bar plot using the supplied uncertainty column.",
+        "Build a scatter plot",
+        tab="graph",
+        extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty")),
+    ),
+    "uncertainty-calculations": _practice(
+        "Inspect the best, maximum, and minimum gradients calculated from the example Y uncertainties.",
+        "Calculate gradient uncertainty",
+        tab="stats",
+        mode="Pro",
+        extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty"), ("fit_model", "Linear")),
+    ),
+    "ib-gradient-uncertainty": _practice(
+        "Use the example error bars to rehearse an auditable IB-style max-min gradient calculation.",
+        "Try the IB gradient method",
+        tab="stats",
+        mode="Pro",
+        extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty"), ("fit_model", "Linear")),
+    ),
+    "logarithmic-axes": _practice(
+        "Switch the example Signal axis between linear and logarithmic scales and compare what each view emphasizes.",
+        "Compare linear and log axes",
+        tab="graph",
+        dataset="log",
+        extra_query=(("log_y", "1"),),
+    ),
+    "fits-and-statistics": _practice(
+        "Fit the curved example, inspect residuals, and compare the fit-quality evidence with the visible curve.",
+        "Explore fits and statistics",
+        tab="fit",
+        mode="Pro",
+        dataset="curve",
+        extra_query=(("fit_model", "Polynomial"), ("degree", "2")),
+    ),
+    "choosing-a-curve-fit": _practice(
+        "Compare linear, polynomial, and other models on the same curved data without judging by R squared alone.",
+        "Compare curve fits",
+        tab="fit",
+        mode="Pro",
+        dataset="curve",
+        extra_query=(("fit_model", "Polynomial"), ("degree", "2"), ("show_residuals", "1")),
+    ),
+    "outliers-and-data-cleaning": _practice(
+        "Inspect the unusual point relative to a quadratic baseline, highlight it, and decide whether removal is defensible.",
+        "Review a possible outlier",
+        tab="stats",
+        mode="Pro",
+        dataset="curve",
+        extra_query=(("fit_model", "Polynomial"), ("degree", "2"), ("stats_trend", "Selected fit model"), ("highlight_outliers", "1")),
+    ),
+    "comparing-two-groups": _practice(
+        "Run the available independent-group tests on Control and Treatment, then interpret effect size with the p-values.",
+        "Compare two groups",
+        tab="stats",
+        mode="Pro",
+        dataset="groups",
+        extra_query=(
+            ("group_col", "Group"),
+            ("study_series_a", '["Measurement","Control"]'),
+            ("study_series_b", '["Measurement","Treatment"]'),
+        ),
+    ),
+    "exporting": _practice(
+        "Choose a final format and dimensions, then download the figure, Python code, or statistical data.",
+        "Practice exporting",
+        tab="export",
+    ),
+    "saving-work": _practice(
+        "Change the sample table or graph, then open Saves to create a named browser or cloud project.",
+        "Practice saving a project",
+        tab="data",
+        workspace="data",
+    ),
+    "publication-ready-figures": _practice(
+        "Refine a complete example at its intended output size, then inspect the exported result independently.",
+        "Prepare a final figure",
+        tab="graph",
+        extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty"), ("fit_model", "Linear")),
+    ),
+}
+
+
 TUTORIAL_SECTIONS = (
     TutorialSection(
         slug="start-here",
@@ -747,6 +954,10 @@ def tutorial_slugs() -> tuple[str, ...]:
 
 def tutorial_sections() -> tuple[TutorialSection, ...]:
     return TUTORIAL_SECTIONS
+
+
+def tutorial_practice(slug: str) -> TutorialPractice | None:
+    return TUTORIAL_PRACTICES.get(slug)
 
 
 def _tutorial_lookup() -> dict[str, Tutorial]:
@@ -897,6 +1108,23 @@ def render_tutorial_page(slug: str) -> bytes | None:
         else '<a class="button primary compact" href="/">Open FigureCheck</a>'
     )
     image_path = tutorial_image_paths().get(tutorial.slug)
+    practice = tutorial_practice(tutorial.slug)
+    practice_html = ""
+    if practice is not None:
+        practice_html = f"""
+          <section class="tutorial-practice" aria-labelledby="tutorial-practice-title">
+            <div>
+              <p class="tutorial-practice-kicker">Hands-on example</p>
+              <h2 id="tutorial-practice-title">Try this in FigureCheck</h2>
+              <p>{escape(practice.description)}</p>
+              <small>Opens a small synthetic dataset in a new editable session.</small>
+            </div>
+            <form method="post" action="/tutorial/start">
+              <input type="hidden" name="slug" value="{escape(tutorial.slug, quote=True)}">
+              <button class="button primary" type="submit">{escape(practice.button_label)}</button>
+            </form>
+          </section>
+        """
     figure = ""
     if image_path:
         figure = (
@@ -948,6 +1176,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
           <p class="tutorial-eyebrow">{escape(tutorial.eyebrow)}</p>
           <h1>{escape(tutorial.title)}</h1>
           <p class="tutorial-lead">{escape(tutorial.lead)}</p>
+          {practice_html}
           {figure}
           {tutorial.content}
           <div class="tutorial-next">

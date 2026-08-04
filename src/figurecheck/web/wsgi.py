@@ -19,6 +19,7 @@ from figurecheck.web.app import (
     WEB_VERSION,
     _apply_table_query,
     _create_web_session,
+    _create_tutorial_session,
     _first,
     _friendly_error,
     _max_upload_bytes,
@@ -344,6 +345,11 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
     if path == "/new":
         _, fields = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)
         _, location = _create_web_session(blank_data_table(), "Untitled table", fields)
+        return _redirect(start_response, location)
+
+    if path == "/tutorial/start":
+        fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        _, location = _create_tutorial_session(_first(fields, "slug"))
         return _redirect(start_response, location)
 
     if path == "/project/restore":

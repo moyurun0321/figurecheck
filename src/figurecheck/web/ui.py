@@ -525,6 +525,25 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     background: #ffffff;
 }
 .tutorial-figure figcaption { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.tutorial-practice {
+    display: grid;
+    max-width: 820px;
+    margin: 24px 0 2px;
+    padding: 18px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+    border-left: 4px solid var(--accent);
+    border-radius: 6px;
+    background: var(--accent-soft);
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 18px;
+}
+.tutorial-practice h2 { margin: 0 0 6px; font-size: 19px; }
+.tutorial-practice p { margin: 0; line-height: 1.55; }
+.tutorial-practice small { display: block; margin-top: 7px; color: var(--muted); }
+.tutorial-practice-kicker { margin-bottom: 4px !important; color: var(--accent); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.tutorial-practice form { margin: 0; }
+.tutorial-practice .button { min-width: 190px; }
 .tutorial-search {
     display: grid;
     max-width: 820px;
@@ -597,6 +616,8 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     .tutorial-steps, .tutorial-hub-grid { grid-template-columns: 1fr; }
     .tutorial-search { grid-template-columns: 1fr; }
     .tutorial-search span { padding: 0; text-align: left; }
+    .tutorial-practice { grid-template-columns: 1fr; }
+    .tutorial-practice .button { width: 100%; min-width: 0; }
     .download-button { width: 100%; }
     .tab-button { padding-inline: 9px; }
     .workspace-toolbar strong { display: none; }

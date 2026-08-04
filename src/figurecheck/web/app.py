@@ -57,6 +57,7 @@ from figurecheck.web.tutorials import (
     load_example_image,
     render_tutorial_index,
     render_tutorial_page,
+    tutorial_practice,
 )
 from figurecheck.web.ui import brand_row, build_label, page
 from figurecheck.web.projects import restore_web_project, serialize_web_project
@@ -196,6 +197,27 @@ def _create_web_session(
         }
     )
     return sid, location
+
+
+def _create_tutorial_session(slug: str) -> tuple[str, str]:
+    practice = tutorial_practice(slug)
+    if practice is None:
+        raise ValueError("That tutorial practice could not be found.")
+    df = pd.DataFrame.from_records(practice.rows, columns=practice.columns)
+    sid, _ = _create_web_session(
+        df,
+        f"FigureCheck tutorial - {slug}",
+        {"workspace_mode": practice.mode, "language": "English", "theme": "System"},
+    )
+    pairs = [
+        ("sid", sid),
+        ("settings_present", "1"),
+        ("workspace_mode", practice.mode),
+        ("language", "English"),
+        ("theme", "System"),
+        *practice.query,
+    ]
+    return sid, "/?" + urlencode(pairs)
 
 
 def _restore_web_session(payload: object) -> tuple[str, str]:
@@ -1621,6 +1643,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_upload(body)
             elif parsed.path == "/new":
                 self._handle_new(body)
+            elif parsed.path == "/tutorial/start":
+                self._handle_tutorial_start(body)
             elif parsed.path == "/table":
                 self._handle_table(body)
             elif parsed.path == "/table/autosave":
@@ -1655,6 +1679,11 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
     def _handle_new(self, body: bytes) -> None:
         _, fields = _parse_multipart(self.headers.get("Content-Type", ""), body)
         _, location = _create_web_session(blank_data_table(), "Untitled table", fields)
+        self._redirect(location)
+
+    def _handle_tutorial_start(self, body: bytes) -> None:
+        fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        _, location = _create_tutorial_session(_first(fields, "slug"))
         self._redirect(location)
 
     def _handle_project_restore(self, body: bytes) -> None:

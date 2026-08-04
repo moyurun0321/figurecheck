@@ -21,6 +21,7 @@ from figurecheck.web.tutorials import (
     render_tutorial_index,
     render_tutorial_page,
     tutorial_image_paths,
+    tutorial_practice,
     tutorial_sections,
     tutorial_slugs,
 )
@@ -243,6 +244,22 @@ def test_tutorial_hub_and_images_are_crawlable_and_descriptive():
         assert payload is not None and payload.startswith(b"\x89PNG\r\n\x1a\n")
 
     assert load_example_image("../scientific-scatter-plot-with-error-bars.png") is None
+
+
+def test_every_tutorial_has_a_tailored_editable_practice_session():
+    for slug in tutorial_slugs():
+        html = render_tutorial_page(slug).decode("utf-8")
+        practice = tutorial_practice(slug)
+
+        assert practice is not None
+        assert "Try this in FigureCheck" in html
+        assert '<form method="post" action="/tutorial/start">' in html
+        assert f'name="slug" value="{slug}"' in html
+        assert practice.button_label in html
+        assert len(practice.columns) >= 2
+        assert len(practice.rows) >= 6
+
+    assert tutorial_practice("not-a-tutorial") is None
 
 
 def test_tutorials_are_grouped_once_into_clear_sections():
@@ -479,8 +496,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.21.0-figure.png" in app_html
-    assert "figurecheck-v0.21.0-plot.py" in app_html
+    assert "figurecheck-v0.21.1-figure.png" in app_html
+    assert "figurecheck-v0.21.1-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -545,4 +562,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.21.0-plot.py"' in python_link
+    assert 'download="figurecheck-v0.21.1-plot.py"' in python_link
