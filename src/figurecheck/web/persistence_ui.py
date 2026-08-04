@@ -106,6 +106,7 @@ body.modal-open { overflow: hidden; }
 .save-account-row > div { min-width: 0; flex: 1; }
 .save-account-row strong, .save-account-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .save-account-row small { margin-top: 3px; color: var(--muted); }
+.save-account-row .button[hidden] { display: none !important; }
 .save-create-row input { min-width: 0; flex: 1; }
 .save-status { margin: 0; padding: 9px 20px; background: var(--panel-soft); color: var(--muted); font-size: 12px; }
 .save-status.error { color: var(--danger); }
