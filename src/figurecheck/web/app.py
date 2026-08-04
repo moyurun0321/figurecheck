@@ -30,6 +30,7 @@ from figurecheck.core.data import (
     COMBINED_ROW_LABEL_COL,
     COMBINED_X_COL,
     COMBINED_Y_COL,
+    COMBINED_YERR_COL,
     blank_data_table,
     clean_combined_xy,
     guess_label,
@@ -44,7 +45,12 @@ from figurecheck.core.models import FigureSpec
 from figurecheck.core.overfitting import assess_fit_overfitting
 from figurecheck.core.plotting import create_figure
 from figurecheck.core.reviewer import review_figure
-from figurecheck.core.statistics import describe_xy, detect_xy_outliers
+from figurecheck.core.statistics import (
+    GradientUncertainty,
+    describe_xy,
+    detect_xy_outliers,
+    gradient_uncertainty,
+)
 from figurecheck.desktop.translations import LANGUAGES, translate
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.tutorials import (
@@ -843,6 +849,35 @@ def _fmt(value: float | None, digits: int = 4) -> str:
     return f"{value:.{digits}g}"
 
 
+def _gradient_uncertainty_result(
+    clean: pd.DataFrame,
+    spec: FigureSpec,
+    analysis_y_col: str,
+) -> tuple[GradientUncertainty | None, str]:
+    if not spec.yerr_col:
+        return None, "Choose a Y-error column to calculate gradient uncertainty."
+    if analysis_y_col != spec.y_col:
+        return None, "The selected Y-error column is available only for the primary Y series."
+    if spec.y_transform != "None" or spec.y_calc_op != "None":
+        return None, (
+            "Create a propagated uncertainty column before calculating gradient bounds for a "
+            "transformed or calculated Y axis."
+        )
+    if COMBINED_YERR_COL not in clean.columns:
+        return None, "No usable Y uncertainties are available for this series."
+    result = gradient_uncertainty(
+        clean[COMBINED_X_COL].to_numpy(dtype=float),
+        clean[COMBINED_Y_COL].to_numpy(dtype=float),
+        pd.to_numeric(clean[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float),
+    )
+    if result.best_gradient is None:
+        return None, "At least two uncertain points with different X values are required."
+    return result, (
+        "Endpoint method using symmetric Y error bars at the minimum and maximum X values; "
+        "X uncertainty is not included."
+    )
+
+
 def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
     clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
     fit = fit_curve(
@@ -875,6 +910,25 @@ def _statistics_html(
     if stats_trend == "Selected fit model" and fit is not None and len(fit.y_fit) == len(y):
         baseline = np.asarray(fit.y_fit, dtype=float)
     summary = describe_xy(x, y, baseline)
+    analysis_y_col = spec.analysis_y_col or spec.y_col
+    gradient, gradient_note = _gradient_uncertainty_result(clean, spec, analysis_y_col)
+    if gradient is None:
+        gradient_metrics = ""
+    else:
+        gradient_percentage = (
+            "n/a"
+            if gradient.percentage_uncertainty is None
+            else f"{_fmt(gradient.percentage_uncertainty)}%"
+        )
+        gradient_metrics = f"""
+        <div class="metric"><b>Points used</b><span>{gradient.count}</span></div>
+        <div class="metric"><b>X endpoints</b><span>{_fmt(gradient.x_min)} to {_fmt(gradient.x_max)}</span></div>
+        <div class="metric"><b>Best gradient</b><span>{_fmt(gradient.best_gradient)}</span></div>
+        <div class="metric"><b>Minimum gradient</b><span>{_fmt(gradient.minimum_gradient)}</span></div>
+        <div class="metric"><b>Maximum gradient</b><span>{_fmt(gradient.maximum_gradient)}</span></div>
+        <div class="metric"><b>Gradient uncertainty</b><span>+/- {_fmt(gradient.absolute_uncertainty)}</span></div>
+        <div class="metric"><b>Percentage uncertainty</b><span>{gradient_percentage}</span></div>
+        """
     overview = f"""
     <div class="metric-grid">
       <div class="metric"><b>Usable points</b><span>{summary.count}</span></div>
@@ -883,6 +937,12 @@ def _statistics_html(
       <div class="metric"><b>Residual RMSE</b><span>{_fmt(summary.residual_rmse)}</span></div>
     </div>
     <p class="note">Residual spread is measured relative to the selected fit when available; otherwise a linear trend is used.</p>
+    <div class="stats-card">
+      <p><b>Gradient uncertainty</b></p>
+      <div class="metric-grid">{gradient_metrics}</div>
+      <p class="note">{escape(gradient_note)}</p>
+      <p class="note"><a href="/tutorial/uncertainty-calculations">Uncertainty calculation guide</a> &middot; <a href="/tutorial/ib-gradient-uncertainty">IB gradient uncertainty guide</a></p>
+    </div>
     """
     outliers = detect_xy_outliers(x, y, spec.outlier_method, baseline)
     row_labels = clean[COMBINED_ROW_LABEL_COL].astype(str).to_numpy()
@@ -1436,6 +1496,16 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
     writer.writerow(["Metric", "Value"])
     for key, value in vars(stats).items():
         writer.writerow([key, "" if value is None else value])
+    gradient, gradient_note = _gradient_uncertainty_result(
+        clean,
+        spec,
+        spec.analysis_y_col or spec.y_col,
+    )
+    writer.writerow([])
+    writer.writerow(["Gradient uncertainty method", gradient_note])
+    if gradient is not None:
+        for key, value in vars(gradient).items():
+            writer.writerow([f"gradient_{key}", "" if value is None else value])
     return output.getvalue().encode("utf-8-sig")
 
 

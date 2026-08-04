@@ -262,6 +262,47 @@ def test_blank_table_can_start_without_a_file_and_build_a_figure_dataset() -> No
     app.processEvents()
 
 
+def test_desktop_stats_reports_and_exports_gradient_uncertainty() -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.update_figure = lambda: None
+    window._set_loaded_dataframe(
+        pd.DataFrame(
+            {
+                "x": [0, 1, 2, 3],
+                "y": [1, 3, 5, 7],
+                "dy": [0.2, 0.2, 0.2, 0.2],
+            }
+        ),
+        None,
+    )
+    window.x_combo.setCurrentText("x")
+    window.y_combo.setCurrentText("y")
+    window.yerr_combo.setCurrentText("dy")
+    window.populate_analysis_series_combos()
+    spec = window.make_spec()
+
+    window.update_statistics_result(spec)
+    summary = window.stats_box.toPlainText()
+    exported = window._stat_export_rows(spec)
+
+    assert "Gradient uncertainty" in summary
+    assert "best gradient" in summary
+    assert "+/- 0.133333" in summary
+    gradient_metrics = {
+        row["metric"]: row["value"]
+        for row in exported
+        if row["section"] == "gradient uncertainty"
+    }
+    assert "best_gradient" in gradient_metrics
+    assert "minimum_gradient" in gradient_metrics
+    assert "maximum_gradient" in gradient_metrics
+    assert "absolute_uncertainty" in gradient_metrics
+
+    window.close()
+    app.processEvents()
+
+
 def test_spreadsheet_table_pastes_cell_ranges_and_tracks_unsaved_edits() -> None:
     app = QApplication.instance() or QApplication([])
     window = MainWindow()

@@ -50,6 +50,18 @@ class BivariateStatistics:
 
 
 @dataclass(frozen=True)
+class GradientUncertainty:
+    count: int
+    x_min: float | None
+    x_max: float | None
+    best_gradient: float | None
+    minimum_gradient: float | None
+    maximum_gradient: float | None
+    absolute_uncertainty: float | None
+    percentage_uncertainty: float | None
+
+
+@dataclass(frozen=True)
 class ChiSquareComparison:
     count: int
     chi_square: float | None
@@ -185,6 +197,67 @@ def _linear_fit(x: np.ndarray, y: np.ndarray) -> tuple[float, float, np.ndarray]
     slope, intercept = np.linalg.lstsq(design, y, rcond=None)[0]
     y_fit = slope * x + intercept
     return float(slope), float(intercept), y_fit
+
+
+def gradient_uncertainty(
+    x_values: np.ndarray | list[float],
+    y_values: np.ndarray | list[float],
+    y_uncertainties: np.ndarray | list[float],
+) -> GradientUncertainty:
+    """Estimate endpoint gradient bounds from symmetric Y uncertainties.
+
+    The steepest and shallowest gradients join the outer edges of the error bars
+    at the minimum and maximum X values. This is the common graphical endpoint
+    method; it does not include X uncertainty or replace regression uncertainty.
+    """
+    x = np.asarray(x_values, dtype=float)
+    y = np.asarray(y_values, dtype=float)
+    uncertainty = np.asarray(y_uncertainties, dtype=float)
+    if x.shape != y.shape or x.shape != uncertainty.shape:
+        raise ValueError("X, Y, and Y uncertainty must contain the same number of values.")
+
+    finite = np.isfinite(x) & np.isfinite(y) & np.isfinite(uncertainty) & (uncertainty >= 0)
+    x = x[finite]
+    y = y[finite]
+    uncertainty = uncertainty[finite]
+    unavailable = GradientUncertainty(len(x), None, None, None, None, None, None, None)
+    if len(x) < 2:
+        return unavailable
+
+    x_min = float(np.min(x))
+    x_max = float(np.max(x))
+    x_span = x_max - x_min
+    if np.isclose(x_span, 0.0, atol=1e-12):
+        return unavailable
+
+    endpoint_tolerance = max(abs(x_min), abs(x_max), 1.0) * 1e-12
+    left = np.isclose(x, x_min, rtol=0.0, atol=endpoint_tolerance)
+    right = np.isclose(x, x_max, rtol=0.0, atol=endpoint_tolerance)
+    left_lower = float(np.min(y[left] - uncertainty[left]))
+    left_upper = float(np.max(y[left] + uncertainty[left]))
+    right_lower = float(np.min(y[right] - uncertainty[right]))
+    right_upper = float(np.max(y[right] + uncertainty[right]))
+
+    best_gradient, _, _ = _linear_fit(x, y)
+    maximum_gradient = (right_upper - left_lower) / x_span
+    minimum_gradient = (right_lower - left_upper) / x_span
+    absolute_uncertainty = abs(maximum_gradient - minimum_gradient) / 2.0
+    percentage_uncertainty = None
+    if not np.isclose(best_gradient, 0.0, atol=1e-12):
+        percentage_uncertainty = absolute_uncertainty / abs(best_gradient) * 100.0
+
+    return GradientUncertainty(
+        count=int(len(x)),
+        x_min=x_min,
+        x_max=x_max,
+        best_gradient=float(best_gradient),
+        minimum_gradient=float(minimum_gradient),
+        maximum_gradient=float(maximum_gradient),
+        absolute_uncertainty=float(absolute_uncertainty),
+        percentage_uncertainty=(
+            None if percentage_uncertainty is None else float(percentage_uncertainty)
+        ),
+    )
 
 
 def describe_xy(

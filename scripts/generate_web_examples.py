@@ -86,6 +86,69 @@ def scatter_with_error_bars() -> None:
     )
 
 
+def gradient_uncertainty_bounds() -> None:
+    x = np.arange(0, 7, dtype=float)
+    y = np.array([1.1, 3.5, 5.6, 8.4, 10.2, 13.0, 15.1])
+    uncertainty = np.array([0.45, 0.55, 0.5, 0.65, 0.55, 0.7, 0.75])
+    x_line = np.linspace(x.min(), x.max(), 200)
+
+    best_slope, best_intercept = np.polyfit(x, y, 1)
+    max_slope = ((y[-1] + uncertainty[-1]) - (y[0] - uncertainty[0])) / (x[-1] - x[0])
+    min_slope = ((y[-1] - uncertainty[-1]) - (y[0] + uncertainty[0])) / (x[-1] - x[0])
+    max_line = (y[0] - uncertainty[0]) + max_slope * (x_line - x[0])
+    min_line = (y[0] + uncertainty[0]) + min_slope * (x_line - x[0])
+
+    fig, ax = plt.subplots(layout="constrained")
+    ax.errorbar(
+        x,
+        y,
+        yerr=uncertainty,
+        fmt="o",
+        color=BLUE,
+        ecolor="#7fb0d8",
+        capsize=4,
+        markersize=7,
+        label="Measurements with Y uncertainty",
+        zorder=4,
+    )
+    ax.plot(
+        x_line,
+        best_slope * x_line + best_intercept,
+        color=GREEN,
+        linewidth=2.5,
+        label=f"Best gradient = {best_slope:.2f}",
+    )
+    ax.plot(
+        x_line,
+        max_line,
+        color=RED,
+        linewidth=2,
+        linestyle="--",
+        label=f"Maximum gradient = {max_slope:.2f}",
+    )
+    ax.plot(
+        x_line,
+        min_line,
+        color=GOLD,
+        linewidth=2,
+        linestyle="--",
+        label=f"Minimum gradient = {min_slope:.2f}",
+    )
+    ax.set(
+        title="Estimate gradient uncertainty from endpoint error bars",
+        xlabel="Independent variable, x (unit)",
+        ylabel="Dependent variable, y (unit)",
+    )
+    ax.grid(True)
+    ax.legend(loc="upper left")
+    _save(
+        fig,
+        "uncertainty-max-min-gradient.png",
+        "Maximum and minimum gradient uncertainty calculation",
+        "Best, maximum, and minimum gradient lines through symmetric Y error bars.",
+    )
+
+
 def linear_versus_logarithmic() -> None:
     rng = np.random.default_rng(27)
     concentration = np.arange(1, 10)
@@ -229,6 +292,7 @@ def two_group_distributions() -> None:
 def main() -> None:
     _style()
     scatter_with_error_bars()
+    gradient_uncertainty_bounds()
     linear_versus_logarithmic()
     polynomial_overfitting()
     outlier_relative_to_trend()

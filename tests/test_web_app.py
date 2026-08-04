@@ -13,6 +13,7 @@ from figurecheck.web.app import (
     _series_choices,
     _settings_from_query,
     _spec_from_query,
+    _stats_csv,
     _updated_table_from_query,
 )
 from figurecheck.web.tutorials import (
@@ -170,6 +171,8 @@ def test_named_tutorial_pages_explain_the_main_workflows():
         "spreadsheet-formulas",
         "better-graphs",
         "scatter-plots-and-error-bars",
+        "uncertainty-calculations",
+        "ib-gradient-uncertainty",
         "logarithmic-axes",
         "fits-and-statistics",
         "choosing-a-curve-fit",
@@ -187,6 +190,8 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     fit_tutorial = render_tutorial_page("choosing-a-curve-fit").decode("utf-8")
     outlier_tutorial = render_tutorial_page("outliers-and-data-cleaning").decode("utf-8")
     comparison_tutorial = render_tutorial_page("comparing-two-groups").decode("utf-8")
+    uncertainty_tutorial = render_tutorial_page("uncertainty-calculations").decode("utf-8")
+    ib_tutorial = render_tutorial_page("ib-gradient-uncertainty").decode("utf-8")
     export_tutorial = render_tutorial_page("exporting").decode("utf-8")
     saving_tutorial = render_tutorial_page("saving-work").decode("utf-8")
     publication_tutorial = render_tutorial_page("publication-ready-figures").decode("utf-8")
@@ -199,6 +204,10 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     assert "training and validation errors" in fit_tutorial
     assert "relative to a model" in outlier_tutorial
     assert "Welch's t-test" in comparison_tutorial
+    assert "Gradient uncertainty" in uncertainty_tutorial
+    assert "m<sub>max</sub>" in uncertainty_tutorial
+    assert "IB-style max-min gradient working" in ib_tutorial
+    assert "Official IB Physics markscheme example" in ib_tutorial
     assert "Export Python code" in export_tutorial
     assert "Browser autosave" in saving_tutorial
     assert "private cloud sync" in saving_tutorial
@@ -237,6 +246,50 @@ def test_system_theme_uses_browser_preference_and_saved_override():
     assert "prefers-color-scheme: dark" in html
     assert "figurecheck-preferences" in html
     assert 'if (theme === "light" || theme === "dark")' in html
+
+
+def test_web_stats_calculates_endpoint_gradient_uncertainty_and_exports_it():
+    df = pd.DataFrame(
+        {
+            "x": [0, 1, 2, 3],
+            "y": [1, 3, 5, 7],
+            "dy": [0.2, 0.2, 0.2, 0.2],
+        }
+    )
+    query = {
+        "x_col": ["x"],
+        "y_col": ["y"],
+        "yerr_col": ["dy"],
+        "active_tab": ["stats"],
+    }
+    html = _render_app_page("gradient", df, query, "data.csv").decode("utf-8")
+    spec = _spec_from_query(df, query, "data.csv")
+    exported = _stats_csv(df, "data.csv", spec, _settings_from_query(query)).decode("utf-8-sig")
+
+    assert "Gradient uncertainty" in html
+    assert "Best gradient" in html
+    assert "Minimum gradient" in html
+    assert "Maximum gradient" in html
+    assert "+/- 0.1333" in html
+    assert "6.667%" in html
+    assert 'href="/tutorial/uncertainty-calculations"' in html
+    assert "gradient_best_gradient," in exported
+    assert "gradient_minimum_gradient," in exported
+    assert "gradient_maximum_gradient," in exported
+    assert "gradient_absolute_uncertainty," in exported
+    assert "gradient_percentage_uncertainty," in exported
+
+
+def test_web_gradient_uncertainty_requires_propagation_for_transformed_y():
+    df = pd.DataFrame({"x": [1, 2, 3], "y": [2, 4, 8], "dy": [0.1, 0.2, 0.4]})
+    html = _render_app_page(
+        "transformed-gradient",
+        df,
+        {"x_col": ["x"], "y_col": ["y"], "yerr_col": ["dy"], "y_transform": ["ln(x)"]},
+        "data.csv",
+    ).decode("utf-8")
+
+    assert "Create a propagated uncertainty column" in html
 
 
 def test_web_matches_desktop_shell_and_updates_automatically():
@@ -374,8 +427,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.19.0-figure.png" in app_html
-    assert "figurecheck-v0.19.0-plot.py" in app_html
+    assert "figurecheck-v0.20.0-figure.png" in app_html
+    assert "figurecheck-v0.20.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -440,4 +493,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.19.0-plot.py"' in python_link
+    assert 'download="figurecheck-v0.20.0-plot.py"' in python_link

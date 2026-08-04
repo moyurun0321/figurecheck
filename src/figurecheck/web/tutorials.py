@@ -218,6 +218,111 @@ TUTORIALS = (
         ),
     ),
     Tutorial(
+        slug="uncertainty-calculations",
+        title="Calculate measurement and gradient uncertainty",
+        eyebrow="Uncertainty calculations",
+        lead=(
+            "Choose an uncertainty that matches the measurement process, propagate it through "
+            "calculations, and estimate gradient bounds from error bars without overstating precision."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Start with what the uncertainty represents</h2>
+          <ul>
+            <li><strong>Instrument resolution</strong> limits how finely a device can be read. A justified reading uncertainty may be based on the smallest division, display resolution, or manufacturer specification.</li>
+            <li><strong>Repeated measurements</strong> show random variation. Standard deviation describes their spread; uncertainty in a mean answers a different question.</li>
+            <li><strong>A fitted parameter uncertainty</strong> describes uncertainty from a model and its assumptions. It is not automatically the same as measurement uncertainty.</li>
+          </ul>
+          <p>State the source and meaning of every uncertainty. Do not choose an uncertainty solely because it produces attractive error bars.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Propagate uncertainty through a calculation</h2>
+          <ul>
+            <li>For a conservative sum or difference, add the absolute uncertainties.</li>
+            <li>For a conservative product or quotient, add relative or percentage uncertainties.</li>
+            <li>For a power, multiply the relative uncertainty by the absolute value of the power.</li>
+            <li>Root-sum-square propagation can be appropriate for independent random uncertainties, but only when its assumptions match the experiment.</li>
+          </ul>
+          <p class="tutorial-note">Keep extra digits during calculation. Round the uncertainty sensibly at the end, then round the measured value to the same decimal place.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Calculate maximum and minimum gradients</h2>
+          <p>For symmetric Y error bars, FigureCheck uses the points at the smallest and largest X values. The steepest line joins the lower edge of the left error bar to the upper edge of the right error bar. The shallowest line uses the opposite edges.</p>
+          <p><strong>Gradient uncertainty:</strong> &Delta;m = (m<sub>max</sub> - m<sub>min</sub>) / 2</p>
+          <p><strong>Percentage uncertainty:</strong> 100 &times; &Delta;m / |m<sub>best</sub>|</p>
+          <p class="tutorial-note tutorial-warning">This endpoint method includes symmetric Y uncertainty only. If X has uncertainty, or Y has been transformed or calculated, propagate those uncertainties first or use a method designed for errors in both axes.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Use the result in FigureCheck</h2>
+          <ol>
+            <li>Select X, Y, and the matching Y-error column in Data.</li>
+            <li>Open Stats and choose the visible series to inspect.</li>
+            <li>Read the best, minimum, and maximum gradients and the calculated uncertainty.</li>
+            <li>Export stat data to preserve the method note and numerical result.</li>
+          </ol>
+        </section>
+        """,
+        image_filename="uncertainty-max-min-gradient.png",
+        image_alt=(
+            "Scientific graph with vertical error bars and best, maximum, and minimum gradient "
+            "lines used to estimate slope uncertainty"
+        ),
+        image_caption=(
+            "The endpoint method estimates a range of gradients consistent with the outer edges "
+            "of the first and last Y error bars."
+        ),
+    ),
+    Tutorial(
+        slug="ib-gradient-uncertainty",
+        title="IB Physics guide to uncertainty and max-min gradients",
+        eyebrow="IB Physics uncertainty",
+        lead=(
+            "Present uncertainty, error bars, maximum and minimum gradients, and a concise worked "
+            "result suitable for an IB Physics scientific investigation."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Why this method appears in IB Physics</h2>
+          <p>IB describes data analysis and the limitations of scientific methods as core parts of Diploma Programme Physics. An official Physics markscheme also demonstrates a maximum-gradient line drawn through opposite error-bar extremes. This guide turns that graphical method into a repeatable calculation.</p>
+          <p class="tutorial-note"><a href="https://www.ibo.org/programmes/diploma-programme/curriculum/sciences/physics/">IB Diploma Programme Physics</a> &middot; <a href="https://www.ibo.org/globalassets/new-structure/university-admission/pdfs/subject-guides-documents/hl-mark-scheme-paper-1b--physics.pdf">Official IB Physics markscheme example</a></p>
+        </section>
+        <section class="tutorial-section">
+          <h2>What your graph should communicate</h2>
+          <ul>
+            <li>Put the independent variable on X and the dependent variable on Y, with quantity and unit in each axis label.</li>
+            <li>Include justified uncertainty for measured quantities and explain whether it comes from resolution, repeated trials, or another source.</li>
+            <li>Plot error bars when they are meaningful and visible. Explain any bars that are smaller than the plotted marker.</li>
+            <li>Use a line of best fit supported by the expected relationship; do not connect measurements point to point unless their sequence is meaningful.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>IB-style max-min gradient working</h2>
+          <ol>
+            <li>Calculate the best gradient using two well-separated points on the fitted line, not necessarily two raw data points.</li>
+            <li>For the maximum gradient, use a line from the lower end of the left endpoint error bar to the upper end of the right endpoint error bar.</li>
+            <li>For the minimum gradient, reverse those error-bar extremes.</li>
+            <li>Calculate &Delta;m = (m<sub>max</sub> - m<sub>min</sub>) / 2.</li>
+            <li>Report the result as m = m<sub>best</sub> &plusmn; &Delta;m, including units.</li>
+          </ol>
+          <p class="tutorial-note">FigureCheck performs these endpoint calculations from the selected symmetric Y-error column. Keep one worked substitution in your report so the method is auditable.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Write the interpretation, not only the arithmetic</h2>
+          <p>Explain whether the gradient range supports the expected value or model, identify the dominant sources of uncertainty, and distinguish random spread from systematic limitations. Discuss how a realistic improvement would reduce the important uncertainty.</p>
+          <p class="tutorial-note tutorial-warning">Course guidance and teacher instructions take priority. FigureCheck supports the analysis; it does not award marks or guarantee that a particular presentation satisfies an assessment criterion.</p>
+        </section>
+        """,
+        image_filename="uncertainty-max-min-gradient.png",
+        image_alt=(
+            "IB Physics uncertainty graph showing error bars with best-fit, maximum-gradient, "
+            "and minimum-gradient lines"
+        ),
+        image_caption=(
+            "A clear max-min gradient construction makes the uncertainty calculation visible and "
+            "easy to audit in a scientific investigation."
+        ),
+    ),
+    Tutorial(
         slug="logarithmic-axes",
         title="Use logarithmic axes without misleading readers",
         eyebrow="Logarithmic axes",

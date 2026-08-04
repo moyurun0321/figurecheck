@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QTextEdit,
     QToolBar,
     QToolButton,
@@ -82,6 +83,7 @@ create_figure = None
 fit_curve = None
 review_figure = None
 describe_xy = None
+gradient_uncertainty = None
 compare_t_test = None
 compare_mann_whitney = None
 compare_ks = None
@@ -123,6 +125,7 @@ def _load_runtime_dependencies() -> None:
     global fit_curve
     global review_figure
     global describe_xy
+    global gradient_uncertainty
     global compare_t_test
     global compare_mann_whitney
     global compare_ks
@@ -185,6 +188,7 @@ def _load_runtime_dependencies() -> None:
     from figurecheck.core.statistics import compare_t_test as compare_t_test_func
     from figurecheck.core.statistics import describe_xy as describe_xy_func
     from figurecheck.core.statistics import detect_xy_outliers as detect_xy_outliers_func
+    from figurecheck.core.statistics import gradient_uncertainty as gradient_uncertainty_func
     from figurecheck.core.classification_study import compare_series_distributions as compare_series_distributions_func
     from figurecheck.core.classification_study import run_classification_study as run_classification_study_func
 
@@ -205,6 +209,7 @@ def _load_runtime_dependencies() -> None:
     fit_curve = fit_curve_func
     review_figure = review_figure_func
     describe_xy = describe_xy_func
+    gradient_uncertainty = gradient_uncertainty_func
     compare_t_test = compare_t_test_func
     compare_mann_whitney = compare_mann_whitney_func
     compare_ks = compare_ks_func
@@ -2300,8 +2305,9 @@ class MainWindow(QMainWindow):
         self.review_box.setReadOnly(True)
         self.review_box.setPlaceholderText("Reviewer findings will appear here.")
 
-        self.stats_box = QTextEdit()
+        self.stats_box = QTextBrowser()
         self.stats_box.setReadOnly(True)
+        self.stats_box.setOpenExternalLinks(True)
         self.stats_box.setPlaceholderText("Statistics and suggested outliers will appear here.")
 
         self.outlier_list = QListWidget()
@@ -6345,6 +6351,35 @@ class MainWindow(QMainWindow):
             return
         self.fit_history_box.setPlainText("\n".join(self.fit_check_history))
 
+    def _gradient_uncertainty_for_selection(
+        self,
+        selected_xy: "pd.DataFrame",
+        spec: FigureSpec,
+        analysis_y_col: str,
+    ) -> tuple[object | None, str]:
+        if not spec.yerr_col:
+            return None, "Choose a Y-error column to calculate gradient uncertainty."
+        if analysis_y_col != spec.y_col:
+            return None, "The selected Y-error column is available only for the primary Y series."
+        if spec.y_transform != "None" or spec.y_calc_op != "None":
+            return None, (
+                "Create a propagated uncertainty column before calculating gradient bounds for "
+                "a transformed or calculated Y axis."
+            )
+        if COMBINED_YERR_COL not in selected_xy.columns:
+            return None, "No usable Y uncertainties are available for this series."
+        result = gradient_uncertainty(
+            selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
+            selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),
+            pd.to_numeric(selected_xy[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float),
+        )
+        if result.best_gradient is None:
+            return None, "At least two uncertain points with different X values are required."
+        return result, (
+            "Endpoint method using symmetric Y error bars at the minimum and maximum X values; "
+            "X uncertainty is not included."
+        )
+
     def update_statistics_result(self, spec: FigureSpec | None) -> None:
         if self.df is None or spec is None:
             self.current_outlier_row_labels = []
@@ -6400,6 +6435,35 @@ class MainWindow(QMainWindow):
         linear_reference = "n/a"
         if stats.slope is not None and stats.intercept is not None:
             linear_reference = f"y = {fmt(stats.slope)}x + {fmt(stats.intercept)}"
+
+        gradient, gradient_note = self._gradient_uncertainty_for_selection(
+            selected_xy,
+            spec,
+            analysis_y_col,
+        )
+        if gradient is None:
+            gradient_rows = [("status", gradient_note)]
+        else:
+            percentage = (
+                "n/a"
+                if gradient.percentage_uncertainty is None
+                else f"{fmt(gradient.percentage_uncertainty)}%"
+            )
+            gradient_rows = [
+                ("points used", str(gradient.count)),
+                ("x endpoints", f"{fmt(gradient.x_min)} to {fmt(gradient.x_max)}"),
+                ("best gradient", fmt(gradient.best_gradient)),
+                ("minimum gradient", fmt(gradient.minimum_gradient)),
+                ("maximum gradient", fmt(gradient.maximum_gradient)),
+                ("gradient uncertainty", f"+/- {fmt(gradient.absolute_uncertainty)}"),
+                ("percentage uncertainty", percentage),
+                ("method", gradient_note),
+            ]
+        gradient_card = card("Gradient uncertainty", gradient_rows) + (
+            "<div class='guide-links'><a href='https://figurecheck.app/tutorial/uncertainty-calculations'>"
+            "Uncertainty calculation guide</a> &nbsp;|&nbsp; "
+            "<a href='https://figurecheck.app/tutorial/ib-gradient-uncertainty'>IB guide</a></div>"
+        )
 
         comparison_card = ""
         distribution_card = ""
@@ -6603,6 +6667,8 @@ class MainWindow(QMainWindow):
             .badge {{ display: inline-block; border-radius: 4px; padding: 3px 7px; font-weight: 700; }}
             .ok {{ color: #174b31; background: #e8f6ee; }}
             .warn {{ color: #6e2424; background: #fdecec; }}
+            .guide-links {{ margin: -4px 0 12px 2px; }}
+            a {{ color: #2385d0; }}
         </style>
         <div class="hero">
             <div class="title">Statistical summary</div>
@@ -6616,6 +6682,7 @@ class MainWindow(QMainWindow):
             ("Spearman rho", f"{fmt(stats.spearman_r)} (p={fmt(stats.spearman_p_value)})"),
             ("slope p-value", fmt(stats.slope_p_value)),
         ])}
+        {gradient_card}
         {comparison_card}
         {distribution_card}
         {residual_comparison_card}
@@ -6725,6 +6792,15 @@ class MainWindow(QMainWindow):
         add("relationship", "Pearson p-value", stats.pearson_p_value, analysis_label)
         add("relationship", "Spearman rho", stats.spearman_r, analysis_label)
         add("relationship", "Spearman p-value", stats.spearman_p_value, analysis_label)
+        gradient, gradient_note = self._gradient_uncertainty_for_selection(
+            selected_xy,
+            spec,
+            analysis_y_col,
+        )
+        add("gradient uncertainty", "method", gradient_note, analysis_label)
+        if gradient is not None:
+            for metric, value in asdict(gradient).items():
+                add("gradient uncertainty", metric, value, analysis_label)
         add("residuals", "baseline", baseline_label, analysis_label, note="Outliers and residual spread are relative to this baseline.")
         add("residuals", "RMSE", stats.residual_rmse, analysis_label)
         add("residuals", "1 residual SD", stats.residual_standard_deviation, analysis_label)

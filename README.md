@@ -1,4 +1,4 @@
-# FigureCheck v0.19.0
+# FigureCheck v0.20.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -24,6 +24,7 @@ This starter repo is structured as a real project, not a single prototype file.
 - Optional residual panel
 - Per-series fits, residual bands, fit diagnostics, and ML-assisted overfitting checks
 - Bivariate statistics, X-adjusted two-series comparisons, effect sizes, and outlier tools
+- Maximum/minimum-gradient uncertainty from selected symmetric Y error bars
 - Rule-based figure reviewer with plain-language findings
 - PNG, JPEG, SVG, and PDF export
 - Statistical CSV export with source and build provenance
@@ -31,8 +32,8 @@ This starter repo is structured as a real project, not a single prototype file.
 - Light, dark, and system themes with adjustable UI size
 - Local web companion app
 - Automatic browser saves, named projects, and optional private Supabase cloud sync
-- Search-friendly web learning centre with guides for data, graph design, error bars,
-  logarithmic axes, curve fitting, outliers, group comparisons, exporting, and saving work
+- Search-friendly web learning centre with guides for data, graph design, uncertainty,
+  IB Physics gradient work, logarithmic axes, fitting, outliers, comparisons, and exporting
 - Crawlable scientific example images with descriptive captions and image-sitemap entries
 - Production-ready web entry point and Render deployment configuration
 - Automated tests for data, fitting, plotting, review, statistics, ML diagnostics, and web behavior
@@ -91,9 +92,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v0.19.0-windows\FigureCheck.exe
-output\FigureCheck-v0.19.0-windows.zip
-output\FigureCheck-v0.19.0-windows.zip.sha256.txt
+output\FigureCheck-v0.20.0-windows\FigureCheck.exe
+output\FigureCheck-v0.20.0-windows.zip
+output\FigureCheck-v0.20.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -131,7 +132,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v0.19.0 interface and runs behind
+The public web build keeps the FigureCheck v0.20.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

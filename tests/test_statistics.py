@@ -18,6 +18,7 @@ from figurecheck.core.statistics import (
     detect_outliers,
     detect_xy_outliers,
     trend_band,
+    gradient_uncertainty,
 )
 
 
@@ -56,6 +57,45 @@ def test_describe_xy_reports_relationship_statistics():
     assert abs(stats.r_squared - 1) < 1e-12
     assert stats.pearson_r is not None
     assert abs(stats.pearson_r - 1) < 1e-12
+
+
+def test_gradient_uncertainty_uses_endpoint_error_bar_extremes():
+    result = gradient_uncertainty(
+        [0, 1, 2, 3],
+        [1, 3, 5, 7],
+        [0.2, 0.2, 0.2, 0.2],
+    )
+
+    assert result.count == 4
+    assert result.best_gradient is not None
+    assert abs(result.best_gradient - 2.0) < 1e-12
+    assert result.minimum_gradient is not None
+    assert abs(result.minimum_gradient - (5.6 / 3.0)) < 1e-12
+    assert result.maximum_gradient is not None
+    assert abs(result.maximum_gradient - (6.4 / 3.0)) < 1e-12
+    assert result.absolute_uncertainty is not None
+    assert abs(result.absolute_uncertainty - (0.4 / 3.0)) < 1e-12
+    assert result.percentage_uncertainty is not None
+    assert abs(result.percentage_uncertainty - (20.0 / 3.0)) < 1e-12
+
+
+def test_gradient_uncertainty_uses_outer_envelope_for_repeated_endpoints():
+    result = gradient_uncertainty(
+        [0, 0, 2, 2],
+        [1.0, 1.2, 5.0, 4.8],
+        [0.1, 0.2, 0.3, 0.1],
+    )
+
+    assert result.maximum_gradient == (5.3 - 0.9) / 2
+    assert result.minimum_gradient == (4.7 - 1.4) / 2
+
+
+def test_gradient_uncertainty_is_unavailable_without_x_span():
+    result = gradient_uncertainty([1, 1, 1], [2, 3, 4], [0.1, 0.1, 0.1])
+
+    assert result.count == 3
+    assert result.best_gradient is None
+    assert result.absolute_uncertainty is None
 
 
 def test_t_test_comparison_reports_significant_mean_difference():
