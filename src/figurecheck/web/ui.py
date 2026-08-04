@@ -150,7 +150,8 @@ h3 { color: var(--muted); font-size: 12px; margin: 12px 0 7px; }
 }
 .controls-inner { display: flex; min-height: 100%; flex-direction: column; padding: 14px 16px 12px; }
 .brand-row { display: flex; min-height: 38px; flex: 0 0 auto; align-items: center; gap: 8px; margin-bottom: 2px; }
-.brand-title { color: var(--text); font-size: 20px; font-weight: 700; text-decoration: none; }
+.brand-title { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-size: 20px; font-weight: 700; text-decoration: none; }
+.brand-mark { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 4px; object-fit: cover; }
 .brand-title:hover { color: var(--accent); }
 .brand-title:focus-visible { border-radius: 3px; outline: 2px solid var(--focus); outline-offset: 3px; }
 .version-badge {
@@ -528,6 +529,7 @@ html[data-theme="dark"] .tutorial-tour-progress { color: #c9bcff; }
 .upload-page { min-height: 100vh; overflow: auto; padding: 28px; background: var(--bg); }
 .startup { width: min(760px, 100%); margin: 5vh auto 0; }
 .startup-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+.startup-brand .brand-mark { width: 30px; height: 30px; flex-basis: 30px; }
 .startup-card { padding: 22px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
 .startup-intro { color: var(--muted); line-height: 1.5; }
 .tutorial-start-button { margin: 2px 0 12px; border-color: var(--accent); color: var(--accent); font-weight: 700; }
@@ -2513,7 +2515,7 @@ def page(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <link rel="icon" type="image/png" sizes="1024x1024" href="/favicon.png?v={escape(__version__, quote=True)}">
+  <link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v={escape(__version__, quote=True)}">
   <link rel="shortcut icon" type="image/png" href="/favicon.ico?v={escape(__version__, quote=True)}">
   <link rel="apple-touch-icon" href="/favicon.png?v={escape(__version__, quote=True)}">
 {metadata_html}
@@ -2540,7 +2542,7 @@ def brand_row(
 ) -> str:
     return f"""
 <div class="brand-row">
-  <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home">FigureCheck</a>
+  <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
   <span class="version-badge">v{escape(__version__)}</span>
   <span class="brand-spacer"></span>
   <span class="autosave-state" id="autosave-state">Saving locally</span>

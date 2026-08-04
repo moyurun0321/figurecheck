@@ -1474,7 +1474,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
     body = f"""
     <main class="upload-page">
       <section class="startup">
-        <div class="startup-brand"><span class="brand-title">FigureCheck</span><span class="version-badge">v{escape(WEB_VERSION)}</span></div>
+        <div class="startup-brand"><span class="brand-title"><img class="brand-mark" src="/favicon.png?v={escape(WEB_VERSION, quote=True)}" alt="" aria-hidden="true">FigureCheck</span><span class="version-badge">v{escape(WEB_VERSION)}</span></div>
         <div class="startup-card">
           <h1>{escape(t('Choose your workspace'))}</h1>
           <p class="startup-intro">{escape(t('Start with the essentials or open the complete FigureCheck toolset. You can change this later in Settings.'))}</p>

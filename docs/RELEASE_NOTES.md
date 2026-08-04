@@ -1,15 +1,16 @@
-# FigureCheck v1.0.3 Release Notes
+# FigureCheck v1.0.4 Release Notes
 
-Build timestamp: `20260805-001639`
+Build timestamp: `20260805-002332`
 
-FigureCheck v1.0.3 restores the FigureCheck favicon across the public website.
+FigureCheck v1.0.4 adds the FigureCheck mark to the visible web header branding.
 
 ## Release highlights
 
-- Adds the supplied FigureCheck mark as a packaged web asset.
-- Declares standard, shortcut, and Apple touch icons on every generated page.
-- Serves both `/favicon.png` and the conventional `/favicon.ico` fallback.
-- Versions favicon URLs to bypass stale browser caches after releases.
+- Places the supplied mark directly before the FigureCheck wordmark.
+- Replaces the padded favicon with the tightly framed transparent icon.
+- Uses the combined brand treatment in the workspace chooser, editor, tutorial hub, and tutorial pages.
+- Keeps the complete editor and tutorial brand treatment linked to the top-level workspace screen.
+- Uses compact, stable dimensions and decorative-image accessibility behavior.
 
 ## Data safety
 
@@ -17,4 +18,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.0.3. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.3 as an executable.
+The public web application and local source use v1.0.4. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.4 as an executable.
