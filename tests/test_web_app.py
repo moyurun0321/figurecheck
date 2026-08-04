@@ -21,6 +21,7 @@ from figurecheck.web.tutorials import (
     render_tutorial_index,
     render_tutorial_page,
     tutorial_image_paths,
+    tutorial_sections,
     tutorial_slugs,
 )
 
@@ -221,6 +222,7 @@ def test_tutorial_hub_and_images_are_crawlable_and_descriptive():
 
     assert '<link rel="canonical" href="https://figurecheck.app/tutorial">' in index_html
     assert '"@type":"CollectionPage"' in index_html
+    assert '"hasPart"' in index_html
     assert '<meta property="og:type" content="website">' in index_html
     for slug in tutorial_slugs():
         assert f'href="/tutorial/{slug}"' in index_html
@@ -237,6 +239,46 @@ def test_tutorial_hub_and_images_are_crawlable_and_descriptive():
         assert payload is not None and payload.startswith(b"\x89PNG\r\n\x1a\n")
 
     assert load_example_image("../scientific-scatter-plot-with-error-bars.png") is None
+
+
+def test_tutorials_are_grouped_once_into_clear_sections():
+    sections = tutorial_sections()
+    assigned_slugs = tuple(slug for section in sections for slug in section.tutorial_slugs)
+
+    assert tuple(section.title for section in sections) == (
+        "Start here",
+        "Data and spreadsheets",
+        "Graph design and uncertainty",
+        "Fits and data quality",
+        "Statistical comparisons",
+        "Export and saving",
+    )
+    assert len(assigned_slugs) == len(set(assigned_slugs))
+    assert set(assigned_slugs) == set(tutorial_slugs())
+
+
+def test_tutorial_hub_has_search_and_separate_topic_bands():
+    html = render_tutorial_index().decode("utf-8")
+
+    assert 'id="tutorial-search" type="search"' in html
+    assert "Search by topic, such as uncertainty or outliers" in html
+    assert html.count('<section class="tutorial-hub-section"') == 6
+    assert html.count('data-tutorial-card ') == len(tutorial_slugs())
+    assert 'id="section-graph-design-uncertainty"' in html
+    assert "filterTutorials" in html
+    assert "No tutorials match that search." in html
+
+
+def test_tutorial_page_only_expands_its_current_topic_section():
+    html = render_tutorial_page("uncertainty-calculations").decode("utf-8")
+
+    assert html.count('<details class="tutorial-nav-group"') == 6
+    assert html.count('<details class="tutorial-nav-group" open>') == 1
+    assert (
+        '<details class="tutorial-nav-group" open><summary><span>'
+        "Graph design and uncertainty"
+    ) in html
+    assert 'href="/tutorial/uncertainty-calculations" class="active"' in html
 
 
 def test_system_theme_uses_browser_preference_and_saved_override():
@@ -427,8 +469,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.20.0-figure.png" in app_html
-    assert "figurecheck-v0.20.0-plot.py" in app_html
+    assert "figurecheck-v0.20.1-figure.png" in app_html
+    assert "figurecheck-v0.20.1-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -493,4 +535,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.20.0-plot.py"' in python_link
+    assert 'download="figurecheck-v0.20.1-plot.py"' in python_link

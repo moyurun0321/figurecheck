@@ -20,6 +20,14 @@ class Tutorial:
     image_caption: str = ""
 
 
+@dataclass(frozen=True)
+class TutorialSection:
+    slug: str
+    title: str
+    description: str
+    tutorial_slugs: tuple[str, ...]
+
+
 TUTORIALS = (
     Tutorial(
         slug="getting-started",
@@ -613,8 +621,121 @@ TUTORIALS = (
 )
 
 
+TUTORIAL_SECTIONS = (
+    TutorialSection(
+        slug="start-here",
+        title="Start here",
+        description="Build a first graph and understand the main FigureCheck workflow.",
+        tutorial_slugs=("getting-started",),
+    ),
+    TutorialSection(
+        slug="data-spreadsheets",
+        title="Data and spreadsheets",
+        description="Import, enter, calculate, group, and prepare measurements for plotting.",
+        tutorial_slugs=("data-and-series", "spreadsheet-formulas"),
+    ),
+    TutorialSection(
+        slug="graph-design-uncertainty",
+        title="Graph design and uncertainty",
+        description="Choose an honest presentation, show uncertainty, and prepare final figures.",
+        tutorial_slugs=(
+            "better-graphs",
+            "scatter-plots-and-error-bars",
+            "uncertainty-calculations",
+            "ib-gradient-uncertainty",
+            "logarithmic-axes",
+            "publication-ready-figures",
+        ),
+    ),
+    TutorialSection(
+        slug="fits-data-quality",
+        title="Fits and data quality",
+        description="Choose a model, diagnose overfitting, and review unusual observations.",
+        tutorial_slugs=(
+            "fits-and-statistics",
+            "choosing-a-curve-fit",
+            "outliers-and-data-cleaning",
+        ),
+    ),
+    TutorialSection(
+        slug="statistical-comparisons",
+        title="Statistical comparisons",
+        description="Compare visible groups with tests and effect sizes that match the design.",
+        tutorial_slugs=("comparing-two-groups",),
+    ),
+    TutorialSection(
+        slug="export-saving",
+        title="Export and saving",
+        description="Preserve reproducible outputs and return to saved projects later.",
+        tutorial_slugs=("exporting", "saving-work"),
+    ),
+)
+
+
+TUTORIAL_SEARCH_JS = """<script>
+(function () {
+  const input = document.getElementById("tutorial-search");
+  const status = document.getElementById("tutorial-search-status");
+  const empty = document.getElementById("tutorial-search-empty");
+  if (!input || !status || !empty) return;
+  const cards = Array.from(document.querySelectorAll("[data-tutorial-card]"));
+  const sections = Array.from(document.querySelectorAll("[data-tutorial-section]"));
+  function filterTutorials() {
+    const query = input.value.trim().toLowerCase();
+    let visible = 0;
+    cards.forEach(function (card) {
+      const matches = !query || String(card.dataset.search || "").includes(query);
+      card.hidden = !matches;
+      if (matches) visible += 1;
+    });
+    sections.forEach(function (section) {
+      section.hidden = !section.querySelector("[data-tutorial-card]:not([hidden])");
+    });
+    status.textContent = visible + (visible === 1 ? " tutorial" : " tutorials");
+    empty.hidden = visible !== 0;
+  }
+  input.addEventListener("input", filterTutorials);
+})();
+</script>"""
+
+
 def tutorial_slugs() -> tuple[str, ...]:
     return tuple(tutorial.slug for tutorial in TUTORIALS)
+
+
+def tutorial_sections() -> tuple[TutorialSection, ...]:
+    return TUTORIAL_SECTIONS
+
+
+def _tutorial_lookup() -> dict[str, Tutorial]:
+    return {tutorial.slug: tutorial for tutorial in TUTORIALS}
+
+
+def _section_tutorials(section: TutorialSection) -> tuple[Tutorial, ...]:
+    tutorials = _tutorial_lookup()
+    return tuple(tutorials[slug] for slug in section.tutorial_slugs)
+
+
+def _tutorial_navigation(active_slug: str) -> str:
+    groups: list[str] = []
+    for section in TUTORIAL_SECTIONS:
+        items = _section_tutorials(section)
+        item_links: list[str] = []
+        for item in items:
+            active = ' class="active" aria-current="page"' if item.slug == active_slug else ""
+            item_links.append(
+                f'<a href="/tutorial/{escape(item.slug, quote=True)}"{active}>'
+                f"{escape(item.eyebrow)}</a>"
+            )
+        links = "".join(item_links)
+        open_attribute = " open" if active_slug in section.tutorial_slugs else ""
+        groups.append(
+            f'<details class="tutorial-nav-group"{open_attribute}>'
+            f"<summary><span>{escape(section.title)}</span>"
+            f'<span class="tutorial-nav-count">{len(items)}</span></summary>'
+            f'<div class="tutorial-nav-links">{links}</div></details>'
+        )
+    return '<a class="tutorial-nav-home" href="/tutorial">All tutorials</a>' + "".join(groups)
 
 
 def tutorial_image_paths() -> dict[str, str]:
@@ -634,11 +755,29 @@ def load_example_image(filename: str) -> bytes | None:
 
 
 def render_tutorial_index() -> bytes:
-    cards = "".join(
-        f'<a class="tutorial-card" href="/tutorial/{escape(item.slug, quote=True)}">'
-        f"<strong>{escape(item.title)}</strong><span>{escape(item.lead)}</span></a>"
-        for item in TUTORIALS
+    section_navigation = "".join(
+        f'<a href="#section-{escape(section.slug, quote=True)}">{escape(section.title)}</a>'
+        for section in TUTORIAL_SECTIONS
     )
+    sections: list[str] = []
+    for section in TUTORIAL_SECTIONS:
+        cards = "".join(
+            f'<a class="tutorial-card" data-tutorial-card '
+            f'data-search="{escape(f"{section.title} {item.eyebrow} {item.title} {item.lead}".lower(), quote=True)}" '
+            f'href="/tutorial/{escape(item.slug, quote=True)}">'
+            f'<span class="tutorial-card-kicker">{escape(item.eyebrow)}</span>'
+            f"<strong>{escape(item.title)}</strong>"
+            f'<span class="tutorial-card-description">{escape(item.lead)}</span></a>'
+            for item in _section_tutorials(section)
+        )
+        sections.append(
+            f'<section class="tutorial-hub-section" id="section-{escape(section.slug, quote=True)}" '
+            f'data-tutorial-section><div class="tutorial-hub-section-heading">'
+            f"<div><h2>{escape(section.title)}</h2><p>{escape(section.description)}</p></div>"
+            f'<span class="tutorial-section-count">{len(section.tutorial_slugs)}</span></div>'
+            f'<div class="tutorial-hub-grid">{cards}</div></section>'
+        )
+    sections_html = "".join(sections)
     body = f"""
     <main class="tutorial-page">
       <header class="tutorial-header">
@@ -651,17 +790,25 @@ def render_tutorial_index() -> bytes:
       <div class="tutorial-layout">
         <nav class="tutorial-nav" aria-label="FigureCheck tutorials">
           <strong>Learning centre</strong>
-          <a class="active" aria-current="page" href="/tutorial">All tutorials</a>
+          <a class="tutorial-nav-home active" aria-current="page" href="/tutorial">All tutorials</a>
+          <div class="tutorial-index-nav">{section_navigation}</div>
         </nav>
         <article class="tutorial-content">
           <p class="tutorial-eyebrow">FigureCheck learning centre</p>
           <h1>Scientific plotting tutorials and practical guides</h1>
           <p class="tutorial-lead">Learn how to prepare data, choose an honest graph, fit curves, compare groups, review outliers, and export reproducible scientific figures.</p>
-          <div class="tutorial-hub-grid">{cards}</div>
+          <div class="tutorial-search" role="search">
+            <label for="tutorial-search">Find a tutorial</label>
+            <input id="tutorial-search" type="search" placeholder="Search by topic, such as uncertainty or outliers" autocomplete="off">
+            <span id="tutorial-search-status" aria-live="polite">{len(TUTORIALS)} tutorials</span>
+          </div>
+          <p class="tutorial-search-empty" id="tutorial-search-empty" hidden>No tutorials match that search.</p>
+          {sections_html}
           <div class="tutorial-next"><span>FigureCheck Web {escape(build_label())}</span><a class="button primary compact" href="/tutorial/getting-started">Start here</a></div>
         </article>
       </div>
     </main>
+    {TUTORIAL_SEARCH_JS}
     """
     return page(
         "Scientific Plotting Tutorials | FigureCheck",
@@ -681,6 +828,14 @@ def render_tutorial_index() -> bytes:
             "description": (
                 "Practical guides for creating, checking, and exporting scientific graphs."
             ),
+            "hasPart": [
+                {
+                    "@type": "CollectionPage",
+                    "name": section.title,
+                    "url": f"https://figurecheck.app/tutorial#section-{section.slug}",
+                }
+                for section in TUTORIAL_SECTIONS
+            ],
         },
     ).encode("utf-8")
 
@@ -692,14 +847,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
 
     current_index = TUTORIALS.index(tutorial)
     next_tutorial = TUTORIALS[current_index + 1] if current_index + 1 < len(TUTORIALS) else None
-    navigation_links: list[str] = []
-    for item in TUTORIALS:
-        active = ' class="active" aria-current="page"' if item.slug == slug else ""
-        navigation_links.append(
-            f'<a href="/tutorial/{escape(item.slug, quote=True)}"{active}>'
-            f"{escape(item.eyebrow)}</a>"
-        )
-    navigation = '<a href="/tutorial">All tutorials</a>' + "".join(navigation_links)
+    navigation = _tutorial_navigation(slug)
     next_link = (
         f'<a class="button primary compact" href="/tutorial/{escape(next_tutorial.slug, quote=True)}">'
         f"Next: {escape(next_tutorial.eyebrow)}</a>"

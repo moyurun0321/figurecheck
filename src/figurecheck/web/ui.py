@@ -431,6 +431,44 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 }
 .tutorial-nav a:hover { background: var(--panel-soft); color: var(--accent); }
 .tutorial-nav a.active { border-left-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.tutorial-nav-home { margin-bottom: 10px !important; }
+.tutorial-index-nav { display: grid; gap: 3px; }
+.tutorial-nav-group {
+    margin-bottom: 7px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel);
+}
+.tutorial-nav-group summary {
+    display: flex;
+    min-height: 42px;
+    padding: 9px 10px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 700;
+    list-style: none;
+}
+.tutorial-nav-group summary::-webkit-details-marker { display: none; }
+.tutorial-nav-group summary:hover { background: var(--panel-soft); color: var(--accent); }
+.tutorial-nav-group[open] summary { border-bottom: 1px solid var(--line); color: var(--accent); }
+.tutorial-nav-count, .tutorial-section-count {
+    display: inline-grid;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    place-items: center;
+    border-radius: 4px;
+    background: var(--panel-soft);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+}
+.tutorial-nav-links { padding: 5px; }
+.tutorial-nav-links a { margin: 0; padding: 7px 8px 7px 12px; font-size: 13px; }
 .tutorial-content { min-width: 0; padding: 34px 0 54px; }
 .tutorial-eyebrow { margin-bottom: 7px; color: var(--accent); font-size: 12px; font-weight: 700; text-transform: uppercase; }
 .tutorial-content h1 { max-width: 760px; margin-bottom: 10px; font-size: 30px; }
@@ -469,7 +507,32 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     background: #ffffff;
 }
 .tutorial-figure figcaption { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.5; }
-.tutorial-hub-grid { display: grid; max-width: 900px; margin-top: 24px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tutorial-search {
+    display: grid;
+    max-width: 820px;
+    margin: 24px 0 8px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 5px 12px;
+}
+.tutorial-search label { grid-column: 1 / -1; color: var(--text); font-size: 13px; font-weight: 700; }
+.tutorial-search input {
+    width: 100%;
+    min-height: 42px;
+    padding: 9px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--panel);
+    color: var(--text);
+}
+.tutorial-search input:focus { border-color: var(--focus); outline: 2px solid color-mix(in srgb, var(--focus) 25%, transparent); }
+.tutorial-search span { min-width: 88px; padding-bottom: 11px; color: var(--muted); font-size: 12px; text-align: right; }
+.tutorial-search-empty { max-width: 820px; padding: 20px; border: 1px dashed var(--line-strong); color: var(--muted); text-align: center; }
+.tutorial-hub-section { max-width: 900px; padding: 27px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 18px; }
+.tutorial-hub-section-heading { display: flex; margin-bottom: 14px; align-items: start; justify-content: space-between; gap: 16px; }
+.tutorial-hub-section-heading h2 { margin: 0 0 4px; font-size: 20px; }
+.tutorial-hub-section-heading p { max-width: 660px; margin: 0; color: var(--muted); line-height: 1.5; }
+.tutorial-hub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .tutorial-card {
     display: block;
     min-width: 0;
@@ -482,7 +545,8 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 }
 .tutorial-card:hover { border-color: var(--accent); background: var(--accent-soft); }
 .tutorial-card strong { display: block; margin-bottom: 6px; font-size: 16px; }
-.tutorial-card span { color: var(--muted); line-height: 1.5; }
+.tutorial-card .tutorial-card-kicker { display: block; margin-bottom: 7px; color: var(--accent); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.tutorial-card .tutorial-card-description { color: var(--muted); line-height: 1.5; }
 
 .simple-mode .pro-only { display: none !important; }
 .simple-mode .pro-tab { display: none !important; }
@@ -505,11 +569,16 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     .tutorial-layout { display: block; }
     .tutorial-nav { position: static; max-height: none; overflow: visible; padding: 16px 0 0; }
     .tutorial-nav strong { margin-bottom: 5px; }
-    .tutorial-nav a { display: inline-block; margin: 0 4px 5px 0; border: 1px solid var(--line); border-radius: 4px; }
+    .tutorial-nav a { display: block; margin: 0 0 4px; border: 1px solid var(--line); border-radius: 4px; }
     .tutorial-nav a.active { border-color: var(--accent); }
+    .tutorial-index-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+    .tutorial-nav-group { margin-bottom: 5px; }
+    .tutorial-nav-links a { border: 0; border-left: 3px solid transparent; }
     .tutorial-content { padding-top: 24px; }
     .tutorial-content h1 { font-size: 25px; }
     .tutorial-steps, .tutorial-hub-grid { grid-template-columns: 1fr; }
+    .tutorial-search { grid-template-columns: 1fr; }
+    .tutorial-search span { padding: 0; text-align: left; }
     .download-button { width: 100%; }
     .tab-button { padding-inline: 9px; }
     .workspace-toolbar strong { display: none; }

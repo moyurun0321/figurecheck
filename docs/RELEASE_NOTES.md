@@ -1,36 +1,29 @@
-# FigureCheck v0.20.0 Release Notes
+# FigureCheck v0.20.1 Release Notes
 
-Build timestamp: `20260804-140726`
+Build timestamp: `20260804-144422`
 
-FigureCheck v0.20.0 adds endpoint maximum/minimum-gradient uncertainty calculations and two
-worked uncertainty guides for general scientific use and IB Physics.
+FigureCheck v0.20.1 reorganizes the learning centre so its growing tutorial library is easier to
+browse, search, and understand on desktop and mobile screens.
 
 ## Release highlights
 
-- Desktop and web Stats now calculate the best, maximum, and minimum gradients from a selected
-  symmetric Y-error column.
-- Gradient uncertainty is reported as half the maximum-minus-minimum range, together with its
-  percentage of the best-fit gradient.
-- Repeated endpoint X values use the full outer error-bar envelope instead of depending on row
-  order.
-- The result is calculated separately for the selected visible series and exported in statistical
-  CSV files with its method note.
-- FigureCheck refuses to reuse raw uncertainty after a Y transformation or calculated Y axis and
-  instead asks for a properly propagated uncertainty column.
-- A general uncertainty guide explains measurement uncertainty, propagation, error bars, gradient
-  bounds, and the distinction from regression standard error.
-- A separate IB Physics guide provides max/min-gradient working, reporting guidance, limitations,
-  and links to current official IB context and an official markscheme example.
-- A new crawlable 1200 x 675 scientific example image shows the best, maximum, and minimum lines
-  through Y error bars and is included in the image-aware sitemap.
-
-## Method limitation
-
-The endpoint method uses symmetric Y uncertainties at the minimum and maximum X values. It does
-not include X uncertainty, asymmetric intervals, covariance, or uncertainty introduced by a
-transformation. Those cases require propagated inputs or an errors-in-variables method.
+- Tutorials are separated into six stable topic sections: Start here, Data and spreadsheets,
+  Graph design and uncertainty, Fits and data quality, Statistical comparisons, and Export and
+  saving.
+- The learning-centre page presents each topic as its own full-width band with a short description,
+  guide count, and focused card grid.
+- A client-side search filters tutorial titles, descriptions, labels, and categories immediately
+  without sending the query to the server.
+- Search results report the visible guide count and provide a clear no-results state.
+- Individual guide sidebars use compact disclosure groups. Only the current guide's topic is open
+  initially, replacing the cluttered flat list of every tutorial.
+- Mobile navigation uses structured topic controls rather than a long wrapping row of tutorial
+  chips.
+- Every tutorial remains available at its existing stable URL, so bookmarks, search results, and
+  sitemap entries do not break.
+- The learning-centre structured data now describes its six topic collections.
 
 ## Distribution note
 
-The public web application and local source use v0.20.0. The Windows package remains the most
-recent separately built desktop artifact until v0.20.0 is rebuilt and signed.
+The public web application and local source use v0.20.1. The Windows package remains the most
+recent separately built desktop artifact until v0.20.1 is rebuilt and signed.
