@@ -149,6 +149,11 @@ def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatc
     assert "figurecheck-projects-v1" in app_html
     assert "signInWithOAuth" in app_html
     assert 'provider: "google"' in app_html
+    assert 'AUTH_CALLBACK_PATH = "/auth/callback"' in app_html
+    assert "redirectTo: window.location.origin + AUTH_CALLBACK_PATH" in app_html
+    assert "skipBrowserRedirect: true" in app_html
+    assert "figurecheck-auth-return-url" in app_html
+    assert "Signed in successfully. Automatic cloud saving is active." in app_html
     assert "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" in app_html
     assert "https://example.supabase.co" in app_html
     assert "sb_publishable_test" in app_html
@@ -505,8 +510,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.21.2-figure.png" in app_html
-    assert "figurecheck-v0.21.2-plot.py" in app_html
+    assert "figurecheck-v0.21.3-figure.png" in app_html
+    assert "figurecheck-v0.21.3-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -571,4 +576,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.21.2-plot.py"' in python_link
+    assert 'download="figurecheck-v0.21.3-plot.py"' in python_link

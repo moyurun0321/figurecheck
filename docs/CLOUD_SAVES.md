@@ -29,7 +29,9 @@ operation to rows whose `user_id` matches `auth.uid()`.
 2. Add the callback URL shown by Supabase to the Google client's authorized redirect URIs.
 3. In Supabase, open Authentication, Providers, Google and enter the Google client ID and secret.
 4. In Supabase URL Configuration, set the site URL to `https://figurecheck.app` and add
-   `https://figurecheck.app/**` plus any required local development URLs to the redirect allow list.
+   `https://figurecheck.app/auth/callback` plus any required local development callback URLs to
+   the redirect allow list. FigureCheck preserves the active project separately and returns to it
+   after this stable callback completes.
 
 The browser receives only a normal signed-in user session. Supabase applies row-level security
 directly to save-list, save, update, and delete requests.

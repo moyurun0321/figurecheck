@@ -45,9 +45,23 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.21.2",
-        "build": "20260804-170300",
+        "version": "0.21.3",
+        "build": "20260804-171720",
     }
+
+
+def test_production_auth_callback_can_complete_supabase_sign_in(monkeypatch):
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+
+    status, headers, payload = _request("/auth/callback?code=test-code")
+
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    html = payload.decode("utf-8")
+    assert "FigureCheck Web" in html
+    assert 'AUTH_CALLBACK_PATH = "/auth/callback"' in html
+    assert "detectSessionInUrl: true" in html
 
 
 def test_production_root_has_windows_download_and_security_headers():
@@ -165,7 +179,7 @@ def test_production_example_images_are_public_cacheable_pngs():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.21.2-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.21.3-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -318,7 +332,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.21.2-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.21.3-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

@@ -152,6 +152,9 @@ PERSISTENCE_JS = r"""
     const STORE_NAME = "projects";
     const AUTO_ID = "autosave";
     const CLOUD_LIMIT_BYTES = 8 * 1024 * 1024;
+    const AUTH_CALLBACK_PATH = "/auth/callback";
+    const AUTH_RETURN_KEY = "figurecheck-auth-return-url";
+    const AUTH_REOPEN_KEY = "figurecheck-auth-reopen-saves";
     const modal = document.getElementById("save-manager");
     const status = document.getElementById("save-manager-status");
     const localList = document.getElementById("local-save-list");
@@ -173,6 +176,44 @@ PERSISTENCE_JS = r"""
         if (!status) return;
         status.textContent = message;
         status.classList.toggle("error", Boolean(isError));
+    }
+
+    function safeAuthReturnUrl() {
+        try {
+            const stored = sessionStorage.getItem(AUTH_RETURN_KEY) || "/";
+            const destination = new URL(stored, window.location.origin);
+            if (destination.origin !== window.location.origin || destination.pathname === AUTH_CALLBACK_PATH) return "/";
+            destination.hash = "";
+            return destination.pathname + destination.search;
+        } catch (_) {
+            return "/";
+        }
+    }
+
+    function authErrorFromLocation() {
+        const query = new URLSearchParams(window.location.search);
+        const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+        return query.get("error_description") || fragment.get("error_description")
+            || query.get("error") || fragment.get("error") || "";
+    }
+
+    function rememberAuthReturn() {
+        const current = new URL(window.location.href);
+        current.hash = "";
+        try {
+            const existing = sessionStorage.getItem(AUTH_RETURN_KEY);
+            if (current.pathname !== AUTH_CALLBACK_PATH || !existing) {
+                const destination = current.pathname === AUTH_CALLBACK_PATH ? "/" : current.pathname + current.search;
+                sessionStorage.setItem(AUTH_RETURN_KEY, destination);
+            }
+            sessionStorage.setItem(AUTH_REOPEN_KEY, "1");
+        } catch (_) {}
+    }
+
+    function restoreSignInButton() {
+        if (!signInButton) return;
+        signInButton.disabled = false;
+        signInButton.textContent = "Sign in with Google";
     }
 
     function openDatabase() {
@@ -430,12 +471,17 @@ PERSISTENCE_JS = r"""
         const config = window.FIGURECHECK_SUPABASE || {};
         if (!config.url || !config.publishableKey || !window.supabase?.createClient) {
             updateAccountUi();
-            return;
+            if (window.location.pathname === AUTH_CALLBACK_PATH) {
+                openManager();
+                setStatus("Google sign-in could not finish because cloud saves are unavailable.", true);
+            }
+            return false;
         }
         cloudClient = window.supabase.createClient(config.url, config.publishableKey, {
             auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
         });
         const result = await cloudClient.auth.getSession();
+        if (result.error) throw result.error;
         authSession = result.data?.session || null;
         updateAccountUi();
         cloudClient.auth.onAuthStateChange(function (_event, session) {
@@ -444,6 +490,26 @@ PERSISTENCE_JS = r"""
             refreshLists();
             if (session && sid) window.setTimeout(autosaveCurrent, 300);
         });
+        if (window.location.pathname === AUTH_CALLBACK_PATH) {
+            const authError = authErrorFromLocation();
+            if (authError) {
+                openManager();
+                setStatus("Google sign-in could not be completed: " + authError, true);
+                restoreSignInButton();
+                return true;
+            }
+            if (!authSession) {
+                openManager();
+                setStatus("Google sign-in returned without an account session. Please try again.", true);
+                restoreSignInButton();
+                return true;
+            }
+            const destination = safeAuthReturnUrl();
+            try { sessionStorage.removeItem(AUTH_RETURN_KEY); } catch (_) {}
+            window.location.replace(destination);
+            return true;
+        }
+        return false;
     }
 
     function savePreferences() {
@@ -498,16 +564,29 @@ PERSISTENCE_JS = r"""
     if (saveButton) saveButton.disabled = !sid;
 
     signInButton?.addEventListener("click", async function () {
-        if (!cloudClient) return;
+        if (!cloudClient) {
+            setStatus("Google sign-in is temporarily unavailable. Your browser saves still work.", true);
+            return;
+        }
         try {
             if (sid) await autosaveCurrent();
+            rememberAuthReturn();
+            signInButton.disabled = true;
+            signInButton.textContent = "Opening Google...";
+            setStatus("Opening Google sign-in. You will return to this project afterwards.");
             const result = await cloudClient.auth.signInWithOAuth({
                 provider: "google",
-                options: { redirectTo: window.location.href },
+                options: {
+                    redirectTo: window.location.origin + AUTH_CALLBACK_PATH,
+                    skipBrowserRedirect: true,
+                },
             });
             if (result.error) throw result.error;
+            if (!result.data?.url) throw new Error("Google sign-in did not provide a secure redirect. Please try again.");
+            window.location.assign(result.data.url);
         } catch (error) {
             setStatus(error instanceof Error ? error.message : String(error), true);
+            restoreSignInButton();
         }
     });
     signOutButton?.addEventListener("click", async function () {
@@ -529,8 +608,24 @@ PERSISTENCE_JS = r"""
     window.addEventListener("pagehide", savePreferences);
 
     loadStartupPreferences();
-    initializeCloud().then(refreshLists).catch(function (error) {
-        setStatus(error instanceof Error ? error.message : String(error), true);
+    initializeCloud().then(function (callbackHandled) {
+        if (callbackHandled) return;
+        refreshLists();
+        let reopenAfterAuth = false;
+        try {
+            reopenAfterAuth = sessionStorage.getItem(AUTH_REOPEN_KEY) === "1";
+            if (reopenAfterAuth) sessionStorage.removeItem(AUTH_REOPEN_KEY);
+        } catch (_) {}
+        if (reopenAfterAuth) {
+            openManager();
+            if (authSession) {
+                setStatus("Signed in successfully. Automatic cloud saving is active.");
+            }
+        }
+    }).catch(function (error) {
+        openManager();
+        setStatus("Cloud sign-in could not be initialized: " + (error instanceof Error ? error.message : String(error)), true);
+        restoreSignInButton();
     });
     if (sid) window.setTimeout(autosaveCurrent, 1800);
 })();

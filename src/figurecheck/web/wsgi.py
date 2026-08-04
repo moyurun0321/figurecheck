@@ -216,7 +216,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             )
         return _response(start_response, payload, "text/html; charset=utf-8")
 
-    if path == "/":
+    if path in {"/", "/auth/callback"}:
         sid = _first(query, "sid")
         session = SESSIONS.get(sid)
         if not session:

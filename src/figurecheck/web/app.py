@@ -1628,7 +1628,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     ).encode("utf-8"),
                     "application/json; charset=utf-8",
                 )
-            elif parsed.path == "/":
+            elif parsed.path in {"/", "/auth/callback"}:
                 self._handle_index(query)
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
