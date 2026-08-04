@@ -1,4 +1,4 @@
-# FigureCheck v0.21.4
+# FigureCheck v0.21.5
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -36,7 +36,7 @@ This starter repo is structured as a real project, not a single prototype file.
 - Search-friendly web learning centre with guides for data, graph design, uncertainty,
   IB Physics gradient work, logarithmic axes, fitting, outliers, comparisons, and exporting
 - Searchable, categorized tutorial navigation with compact topic groups
-- One-click tutorial practice sessions with small editable example datasets and lesson-specific tabs
+- One-click tutorial practice sessions with editable examples, automatic guided popups, and lesson-specific tabs
 - Crawlable scientific example images with descriptive captions and image-sitemap entries
 - Production-ready web entry point and Render deployment configuration
 - Automated tests for data, fitting, plotting, review, statistics, ML diagnostics, and web behavior
@@ -95,9 +95,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v0.21.4-windows\FigureCheck.exe
-output\FigureCheck-v0.21.4-windows.zip
-output\FigureCheck-v0.21.4-windows.zip.sha256.txt
+output\FigureCheck-v0.21.5-windows\FigureCheck.exe
+output\FigureCheck-v0.21.5-windows.zip
+output\FigureCheck-v0.21.5-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -135,7 +135,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v0.21.4 interface and runs behind
+The public web build keeps the FigureCheck v0.21.5 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

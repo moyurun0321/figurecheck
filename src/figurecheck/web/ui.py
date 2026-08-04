@@ -428,6 +428,46 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .busy-line::after { display: block; width: 40%; height: 100%; content: ""; background: var(--accent); animation: busy 1.1s ease-in-out infinite; }
 @keyframes busy { from { transform: translateX(-110%); } to { transform: translateX(280%); } }
 
+.tutorial-guide-button { border-color: #6f56c7; color: #5f46b8; font-weight: 700; }
+.brand-row:has(.tutorial-guide-button) .autosave-state { display: none; }
+.tutorial-guide-button:hover { border-color: #6f56c7; background: #f1edff; color: #49339a; }
+html[data-theme="dark"] .tutorial-guide-button { color: #c9bcff; }
+@media (prefers-color-scheme: dark) {
+    html[data-theme="system"] .tutorial-guide-button { color: #c9bcff; }
+}
+.tutorial-tour[hidden] { display: none; }
+.tutorial-tour-backdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(9, 14, 22, 0.58); }
+.tutorial-tour-popover {
+    position: fixed;
+    z-index: 1003;
+    width: min(390px, calc(100vw - 24px));
+    padding: 18px;
+    border: 1px solid #8b78d8;
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: 0 18px 52px rgba(6, 10, 18, 0.34);
+}
+.tutorial-tour-popover h2 { margin: 8px 0; color: var(--text); font-size: 18px; }
+.tutorial-tour-popover p { margin: 0 0 16px; color: var(--muted); line-height: 1.55; }
+.tutorial-tour-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tutorial-tour-progress { color: #6650bd; font-size: 12px; font-weight: 800; text-transform: uppercase; }
+html[data-theme="dark"] .tutorial-tour-progress { color: #c9bcff; }
+@media (prefers-color-scheme: dark) {
+    html[data-theme="system"] .tutorial-tour-progress { color: #c9bcff; }
+}
+.tutorial-tour-skip { padding: 3px 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; text-decoration: underline; }
+.tutorial-tour-skip:hover { color: var(--text); }
+.tutorial-tour-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.tutorial-tour-actions .button { width: auto; min-width: 82px; margin: 0; }
+.tutorial-tour-target {
+    position: relative !important;
+    z-index: 1002 !important;
+    outline: 3px solid #8e75ef !important;
+    outline-offset: 4px;
+    border-radius: 5px;
+    box-shadow: 0 0 0 8px rgba(142, 117, 239, 0.22) !important;
+}
+
 .upload-page { min-height: 100vh; overflow: auto; padding: 28px; background: var(--bg); }
 .startup { width: min(760px, 100%); margin: 5vh auto 0; }
 .startup-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
@@ -630,16 +670,19 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 
 @media (max-width: 980px) {
     body { overflow: auto; }
-    .app-shell { grid-template-columns: 1fr; height: auto; min-height: 100vh; }
-    .controls { max-height: none; overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
-    .controls-inner { min-height: 0; }
-    .workspace { min-height: 62vh; }
+    .app-shell { width: 100%; min-width: 0; grid-template-columns: 1fr; height: auto; min-height: 100vh; }
+    .controls { width: 100%; min-width: 0; max-height: none; overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
+    .controls-inner { width: 100%; min-width: 0; min-height: 0; }
+    .control-page, .control-section, .stats-subpage, .workspace { min-width: 0; }
+    .workspace { width: 100%; min-height: 62vh; }
     .workspace-page { min-height: 56vh; }
     .figure-surface img { max-height: none; }
 }
 
 @media (max-width: 560px) {
     .controls-inner { padding: 12px; }
+    .brand-row { flex-wrap: wrap; }
+    .brand-row .brand-spacer { height: 0; flex-basis: 100%; }
     .field-row { grid-template-columns: 1fr; gap: 5px; }
     .mode-choices, .startup-grid, .metric-grid, .download-panel { grid-template-columns: 1fr; }
     .tutorial-header-inner, .tutorial-layout { width: min(100% - 24px, 680px); }
@@ -663,6 +706,7 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     .workspace-toolbar { padding-inline: 8px; }
     .workspace-panel-popover { position: fixed; top: 52px; left: 8px; width: min(280px, calc(100vw - 16px)); }
     .workspace-page { padding: 10px; }
+    .tutorial-tour-popover { inset: auto 12px 12px 12px !important; width: auto; transform: none !important; }
 }
 """
 
@@ -1418,6 +1462,144 @@ APP_JS = r"""
         try { sessionStorage.removeItem("figurecheck-settings-open"); } catch (_) {}
     }
 
+    function setupTutorialTour() {
+        const dataElement = document.getElementById("tutorial-tour-data");
+        const layer = document.getElementById("tutorial-tour");
+        const popover = document.getElementById("tutorial-tour-popover");
+        const progress = document.getElementById("tutorial-tour-progress");
+        const title = document.getElementById("tutorial-tour-title");
+        const text = document.getElementById("tutorial-tour-text");
+        const back = document.getElementById("tutorial-tour-back");
+        const next = document.getElementById("tutorial-tour-next");
+        const skip = document.getElementById("tutorial-tour-skip");
+        const trigger = document.getElementById("tutorial-guide-button");
+        if (!dataElement || !layer || !popover || !progress || !title || !text || !back || !next || !skip) return;
+
+        let payload;
+        try { payload = JSON.parse(dataElement.textContent || "{}"); } catch (_) { return; }
+        const steps = Array.isArray(payload.steps) ? payload.steps : [];
+        if (!steps.length) return;
+
+        const storageKey = "figurecheck-tour-seen:" + String(payload.sid || payload.slug || "practice");
+        let currentStep = 0;
+        let currentTarget = null;
+        let previousFocus = null;
+
+        function clearTarget() {
+            currentTarget?.classList.remove("tutorial-tour-target");
+            currentTarget = null;
+        }
+
+        function positionPopover() {
+            if (layer.hidden) return;
+            popover.style.inset = "auto";
+            popover.style.transform = "none";
+            if (window.innerWidth <= 560) return;
+            const margin = 12;
+            if (!currentTarget) {
+                popover.style.left = "50%";
+                popover.style.top = "50%";
+                popover.style.transform = "translate(-50%, -50%)";
+                return;
+            }
+            const targetRect = currentTarget.getBoundingClientRect();
+            const popoverRect = popover.getBoundingClientRect();
+            let left = Math.min(
+                Math.max(targetRect.left, margin),
+                window.innerWidth - popoverRect.width - margin,
+            );
+            let top = targetRect.bottom + 14;
+            if (top + popoverRect.height > window.innerHeight - margin) {
+                top = targetRect.top - popoverRect.height - 14;
+            }
+            if (top < margin) {
+                left = targetRect.right + 14;
+                top = Math.min(
+                    Math.max(targetRect.top, margin),
+                    window.innerHeight - popoverRect.height - margin,
+                );
+                if (left + popoverRect.width > window.innerWidth - margin) {
+                    left = Math.max(margin, targetRect.left - popoverRect.width - 14);
+                }
+            }
+            popover.style.left = Math.round(left) + "px";
+            popover.style.top = Math.round(top) + "px";
+        }
+
+        function activateStatsPage(name) {
+            if (!name) return;
+            const button = document.querySelector(".stats-subtab[data-stats-tab='" + name + "']");
+            if (button) button.click();
+        }
+
+        function showStep(index) {
+            currentStep = Math.max(0, Math.min(steps.length - 1, index));
+            const step = steps[currentStep] || {};
+            clearTarget();
+            if (step.control_tab) activateControlTab(step.control_tab);
+            if (step.workspace_tab) {
+                showWorkspacePanel(step.workspace_tab);
+                activateWorkspaceTab(step.workspace_tab);
+            }
+            if (step.stats_tab) activateStatsPage(step.stats_tab);
+            layer.hidden = false;
+            title.textContent = String(step.title || "FigureCheck guide");
+            text.textContent = String(step.text || "");
+            progress.textContent = "Step " + (currentStep + 1) + " of " + steps.length;
+            back.disabled = currentStep === 0;
+            next.textContent = currentStep === steps.length - 1 ? "Finish" : "Next";
+            if (step.selector) {
+                currentTarget = document.querySelector(step.selector);
+                if (currentTarget) {
+                    currentTarget.scrollIntoView({ block: "center", inline: "nearest" });
+                    currentTarget.classList.add("tutorial-tour-target");
+                }
+            }
+            window.requestAnimationFrame(function () {
+                positionPopover();
+                next.focus();
+            });
+        }
+
+        function openTour() {
+            if (document.querySelector(".settings-page.active")) closeSettings();
+            previousFocus = document.activeElement;
+            showStep(0);
+        }
+
+        function closeTour(remember) {
+            clearTarget();
+            layer.hidden = true;
+            if (remember) {
+                try { sessionStorage.setItem(storageKey, "1"); } catch (_) {}
+            }
+            if (previousFocus instanceof HTMLElement) previousFocus.focus();
+        }
+
+        back.addEventListener("click", function () { showStep(currentStep - 1); });
+        next.addEventListener("click", function () {
+            if (currentStep >= steps.length - 1) closeTour(true);
+            else showStep(currentStep + 1);
+        });
+        skip.addEventListener("click", function () { closeTour(true); });
+        trigger?.addEventListener("click", openTour);
+        window.addEventListener("resize", positionPopover);
+        document.addEventListener("scroll", positionPopover, true);
+        document.addEventListener("keydown", function (event) {
+            if (layer.hidden) return;
+            if (event.key === "Escape") closeTour(true);
+            if (event.key === "ArrowLeft" && currentStep > 0) showStep(currentStep - 1);
+            if (event.key === "ArrowRight") {
+                if (currentStep >= steps.length - 1) closeTour(true);
+                else showStep(currentStep + 1);
+            }
+        });
+
+        let hasSeenTour = false;
+        try { hasSeenTour = sessionStorage.getItem(storageKey) === "1"; } catch (_) {}
+        if (!hasSeenTour) window.setTimeout(openTour, 450);
+    }
+
     function scheduleSubmit(message) {
         if (!form) return;
         window.clearTimeout(submitTimer);
@@ -1622,6 +1804,7 @@ APP_JS = r"""
     if (themeControl) setTheme(themeControl.value);
     if (scaleControl) setScale(scaleControl.value);
     if (modeControl) setMode(modeControl.value);
+    setupTutorialTour();
 
     document.querySelectorAll("select[name='analysis_series']").forEach(function (select) {
         select.addEventListener("change", function () {
@@ -1757,7 +1940,11 @@ def page(
 </html>"""
 
 
-def brand_row(settings_label: str = "Open settings", tutorial_label: str = "Open tutorials") -> str:
+def brand_row(
+    settings_label: str = "Open settings",
+    tutorial_label: str = "Open tutorials",
+    extra_html: str = "",
+) -> str:
     return f"""
 <div class="brand-row">
   <span class="brand-title">FigureCheck</span>
@@ -1765,6 +1952,7 @@ def brand_row(settings_label: str = "Open settings", tutorial_label: str = "Open
   <span class="brand-spacer"></span>
   <span class="autosave-state" id="autosave-state">Saving locally</span>
   <button class="toolbar-button" id="saves-button" type="button">Saves</button>
+  {extra_html}
   <a class="icon-button" href="/tutorial" title="{escape(tutorial_label)}" aria-label="{escape(tutorial_label)}">?</a>
   <button class="icon-button" id="settings-button" type="button" title="{escape(settings_label)}" aria-label="{escape(settings_label)}">&#9881;</button>
 </div>"""

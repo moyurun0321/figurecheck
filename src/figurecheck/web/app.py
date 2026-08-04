@@ -58,6 +58,7 @@ from figurecheck.web.tutorials import (
     render_tutorial_index,
     render_tutorial_page,
     tutorial_practice,
+    tutorial_tour_steps,
 )
 from figurecheck.web.ui import brand_row, build_label, page
 from figurecheck.web.projects import restore_web_project, serialize_web_project
@@ -209,6 +210,7 @@ def _create_tutorial_session(slug: str) -> tuple[str, str]:
         f"FigureCheck tutorial - {slug}",
         {"workspace_mode": practice.mode, "language": "English", "theme": "System"},
     )
+    SESSIONS[sid]["tutorial_slug"] = slug
     pairs = [
         ("sid", sid),
         ("settings_present", "1"),
@@ -1005,7 +1007,7 @@ def _statistics_html(
       <div class="metric"><b>Residual RMSE</b><span>{_fmt(summary.residual_rmse)}</span></div>
     </div>
     <p class="note">Residual spread is measured relative to the selected fit when available; otherwise a linear trend is used.</p>
-    <div class="stats-card">
+    <div class="stats-card" id="gradient-uncertainty-card">
       <p><b>Gradient uncertainty</b></p>
       <div class="metric-grid">{gradient_metrics}</div>
       {gradient_control}
@@ -1315,6 +1317,43 @@ def _render_app_page(
         lower, upper = minimum, maximum
     range_step = max((maximum - minimum) / 1000.0, 1e-9)
     reference_available = bool((session or {}).get("reference"))
+    tutorial_slug = str((session or {}).get("tutorial_slug") or "")
+    tour_steps = tutorial_tour_steps(tutorial_slug)
+    if tour_steps:
+        tour_payload = json.dumps(
+            {
+                "slug": tutorial_slug,
+                "sid": sid,
+                "steps": [vars(step) for step in tour_steps],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).replace("</", "<\\/")
+        tour_button = (
+            '<button class="toolbar-button tutorial-guide-button" id="tutorial-guide-button" '
+            'type="button" data-no-auto="true">Guide</button>'
+        )
+        tour_html = f"""
+        <script type="application/json" id="tutorial-tour-data">{tour_payload}</script>
+        <div class="tutorial-tour" id="tutorial-tour" hidden>
+          <div class="tutorial-tour-backdrop"></div>
+          <section class="tutorial-tour-popover" id="tutorial-tour-popover" role="dialog" aria-modal="true" aria-labelledby="tutorial-tour-title" aria-describedby="tutorial-tour-text">
+            <div class="tutorial-tour-header">
+              <span class="tutorial-tour-progress" id="tutorial-tour-progress">Step 1</span>
+              <button class="tutorial-tour-skip" id="tutorial-tour-skip" type="button">Skip guide</button>
+            </div>
+            <h2 id="tutorial-tour-title"></h2>
+            <p id="tutorial-tour-text"></p>
+            <div class="tutorial-tour-actions">
+              <button class="button compact" id="tutorial-tour-back" type="button">Back</button>
+              <button class="button compact primary" id="tutorial-tour-next" type="button">Next</button>
+            </div>
+          </section>
+        </div>
+        """
+    else:
+        tour_button = ""
+        tour_html = ""
     requested_workspace = _choice(
         _first(query, "workspace", "figure"),
         ("figure", "data", "reference", "results"),
@@ -1338,7 +1377,7 @@ def _render_app_page(
       <input type="hidden" name="workspace" id="active-workspace" value="{escape(requested_workspace, quote=True)}">
       <aside class="controls">
         <div class="controls-inner">
-          {brand_row(t('Settings'), t('Tutorials'))}
+          {brand_row(t('Settings'), t('Tutorials'), tour_button)}
           <nav class="control-tabs" aria-label="FigureCheck controls">
             <button class="tab-button" type="button" data-tab="data">{escape(t('Data'))}</button>
             <button class="tab-button" type="button" data-tab="graph">{escape(t('Graph'))}</button>
@@ -1511,6 +1550,7 @@ def _render_app_page(
         <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><div style="width:100%">{comparison}</div></section>
       </main>
     </form>
+    {tour_html}
     """
     return page(
         f"FigureCheck Web v{WEB_VERSION}",

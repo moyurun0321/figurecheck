@@ -38,6 +38,16 @@ class TutorialPractice:
     mode: str = "Simple"
 
 
+@dataclass(frozen=True)
+class TutorialTourStep:
+    title: str
+    text: str
+    selector: str = ""
+    control_tab: str = ""
+    workspace_tab: str = ""
+    stats_tab: str = ""
+
+
 TUTORIALS = (
     Tutorial(
         slug="getting-started",
@@ -871,6 +881,180 @@ TUTORIAL_PRACTICES = {
 }
 
 
+_CONTROL_TOUR_GUIDANCE = {
+    "data": (
+        "Set up the data",
+        "Choose the X, Y, and uncertainty columns here. These controls decide which measurements appear on the graph.",
+    ),
+    "graph": (
+        "Shape the graph",
+        "Use these controls for the plot type, labels, image dimensions, colors, and axis settings. Changes update the preview automatically.",
+    ),
+    "fit": (
+        "Choose a fit",
+        "Select a model and its complexity here, then compare the fitted curve with the points and the diagnostic evidence.",
+    ),
+    "stats": (
+        "Inspect the evidence",
+        "Choose the series and statistical view here. Treat the results as evidence to interpret, not as automatic scientific conclusions.",
+    ),
+    "export": (
+        "Export reproducible work",
+        "Download the finished figure, its Python code, or the statistical results from this section.",
+    ),
+}
+
+_WORKSPACE_TOUR_GUIDANCE = {
+    "figure": (
+        "Watch the figure",
+        "The preview reflects the current controls. Check the visible pattern, labels, uncertainty, and fit rather than relying on one score alone.",
+    ),
+    "data": (
+        "Work in the spreadsheet",
+        "Select and edit cells here. Table changes save automatically, and returning to Figure refreshes the graph.",
+    ),
+}
+
+_TUTORIAL_FOCUS_STEPS = {
+    "getting-started": TutorialTourStep(
+        "Choose the axes",
+        "Start by confirming which columns belong on X and Y. The ready-made data already gives you a safe example to explore.",
+        "select[name='x_col']",
+        control_tab="data",
+    ),
+    "data-and-series": TutorialTourStep(
+        "Split the series",
+        "The Group column separates Control and Treatment into distinct colors. Change this selection to see how categorical grouping works.",
+        "select[name='group_col']",
+        control_tab="data",
+    ),
+    "spreadsheet-editing": TutorialTourStep(
+        "Select a range",
+        "Drag across cells, copy and paste a block, or use the blue fill handle to extend a pattern like a spreadsheet.",
+        ".table-wrap",
+        workspace_tab="data",
+    ),
+    "spreadsheet-formulas": TutorialTourStep(
+        "Enter a formula",
+        "Select a cell and type a formula here, such as =AVERAGE(B1:B8). Press Enter to apply it while keeping the formula editable.",
+        "#sheet-formula-input",
+        workspace_tab="data",
+    ),
+    "better-graphs": TutorialTourStep(
+        "Write a specific title",
+        "Replace the generic title with one that states what is being compared. Then check that both axis labels include useful quantities or units.",
+        "input[name='title']",
+        control_tab="graph",
+    ),
+    "scatter-plots-and-error-bars": TutorialTourStep(
+        "Compare plot types",
+        "Switch between Scatter and Error bar. Keep error bars only when the uncertainty column has a defensible scientific meaning.",
+        "select[name='graph_type']",
+        control_tab="graph",
+    ),
+    "uncertainty-calculations": TutorialTourStep(
+        "Read the gradient bounds",
+        "Compare the best, minimum, and maximum gradients here. The colored limiting lines on the figure use the same endpoint calculation.",
+        "#gradient-uncertainty-card",
+        control_tab="stats",
+        stats_tab="overview",
+    ),
+    "ib-gradient-uncertainty": TutorialTourStep(
+        "Audit the IB calculation",
+        "Use these values to show m_max, m_min, and half their difference. Record that this method uses Y uncertainty only.",
+        "#gradient-uncertainty-card",
+        control_tab="stats",
+        stats_tab="overview",
+    ),
+    "logarithmic-axes": TutorialTourStep(
+        "Compare linear and log scales",
+        "Turn Log y off and on. A log axis changes how multiplicative patterns are displayed; it does not transform the underlying table.",
+        "input[name='log_y']",
+        control_tab="graph",
+    ),
+    "fits-and-statistics": TutorialTourStep(
+        "Compare the fitted curve",
+        "Change the fit model, then inspect whether the curve follows structure or merely chases individual points.",
+        "select[name='fit_model']",
+        control_tab="fit",
+    ),
+    "choosing-a-curve-fit": TutorialTourStep(
+        "Change model complexity",
+        "Adjust the degree carefully. Use residuals and validation evidence alongside R squared before accepting a more complicated fit.",
+        "input[name='degree']",
+        control_tab="fit",
+    ),
+    "outliers-and-data-cleaning": TutorialTourStep(
+        "Review suggested points",
+        "Open Outliers to inspect candidates relative to the selected baseline. Remove a row only when you can document a scientific reason.",
+        ".stats-subpage[data-stats-page='outliers']",
+        control_tab="stats",
+        stats_tab="outliers",
+    ),
+    "comparing-two-groups": TutorialTourStep(
+        "Compare only the chosen groups",
+        "Series A and B are Control and Treatment. Read the effect size with the Welch, Mann-Whitney, and distribution-test results.",
+        ".stats-subpage[data-stats-page='compare']",
+        control_tab="stats",
+        stats_tab="compare",
+    ),
+    "exporting": TutorialTourStep(
+        "Choose an output",
+        "Export the figure for presentation, Python code for reproducibility, or statistical data for an auditable record.",
+        ".control-page[data-page='export']",
+        control_tab="export",
+    ),
+    "saving-work": TutorialTourStep(
+        "Open saved work",
+        "Use Saves to name the current project. Browser saves work without an account; signing in adds private cross-device saves.",
+        "#saves-button",
+    ),
+    "publication-ready-figures": TutorialTourStep(
+        "Set the final image size",
+        "Choose the output dimensions before judging text and marker sizes. The preview may scale down while export keeps the requested size.",
+        "input[name='width_px']",
+        control_tab="graph",
+    ),
+}
+
+
+def tutorial_tour_steps(slug: str) -> tuple[TutorialTourStep, ...]:
+    practice = TUTORIAL_PRACTICES.get(slug)
+    focus = _TUTORIAL_FOCUS_STEPS.get(slug)
+    if practice is None or focus is None:
+        return ()
+    query = dict(practice.query)
+    control_tab = query.get("active_tab", "data")
+    workspace_tab = query.get("workspace", "figure")
+    control_title, control_text = _CONTROL_TOUR_GUIDANCE.get(
+        control_tab,
+        _CONTROL_TOUR_GUIDANCE["data"],
+    )
+    workspace_title, workspace_text = _WORKSPACE_TOUR_GUIDANCE.get(
+        workspace_tab,
+        _WORKSPACE_TOUR_GUIDANCE["figure"],
+    )
+    return (
+        TutorialTourStep(
+            "Welcome to the hands-on guide",
+            practice.description,
+        ),
+        TutorialTourStep(
+            control_title,
+            control_text,
+            f".tab-button[data-tab='{control_tab}']",
+            control_tab=control_tab,
+        ),
+        TutorialTourStep(
+            workspace_title,
+            workspace_text,
+            f".workspace-tab[data-workspace-tab='{workspace_tab}']",
+            workspace_tab=workspace_tab,
+        ),
+        focus,
+    )
+
+
 TUTORIAL_SECTIONS = (
     TutorialSection(
         slug="start-here",
@@ -1118,7 +1302,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
               <p class="tutorial-practice-kicker">Hands-on example</p>
               <h2 id="tutorial-practice-title">Try this in FigureCheck</h2>
               <p>{escape(practice.description)}</p>
-              <small>Opens a small synthetic dataset in a new editable session.</small>
+              <small>Opens a small synthetic dataset with a step-by-step guide in a new editable session.</small>
             </div>
             <form method="post" action="/tutorial/start">
               <input type="hidden" name="slug" value="{escape(tutorial.slug, quote=True)}">

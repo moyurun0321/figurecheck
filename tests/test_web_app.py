@@ -24,6 +24,7 @@ from figurecheck.web.tutorials import (
     tutorial_practice,
     tutorial_sections,
     tutorial_slugs,
+    tutorial_tour_steps,
 )
 
 
@@ -263,8 +264,49 @@ def test_every_tutorial_has_a_tailored_editable_practice_session():
         assert practice.button_label in html
         assert len(practice.columns) >= 2
         assert len(practice.rows) >= 6
+        steps = tutorial_tour_steps(slug)
+        assert len(steps) == 4
+        assert steps[0].selector == ""
+        assert steps[-1].selector
+        assert steps[-1].text != practice.description
 
     assert tutorial_practice("not-a-tutorial") is None
+    assert tutorial_tour_steps("not-a-tutorial") == ()
+
+
+def test_tutorial_practice_app_includes_replayable_guided_popups():
+    practice = tutorial_practice("uncertainty-calculations")
+    assert practice is not None
+    df = pd.DataFrame.from_records(practice.rows, columns=practice.columns)
+    query: dict[str, list[str]] = {}
+    for key, value in practice.query:
+        query.setdefault(key, []).append(value)
+    query["workspace_mode"] = [practice.mode]
+    html = _render_app_page(
+        "guided-session",
+        df,
+        query,
+        "FigureCheck tutorial - uncertainty-calculations",
+        {"tutorial_slug": "uncertainty-calculations"},
+    ).decode("utf-8")
+
+    assert 'id="tutorial-guide-button"' in html
+    assert 'id="tutorial-tour" hidden' in html
+    assert 'role="dialog" aria-modal="true"' in html
+    assert '"slug":"uncertainty-calculations"' in html
+    assert '"selector":"#gradient-uncertainty-card"' in html
+    assert "figurecheck-tour-seen:" in html
+    assert 'id="tutorial-tour-next"' in html
+    assert 'id="tutorial-tour-back"' in html
+    assert 'id="tutorial-tour-skip"' in html
+
+
+def test_regular_app_does_not_show_tutorial_tour_controls():
+    df = pd.DataFrame({"x": [1, 2, 3], "y": [2, 4, 6]})
+    html = _render_app_page("regular", df, {"x_col": ["x"], "y_col": ["y"]}, "data.csv").decode("utf-8")
+
+    assert 'id="tutorial-guide-button"' not in html
+    assert 'id="tutorial-tour-data"' not in html
 
 
 def test_tutorials_are_grouped_once_into_clear_sections():
@@ -516,8 +558,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.21.4-figure.png" in app_html
-    assert "figurecheck-v0.21.4-plot.py" in app_html
+    assert "figurecheck-v0.21.5-figure.png" in app_html
+    assert "figurecheck-v0.21.5-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -582,4 +624,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.21.4-plot.py"' in python_link
+    assert 'download="figurecheck-v0.21.5-plot.py"' in python_link
