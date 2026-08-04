@@ -27,7 +27,7 @@ def save_manager_html() -> str:
 <div class="save-manager-layer" id="save-manager" hidden>
   <section class="save-manager" role="dialog" aria-modal="true" aria-labelledby="save-manager-title">
     <header class="save-manager-header">
-      <div><h2 id="save-manager-title">Saved work</h2><p>Continue locally or sync private saves with your account.</p></div>
+      <div><h2 id="save-manager-title">Saved work</h2><p>Continue locally, open a recovery copy, or sync private saves with your account.</p></div>
       <button class="icon-button" id="close-saves-button" type="button" aria-label="Close saved work" title="Close">&#215;</button>
     </header>
     <div class="save-account-row">
@@ -44,7 +44,7 @@ def save_manager_html() -> str:
       <section><h3>On this browser</h3><div class="save-list" id="local-save-list"></div></section>
       <section><h3>Cloud saves</h3><div class="save-list" id="cloud-save-list"></div></section>
     </div>
-    <p class="save-privacy">Cloud projects are private to the signed-in account. Local projects remain in this browser until browser data is cleared. <a href="/tutorial/saving-work">Learn about saves</a>.</p>
+    <p class="save-privacy">Autosaves are kept separately for each project. Before a new FigureCheck version replaces an autosave, the previous version is retained as a recovery copy. Cloud projects are private to the signed-in account. <a href="/tutorial/saving-work">Learn about saves</a>.</p>
   </section>
 </div>
 """
@@ -151,7 +151,9 @@ PERSISTENCE_JS = r"""
 (function () {
     const DB_NAME = "figurecheck-projects-v1";
     const STORE_NAME = "projects";
-    const AUTO_ID = "autosave";
+    const LEGACY_AUTO_ID = "autosave";
+    const AUTO_PREFIX = "autosave:";
+    const RECOVERY_PREFIX = "recovery:";
     const CLOUD_LIMIT_BYTES = 8 * 1024 * 1024;
     const AUTH_CALLBACK_PATH = "/auth/callback";
     const AUTH_RETURN_KEY = "figurecheck-auth-return-url";
@@ -168,6 +170,7 @@ PERSISTENCE_JS = r"""
     const saveName = document.getElementById("project-save-name");
     const autosaveState = document.getElementById("autosave-state");
     const sid = document.querySelector("input[name='sid']")?.value || "";
+    const requestedSid = new URLSearchParams(window.location.search).get("sid") || "";
     let authSession = null;
     let cloudClient = null;
     let lastProject = null;
@@ -237,8 +240,12 @@ PERSISTENCE_JS = r"""
             return await new Promise(function (resolve, reject) {
                 const transaction = db.transaction(STORE_NAME, mode);
                 const request = action(transaction.objectStore(STORE_NAME));
-                request.onsuccess = function () { resolve(request.result); };
+                let result;
+                request.onsuccess = function () { result = request.result; };
                 request.onerror = function () { reject(request.error || new Error("The browser save could not be updated.")); };
+                transaction.oncomplete = function () { resolve(result); };
+                transaction.onerror = function () { reject(transaction.error || new Error("The browser save transaction failed.")); };
+                transaction.onabort = function () { reject(transaction.error || new Error("The browser save transaction was cancelled.")); };
             });
         } finally {
             db.close();
@@ -250,6 +257,42 @@ PERSISTENCE_JS = r"""
     function localGet(id) { return localOperation("readonly", function (store) { return store.get(id); }); }
     function localAll() { return localOperation("readonly", function (store) { return store.getAll(); }); }
 
+    function validateProjectData(projectData) {
+        if (!projectData || typeof projectData !== "object") throw new Error("FigureCheck produced an invalid project package.");
+        if (!Number.isInteger(projectData.schema_version) || projectData.schema_version < 1) {
+            throw new Error("FigureCheck produced an unsupported project package.");
+        }
+        if (typeof projectData.table_json !== "string" || !projectData.table_json.trim()) {
+            throw new Error("The project package does not contain the data table, so the previous save was preserved.");
+        }
+        if (typeof projectData.project_id !== "string" || !projectData.project_id.trim()) {
+            throw new Error("The project package has no stable identity, so the previous save was preserved.");
+        }
+        if (!projectData.integrity || projectData.integrity.algorithm !== "sha256" || typeof projectData.integrity.digest !== "string") {
+            throw new Error("The project package has no integrity record, so the previous save was preserved.");
+        }
+        return projectData;
+    }
+
+    function autosaveId(projectData) { return AUTO_PREFIX + projectData.project_id; }
+
+    function projectVersion(project) {
+        return String(project?.project_data?.figurecheck_version || project?.figurecheck_version || "unknown");
+    }
+
+    async function preserveLocalBeforeUpgrade(projectData) {
+        const currentId = autosaveId(projectData);
+        const previous = await localGet(currentId) || await localGet(LEGACY_AUTO_ID);
+        if (!previous?.project_data || projectVersion(previous) === String(projectData.figurecheck_version || "unknown")) return;
+        const recoveryId = RECOVERY_PREFIX + projectData.project_id + ":" + Date.now();
+        await localPut({
+            ...previous,
+            id: recoveryId,
+            name: (previous.name || "FigureCheck project") + " (recovery before update)",
+            recovery: true,
+        });
+    }
+
     function currentQueryUrl(path) {
         return path + (window.location.search || "");
     }
@@ -258,7 +301,7 @@ PERSISTENCE_JS = r"""
         if (!sid) throw new Error("Open a table before saving a project.");
         const response = await fetch(currentQueryUrl("/project.json"), { credentials: "same-origin" });
         if (!response.ok) throw new Error((await response.text()).trim() || "FigureCheck could not prepare this save.");
-        return await response.json();
+        return validateProjectData(await response.json());
     }
 
     async function restoreProject(projectData) {
@@ -371,23 +414,31 @@ PERSISTENCE_JS = r"""
         }
     }
 
-    function cloudAutosaveId() {
-        if (!authSession) return "";
-        const key = "figurecheck-cloud-autosave-" + authSession.user.id;
-        let id = localStorage.getItem(key);
-        if (!id) {
-            id = crypto.randomUUID();
-            localStorage.setItem(key, id);
-        }
-        return id;
+    async function preserveCloudBeforeUpgrade(id, projectData) {
+        const existing = await cloudClient
+            .from("figurecheck_projects")
+            .select("id,name,updated_at,project_data")
+            .eq("id", id)
+            .maybeSingle();
+        if (existing.error) throw existing.error;
+        if (!existing.data?.project_data || projectVersion(existing.data) === String(projectData.figurecheck_version || "unknown")) return;
+        const backup = await cloudClient.from("figurecheck_projects").insert({
+            id: crypto.randomUUID(),
+            user_id: authSession.user.id,
+            name: (existing.data.name || "FigureCheck project") + " (recovery before update)",
+            project_data: existing.data.project_data,
+        });
+        if (backup.error) throw backup.error;
     }
 
-    async function saveCloud(id, name, projectData) {
+    async function saveCloud(id, name, projectData, preserveUpgrade) {
         if (!cloudClient || !authSession) return false;
+        validateProjectData(projectData);
         const serialized = JSON.stringify(projectData);
         if (serialized.length > CLOUD_LIMIT_BYTES) {
             throw new Error("This project is larger than the 8 MB cloud-save limit. It is still saved in this browser.");
         }
+        if (preserveUpgrade) await preserveCloudBeforeUpgrade(id, projectData);
         const result = await cloudClient.from("figurecheck_projects").upsert(
             { id: id, user_id: authSession.user.id, name: name, project_data: projectData },
             { onConflict: "id" }
@@ -403,11 +454,12 @@ PERSISTENCE_JS = r"""
             lastProject = projectData;
             const updatedAt = new Date().toISOString();
             const name = projectData.name || "Recent FigureCheck work";
-            await localPut({ id: AUTO_ID, name: name + " (autosave)", updated_at: updatedAt, project_data: projectData });
+            await preserveLocalBeforeUpgrade(projectData);
+            await localPut({ id: autosaveId(projectData), name: name + " (autosave)", updated_at: updatedAt, project_data: projectData });
             if (autosaveState) autosaveState.textContent = "Saved locally";
             if (authSession) {
                 try {
-                    await saveCloud(cloudAutosaveId(), name + " (autosave)", projectData);
+                    await saveCloud(projectData.project_id, name + " (autosave)", projectData, true);
                     if (autosaveState) autosaveState.textContent = "Saved to cloud";
                 } catch (error) {
                     if (autosaveState) autosaveState.textContent = "Saved locally";
@@ -426,7 +478,12 @@ PERSISTENCE_JS = r"""
 
     async function saveNamedProject() {
         try {
-            const projectData = lastProject || await fetchCurrentProject();
+            if (typeof window.figurecheckSaveTableOnly === "function") {
+                const saved = await window.figurecheckSaveTableOnly();
+                if (!saved) throw new Error("Finish resolving the spreadsheet save before creating a named project.");
+            }
+            const projectData = await fetchCurrentProject();
+            lastProject = projectData;
             const name = (saveName?.value || projectData.name || "Untitled graph").trim().slice(0, 120);
             if (!name) throw new Error("Enter a name for this project.");
             const id = crypto.randomUUID();
@@ -434,7 +491,7 @@ PERSISTENCE_JS = r"""
             await localPut({ id: id, name: name, updated_at: updatedAt, project_data: projectData });
             let cloudSaved = false;
             let cloudError = null;
-            try { cloudSaved = await saveCloud(id, name, projectData); }
+            try { cloudSaved = await saveCloud(id, name, projectData, false); }
             catch (error) { cloudError = error; }
             await refreshLists();
             if (cloudError) {
@@ -609,9 +666,9 @@ PERSISTENCE_JS = r"""
     window.addEventListener("pagehide", savePreferences);
 
     loadStartupPreferences();
-    initializeCloud().then(function (callbackHandled) {
+    initializeCloud().then(async function (callbackHandled) {
         if (callbackHandled) return;
-        refreshLists();
+        await refreshLists();
         let reopenAfterAuth = false;
         try {
             reopenAfterAuth = sessionStorage.getItem(AUTH_REOPEN_KEY) === "1";
@@ -622,6 +679,9 @@ PERSISTENCE_JS = r"""
             if (authSession) {
                 setStatus("Signed in successfully. Automatic cloud saving is active.");
             }
+        } else if (!sid && requestedSid) {
+            openManager();
+            setStatus("FigureCheck was updated or restarted. Your old server session ended, but browser and cloud recovery copies remain available here.");
         }
     }).catch(function (error) {
         openManager();

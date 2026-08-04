@@ -31,3 +31,21 @@ def test_signing_script_targets_the_current_version() -> None:
     assert expected_path in signing_script
     assert "FigureCheck-v0.8.1-windows" not in signing_script
     assert "Refreshed signed archive" in signing_script
+
+
+def test_database_migrations_do_not_contain_destructive_table_operations() -> None:
+    migrations = ROOT / "supabase" / "migrations"
+    forbidden = re.compile(
+        r"\b(?:drop\s+table|truncate(?:\s+table)?|delete\s+from\s+public\.)\b",
+        re.IGNORECASE,
+    )
+    for migration in migrations.glob("*.sql"):
+        sql = migration.read_text(encoding="utf-8")
+        assert not forbidden.search(sql), f"Destructive database operation in {migration.name}"
+
+
+def test_data_safety_policy_documents_recovery_and_compatibility() -> None:
+    policy = (ROOT / "docs" / "DATA_SAFETY.md").read_text(encoding="utf-8")
+    assert "stable project ID" in policy
+    assert "recovery save" in policy
+    assert "Old project schemas must remain readable" in policy

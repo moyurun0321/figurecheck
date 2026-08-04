@@ -45,8 +45,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.24.0",
-        "build": "20260804-191340",
+        "version": "0.25.0",
+        "build": "20260804-225221",
     }
 
 
@@ -180,7 +180,7 @@ def test_production_example_images_are_public_cacheable_pngs():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.24.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.25.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -376,7 +376,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.24.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.25.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -507,6 +507,8 @@ def test_production_project_package_restores_after_original_session_is_gone():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     project = json.loads(payload)
     assert project["schema_version"] == 1
+    assert project["project_id"] == SESSIONS[sid]["project_id"]
+    assert project["integrity"]["algorithm"] == "sha256"
     assert project["query"]["title"] == ["Saved graph"]
     assert "sid" not in project["query"]
 
@@ -528,6 +530,7 @@ def test_production_project_package_restores_after_original_session_is_gone():
         pd.DataFrame({"X": [1.0, 2.0], "Y": [3.0, 4.0]}, index=[10, 11]),
     )
     assert SESSIONS[restored_sid]["table_formulas"] == {("11", "Y"): "=A1+A2"}
+    assert SESSIONS[restored_sid]["project_id"] == project["project_id"]
 
 
 def test_production_project_restore_returns_json_error():

@@ -629,7 +629,7 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Browser autosave</h2>
-          <p>FigureCheck stores the latest project in this browser after graph-control updates and after spreadsheet edits finish saving in the background. Open <strong>Saves</strong> and choose the browser autosave to continue.</p>
+          <p>FigureCheck stores the latest version of each project separately in this browser after graph-control updates and after spreadsheet edits finish saving. Before a newer FigureCheck release replaces an autosave, the previous release is retained as a recovery copy. Open <strong>Saves</strong> to continue from an autosave or recovery copy.</p>
           <p>The spreadsheet status distinguishes unsaved edits, background saving, and a completed automatic save. Opening Figure also commits any final table edit before the graph refreshes.</p>
           <p class="tutorial-note">Browser saves do not require an account, but clearing site data or using another browser removes access to them. Create a named save when you reach an important stage.</p>
         </section>

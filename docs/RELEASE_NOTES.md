@@ -1,24 +1,28 @@
-# FigureCheck v0.24.0 Release Notes
+# FigureCheck v0.25.0 Release Notes
 
-Build timestamp: `20260804-191340`
+Build timestamp: `20260804-225221`
 
-FigureCheck v0.24.0 makes the web workspace and spreadsheet behave more like familiar desktop tools, and makes outlier removal reversible.
+FigureCheck v0.25.0 is a data-safety release designed to keep user work recoverable across deployments and future file-format changes.
 
 ## Release highlights
 
-- Replaces the column-name box and **+ Column** action with a blank trailing spreadsheet column.
-- Creates that column automatically when its header or cells are used; untouched blank columns are ignored safely.
-- Keeps table errors inside the active project instead of returning users to the start screen.
-- Keeps existing panes open when a workspace tab is focused or another pane is added.
-- Supports up to four panes, with a two-by-two layout when all four are open.
-- Makes already-open pane choices visibly unavailable instead of silently doing nothing.
-- Adds an adjustable residual-IQR distance from 0.5 to 5 times IQR.
-- Adds **Remove all suggested**, reversible removed-row history, **Restore checked**, and **Restore all**.
+- Gives every project a stable UUID and stores browser and cloud autosaves separately per project.
+- Leaves the old single-autosave record untouched for backward recovery.
+- Preserves the prior release's autosave as a visible recovery copy before replacing it.
+- Never automatically prunes release-recovery copies or named saves.
+- Opens Saved work automatically when a Render deployment has ended the URL's in-memory session.
+- Makes named saves commit pending spreadsheet edits and fetch a fresh project package.
+- Includes removed-outlier history in saved projects.
+- Adds SHA-256 integrity records and rejects corrupted or partially modified packages.
+- Continues opening legacy schema-version 1 projects that predate integrity records.
+- Adds automated protection against destructive Supabase table migrations.
 
-## Scientific behavior
+## Data-safety boundary
 
-The IQR setting changes the residual fences around the selected fit or trend. A smaller value flags points closer to the baseline; a larger value is more conservative. Suggested points remain candidates relative to the chosen baseline, not automatically invalid measurements.
+Active Render sessions remain temporary. Durable recovery comes from browser IndexedDB and, for signed-in users, row-level-security-protected Supabase saves. Clearing browser storage, deleting an account or save, or provider-wide loss still requires an independent backup.
+
+See `docs/DATA_SAFETY.md` for the release policy and compatibility rules.
 
 ## Distribution note
 
-The public web application and local source use v0.24.0. The Windows package remains the most recent separately built desktop artifact until v0.24.0 is rebuilt and signed.
+The public web application and local source use v0.25.0. The Windows package remains the most recent separately built desktop artifact until v0.25.0 is rebuilt and signed.

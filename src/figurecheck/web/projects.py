@@ -3,8 +3,12 @@ from __future__ import annotations
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
 from datetime import UTC, datetime
+from hashlib import sha256
+from hmac import compare_digest
 from io import StringIO
 from typing import Any
+import json
+import uuid
 
 import pandas as pd
 
@@ -22,6 +26,33 @@ PROJECT_QUERY_EXCLUSIONS = {
     "table_error",
     "table_row_position",
 }
+
+
+def _frame_json(df: pd.DataFrame) -> str:
+    return df.to_json(
+        orient="table",
+        date_format="iso",
+        force_ascii=False,
+        default_handler=str,
+    )
+
+
+def _project_digest(payload: dict[str, Any]) -> str:
+    protected = {key: value for key, value in payload.items() if key != "integrity"}
+    canonical = json.dumps(
+        protected,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return sha256(canonical).hexdigest()
+
+
+def _valid_project_id(value: object) -> str:
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return str(uuid.uuid4())
 
 
 def _saved_query(query: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -43,22 +74,26 @@ def serialize_web_project(
         for (row, column), formula in session.get("table_formulas", {}).items()
     ]
     reference = session.get("reference")
-    return {
+    removed = session.get("removed_outliers")
+    if not isinstance(removed, pd.DataFrame):
+        removed = pd.DataFrame(columns=df.columns)
+    project_id = _valid_project_id(session.get("project_id"))
+    session["project_id"] = project_id
+    payload = {
         "schema_version": PROJECT_SCHEMA_VERSION,
         "figurecheck_version": __version__,
+        "project_id": project_id,
         "saved_at": datetime.now(UTC).isoformat(),
         "name": filename.rsplit(".", 1)[0] or "Untitled graph",
         "filename": filename,
-        "table_json": df.to_json(
-            orient="table",
-            date_format="iso",
-            force_ascii=False,
-            default_handler=str,
-        ),
+        "table_json": _frame_json(df),
+        "removed_outliers_json": _frame_json(removed),
         "table_formulas": formulas,
         "query": _saved_query(query),
         "reference_png": b64encode(reference).decode("ascii") if reference else None,
     }
+    payload["integrity"] = {"algorithm": "sha256", "digest": _project_digest(payload)}
+    return payload
 
 
 def restore_web_project(
@@ -69,11 +104,23 @@ def restore_web_project(
     dict[tuple[str, str], str],
     bytes | None,
     dict[str, list[str]],
+    pd.DataFrame,
 ]:
     if not isinstance(payload, dict):
         raise ValueError("That saved project is not a valid FigureCheck project.")
-    if payload.get("schema_version") != PROJECT_SCHEMA_VERSION:
+    schema_version = payload.get("schema_version")
+    if not isinstance(schema_version, int) or not 1 <= schema_version <= PROJECT_SCHEMA_VERSION:
         raise ValueError("That saved project uses an unsupported format.")
+
+    integrity = payload.get("integrity")
+    if integrity is not None:
+        if (
+            not isinstance(integrity, dict)
+            or integrity.get("algorithm") != "sha256"
+            or not isinstance(integrity.get("digest"), str)
+            or not compare_digest(integrity["digest"], _project_digest(payload))
+        ):
+            raise ValueError("The saved project failed its integrity check. Open an earlier recovery copy.")
 
     table_json = payload.get("table_json")
     if not isinstance(table_json, str) or not table_json.strip():
@@ -85,15 +132,26 @@ def restore_web_project(
     if not len(df.columns):
         raise ValueError("The saved project has no data columns.")
 
+    removed = pd.DataFrame(columns=df.columns)
+    removed_json = payload.get("removed_outliers_json")
+    if isinstance(removed_json, str) and removed_json.strip():
+        try:
+            removed = pd.read_json(StringIO(removed_json), orient="table")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("The saved project's removed-outlier history could not be read.") from exc
+        if list(removed.columns) != list(df.columns):
+            raise ValueError("The saved project's removed-outlier columns do not match its data table.")
+
     filename = str(payload.get("filename") or "Restored table")[:255]
     formulas: dict[tuple[str, str], str] = {}
+    valid_row_labels = {str(index) for index in df.index} | {str(index) for index in removed.index}
     for item in payload.get("table_formulas", []) or []:
         if not isinstance(item, dict):
             continue
         row = str(item.get("row", ""))
         column = str(item.get("column", ""))
         formula = str(item.get("formula", ""))
-        if row in {str(index) for index in df.index} and column in df.columns and formula.startswith("="):
+        if row in valid_row_labels and column in df.columns and formula.startswith("="):
             formulas[(row, column)] = formula
 
     reference: bytes | None = None
@@ -116,4 +174,4 @@ def restore_web_project(
         if isinstance(raw_query, dict)
         else {}
     )
-    return df, filename, formulas, reference, query
+    return df, filename, formulas, reference, query, removed

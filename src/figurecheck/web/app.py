@@ -184,6 +184,7 @@ def _create_web_session(
     sid = uuid.uuid4().hex
     SESSIONS[sid] = {
         "df": df,
+        "project_id": str(uuid.uuid4()),
         "filename": filename,
         "table_formulas": {},
         "settings": {"workspace_mode": mode, "language": language, "theme": theme},
@@ -224,11 +225,17 @@ def _create_tutorial_session(slug: str) -> tuple[str, str]:
 
 
 def _restore_web_session(payload: object) -> tuple[str, str]:
-    df, filename, formulas, reference, query = restore_web_project(payload)
+    df, filename, formulas, reference, query, removed_outliers = restore_web_project(payload)
     fields = {key: values[-1] for key, values in query.items() if values}
     sid, _ = _create_web_session(df, filename, fields)
     session = SESSIONS[sid]
     session["table_formulas"] = formulas
+    session["removed_outliers"] = removed_outliers
+    if isinstance(payload, dict) and payload.get("project_id"):
+        try:
+            session["project_id"] = str(uuid.UUID(str(payload["project_id"])))
+        except (ValueError, TypeError, AttributeError):
+            pass
     if reference:
         session["reference"] = reference
     query["sid"] = [sid]

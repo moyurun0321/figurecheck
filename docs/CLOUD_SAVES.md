@@ -40,9 +40,17 @@ directly to save-list, save, update, and delete requests.
 
 - FigureCheck autosaves locally after a completed graph update.
 - Signed-in users also receive a cloud autosave after activity pauses.
+- Autosaves use a stable project UUID, so work on one project cannot replace another project's
+  autosave.
+- On the first save from a newer FigureCheck release, the previous-version autosave is copied to
+  a visible recovery record before the current autosave is updated.
 - Named saves are written locally and, when signed in, to Supabase.
 - Cloud saves are limited to 8 MB each to avoid unexpectedly large browser database writes.
 - Browser projects can restore up to the separately configured project-package limit, which is
   64 MB in the production service.
-- A project includes the full working table, formulas, graph controls, preferences, and an
-  optional reference PNG.
+- A project includes the full working table, formulas, removed-outlier history, graph controls,
+  preferences, an optional reference PNG, and an integrity record.
+
+Active Render sessions are intentionally temporary. If a deployment ends a session, FigureCheck
+recognizes the stale session URL and opens Saved work so the user can restore a browser or cloud
+copy. See `docs/DATA_SAFETY.md` for the compatibility and migration rules.
