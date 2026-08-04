@@ -367,6 +367,20 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .table-editor.saving .table-save-state { color: var(--accent); }
 .table-inline-error { max-width: 360px; color: #b42318; font-size: 12px; font-weight: 700; white-space: normal; }
 .new-column-input { width: min(190px, 100%) !important; min-height: 30px !important; padding: 4px 8px !important; border-radius: 3px !important; }
+.sheet-column-actions {
+    display: flex;
+    min-height: 42px;
+    align-items: center;
+    gap: 7px;
+    overflow-x: auto;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    background: var(--panel-soft);
+}
+.sheet-column-actions[hidden] { display: none; }
+.sheet-column-actions strong { min-width: 150px; margin-right: auto; color: var(--text); font-size: 12px; white-space: nowrap; }
+.sheet-column-actions .button { width: auto; min-height: 29px; flex: 0 0 auto; margin: 0; padding: 5px 9px; }
 .formula-bar { display: grid; grid-template-columns: 62px minmax(0, 1fr); min-height: 36px; border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
 .cell-reference { display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--line); background: var(--panel-soft); color: var(--muted); font-size: 12px; font-weight: 700; }
 .formula-bar input { min-height: 34px; padding: 5px 9px; border: 0; border-radius: 0; background: transparent; color: var(--text); }
@@ -382,7 +396,26 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .sheet-row-header button:hover, .data-table tr.sheet-row-selected .sheet-row-header button { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 .sheet-highlight-cell { text-align: center !important; background: var(--panel-soft); }
 .sheet-column-header { width: 138px; min-width: 138px; }
-.sheet-column-letter { display: block; height: 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 10px; line-height: 16px; text-align: center; }
+.sheet-column-selector {
+    display: flex;
+    width: 100%;
+    height: 22px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 5px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 10px;
+}
+.sheet-column-selector:hover { background: var(--accent-soft); color: var(--accent); }
+.sheet-column-letter { font-weight: 800; }
+.sheet-column-role { color: var(--accent); font-size: 9px; font-weight: 800; }
+.sheet-column-header.sheet-column-selected .sheet-column-selector { background: var(--accent); color: #fff; }
+.sheet-column-header.sheet-column-selected .sheet-column-role { color: #fff; }
 .sheet-cell { position: relative; width: 138px; min-width: 138px; background: var(--panel); }
 .sheet-cell.sheet-cell-selected { box-shadow: inset 0 0 0 2px var(--focus); }
 .sheet-cell.sheet-cell-in-range { background: color-mix(in srgb, var(--accent-soft) 48%, var(--panel)); }
@@ -855,6 +888,8 @@ APP_JS = r"""
         const reference = document.getElementById("sheet-cell-reference");
         const saveState = document.getElementById("table-save-state");
         const inlineError = document.getElementById("table-inline-error");
+        const columnActions = document.getElementById("sheet-column-actions");
+        const columnSelectionLabel = document.getElementById("sheet-column-selection");
         if (!editor || !form) return;
 
         let activeCell = null;
@@ -871,6 +906,180 @@ APP_JS = r"""
         let savePromise = null;
         let saveQueued = false;
         let graphLocation = "";
+        let selectedColumns = [];
+        let columnSelectionAnchor = null;
+
+        function columnHeader(position) {
+            return document.querySelector("[data-sheet-column-header='" + position + "']");
+        }
+
+        function columnName(position) {
+            return columnHeader(position)?.querySelector(".table-header-input")?.value.trim() || "";
+        }
+
+        function selectedColumnNames() {
+            return selectedColumns.map(columnName).filter(Boolean);
+        }
+
+        function paintColumnSelection() {
+            document.querySelectorAll("[data-sheet-column-header]").forEach(function (header) {
+                header.classList.toggle(
+                    "sheet-column-selected",
+                    selectedColumns.includes(Number(header.dataset.sheetColumnHeader)),
+                );
+            });
+            if (!columnActions || !columnSelectionLabel) return;
+            columnActions.hidden = selectedColumns.length === 0;
+            if (!selectedColumns.length) return;
+            const references = selectedColumns.map(function (position) {
+                return spreadsheetColumnName(position) + " (" + columnName(position) + ")";
+            });
+            columnSelectionLabel.textContent = references.join(", ") + " selected";
+            const makeChart = columnActions.querySelector("[data-sheet-role='chart']");
+            if (makeChart) makeChart.disabled = selectedColumns.length < 2;
+        }
+
+        function selectColumn(position, event) {
+            const multiple = event.ctrlKey || event.metaKey;
+            if (event.shiftKey && columnSelectionAnchor !== null) {
+                const first = Math.min(columnSelectionAnchor, position);
+                const last = Math.max(columnSelectionAnchor, position);
+                selectedColumns = [];
+                for (let column = first; column <= last; column += 1) selectedColumns.push(column);
+            } else if (multiple) {
+                if (selectedColumns.includes(position)) {
+                    selectedColumns = selectedColumns.filter(function (column) { return column !== position; });
+                } else {
+                    selectedColumns.push(position);
+                }
+                columnSelectionAnchor = position;
+            } else {
+                selectedColumns = [position];
+                columnSelectionAnchor = position;
+            }
+            paintColumnSelection();
+        }
+
+        function selectControl(name) {
+            return form.querySelector("select[name='" + name + "']");
+        }
+
+        function setSelectValue(name, value) {
+            const select = selectControl(name);
+            if (!select || !Array.from(select.options).some(function (option) { return option.value === value; })) {
+                return false;
+            }
+            select.value = value;
+            return true;
+        }
+
+        function selectedMultiValues(name) {
+            return Array.from(form.querySelectorAll("input[name='" + name + "']"))
+                .filter(function (input) { return input.type === "hidden" || input.checked; })
+                .map(function (input) { return input.value; });
+        }
+
+        function setMultiValues(name, values) {
+            const unique = Array.from(new Set(values.filter(Boolean)));
+            form.querySelectorAll("[data-sheet-generated-role='" + name + "']").forEach(function (input) {
+                input.remove();
+            });
+            const checkboxes = Array.from(form.querySelectorAll("input[type='checkbox'][name='" + name + "']"));
+            checkboxes.forEach(function (input) { input.checked = unique.includes(input.value); });
+            unique.forEach(function (value) {
+                if (checkboxes.some(function (input) { return input.value === value; })) return;
+                const input = document.createElement("input");
+                input.type = "hidden";
+                input.name = name;
+                input.value = value;
+                input.dataset.sheetGeneratedRole = name;
+                form.appendChild(input);
+            });
+        }
+
+        function updateAxisText(axis, previousColumn, nextColumn) {
+            const label = form.querySelector("input[name='" + axis + "_label']");
+            if (label && (!label.value.trim() || label.value.trim() === previousColumn)) label.value = nextColumn;
+        }
+
+        function updateAutomaticTitle(previousX, previousY, nextX, nextY) {
+            const title = form.querySelector("input[name='title']");
+            if (!title) return;
+            const current = title.value.trim();
+            if (!current || current === previousY + " vs " + previousX) title.value = nextY + " vs " + nextX;
+        }
+
+        async function applyColumnRole(role) {
+            const names = selectedColumnNames();
+            if (!names.length) return;
+            const xSelect = selectControl("x_col");
+            const ySelect = selectControl("y_col");
+            const previousX = xSelect?.value || "";
+            const previousY = ySelect?.value || "";
+
+            if (role === "chart" && names.length < 2) {
+                showInlineError("Select at least two column letters: X first, then one or more Y series.");
+                return;
+            }
+            if (["chart", "x", "y", "series", "uncertainty"].includes(role)) {
+                const numericNames = names.filter(function (name) {
+                    return Array.from(xSelect?.options || []).some(function (option) { return option.value === name; });
+                });
+                if (numericNames.length !== names.length) {
+                    showInlineError("X, Y, series, and uncertainty must use numeric columns. Use Split by for categories.");
+                    return;
+                }
+            }
+
+            if (role === "chart") {
+                setSelectValue("x_col", names[0]);
+                setSelectValue("y_col", names[1]);
+                setMultiValues("x_cols", []);
+                setMultiValues("y_cols", names.slice(2));
+                updateAxisText("x", previousX, names[0]);
+                updateAxisText("y", previousY, names[1]);
+                updateAutomaticTitle(previousX, previousY, names[0], names[1]);
+            } else if (role === "x") {
+                if (names[0] === previousY) {
+                    showInlineError("X and Y must be different. Select X and Y together, then choose Make chart.");
+                    return;
+                }
+                setSelectValue("x_col", names[0]);
+                setMultiValues("y_cols", selectedMultiValues("y_cols").filter(function (name) { return name !== names[0]; }));
+                updateAxisText("x", previousX, names[0]);
+                updateAutomaticTitle(previousX, previousY, names[0], previousY);
+            } else if (role === "y") {
+                if (names[0] === previousX) {
+                    showInlineError("X and Y must be different. Select X and Y together, then choose Make chart.");
+                    return;
+                }
+                setSelectValue("y_col", names[0]);
+                setMultiValues("y_cols", selectedMultiValues("y_cols").filter(function (name) { return name !== names[0]; }));
+                updateAxisText("y", previousY, names[0]);
+                updateAutomaticTitle(previousX, previousY, previousX, names[0]);
+            } else if (role === "series") {
+                const additions = names.filter(function (name) { return name !== previousX && name !== previousY; });
+                setMultiValues("y_cols", selectedMultiValues("y_cols").concat(additions));
+            } else if (role === "uncertainty") {
+                setSelectValue("yerr_col", names[0]);
+            } else if (role === "group") {
+                setSelectValue("group_col", names[0]);
+            }
+
+            const saved = await saveTableNow();
+            if (!saved) return;
+            const visibilityFlag = form.querySelector("input[name='series_visibility_present']");
+            if (visibilityFlag) visibilityFlag.disabled = true;
+            document.querySelectorAll("[data-table-name]").forEach(function (field) {
+                field.removeAttribute("name");
+            });
+            const query = new URLSearchParams();
+            new FormData(form).forEach(function (value, key) {
+                if (typeof value === "string") query.append(key, value);
+            });
+            showBusy("Updating graph from selected columns...");
+            window.location.assign(form.action + "?" + query.toString());
+        }
 
         function coordinates(cell) {
             return {
@@ -1397,6 +1606,17 @@ APP_JS = r"""
                 const count = rangeCellCount(range);
                 saveState.textContent = count + " cell" + (count === 1 ? " copied" : "s copied");
             }
+        });
+
+        document.querySelectorAll("[data-sheet-column-select]").forEach(function (button) {
+            button.addEventListener("click", function (event) {
+                selectColumn(Number(button.dataset.sheetColumnSelect), event);
+            });
+        });
+        document.querySelectorAll("[data-sheet-role]").forEach(function (button) {
+            button.addEventListener("click", function () {
+                applyColumnRole(button.dataset.sheetRole || "");
+            });
         });
 
         document.querySelectorAll("[data-sheet-row-select]").forEach(function (button) {

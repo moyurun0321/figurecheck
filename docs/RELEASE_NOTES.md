@@ -1,23 +1,25 @@
-# FigureCheck v0.21.6 Release Notes
+# FigureCheck v0.22.0 Release Notes
 
-Build timestamp: `20260804-180855`
+Build timestamp: `20260804-182409`
 
-FigureCheck v0.21.6 is an account-state hotfix for Google sign-in.
+FigureCheck v0.22.0 makes graph setup work directly from the spreadsheet.
 
 ## Release highlights
 
-- Hides **Sign in with Google** as soon as Supabase confirms an authenticated session.
-- Shows **Sign out** in the same account-action position.
-- Displays the signed-in account email and confirms that automatic cloud saving is active.
-- Prevents the shared button display style from overriding the authentication controls' hidden state.
-- Keeps local browser saves available after sign-out.
+- Select a column by clicking its spreadsheet letter.
+- Use Shift to select a continuous range or Ctrl/Command to select columns individually.
+- Choose **Make chart** to use the first selected column as X and every remaining column as a Y series.
+- Assign individual columns with **Set as X**, **Set as Y**, **Add series**, **Use as uncertainty**, and **Split by**.
+- Show X, Y, uncertainty, and split roles directly beside each column letter.
+- Update ordinary column controls and graph labels automatically after a spreadsheet assignment.
+- Keep spreadsheet edits saved before rebuilding the graph from the selected columns.
 
 ## Accessibility and behavior
 
-The Saves dialog now presents one unambiguous authentication action at a time. Existing cloud
-storage, account isolation, and browser autosave behavior are unchanged.
+Categorical columns can be used for **Split by**. X, Y, uncertainty, and additional plotted
+series remain numeric-only, with a clear inline message when a categorical column is selected.
 
 ## Distribution note
 
-The public web application and local source use v0.21.6. The Windows package remains the most
-recent separately built desktop artifact until v0.21.6 is rebuilt and signed.
+The public web application and local source use v0.22.0. The Windows package remains the most
+recent separately built desktop artifact until v0.22.0 is rebuilt and signed.

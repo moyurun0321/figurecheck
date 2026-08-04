@@ -97,6 +97,8 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Choose axes and series</h2>
+          <p>In the spreadsheet, click a column letter to select it. Select X and one or more Y columns, then choose <strong>Make chart</strong>. The first selected column becomes X and the remaining columns become plotted Y series.</p>
+          <p>Use <strong>Shift</strong> for a continuous group of columns or <strong>Ctrl</strong>/<strong>Command</strong> to select columns individually. The same toolbar can assign uncertainty or split the points using a categorical column.</p>
           <h3>X and Y columns</h3>
           <p>X is normally the independent variable and Y is the measured response. Changing the Y column also updates the suggested Y-axis label.</p>
           <h3>Multiple measurements</h3>
@@ -923,10 +925,10 @@ _TUTORIAL_FOCUS_STEPS = {
         control_tab="data",
     ),
     "data-and-series": TutorialTourStep(
-        "Split the series",
-        "The Group column separates Control and Treatment into distinct colors. Change this selection to see how categorical grouping works.",
-        "select[name='group_col']",
-        control_tab="data",
+        "Choose columns from the sheet",
+        "Click the Group column letter, then choose Split by. You can select numeric column letters the same way to set X, Y, uncertainty, or additional series.",
+        "[data-sheet-column-select='3']",
+        workspace_tab="data",
     ),
     "spreadsheet-editing": TutorialTourStep(
         "Select a range",

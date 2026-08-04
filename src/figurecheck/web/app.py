@@ -1137,14 +1137,35 @@ def _data_table_html(
 ) -> str:
     t = translate_text or (lambda text: text)
     preview = df.head(TABLE_PREVIEW_ROWS)
-    header = "".join(
-        "<th class='sheet-column-header'>"
-        f"<span class='sheet-column-letter'>{_spreadsheet_column_name(position)}</span>"
-        "<input class='table-header-input' type='text' "
-        f"data-table-name='table_column' data-no-auto='true' value='{escape(str(column), quote=True)}' "
-        f"aria-label='Column {position + 1} name'></th>"
-        for position, column in enumerate(preview.columns)
-    )
+    header_parts: list[str] = []
+    for position, column in enumerate(preview.columns):
+        column_name = str(column)
+        roles: list[str] = []
+        if column_name == spec.x_col or column_name in spec.x_cols:
+            roles.append("X")
+        if column_name == spec.y_col or column_name in spec.y_cols:
+            roles.append("Y")
+        if column_name == spec.yerr_col:
+            roles.append("Uncertainty")
+        if column_name == spec.group_col:
+            roles.append("Split")
+        role_text = " / ".join(roles)
+        role_html = (
+            f"<span class='sheet-column-role'>{escape(role_text)}</span>" if role_text else ""
+        )
+        letter = _spreadsheet_column_name(position)
+        header_parts.append(
+            "<th class='sheet-column-header' "
+            f"data-sheet-column-header='{position}' data-column-name='{escape(column_name, quote=True)}'>"
+            "<button class='sheet-column-selector' type='button' "
+            f"data-sheet-column-select='{position}' title='{escape(t('Select this column for the graph'), quote=True)}' "
+            f"aria-label='{escape(t('Select column'), quote=True)} {letter}: {escape(column_name, quote=True)}'>"
+            f"<span class='sheet-column-letter'>{letter}</span>{role_html}</button>"
+            "<input class='table-header-input' type='text' "
+            f"data-table-name='table_column' data-no-auto='true' value='{escape(column_name, quote=True)}' "
+            f"aria-label='Column {position + 1} name'></th>"
+        )
+    header = "".join(header_parts)
     selected = set(spec.table_highlight_rows)
     rows = []
     for position, (index, row) in enumerate(preview.iterrows()):
@@ -1189,9 +1210,18 @@ def _data_table_html(
         "<span class='table-toolbar-spacer'></span><span class='table-inline-error' id='table-inline-error' role='alert' hidden></span>"
         "<span class='table-save-state' id='table-save-state'>Saved automatically</span>"
         "</div>"
+        "<div class='sheet-column-actions' id='sheet-column-actions' role='toolbar' aria-label='Graph column actions' hidden>"
+        f"<strong id='sheet-column-selection'>{escape(t('Select column headers to build the graph'))}</strong>"
+        f"<button class='button compact primary' type='button' data-sheet-role='chart'>{escape(t('Make chart'))}</button>"
+        f"<button class='button compact' type='button' data-sheet-role='x'>{escape(t('Set as X'))}</button>"
+        f"<button class='button compact' type='button' data-sheet-role='y'>{escape(t('Set as Y'))}</button>"
+        f"<button class='button compact' type='button' data-sheet-role='series'>{escape(t('Add series'))}</button>"
+        f"<button class='button compact' type='button' data-sheet-role='uncertainty'>{escape(t('Use as uncertainty'))}</button>"
+        f"<button class='button compact pro-only' type='button' data-sheet-role='group'>{escape(t('Split by'))}</button>"
+        "</div>"
         "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span>"
         "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Enter a value or formula, such as =AVERAGE(A1:A5)' aria-label='Selected cell value'></div>"
-        f"<p class='note table-note'>{escape(t('Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.'))}</p>"
+        f"<p class='note table-note'>{escape(t('Click column letters to choose X, Y, uncertainty, or series. Select cells to copy, paste, or fill. Changes save automatically.'))}</p>"
         f"<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr><th class='sheet-highlight-header' title='{escape(t('Highlight rows on the figure'), quote=True)}'>{escape(t('Highlight'))}</th><th class='sheet-corner-header'></th>{header}</tr>"
         f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
     )

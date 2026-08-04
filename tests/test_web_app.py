@@ -534,12 +534,53 @@ def test_web_blank_table_page_is_editable_without_a_csv():
     assert "data-sheet-cell" in app_html
     assert "sheet-formula-input" in app_html
     assert "Editable data spreadsheet" in app_html
-    assert "Use Highlight to mark rows on the figure" in app_html
+    assert "Click column letters to choose X, Y, uncertainty, or series" in app_html
     assert "class='sheet-highlight-header'" in app_html
     assert ">Highlight</th>" in app_html
     assert ">Graph</th>" not in app_html
+    assert "data-sheet-column-select='0'" in app_html
+    assert "data-sheet-column-select='1'" in app_html
+    assert "<span class='sheet-column-role'>X</span>" in app_html
+    assert "<span class='sheet-column-role'>Y</span>" in app_html
+    assert "id='sheet-column-actions'" in app_html
+    assert "data-sheet-role='chart'" in app_html
+    assert "data-sheet-role='series'" in app_html
+    assert "data-sheet-role='uncertainty'" in app_html
+    assert "data-sheet-role='group'" in app_html
+    assert "applyColumnRole" in app_html
+    assert "Updating graph from selected columns" in app_html
+    assert 'window.location.assign(form.action + "?" + query.toString())' in app_html
     assert app_html.count("formnovalidate") == 3
     assert 'id="active-workspace" value="data"' in app_html
+
+
+def test_web_spreadsheet_headers_show_all_graph_column_roles():
+    df = pd.DataFrame(
+        {
+            "time": [1.0, 2.0],
+            "value": [3.0, 4.0],
+            "second": [5.0, 6.0],
+            "uncertainty": [0.1, 0.2],
+            "group": ["A", "B"],
+        }
+    )
+    html = _render_app_page(
+        "roles",
+        df,
+        {
+            "x_col": ["time"],
+            "y_col": ["value"],
+            "y_cols": ["second"],
+            "yerr_col": ["uncertainty"],
+            "group_col": ["group"],
+            "workspace": ["data"],
+        },
+        "roles.csv",
+    ).decode("utf-8")
+
+    assert html.count("<span class='sheet-column-role'>Y</span>") == 2
+    assert "<span class='sheet-column-role'>Uncertainty</span>" in html
+    assert "<span class='sheet-column-role'>Split</span>" in html
 
 
 def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block():
@@ -561,8 +602,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.21.6-figure.png" in app_html
-    assert "figurecheck-v0.21.6-plot.py" in app_html
+    assert "figurecheck-v0.22.0-figure.png" in app_html
+    assert "figurecheck-v0.22.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -627,4 +668,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.21.6-plot.py"' in python_link
+    assert 'download="figurecheck-v0.22.0-plot.py"' in python_link
