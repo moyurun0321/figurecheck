@@ -6,6 +6,7 @@ import pytest
 from figurecheck.core.data import blank_data_table
 from figurecheck.core.models import FigureSpec
 from figurecheck.web.app import (
+    _axis_range_limits,
     _query_from_spec,
     _read_table_bytes,
     _render_app_page,
@@ -129,10 +130,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.0.4">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.0.4">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.0.4">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.0.4" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.0.5">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.0.5">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.0.5">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.0.5" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -684,8 +685,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.0.4-figure.png" in app_html
-    assert "figurecheck-v1.0.4-plot.py" in app_html
+    assert "figurecheck-v1.0.5-figure.png" in app_html
+    assert "figurecheck-v1.0.5-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -736,6 +737,8 @@ def test_web_simple_mode_has_dual_log_aware_x_and_y_ranges_and_legend_position()
     ).decode("utf-8")
 
     assert html.count('<div class="axis-range" data-axis-range') == 2
+    assert 'data-range-axis="x"' in html
+    assert 'data-range-axis="y"' in html
     assert html.count('data-range-log="true"') == 2
     assert 'name="x_range_min"' in html
     assert 'name="x_range_max"' in html
@@ -744,6 +747,53 @@ def test_web_simple_mode_has_dual_log_aware_x_and_y_ranges_and_legend_position()
     assert 'name="legend_location"' in html
     assert "Automatic (best fit)" in html
     assert "setupAxisRanges" in html
+
+
+def test_axis_ranges_start_padded_and_allow_linear_and_logarithmic_zoom_out():
+    linear = _axis_range_limits(100.0, 200.0, False)
+    logarithmic = _axis_range_limits(1.0, 100.0, True)
+    expanded_log = _axis_range_limits(1.0, 100.0, True, 0.01, 10000.0)
+
+    assert linear.view_min == pytest.approx(97.5)
+    assert linear.view_max == pytest.approx(202.5)
+    assert linear.domain_min < linear.view_min
+    assert linear.domain_max > linear.view_max
+    assert logarithmic.view_min == pytest.approx(10**-0.05)
+    assert logarithmic.view_max == pytest.approx(10**2.05)
+    assert logarithmic.domain_min == pytest.approx(0.1)
+    assert logarithmic.domain_max == pytest.approx(1000.0)
+    assert expanded_log.view_min == pytest.approx(0.01)
+    assert expanded_log.view_max == pytest.approx(10000.0)
+    assert expanded_log.domain_min < expanded_log.view_min
+    assert expanded_log.domain_max > expanded_log.view_max
+
+
+@pytest.mark.parametrize(
+    ("fit_model", "field_fragment", "label"),
+    [
+        ("Linear", 'data-fourier-label="Terms" hidden', "Polynomial degree"),
+        ("Polynomial", 'data-fourier-label="Terms"><div', "Polynomial degree"),
+        ("Fourier", 'data-fourier-label="Terms"><div', "Terms"),
+    ],
+)
+def test_fit_complexity_control_only_appears_for_models_that_use_it(
+    fit_model: str,
+    field_fragment: str,
+    label: str,
+):
+    df = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 4.0, 6.0]})
+
+    html = _render_app_page(
+        f"fit-{fit_model}",
+        df,
+        {"x_col": ["x"], "y_col": ["y"], "fit_model": [fit_model], "active_tab": ["fit"]},
+        "data.csv",
+    ).decode("utf-8")
+
+    assert field_fragment in html
+    assert f"data-fit-complexity-label>{label}</label>" in html
+    assert "syncFitComplexityControl" in html
+    assert "select[name='fit_model']" in html
 
 
 def test_web_table_update_converts_entered_values_and_preserves_unshown_rows():
@@ -880,4 +930,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.0.4-plot.py"' in python_link
+    assert 'download="figurecheck-v1.0.5-plot.py"' in python_link

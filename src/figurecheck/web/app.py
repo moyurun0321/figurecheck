@@ -153,6 +153,14 @@ class SeriesChoice:
     group: str | None
 
 
+@dataclass(frozen=True)
+class AxisRangeLimits:
+    domain_min: float
+    domain_max: float
+    view_min: float
+    view_max: float
+
+
 def _read_table_bytes(filename: str, payload: bytes) -> pd.DataFrame:
     suffix = Path(filename).suffix.lower()
     if suffix == ".xlsx":
@@ -1297,6 +1305,76 @@ def _axis_range_bounds(df: pd.DataFrame, spec: FigureSpec, axis: str) -> tuple[f
     return (0.1, 1.0) if ((axis == "x" and spec.log_x) or (axis == "y" and spec.log_y)) else (0.0, 1.0)
 
 
+def _axis_range_limits(
+    minimum: float,
+    maximum: float,
+    logarithmic: bool,
+    requested_min: float | None = None,
+    requested_max: float | None = None,
+) -> AxisRangeLimits:
+    if logarithmic:
+        minimum = max(minimum, np.finfo(float).tiny) if np.isfinite(minimum) else 0.1
+        maximum = max(maximum, minimum)
+        if not np.isfinite(maximum):
+            maximum = max(minimum * 10.0, 1.0)
+        data_low = float(np.log10(minimum))
+        data_high = float(np.log10(maximum))
+        span = data_high - data_low
+        basis = span if span > np.finfo(float).eps else np.log10(1.05) * 2.0
+        view_padding = basis * 0.025 if span > np.finfo(float).eps else basis / 2.0
+        domain_padding = max(basis * 0.5, np.log10(2.0))
+
+        def transform(value: float) -> float:
+            return float(np.log10(value))
+
+        def restore(value: float) -> float:
+            exponent = np.clip(
+                value,
+                np.log10(np.finfo(float).tiny),
+                np.log10(np.finfo(float).max),
+            )
+            return float(10.0**exponent)
+
+        valid_requested_min = (
+            requested_min is not None and np.isfinite(requested_min) and requested_min > 0
+        )
+        valid_requested_max = (
+            requested_max is not None and np.isfinite(requested_max) and requested_max > 0
+        )
+    else:
+        data_low = minimum
+        data_high = maximum
+        span = data_high - data_low
+        basis = span if span > np.finfo(float).eps else max(abs(minimum), 1.0)
+        view_padding = basis * 0.025
+        domain_padding = basis * 0.5
+
+        def transform(value: float) -> float:
+            return float(value)
+
+        def restore(value: float) -> float:
+            return float(value)
+
+        valid_requested_min = requested_min is not None and np.isfinite(requested_min)
+        valid_requested_max = requested_max is not None and np.isfinite(requested_max)
+
+    default_low = data_low - view_padding
+    default_high = data_high + view_padding
+    view_low = transform(float(requested_min)) if valid_requested_min else default_low
+    view_high = transform(float(requested_max)) if valid_requested_max else default_high
+    if view_low >= view_high:
+        view_low, view_high = default_low, default_high
+
+    domain_low = min(data_low - domain_padding, view_low - basis * 0.25)
+    domain_high = max(data_high + domain_padding, view_high + basis * 0.25)
+    return AxisRangeLimits(
+        domain_min=restore(domain_low),
+        domain_max=restore(domain_high),
+        view_min=restore(view_low),
+        view_max=restore(view_high),
+    )
+
+
 def _range_position(value: float, minimum: float, maximum: float, logarithmic: bool) -> int:
     if logarithmic:
         minimum, maximum, value = np.log10([minimum, maximum, value])
@@ -1317,7 +1395,7 @@ def _axis_range_control(
     upper_position = _range_position(upper, minimum, maximum, logarithmic)
     scale_name = "Logarithmic scale" if logarithmic else "Linear scale"
     return f"""
-    <div class="axis-range" data-axis-range data-range-min="{minimum:.17g}" data-range-max="{maximum:.17g}" data-range-log="{str(logarithmic).lower()}">
+    <div class="axis-range" data-axis-range data-range-axis="{axis}" data-range-min="{minimum:.17g}" data-range-max="{maximum:.17g}" data-range-log="{str(logarithmic).lower()}">
       <div class="axis-range-heading"><b>{axis.upper()} range</b><span>{scale_name}</span></div>
       <div class="dual-range" style="--range-start:{lower_position / 10:.1f}%;--range-end:{upper_position / 10:.1f}%">
         <div class="dual-range-track" aria-hidden="true"></div>
@@ -1325,9 +1403,10 @@ def _axis_range_control(
         <input type="range" min="0" max="1000" step="1" value="{upper_position}" data-range-handle="upper" data-no-auto="true" aria-label="{axis.upper()} upper bound">
       </div>
       <div class="range-bound-inputs">
-        <label><span>Lower</span><input type="number" name="{axis}_range_min" value="{lower:.12g}" min="{minimum:.17g}" max="{maximum:.17g}" step="any" data-range-bound="lower"></label>
-        <label><span>Upper</span><input type="number" name="{axis}_range_max" value="{upper:.12g}" min="{minimum:.17g}" max="{maximum:.17g}" step="any" data-range-bound="upper"></label>
+        <label><span>Lower</span><input type="number" name="{axis}_range_min" value="{lower:.12g}" step="any" data-range-bound="lower"></label>
+        <label><span>Upper</span><input type="number" name="{axis}_range_max" value="{upper:.12g}" step="any" data-range-bound="upper"></label>
       </div>
+      <p class="note">Drag inward to zoom in or outward to zoom out. You can also type either bound.</p>
     </div>
     """
 
@@ -1590,18 +1669,38 @@ def _render_app_page(
     removed_outliers = _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
     findings_html = _review_html(df, spec)
-    x_minimum, x_maximum = _axis_range_bounds(df, spec, "x")
-    y_minimum, y_maximum = _axis_range_bounds(df, spec, "y")
-    x_lower = x_minimum if spec.x_range_min is None else float(np.clip(spec.x_range_min, x_minimum, x_maximum))
-    x_upper = x_maximum if spec.x_range_max is None else float(np.clip(spec.x_range_max, x_minimum, x_maximum))
-    y_lower = y_minimum if spec.y_range_min is None else float(np.clip(spec.y_range_min, y_minimum, y_maximum))
-    y_upper = y_maximum if spec.y_range_max is None else float(np.clip(spec.y_range_max, y_minimum, y_maximum))
-    if x_lower > x_upper:
-        x_lower, x_upper = x_minimum, x_maximum
-    if y_lower > y_upper:
-        y_lower, y_upper = y_minimum, y_maximum
-    x_range_control = _axis_range_control("x", x_minimum, x_maximum, x_lower, x_upper, spec.log_x)
-    y_range_control = _axis_range_control("y", y_minimum, y_maximum, y_lower, y_upper, spec.log_y)
+    x_data_min, x_data_max = _axis_range_bounds(df, spec, "x")
+    y_data_min, y_data_max = _axis_range_bounds(df, spec, "y")
+    x_limits = _axis_range_limits(
+        x_data_min,
+        x_data_max,
+        spec.log_x,
+        spec.x_range_min,
+        spec.x_range_max,
+    )
+    y_limits = _axis_range_limits(
+        y_data_min,
+        y_data_max,
+        spec.log_y,
+        spec.y_range_min,
+        spec.y_range_max,
+    )
+    x_range_control = _axis_range_control(
+        "x",
+        x_limits.domain_min,
+        x_limits.domain_max,
+        x_limits.view_min,
+        x_limits.view_max,
+        spec.log_x,
+    )
+    y_range_control = _axis_range_control(
+        "y",
+        y_limits.domain_min,
+        y_limits.domain_max,
+        y_limits.view_min,
+        y_limits.view_max,
+        spec.log_y,
+    )
     reference_available = bool((session or {}).get("reference"))
     tutorial_slug = str((session or {}).get("tutorial_slug") or "")
     tour_steps = tutorial_tour_steps(tutorial_slug)
@@ -1746,10 +1845,10 @@ def _render_app_page(
           <section class="control-page" data-page="fit">
             <div class="field-row pro-only"><label>{escape(t('Series'))}</label><select name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
             <div class="field-row"><label>{escape(t('Fit model'))}</label><select name="fit_model">{_options(list(FIT_MODELS), spec.fit_model)}</select></div>
-            <div class="field-row"><label>{escape(t('Degree / terms'))}</label><input type="number" name="degree" value="{spec.polynomial_degree}" min="1" max="999"></div>
+            <div class="fit-complexity" data-fit-complexity data-polynomial-label="{escape(t('Polynomial degree'), quote=True)}" data-fourier-label="{escape(t('Terms'), quote=True)}"{' hidden' if spec.fit_model not in {'Polynomial', 'Fourier'} else ''}><div class="field-row"><label data-fit-complexity-label>{escape(t('Terms') if spec.fit_model == 'Fourier' else t('Polynomial degree'))}</label><input type="number" name="degree" value="{spec.polynomial_degree}" min="1" max="999"></div>
+            <p class="note">Above 6 is available, but not recommended unless the data strongly justifies it.</p></div>
             <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>
             <button class="button pro-only" type="button" data-copy-fit="{escape(fit.equation if fit else '', quote=True)}">{escape(t('Copy fitted function'))}</button>
-            <p class="note">Above 6 is available, but not recommended unless the data strongly justifies it.</p>
             <label class="check-row"><input type="checkbox" name="show_residuals" value="1"{_checked_attr(spec.show_residuals)}><span>{escape(t('Show residuals'))}</span></label>
             <p class="note">The machine-learning fit check estimates whether a polynomial or Fourier fit is underfitting or overfitting the selected data.</p>
             <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>

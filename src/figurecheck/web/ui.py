@@ -297,6 +297,7 @@ input[type="range"] { width: 100%; min-height: 20px; accent-color: var(--accent)
 .axis-range + .axis-range { margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); }
 .axis-range-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .axis-range-heading span { color: var(--muted); font-size: 11px; }
+.fit-complexity[hidden] { display: none !important; }
 .dual-range { position: relative; height: 32px; margin: 5px 4px 2px; }
 .dual-range-track { position: absolute; top: 13px; right: 0; left: 0; height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--line-strong) 0 var(--range-start), var(--accent) var(--range-start) var(--range-end), var(--line-strong) var(--range-end) 100%); }
 .dual-range input[type="range"] { position: absolute; inset: 0; height: 32px; margin: 0; pointer-events: none; appearance: none; background: transparent; }
@@ -2171,7 +2172,23 @@ APP_JS = r"""
         });
     }
 
+    function syncFitComplexityControl() {
+        if (!form) return;
+        const fitModel = form.querySelector("select[name='fit_model']");
+        const complexity = form.querySelector("[data-fit-complexity]");
+        const label = complexity?.querySelector("[data-fit-complexity-label]");
+        if (!fitModel || !complexity) return;
+        const applicable = fitModel.value === "Polynomial" || fitModel.value === "Fourier";
+        complexity.hidden = !applicable;
+        if (label) {
+            label.textContent = fitModel.value === "Fourier"
+                ? complexity.dataset.fourierLabel
+                : complexity.dataset.polynomialLabel;
+        }
+    }
+
     setupAxisRanges();
+    syncFitComplexityControl();
 
     document.querySelectorAll(".tab-button").forEach(function (button) {
         button.addEventListener("click", function () { activateControlTab(button.dataset.tab); });
@@ -2268,6 +2285,7 @@ APP_JS = r"""
             if (target.matches("input[name='workspace_mode']")) setMode(target.value);
             if (target.matches("select[name='theme']")) setTheme(target.value);
             if (target.matches("input[name='ui_scale']")) setScale(target.value);
+            if (target.matches("select[name='fit_model']")) syncFitComplexityControl();
             if (target.matches("select[name='yerr_col']") && target.value) {
                 const graphType = form.querySelector("select[name='graph_type']");
                 if (graphType) graphType.value = "Error bar";

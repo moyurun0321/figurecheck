@@ -44,6 +44,7 @@ def test_codegen_preserves_y_range_legend_and_outlier_baseline() -> None:
 
     assert "y_range_min = 2.0" in script
     assert "y_range_max = 8.0" in script
+    assert "ax.set_ylim(bottom=y_range_min, top=y_range_max)" in script
     assert "outlier_baseline = baseline_y if False else None" in script
     assert "ax.legend(loc='lower right'" in script
     compile(script, "generated_figure.py", "exec")

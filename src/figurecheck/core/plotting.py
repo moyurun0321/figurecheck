@@ -418,6 +418,18 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
         main_ax.set_xscale("log")
     if spec.log_y:
         main_ax.set_yscale("log")
+    x_left = spec.x_range_min if not spec.log_x or (spec.x_range_min or 0) > 0 else None
+    x_right = spec.x_range_max if not spec.log_x or (spec.x_range_max or 0) > 0 else None
+    y_bottom = spec.y_range_min if not spec.log_y or (spec.y_range_min or 0) > 0 else None
+    y_top = spec.y_range_max if not spec.log_y or (spec.y_range_max or 0) > 0 else None
+    if x_left is not None and x_right is not None and x_left >= x_right:
+        x_left = x_right = None
+    if y_bottom is not None and y_top is not None and y_bottom >= y_top:
+        y_bottom = y_top = None
+    if x_left is not None or x_right is not None:
+        main_ax.set_xlim(left=x_left, right=x_right)
+    if y_bottom is not None or y_top is not None:
+        main_ax.set_ylim(bottom=y_bottom, top=y_top)
     if spec.invert_y_axis:
         main_ax.invert_yaxis()
 
@@ -430,6 +442,8 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
         residual_ax.grid(True, alpha=0.25)
         if spec.log_x:
             residual_ax.set_xscale("log")
+        if x_left is not None or x_right is not None:
+            residual_ax.set_xlim(left=x_left, right=x_right)
 
     return fig, fit
 

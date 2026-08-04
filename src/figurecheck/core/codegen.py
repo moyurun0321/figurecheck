@@ -491,6 +491,10 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         ax.legend(loc={spec.legend_location!r}, fontsize=max(font_size - 2, 6))
         {"ax.set_xscale('log')" if spec.log_x else ""}
         {"ax.set_yscale('log')" if spec.log_y else ""}
+        if x_range_min is not None or x_range_max is not None:
+            ax.set_xlim(left=x_range_min, right=x_range_max)
+        if y_range_min is not None or y_range_max is not None:
+            ax.set_ylim(bottom=y_range_min, top=y_range_max)
         {"ax.invert_yaxis()" if spec.invert_y_axis else ""}
         plt.show()
         '''

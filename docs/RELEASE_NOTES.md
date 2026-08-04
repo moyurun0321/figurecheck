@@ -1,16 +1,17 @@
-# FigureCheck v1.0.4 Release Notes
+# FigureCheck v1.0.5 Release Notes
 
-Build timestamp: `20260805-002332`
+Build timestamp: `20260805-084216`
 
-FigureCheck v1.0.4 adds the FigureCheck mark to the visible web header branding.
+FigureCheck v1.0.5 fixes axis-range zooming and simplifies fit controls.
 
 ## Release highlights
 
-- Places the supplied mark directly before the FigureCheck wordmark.
-- Replaces the padded favicon with the tightly framed transparent icon.
-- Uses the combined brand treatment in the workspace chooser, editor, tutorial hub, and tutorial pages.
-- Keeps the complete editor and tutorial brand treatment linked to the top-level workspace screen.
-- Uses compact, stable dimensions and decorative-image accessibility behavior.
+- Starts linear and logarithmic axis views at 105% of the selected data extent.
+- Gives range sliders a wider domain so users can zoom inward or outward.
+- Expands the slider domain again when a user reaches or types beyond its previous edge.
+- Applies selected bounds as real Matplotlib view limits in previews, exports, and generated Python code.
+- Shows Degree only for Polynomial fits and Terms only for Fourier fits.
+- Hides the complexity control immediately for fit models that do not use it.
 
 ## Data safety
 
@@ -18,4 +19,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.0.4. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.4 as an executable.
+The public web application and local source use v1.0.5. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.5 as an executable.

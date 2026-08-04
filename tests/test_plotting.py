@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from figurecheck.core.models import FigureSpec
 from figurecheck.core.plotting import create_figure
@@ -265,6 +266,7 @@ def test_visible_x_range_filters_points_and_fit():
     assert offsets[:, 0].tolist() == [2.0, 3.0, 4.0]
     assert fit is not None
     assert fit.x_sorted == [2.0, 3.0, 4.0]
+    assert fig.axes[0].get_xlim() == pytest.approx((1.5, 4.2))
 
 
 def test_visible_y_range_filters_points_and_fit():
@@ -283,6 +285,7 @@ def test_visible_y_range_filters_points_and_fit():
     assert offsets[:, 1].tolist() == [2.0, 4.0, 6.0]
     assert fit is not None
     assert fit.x_sorted == [1.0, 2.0, 3.0]
+    assert fig.axes[0].get_ylim() == pytest.approx((1.5, 6.2))
 
 
 def test_legend_location_is_configurable():
