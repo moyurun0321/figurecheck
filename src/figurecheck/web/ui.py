@@ -5,6 +5,17 @@ from html import escape
 from figurecheck import __build_timestamp__, __version__
 
 
+GOOGLE_TAG = """<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-G0658477EP"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-G0658477EP');
+</script>"""
+
+
 APP_CSS = r"""
 :root {
     color-scheme: light;
@@ -141,6 +152,7 @@ html[data-theme="dark"] .version-badge { background: #203b54; color: #8cc8f4; }
     color: var(--muted);
     font-size: 19px;
     line-height: 1;
+    text-decoration: none;
 }
 .icon-button:hover { border-color: #78aee0; background: var(--accent-soft); color: var(--accent); }
 .back-button { font-family: Arial, sans-serif; font-size: 22px; }
@@ -341,6 +353,7 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .startup-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
 .startup-card { padding: 22px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
 .startup-intro { color: var(--muted); line-height: 1.5; }
+.tutorial-start-button { margin: 2px 0 12px; border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .mode-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 16px 0; }
 .mode-choice { position: relative; }
 .mode-choice input { position: absolute; opacity: 0; pointer-events: none; }
@@ -357,6 +370,65 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .download-button { width: auto; min-width: 205px; margin: 0; border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .alert { margin: 12px 0; padding: 10px 11px; border: 1px solid #dc6a6a; border-radius: 5px; background: var(--danger-bg); color: var(--danger); white-space: pre-wrap; }
 .build-note { margin: 12px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
+
+.tutorial-page { height: 100vh; overflow: auto; background: var(--bg); }
+.tutorial-header { border-bottom: 1px solid var(--line); background: var(--surface); }
+.tutorial-header-inner {
+    display: flex;
+    width: min(1120px, calc(100% - 40px));
+    min-height: 66px;
+    margin: 0 auto;
+    align-items: center;
+    gap: 10px;
+}
+.tutorial-header .brand-title { font-size: 18px; }
+.tutorial-header-actions { display: flex; margin-left: auto; align-items: center; gap: 8px; }
+.tutorial-layout {
+    display: grid;
+    width: min(1120px, calc(100% - 40px));
+    margin: 0 auto;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 34px;
+}
+.tutorial-nav { position: sticky; top: 0; align-self: start; padding: 28px 0; }
+.tutorial-nav strong { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; text-transform: uppercase; }
+.tutorial-nav a {
+    display: block;
+    margin-bottom: 3px;
+    padding: 9px 10px;
+    border-left: 3px solid transparent;
+    color: var(--muted);
+    text-decoration: none;
+}
+.tutorial-nav a:hover { background: var(--panel-soft); color: var(--accent); }
+.tutorial-nav a.active { border-left-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.tutorial-content { min-width: 0; padding: 34px 0 54px; }
+.tutorial-eyebrow { margin-bottom: 7px; color: var(--accent); font-size: 12px; font-weight: 700; text-transform: uppercase; }
+.tutorial-content h1 { max-width: 760px; margin-bottom: 10px; font-size: 30px; }
+.tutorial-lead { max-width: 760px; color: var(--muted); font-size: 16px; line-height: 1.6; }
+.tutorial-section { max-width: 820px; padding: 27px 0; border-bottom: 1px solid var(--line); }
+.tutorial-section h2 { margin-bottom: 10px; font-size: 20px; }
+.tutorial-section h3 { margin: 20px 0 6px; color: var(--text); font-size: 15px; }
+.tutorial-section p, .tutorial-section li { line-height: 1.65; }
+.tutorial-section ul, .tutorial-section ol { padding-left: 24px; }
+.tutorial-section li { margin-bottom: 7px; }
+.tutorial-steps { display: grid; margin-top: 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tutorial-step { padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.tutorial-step strong { display: block; margin-bottom: 5px; }
+.tutorial-step-number {
+    display: inline-grid;
+    width: 26px;
+    height: 26px;
+    margin-bottom: 9px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 700;
+}
+.tutorial-note { padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--accent-soft); line-height: 1.55; }
+.tutorial-warning { border-left-color: var(--warning); background: var(--warning-bg); }
+.tutorial-next { display: flex; max-width: 820px; padding-top: 26px; align-items: center; justify-content: space-between; gap: 16px; }
 
 .simple-mode .pro-only { display: none !important; }
 .simple-mode .pro-tab { display: none !important; }
@@ -375,6 +447,15 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     .controls-inner { padding: 12px; }
     .field-row { grid-template-columns: 1fr; gap: 5px; }
     .mode-choices, .startup-grid, .metric-grid, .download-panel { grid-template-columns: 1fr; }
+    .tutorial-header-inner, .tutorial-layout { width: min(100% - 24px, 680px); }
+    .tutorial-layout { display: block; }
+    .tutorial-nav { position: static; padding: 16px 0 0; }
+    .tutorial-nav strong { margin-bottom: 5px; }
+    .tutorial-nav a { display: inline-block; margin: 0 4px 5px 0; border: 1px solid var(--line); border-radius: 4px; }
+    .tutorial-nav a.active { border-color: var(--accent); }
+    .tutorial-content { padding-top: 24px; }
+    .tutorial-content h1 { font-size: 25px; }
+    .tutorial-steps { grid-template-columns: 1fr; }
     .download-button { width: 100%; }
     .tab-button { padding-inline: 9px; }
     .workspace-toolbar strong { display: none; }
@@ -770,6 +851,7 @@ def page(title: str, body: str, *, theme: str = "System", ui_scale: int = 100, m
     return f"""<!doctype html>
 <html lang="en" data-theme="{safe_theme}" style="--ui-scale:{safe_scale / 100:.2f}">
 <head>
+{GOOGLE_TAG}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
@@ -786,12 +868,13 @@ def page(title: str, body: str, *, theme: str = "System", ui_scale: int = 100, m
 </html>"""
 
 
-def brand_row(settings_label: str = "Open settings") -> str:
+def brand_row(settings_label: str = "Open settings", tutorial_label: str = "Open tutorials") -> str:
     return f"""
 <div class="brand-row">
   <span class="brand-title">FigureCheck</span>
   <span class="version-badge">v{escape(__version__)}</span>
   <span class="brand-spacer"></span>
+  <a class="icon-button" href="/tutorial/getting-started" title="{escape(tutorial_label)}" aria-label="{escape(tutorial_label)}">?</a>
   <button class="icon-button" id="settings-button" type="button" title="{escape(settings_label)}" aria-label="{escape(settings_label)}">&#9881;</button>
 </div>"""
 

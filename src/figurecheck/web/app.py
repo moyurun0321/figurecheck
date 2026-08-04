@@ -45,6 +45,7 @@ from figurecheck.core.plotting import create_figure
 from figurecheck.core.reviewer import review_figure
 from figurecheck.core.statistics import describe_xy, detect_xy_outliers
 from figurecheck.desktop.translations import LANGUAGES, translate
+from figurecheck.web.tutorials import render_tutorial_page
 from figurecheck.web.ui import brand_row, build_label, page
 
 WEB_VERSION = __version__
@@ -995,6 +996,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
         <div class="startup-card">
           <h1>{escape(t('Choose your workspace'))}</h1>
           <p class="startup-intro">{escape(t('Start with the essentials or open the complete FigureCheck toolset. You can change this later in Settings.'))}</p>
+          <a class="button tutorial-start-button" href="/tutorial/getting-started">View tutorial</a>
           {error_html}
           <form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
             <input type="hidden" name="workspace_mode" id="startup-mode" value="{escape(mode, quote=True)}">
@@ -1089,7 +1091,7 @@ def _render_app_page(
       <input type="hidden" name="workspace" id="active-workspace" value="{escape(requested_workspace, quote=True)}">
       <aside class="controls">
         <div class="controls-inner">
-          {brand_row(t('Settings'))}
+          {brand_row(t('Settings'), t('Tutorials'))}
           <nav class="control-tabs" aria-label="FigureCheck controls">
             <button class="tab-button" type="button" data-tab="data">{escape(t('Data'))}</button>
             <button class="tab-button" type="button" data-tab="graph">{escape(t('Graph'))}</button>
@@ -1341,6 +1343,14 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_reference_image(query)
             elif parsed.path == "/windows":
                 self._handle_windows_download()
+            elif parsed.path == "/tutorial":
+                self._redirect("/tutorial/getting-started")
+            elif parsed.path.startswith("/tutorial/"):
+                payload = render_tutorial_page(parsed.path.removeprefix("/tutorial/"))
+                if payload is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                else:
+                    self._send_html(payload)
             elif parsed.path == "/healthz":
                 self._send_bytes(
                     json.dumps(
@@ -1558,8 +1568,11 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         if content_type.startswith("text/html"):
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
+                "default-src 'self'; img-src 'self' data: https://*.google-analytics.com "
+                "https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; "
+                "connect-src 'self' https://*.google-analytics.com https://analytics.google.com "
+                "https://www.googletagmanager.com; form-action 'self'; frame-ancestors 'none'; "
                 "base-uri 'self'",
             )
         if filename:

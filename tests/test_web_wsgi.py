@@ -43,8 +43,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.16.1",
-        "build": "20260804-091716",
+        "version": "0.16.2",
+        "build": "20260804-095728",
     }
 
 
@@ -58,10 +58,36 @@ def test_production_root_has_windows_download_and_security_headers():
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["X-Frame-Options"] == "DENY"
     assert "default-src 'self'" in headers["Content-Security-Policy"]
+    assert "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com" in headers["Content-Security-Policy"]
+    assert "connect-src 'self' https://*.google-analytics.com" in headers["Content-Security-Policy"]
+
+
+def test_production_named_tutorial_routes_and_entry_button():
+    status, _, root_payload = _request("/")
+    root_html = root_payload.decode("utf-8")
+
+    assert status == "200 OK"
+    assert 'href="/tutorial/getting-started"' in root_html
+    assert "View tutorial" in root_html
+
+    status, headers, _ = _request("/tutorial")
+    assert status == "303 See Other"
+    assert headers["Location"] == "/tutorial/getting-started"
+
+    for slug in ("getting-started", "data-and-series", "fits-and-statistics", "exporting"):
+        status, _, payload = _request(f"/tutorial/{slug}")
+        html = payload.decode("utf-8")
+        assert status == "200 OK"
+        assert html.count("https://www.googletagmanager.com/gtag/js") == 1
+        assert f'href="/tutorial/{slug}" class="active"' in html
+
+    status, _, payload = _request("/tutorial/missing")
+    assert status == "404 Not Found"
+    assert payload == b"Tutorial not found."
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.16.1-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.16.2-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -183,5 +209,5 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.16.1-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.16.2-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")

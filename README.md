@@ -1,4 +1,4 @@
-# FigureCheck v0.16.1
+# FigureCheck v0.16.2
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -30,6 +30,7 @@ This starter repo is structured as a real project, not a single prototype file.
 - Reproducible Python code export
 - Light, dark, and system themes with adjustable UI size
 - Local web companion app
+- Named web tutorials for getting started, data and series, fitting and statistics, and exporting
 - Production-ready web entry point and Render deployment configuration
 - Automated tests for data, fitting, plotting, review, statistics, ML diagnostics, and web behavior
 - Windows PyInstaller build script
@@ -87,9 +88,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v0.16.1-windows\FigureCheck.exe
-output\FigureCheck-v0.16.1-windows.zip
-output\FigureCheck-v0.16.1-windows.zip.sha256.txt
+output\FigureCheck-v0.16.2-windows\FigureCheck.exe
+output\FigureCheck-v0.16.2-windows.zip
+output\FigureCheck-v0.16.2-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -127,7 +128,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v0.16.1 interface and runs behind
+The public web build keeps the FigureCheck v0.16.2 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
@@ -135,6 +136,9 @@ See [`docs/WEB_DEPLOYMENT.md`](docs/WEB_DEPLOYMENT.md) for the complete Render a
 `figurecheck.app` DNS procedure. The Windows button on the startup screen uses the
 `FIGURECHECK_WINDOWS_DOWNLOAD_URL` environment variable, so the large desktop release
 can be hosted separately from the web service.
+
+The web tutorial begins at `https://figurecheck.app/tutorial/getting-started` and links to the
+focused data, fitting, statistics, and export guides.
 
 ## Current limitations
 

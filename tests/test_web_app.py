@@ -15,6 +15,7 @@ from figurecheck.web.app import (
     _spec_from_query,
     _updated_table_from_query,
 )
+from figurecheck.web.tutorials import render_tutorial_page, tutorial_slugs
 
 
 def test_web_reads_csv_bytes():
@@ -103,6 +104,39 @@ def test_web_app_page_renders_plot_link():
     assert "FigureCheck Web" in html
     assert "/plot?" in html
     assert "Export figure" in html
+
+
+def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 2, 3]})
+    pages = [
+        _render_upload_page().decode("utf-8"),
+        _render_app_page("abc", df, {"x_col": ["x"], "y_col": ["y"]}, "data.csv").decode("utf-8"),
+        render_tutorial_page("getting-started").decode("utf-8"),
+    ]
+
+    for html in pages:
+        assert "<head>\n<!-- Google tag (gtag.js) -->" in html
+        assert html.count("G-G0658477EP") == 2
+        assert html.count("https://www.googletagmanager.com/gtag/js") == 1
+
+
+def test_named_tutorial_pages_explain_the_main_workflows():
+    assert tutorial_slugs() == (
+        "getting-started",
+        "data-and-series",
+        "fits-and-statistics",
+        "exporting",
+    )
+    getting_started = render_tutorial_page("getting-started").decode("utf-8")
+    data_tutorial = render_tutorial_page("data-and-series").decode("utf-8")
+    stats_tutorial = render_tutorial_page("fits-and-statistics").decode("utf-8")
+    export_tutorial = render_tutorial_page("exporting").decode("utf-8")
+
+    assert "Create your first scientific figure" in getting_started
+    assert "Start with blank table" in data_tutorial
+    assert "ML fit signal" in stats_tutorial
+    assert "Export Python code" in export_tutorial
+    assert render_tutorial_page("not-a-tutorial") is None
 
 
 def test_web_matches_desktop_shell_and_updates_automatically():

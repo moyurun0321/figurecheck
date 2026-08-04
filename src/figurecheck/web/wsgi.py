@@ -32,6 +32,7 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
+from figurecheck.web.tutorials import render_tutorial_page
 
 StartResponse = Callable[[str, list[tuple[str, str]]], Any]
 
@@ -52,8 +53,11 @@ def _security_headers(content_type: str) -> list[tuple[str, str]]:
         headers.append(
             (
                 "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
+                "default-src 'self'; img-src 'self' data: https://*.google-analytics.com "
+                "https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; "
+                "connect-src 'self' https://*.google-analytics.com https://analytics.google.com "
+                "https://www.googletagmanager.com; form-action 'self'; frame-ancestors 'none'; "
                 "base-uri 'self'",
             )
         )
@@ -143,6 +147,20 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             status=HTTPStatus.FOUND,
             extra_headers=[("Location", download_url)],
         )
+
+    if path == "/tutorial":
+        return _redirect(start_response, "/tutorial/getting-started")
+
+    if path.startswith("/tutorial/"):
+        payload = render_tutorial_page(path.removeprefix("/tutorial/"))
+        if payload is None:
+            return _response(
+                start_response,
+                b"Tutorial not found.",
+                "text/plain; charset=utf-8",
+                status=HTTPStatus.NOT_FOUND,
+            )
+        return _response(start_response, payload, "text/html; charset=utf-8")
 
     if path == "/":
         sid = _first(query, "sid")
