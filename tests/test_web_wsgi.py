@@ -45,8 +45,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.20.1",
-        "build": "20260804-144422",
+        "version": "0.21.0",
+        "build": "20260804-160307",
     }
 
 
@@ -142,7 +142,7 @@ def test_production_example_images_are_public_cacheable_pngs():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.20.1-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.21.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -295,7 +295,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.20.1-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.21.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -357,6 +357,56 @@ def test_production_table_formula_calculates_and_reports_friendly_errors():
         "X": [2.0, 4.0],
         "Y": [10.0, 3.0],
     }
+
+
+def test_production_table_autosave_returns_json_and_preserves_last_valid_table():
+    sid = "table-autosave-test"
+    original = pd.DataFrame({"X": [1.0, 2.0], "Y": [3.0, 4.0]})
+    SESSIONS[sid] = {
+        "df": original.copy(),
+        "filename": "Untitled spreadsheet",
+        "table_formulas": {},
+    }
+    body = urlencode(
+        [
+            ("sid", sid),
+            ("x_col", "X"),
+            ("y_col", "Y"),
+            ("table_column", "Time"),
+            ("table_column", "Signal"),
+            ("table_row_position", "0"),
+            ("table_row_position", "1"),
+            ("table_cell", "1"),
+            ("table_cell", "3"),
+            ("table_cell", "2"),
+            ("table_cell", "=A2*2"),
+            ("table_action", "apply"),
+        ]
+    ).encode("utf-8")
+
+    status, headers, payload = _request("/table/autosave", method="POST", body=body)
+
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    result = json.loads(payload)
+    assert result["ok"] is True
+    assert result["renames"] == {"X": "Time", "Y": "Signal"}
+    assert "x_col=Time" in result["location"]
+    assert "y_col=Signal" in result["location"]
+    assert "workspace=data" in result["location"]
+    assert SESSIONS[sid]["df"].to_dict(orient="list") == {
+        "Time": [1.0, 2.0],
+        "Signal": [3.0, 4.0],
+    }
+    accepted = SESSIONS[sid]["df"].copy()
+
+    bad_body = body.replace(b"%3DA2%2A2", b"%3D1%2F0")
+    status, headers, payload = _request("/table/autosave", method="POST", body=bad_body)
+
+    assert status == "400 Bad Request"
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert "divides by zero" in json.loads(payload)["error"]
+    pd.testing.assert_frame_equal(SESSIONS[sid]["df"], accepted)
 
 
 def test_production_project_package_restores_after_original_session_is_gone():

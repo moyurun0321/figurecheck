@@ -167,6 +167,7 @@ PERSISTENCE_JS = r"""
     let authSession = null;
     let cloudClient = null;
     let lastProject = null;
+    let projectAutosaveTimer = null;
 
     function setStatus(message, isError) {
         if (!status) return;
@@ -518,6 +519,12 @@ PERSISTENCE_JS = r"""
 
     document.querySelectorAll("input, select").forEach(function (control) {
         control.addEventListener("change", savePreferences);
+    });
+    document.addEventListener("figurecheck-project-changed", function () {
+        lastProject = null;
+        window.clearTimeout(projectAutosaveTimer);
+        if (autosaveState) autosaveState.textContent = "Saving locally";
+        projectAutosaveTimer = window.setTimeout(autosaveCurrent, 250);
     });
     window.addEventListener("pagehide", savePreferences);
 

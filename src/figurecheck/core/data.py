@@ -126,7 +126,12 @@ def blank_data_table(row_count: int = 8, columns: tuple[str, ...] = ("X", "Y")) 
     )
 
 
-def normalize_edited_table(df: pd.DataFrame, *, blank_row_count: int = 1) -> pd.DataFrame:
+def normalize_edited_table(
+    df: pd.DataFrame,
+    *,
+    blank_row_count: int = 1,
+    preserve_blank_rows: bool = False,
+) -> pd.DataFrame:
     """Clean table-editor text while retaining numeric columns and a usable blank state."""
     normalized = df.copy()
     for column in normalized.columns:
@@ -144,6 +149,8 @@ def normalize_edited_table(df: pd.DataFrame, *, blank_row_count: int = 1) -> pd.
         else:
             normalized[column] = values
 
+    if preserve_blank_rows:
+        return normalized
     normalized = normalized.dropna(how="all")
     if normalized.empty:
         return blank_data_table(blank_row_count, tuple(str(column) for column in df.columns))

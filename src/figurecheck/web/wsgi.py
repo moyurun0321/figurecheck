@@ -17,7 +17,7 @@ from figurecheck.web.app import (
     BUILD_TIMESTAMP,
     SESSIONS,
     WEB_VERSION,
-    _clean_table_query,
+    _apply_table_query,
     _create_web_session,
     _first,
     _friendly_error,
@@ -32,7 +32,6 @@ from figurecheck.web.app import (
     _spec_from_query,
     _stats_csv,
     _table_formula_error_location,
-    _updated_table_from_query,
     _windows_download_url,
     blank_data_table,
 )
@@ -358,26 +357,19 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
 
     if path == "/table":
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        sid = _first(query, "sid")
-        session = SESSIONS.get(sid)
-        if session is None:
-            raise ValueError("The data session has expired. Open a data file or start a new table again.")
         try:
-            updated, rename_map, formulas = _updated_table_from_query(
-                session["df"],
-                query,
-                session.get("table_formulas"),
-            )
+            _, _, location, _ = _apply_table_query(query)
         except SpreadsheetFormulaError as exc:
             return _redirect(start_response, _table_formula_error_location(query, exc))
-        session["df"] = updated
-        session["table_formulas"] = formulas
-        session["filename"] = session.get("filename") or "Untitled table"
-        clean_query = _clean_table_query(query, rename_map)
-        location = "/?" + urlencode(
-            [(key, value) for key, values in clean_query.items() for value in values]
-        )
         return _redirect(start_response, location)
+
+    if path == "/table/autosave":
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        _, _, location, rename_map = _apply_table_query(query, preserve_blank_rows=True)
+        payload = json.dumps(
+            {"ok": True, "location": location, "renames": rename_map}
+        ).encode("utf-8")
+        return _response(start_response, payload, "application/json; charset=utf-8")
 
     if path == "/reference":
         query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
@@ -450,7 +442,7 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
                 "text/plain; charset=utf-8",
                 status=HTTPStatus.BAD_REQUEST,
             )
-        if method == "POST" and path == "/project/restore":
+        if method == "POST" and path in {"/project/restore", "/table/autosave"}:
             payload = json.dumps({"error": _friendly_error(exc)}).encode("utf-8")
             return _response(
                 start_response,

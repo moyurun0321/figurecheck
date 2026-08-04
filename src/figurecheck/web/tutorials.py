@@ -73,7 +73,7 @@ TUTORIALS = (
         <section class="tutorial-section">
           <h2>Open a file or begin from scratch</h2>
           <p>FigureCheck accepts CSV, TSV, TAB, and XLSX files. The first row should contain column names, and each later row should represent one observation.</p>
-          <p>Without a file, choose <strong>Start with blank table</strong>. Paste blocks copied from Excel or Google Sheets, add rows or columns, then choose <strong>Apply changes</strong> to update the figure.</p>
+          <p>Without a file, choose <strong>Start with blank table</strong>. Paste blocks copied from Excel or Google Sheets, then add rows or columns as needed. FigureCheck saves table edits in the background and refreshes the graph when you return to Figure.</p>
         </section>
         <section class="tutorial-section">
           <h2>Choose axes and series</h2>
@@ -92,6 +92,46 @@ TUTORIALS = (
         """,
     ),
     Tutorial(
+        slug="spreadsheet-editing",
+        title="Select, copy, and fill spreadsheet data",
+        eyebrow="Spreadsheet editing",
+        lead=(
+            "Work with FigureCheck data as a spreadsheet: select ranges, copy and paste blocks, "
+            "drag values or formulas into nearby cells, and let changes save automatically."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Select cells and ranges</h2>
+          <ul>
+            <li>Click a cell to select it. Its reference, such as A1, appears beside the formula bar.</li>
+            <li>Hold <strong>Shift</strong> and click another cell, or drag across cells, to select a rectangular range.</li>
+            <li>Click a row number to select that visible row.</li>
+          </ul>
+          <p class="tutorial-note">A blue outline marks the active cell. The lighter area shows every cell included in the current range.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Copy and paste like a spreadsheet</h2>
+          <ol>
+            <li>Select one cell or a range.</li>
+            <li>Use <strong>Ctrl+C</strong> on Windows or <strong>Command+C</strong> on macOS.</li>
+            <li>Select the destination cell and paste normally.</li>
+          </ol>
+          <p>Copied blocks use tab-separated rows, so they can move between FigureCheck, Excel, and Google Sheets. Pasting one value into a selected range fills every cell in that range.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Drag to fill values or formulas</h2>
+          <p>Select a cell or range, then drag the small blue handle at its lower-right corner. FigureCheck repeats the selected pattern through the highlighted destination.</p>
+          <p>Relative formula references move with the copied formula. For example, dragging <strong>=A1*2</strong> down one row produces <strong>=A2*2</strong>. Review the filled cells before interpreting the graph.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Automatic saving and graph refresh</h2>
+          <p>After you pause typing, the table is saved to the current FigureCheck session in the background. Browser autosave then records the updated project, and signed-in users also receive the normal cloud autosave.</p>
+          <p>When you open <strong>Figure</strong>, FigureCheck saves any final edit and refreshes the graph from the latest table. A visible status reports Saving, Saved automatically, or a specific formula problem.</p>
+          <p class="tutorial-note tutorial-warning">Automatic saving protects the working copy, but it does not replace good scientific records. Keep the original measurements and document corrections or exclusions.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
         slug="spreadsheet-formulas",
         title="Calculate values with spreadsheet formulas",
         eyebrow="Spreadsheet formulas",
@@ -105,8 +145,8 @@ TUTORIALS = (
           <ol>
             <li>Select a spreadsheet cell.</li>
             <li>Type a formula beginning with <strong>=</strong> in the cell or formula bar.</li>
-            <li>Choose <strong>Apply changes</strong> or <strong>Update figure from table</strong>.</li>
-            <li>The cell shows the calculated value; selecting it again reveals the formula in the formula bar.</li>
+            <li>Pause briefly while FigureCheck saves and calculates the table in the background.</li>
+            <li>Open <strong>Figure</strong> when you are ready to refresh the graph. Selecting the cell again reveals its formula in the formula bar.</li>
           </ol>
           <p class="tutorial-note">Cell references use column letters and row numbers. For example, A1 is the first visible cell and C4 is the third column on row four.</p>
         </section>
@@ -125,6 +165,7 @@ TUTORIALS = (
           <h2>Formula safety and errors</h2>
           <p>FigureCheck accepts only the documented mathematical operations. Formulas cannot open files, run Python, access the internet, or call arbitrary functions.</p>
           <p>If a formula divides by zero, refers outside the table, or contains a circular reference, FigureCheck keeps the current table and identifies the problem instead of applying partial results.</p>
+          <p>When a formula is copied or dragged to another cell, relative references move with it. Always inspect the resulting references before using the calculated values scientifically.</p>
         </section>
         """,
     ),
@@ -565,7 +606,8 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Browser autosave</h2>
-          <p>After FigureCheck finishes updating a graph, it stores the latest project in this browser. Open <strong>Saves</strong> and choose the browser autosave to continue.</p>
+          <p>FigureCheck stores the latest project in this browser after graph-control updates and after spreadsheet edits finish saving in the background. Open <strong>Saves</strong> and choose the browser autosave to continue.</p>
+          <p>The spreadsheet status distinguishes unsaved edits, background saving, and a completed automatic save. Opening Figure also commits any final table edit before the graph refreshes.</p>
           <p class="tutorial-note">Browser saves do not require an account, but clearing site data or using another browser removes access to them. Create a named save when you reach an important stage.</p>
         </section>
         <section class="tutorial-section">
@@ -632,7 +674,7 @@ TUTORIAL_SECTIONS = (
         slug="data-spreadsheets",
         title="Data and spreadsheets",
         description="Import, enter, calculate, group, and prepare measurements for plotting.",
-        tutorial_slugs=("data-and-series", "spreadsheet-formulas"),
+        tutorial_slugs=("data-and-series", "spreadsheet-editing", "spreadsheet-formulas"),
     ),
     TutorialSection(
         slug="graph-design-uncertainty",

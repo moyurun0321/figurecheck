@@ -226,6 +226,8 @@ def _updated_table_from_query(
     df: pd.DataFrame,
     query: dict[str, list[str]],
     existing_formulas: dict[tuple[str, str], str] | None = None,
+    *,
+    preserve_blank_rows: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, str], dict[tuple[str, str], str]]:
     column_names = [name.strip() for name in query.get("table_column", [])]
     if len(column_names) != len(df.columns):
@@ -263,6 +265,7 @@ def _updated_table_from_query(
     edited = normalize_edited_table(
         formula_result.values,
         blank_row_count=max(1, len(positions)),
+        preserve_blank_rows=preserve_blank_rows,
     )
     visible_formulas = {
         (str(raw_edited.index[row]), str(column_names[column])): formula
@@ -358,6 +361,31 @@ def _clean_table_query(
             cleaned[key] = [rename_map.get(value, value) for value in cleaned[key]]
     cleaned["workspace"] = ["data"]
     return cleaned
+
+
+def _apply_table_query(
+    query: dict[str, list[str]],
+    *,
+    preserve_blank_rows: bool = False,
+) -> tuple[dict[str, Any], dict[str, list[str]], str, dict[str, str]]:
+    sid = _first(query, "sid")
+    session = SESSIONS.get(sid)
+    if session is None:
+        raise ValueError("The data session has expired. Open a data file or start a new table again.")
+    updated, rename_map, formulas = _updated_table_from_query(
+        session["df"],
+        query,
+        session.get("table_formulas"),
+        preserve_blank_rows=preserve_blank_rows,
+    )
+    session["df"] = updated
+    session["table_formulas"] = formulas
+    session["filename"] = session.get("filename") or "Untitled table"
+    clean_query = _clean_table_query(query, rename_map)
+    location = "/?" + urlencode(
+        [(key, value) for key, values in clean_query.items() for value in values]
+    )
+    return session, clean_query, location, rename_map
 
 
 def _table_formula_error_location(
@@ -1087,7 +1115,8 @@ def _data_table_html(
                 f"data-no-auto='true' value='{escape('' if pd.isna(value) else str(value), quote=True)}'"
                 f"{formula_attribute} data-sheet-cell data-sheet-row='{position}' "
                 f"data-sheet-column='{column_position}' "
-                f"aria-label='Row {escape(row_label, quote=True)}, {escape(str(column), quote=True)}'></td>"
+                f"aria-label='Row {escape(row_label, quote=True)}, {escape(str(column), quote=True)}'>"
+                "<span class='sheet-fill-handle' data-fill-handle draggable='true' aria-hidden='true'></span></td>"
             )
         cells = "".join(cell_html)
         rows.append(
@@ -1110,13 +1139,12 @@ def _data_table_html(
         "<input class='new-column-input' type='text' data-table-name='new_column' data-no-auto='true' placeholder='New column name' aria-label='New column name'>"
         "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
         "name='table_action' value='add_column' data-table-submit title='Add a column'>+ Column</button>"
-        "<span class='table-toolbar-spacer'></span><span class='table-save-state' id='table-save-state'>Saved</span>"
-        "<button class='button primary compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
-        "name='table_action' value='apply' data-table-submit data-show-busy='Updating figure from table...'>Apply changes</button>"
+        "<span class='table-toolbar-spacer'></span><span class='table-inline-error' id='table-inline-error' role='alert' hidden></span>"
+        "<span class='table-save-state' id='table-save-state'>Saved automatically</span>"
         "</div>"
         "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span>"
         "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Enter a value or formula, such as =AVERAGE(A1:A5)' aria-label='Selected cell value'></div>"
-        "<p class='note table-note'>Use formulas such as =A1+B1, =AVERAGE(A1:A5), =SUM(B1:B5), or =SQRT(A1). Paste rows from Excel or Google Sheets; checked rows are highlighted on the graph.</p>"
+        "<p class='note table-note'>Select a range to copy or paste it, then drag the blue handle to fill values or formulas. Changes save automatically; opening Figure refreshes the graph.</p>"
         f"<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr><th class='sheet-highlight-header'>Graph</th><th class='sheet-corner-header'></th>{header}</tr>"
         f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
     )
@@ -1406,7 +1434,7 @@ def _render_app_page(
           </section>
 
           <div class="fit-card">{fit_summary}</div>
-          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><br>{len(df):,} rows, {len(df.columns):,} columns. Graph controls update automatically; table edits use the apply button.</div>
+          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><br>{len(df):,} rows, {len(df.columns):,} columns. Graph controls and spreadsheet edits save automatically.</div>
         </div>
       </aside>
 
@@ -1595,6 +1623,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_new(body)
             elif parsed.path == "/table":
                 self._handle_table(body)
+            elif parsed.path == "/table/autosave":
+                self._handle_table_autosave(body)
             elif parsed.path == "/reference":
                 self._handle_reference_upload(parse_qs(parsed.query), body)
             elif parsed.path == "/remove":
@@ -1604,7 +1634,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            if parsed.path == "/project/restore":
+            if parsed.path in {"/project/restore", "/table/autosave"}:
                 self._send_bytes(
                     json.dumps({"error": _friendly_error(exc)}).encode("utf-8"),
                     "application/json; charset=utf-8",
@@ -1640,27 +1670,21 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
 
     def _handle_table(self, body: bytes) -> None:
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        sid = _first(query, "sid")
-        session = SESSIONS.get(sid)
-        if session is None:
-            raise ValueError("The data session has expired. Open a data file or start a new table again.")
         try:
-            updated, rename_map, formulas = _updated_table_from_query(
-                session["df"],
-                query,
-                session.get("table_formulas"),
-            )
+            _, _, location, _ = _apply_table_query(query)
         except SpreadsheetFormulaError as exc:
             self._redirect(_table_formula_error_location(query, exc))
             return
-        session["df"] = updated
-        session["table_formulas"] = formulas
-        session["filename"] = session.get("filename") or "Untitled table"
-        clean_query = _clean_table_query(query, rename_map)
-        self._redirect(
-            "/?" + urlencode(
-                [(key, value) for key, values in clean_query.items() for value in values]
-            )
+        self._redirect(location)
+
+    def _handle_table_autosave(self, body: bytes) -> None:
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        _, _, location, rename_map = _apply_table_query(query, preserve_blank_rows=True)
+        self._send_bytes(
+            json.dumps(
+                {"ok": True, "location": location, "renames": rename_map}
+            ).encode("utf-8"),
+            "application/json; charset=utf-8",
         )
 
     def _handle_reference_upload(self, query: dict[str, list[str]], body: bytes) -> None:

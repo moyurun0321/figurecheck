@@ -139,3 +139,13 @@ def test_normalize_edited_table_drops_spare_rows_and_recovers_numeric_types():
         "Group": ["A", "B"],
     }
     assert numeric_columns(normalized) == ["X", "Y"]
+
+
+def test_normalize_edited_table_can_keep_visible_spreadsheet_rows():
+    draft = pd.DataFrame({"X": ["1", ""], "Y": ["2", ""]})
+
+    normalized = normalize_edited_table(draft, preserve_blank_rows=True)
+
+    assert len(normalized) == 2
+    assert normalized.iloc[0].to_dict() == {"X": 1.0, "Y": 2.0}
+    assert normalized.iloc[1].isna().all()

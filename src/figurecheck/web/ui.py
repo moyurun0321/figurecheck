@@ -324,6 +324,8 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .table-toolbar-spacer { flex: 1 1 20px; }
 .table-save-state { color: var(--muted); font-size: 12px; font-weight: 700; }
 .table-editor.dirty .table-save-state { color: #b56600; }
+.table-editor.saving .table-save-state { color: var(--accent); }
+.table-inline-error { max-width: 360px; color: #b42318; font-size: 12px; font-weight: 700; white-space: normal; }
 .new-column-input { width: min(190px, 100%) !important; min-height: 30px !important; padding: 4px 8px !important; border-radius: 3px !important; }
 .formula-bar { display: grid; grid-template-columns: 62px minmax(0, 1fr); min-height: 36px; border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
 .cell-reference { display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--line); background: var(--panel-soft); color: var(--muted); font-size: 12px; font-weight: 700; }
@@ -341,8 +343,24 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .sheet-highlight-cell { text-align: center !important; background: var(--panel-soft); }
 .sheet-column-header { width: 138px; min-width: 138px; }
 .sheet-column-letter { display: block; height: 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 10px; line-height: 16px; text-align: center; }
-.sheet-cell { width: 138px; min-width: 138px; background: var(--panel); }
+.sheet-cell { position: relative; width: 138px; min-width: 138px; background: var(--panel); }
 .sheet-cell.sheet-cell-selected { box-shadow: inset 0 0 0 2px var(--focus); }
+.sheet-cell.sheet-cell-in-range { background: color-mix(in srgb, var(--accent-soft) 48%, var(--panel)); }
+.sheet-cell.sheet-fill-preview { background: color-mix(in srgb, var(--accent-soft) 72%, var(--panel)); }
+.sheet-fill-handle {
+    position: absolute;
+    right: -5px;
+    bottom: -5px;
+    z-index: 5;
+    display: none;
+    width: 11px;
+    height: 11px;
+    border: 1px solid var(--panel);
+    border-radius: 1px;
+    background: var(--focus);
+    cursor: crosshair;
+}
+.sheet-cell.sheet-fill-source .sheet-fill-handle { display: block; }
 .data-table .table-header-input,
 .data-table .table-cell-input {
     width: 100%;
@@ -670,11 +688,74 @@ APP_JS = r"""
         const formula = document.getElementById("sheet-formula-input");
         const reference = document.getElementById("sheet-cell-reference");
         const saveState = document.getElementById("table-save-state");
+        const inlineError = document.getElementById("table-inline-error");
+        if (!editor || !form) return;
+
         let activeCell = null;
+        let selectionAnchor = null;
+        let selectionFocus = null;
+        let selecting = false;
+        let filling = false;
+        let fillSource = null;
+        let fillTarget = null;
+        let copiedRange = null;
+        let editRevision = 0;
+        let savedRevision = 0;
+        let saveTimer = null;
+        let savePromise = null;
+        let saveQueued = false;
+        let graphLocation = "";
+
+        function coordinates(cell) {
+            return {
+                row: Number(cell.dataset.sheetRow),
+                column: Number(cell.dataset.sheetColumn),
+            };
+        }
+
+        function orderedRange(first, last) {
+            const start = coordinates(first);
+            const end = coordinates(last);
+            return {
+                top: Math.min(start.row, end.row),
+                bottom: Math.max(start.row, end.row),
+                left: Math.min(start.column, end.column),
+                right: Math.max(start.column, end.column),
+            };
+        }
+
+        function rangeCellCount(range) {
+            return (range.bottom - range.top + 1) * (range.right - range.left + 1);
+        }
+
+        function selectedRange() {
+            return selectionAnchor && selectionFocus ? orderedRange(selectionAnchor, selectionFocus) : null;
+        }
+
+        function clearInlineError() {
+            if (!inlineError) return;
+            inlineError.hidden = true;
+            inlineError.textContent = "";
+        }
+
+        function showInlineError(message) {
+            if (!inlineError) return;
+            inlineError.textContent = message;
+            inlineError.hidden = false;
+        }
+
+        function scheduleTableSave(delay) {
+            window.clearTimeout(saveTimer);
+            saveTimer = window.setTimeout(function () { saveTableNow(); }, delay ?? 850);
+        }
 
         function markDirty() {
-            editor?.classList.add("dirty");
+            editRevision += 1;
+            editor.classList.add("dirty");
+            editor.classList.remove("saving");
             if (saveState) saveState.textContent = "Unsaved edits";
+            clearInlineError();
+            scheduleTableSave();
         }
 
         function cellAt(row, column) {
@@ -683,16 +764,51 @@ APP_JS = r"""
             );
         }
 
-        function selectCell(cell) {
-            document.querySelectorAll(".sheet-cell-selected").forEach(function (item) {
-                item.classList.remove("sheet-cell-selected");
+        function cellsInRange(range) {
+            const cells = [];
+            for (let row = range.top; row <= range.bottom; row += 1) {
+                for (let column = range.left; column <= range.right; column += 1) {
+                    const cell = cellAt(row, column);
+                    if (cell) cells.push(cell);
+                }
+            }
+            return cells;
+        }
+
+        function paintSelection() {
+            document.querySelectorAll(".sheet-cell-selected, .sheet-cell-in-range, .sheet-fill-source")
+                .forEach(function (item) {
+                    item.classList.remove("sheet-cell-selected", "sheet-cell-in-range", "sheet-fill-source");
+                });
+            const range = selectedRange();
+            if (!range) return;
+            cellsInRange(range).forEach(function (cell) {
+                cell.closest(".sheet-cell")?.classList.add("sheet-cell-in-range");
             });
+            selectionFocus?.closest(".sheet-cell")?.classList.add("sheet-cell-selected");
+            cellAt(range.bottom, range.right)?.closest(".sheet-cell")?.classList.add("sheet-fill-source");
+        }
+
+        function updateFormulaBar(cell) {
             activeCell = cell;
-            cell.closest(".sheet-cell")?.classList.add("sheet-cell-selected");
+            const range = selectedRange();
             if (reference) {
-                reference.textContent = spreadsheetColumnName(cell.dataset.sheetColumn) + (Number(cell.dataset.sheetRow) + 1);
+                const start = range
+                    ? spreadsheetColumnName(range.left) + (range.top + 1)
+                    : spreadsheetColumnName(cell.dataset.sheetColumn) + (Number(cell.dataset.sheetRow) + 1);
+                const end = range && rangeCellCount(range) > 1
+                    ? ":" + spreadsheetColumnName(range.right) + (range.bottom + 1)
+                    : "";
+                reference.textContent = start + end;
             }
             if (formula) formula.value = cell.dataset.cellFormula || cell.value;
+        }
+
+        function selectCell(cell, extend) {
+            if (!extend || !selectionAnchor) selectionAnchor = cell;
+            selectionFocus = cell;
+            paintSelection();
+            updateFormulaBar(cell);
         }
 
         function moveFrom(cell, rowDelta, columnDelta) {
@@ -705,8 +821,280 @@ APP_JS = r"""
             }
         }
 
+        function setCellValue(cell, value) {
+            cell.value = value;
+            const entered = value.trim();
+            if (entered.startsWith("=")) cell.dataset.cellFormula = entered;
+            else delete cell.dataset.cellFormula;
+        }
+
+        function spreadsheetColumnIndex(name) {
+            let value = 0;
+            String(name).toUpperCase().split("").forEach(function (character) {
+                value = value * 26 + character.charCodeAt(0) - 64;
+            });
+            return value - 1;
+        }
+
+        function shiftFormula(value, rowDelta, columnDelta) {
+            if (!value.trim().startsWith("=")) return value;
+            return value.replace(/\b([A-Z]+)([1-9]\d*)\b/gi, function (_match, letters, rowNumber) {
+                const column = Math.max(0, spreadsheetColumnIndex(letters) + columnDelta);
+                const row = Math.max(0, Number(rowNumber) - 1 + rowDelta);
+                return spreadsheetColumnName(column) + (row + 1);
+            });
+        }
+
+        function snapshotRange(range) {
+            const values = [];
+            for (let row = range.top; row <= range.bottom; row += 1) {
+                const line = [];
+                for (let column = range.left; column <= range.right; column += 1) {
+                    const cell = cellAt(row, column);
+                    line.push({
+                        row: row,
+                        column: column,
+                        value: cell?.dataset.cellFormula || cell?.value || "",
+                    });
+                }
+                values.push(line);
+            }
+            return {
+                range: range,
+                values: values,
+                text: values.map(function (line) {
+                    return line.map(function (item) { return item.value; }).join("\t");
+                }).join("\n"),
+            };
+        }
+
+        async function writeClipboard(text) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return;
+            } catch (_) {}
+            const helper = document.createElement("textarea");
+            helper.value = text;
+            helper.style.position = "fixed";
+            helper.style.opacity = "0";
+            document.body.appendChild(helper);
+            helper.select();
+            document.execCommand("copy");
+            helper.remove();
+        }
+
+        function applyExternalGrid(startRow, startColumn, values, targetRange) {
+            const fillSelection = values.length === 1 && values[0].length === 1 && targetRange;
+            const rowCount = fillSelection ? targetRange.bottom - targetRange.top + 1 : values.length;
+            const widest = Math.max(...values.map(function (row) { return row.length; }));
+            const columnCount = fillSelection ? targetRange.right - targetRange.left + 1 : widest;
+            let finalCell = null;
+            for (let rowOffset = 0; rowOffset < rowCount; rowOffset += 1) {
+                for (let columnOffset = 0; columnOffset < columnCount; columnOffset += 1) {
+                    const value = fillSelection ? values[0][0] : (values[rowOffset]?.[columnOffset] ?? "");
+                    const target = cellAt(startRow + rowOffset, startColumn + columnOffset);
+                    if (target) {
+                        setCellValue(target, value);
+                        finalCell = target;
+                    }
+                }
+            }
+            return finalCell;
+        }
+
+        function applyCopiedRange(startRow, startColumn, snapshot, targetRange) {
+            const sourceHeight = snapshot.values.length;
+            const sourceWidth = snapshot.values[0]?.length || 1;
+            const fillSelection = sourceHeight === 1 && sourceWidth === 1 && targetRange;
+            const rowCount = fillSelection ? targetRange.bottom - targetRange.top + 1 : sourceHeight;
+            const columnCount = fillSelection ? targetRange.right - targetRange.left + 1 : sourceWidth;
+            let finalCell = null;
+            for (let rowOffset = 0; rowOffset < rowCount; rowOffset += 1) {
+                for (let columnOffset = 0; columnOffset < columnCount; columnOffset += 1) {
+                    const source = snapshot.values[rowOffset % sourceHeight][columnOffset % sourceWidth];
+                    const target = cellAt(startRow + rowOffset, startColumn + columnOffset);
+                    if (target) {
+                        setCellValue(
+                            target,
+                            shiftFormula(
+                                source.value,
+                                startRow + rowOffset - source.row,
+                                startColumn + columnOffset - source.column
+                            )
+                        );
+                        finalCell = target;
+                    }
+                }
+            }
+            return finalCell;
+        }
+
+        function paintFillPreview(range) {
+            document.querySelectorAll(".sheet-fill-preview").forEach(function (item) {
+                item.classList.remove("sheet-fill-preview");
+            });
+            if (!range) return;
+            cellsInRange(range).forEach(function (cell) {
+                cell.closest(".sheet-cell")?.classList.add("sheet-fill-preview");
+            });
+        }
+
+        function extendFillTo(cell) {
+            if (!fillSource) return;
+            const point = coordinates(cell);
+            fillTarget = {
+                top: fillSource.range.top,
+                left: fillSource.range.left,
+                bottom: Math.max(fillSource.range.bottom, point.row),
+                right: Math.max(fillSource.range.right, point.column),
+            };
+            paintFillPreview(fillTarget);
+        }
+
+        function sheetCellFromTarget(target) {
+            if (!(target instanceof Element)) return null;
+            if (target.matches("[data-sheet-cell]")) return target;
+            return target.closest(".sheet-cell")?.querySelector("[data-sheet-cell]") || null;
+        }
+
+        function applyFill() {
+            paintFillPreview(null);
+            if (!fillSource || !fillTarget || rangeCellCount(fillTarget) <= rangeCellCount(fillSource.range)) return;
+            for (let row = fillTarget.top; row <= fillTarget.bottom; row += 1) {
+                for (let column = fillTarget.left; column <= fillTarget.right; column += 1) {
+                    if (row <= fillSource.range.bottom && column <= fillSource.range.right) continue;
+                    const sourceRow = (row - fillSource.range.top) % fillSource.values.length;
+                    const sourceColumn = (column - fillSource.range.left) % fillSource.values[0].length;
+                    const source = fillSource.values[sourceRow][sourceColumn];
+                    const target = cellAt(row, column);
+                    if (target) {
+                        setCellValue(target, shiftFormula(source.value, row - source.row, column - source.column));
+                    }
+                }
+            }
+            selectionAnchor = cellAt(fillTarget.top, fillTarget.left);
+            selectionFocus = cellAt(fillTarget.bottom, fillTarget.right);
+            if (selectionFocus) updateFormulaBar(selectionFocus);
+            paintSelection();
+            markDirty();
+        }
+
+        function applyRenames(renames) {
+            if (!renames || typeof renames !== "object") return;
+            form.querySelectorAll("select option").forEach(function (option) {
+                const replacement = renames[option.value];
+                if (!replacement) return;
+                const old = option.value;
+                option.value = replacement;
+                if (option.textContent.trim() === old) option.textContent = replacement;
+            });
+        }
+
+        function tablePayload() {
+            prepareTableFields();
+            const payload = new URLSearchParams();
+            new FormData(form).forEach(function (value, key) {
+                if (typeof value === "string") payload.append(key, value);
+            });
+            payload.set("table_action", "apply");
+            return payload;
+        }
+
+        async function saveTableNow(options) {
+            const keepalive = Boolean(options?.keepalive);
+            window.clearTimeout(saveTimer);
+            if (savedRevision >= editRevision) return true;
+            if (savePromise) {
+                saveQueued = true;
+                return savePromise;
+            }
+            const revision = editRevision;
+            editor.classList.add("saving");
+            if (saveState) saveState.textContent = "Saving...";
+            clearInlineError();
+            savePromise = fetch("/table/autosave", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+                body: tablePayload().toString(),
+                keepalive: keepalive,
+            }).then(async function (response) {
+                const result = await response.json().catch(function () { return {}; });
+                if (!response.ok || !result.ok) {
+                    throw new Error(result.error || "FigureCheck could not save these table edits.");
+                }
+                savedRevision = Math.max(savedRevision, revision);
+                graphLocation = result.location || window.location.href;
+                applyRenames(result.renames);
+                if (result.location) window.history.replaceState(null, "", result.location);
+                if (savedRevision >= editRevision) {
+                    editor.classList.remove("dirty");
+                    if (saveState) saveState.textContent = "Saved automatically";
+                }
+                document.dispatchEvent(new CustomEvent("figurecheck-project-changed"));
+                return true;
+            }).catch(function (error) {
+                editor.classList.add("dirty");
+                if (saveState) saveState.textContent = "Save paused";
+                showInlineError(error instanceof Error ? error.message : String(error));
+                return false;
+            }).finally(function () {
+                editor.classList.remove("saving");
+                savePromise = null;
+                if (saveQueued || savedRevision < editRevision) {
+                    saveQueued = false;
+                    scheduleTableSave(180);
+                }
+            });
+            return savePromise;
+        }
+
+        window.figurecheckCommitTable = async function (workspaceName) {
+            const saved = await saveTableNow();
+            if (!saved) return;
+            if (graphLocation) {
+                const destination = new URL(graphLocation, window.location.origin);
+                destination.searchParams.set("workspace", workspaceName || "figure");
+                showBusy("Refreshing graph from the spreadsheet...");
+                window.location.assign(destination.pathname + destination.search);
+                return;
+            }
+            activateWorkspaceTab(workspaceName || "figure");
+        };
+
         document.querySelectorAll("[data-sheet-cell]").forEach(function (cell) {
-            cell.addEventListener("focus", function () { selectCell(cell); });
+            cell.addEventListener("focus", function () {
+                if (selectionFocus !== cell) selectCell(cell, false);
+            });
+            cell.addEventListener("pointerdown", function (event) {
+                if (event.button !== 0 || event.target.closest("[data-fill-handle]")) return;
+                selecting = true;
+                selectCell(cell, event.shiftKey);
+            });
+            cell.addEventListener("pointerenter", function (event) {
+                if (filling && fillSource) {
+                    extendFillTo(cell);
+                } else if (selecting && event.buttons === 1) {
+                    selectCell(cell, true);
+                }
+            });
+            cell.addEventListener("mouseenter", function (event) {
+                if (filling && fillSource && event.buttons === 1) extendFillTo(cell);
+            });
+            cell.addEventListener("dragover", function (event) {
+                if (!filling || !fillSource) return;
+                event.preventDefault();
+                extendFillTo(cell);
+            });
+            cell.addEventListener("drop", function (event) {
+                if (!filling) return;
+                event.preventDefault();
+                extendFillTo(cell);
+                applyFill();
+                filling = false;
+                fillSource = null;
+                fillTarget = null;
+            });
             cell.addEventListener("input", function () {
                 const entered = cell.value.trim();
                 if (entered.startsWith("=")) cell.dataset.cellFormula = entered;
@@ -730,26 +1118,118 @@ APP_JS = r"""
             });
             cell.addEventListener("paste", function (event) {
                 const text = event.clipboardData?.getData("text/plain") || "";
-                if (!text.includes("\t") && !text.includes("\n")) return;
                 event.preventDefault();
-                const rows = text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map(function (line) {
-                    return line.split("\t");
-                });
-                const startRow = Number(cell.dataset.sheetRow);
-                const startColumn = Number(cell.dataset.sheetColumn);
-                rows.forEach(function (values, rowOffset) {
-                    values.forEach(function (value, columnOffset) {
-                        const target = cellAt(startRow + rowOffset, startColumn + columnOffset);
-                        if (target) {
-                            target.value = value;
-                            if (value.trim().startsWith("=")) target.dataset.cellFormula = value.trim();
-                            else delete target.dataset.cellFormula;
-                        }
+                const range = selectedRange();
+                const startRow = range?.top ?? Number(cell.dataset.sheetRow);
+                const startColumn = range?.left ?? Number(cell.dataset.sheetColumn);
+                let finalCell = null;
+                if (copiedRange && copiedRange.text === text) {
+                    finalCell = applyCopiedRange(startRow, startColumn, copiedRange, range);
+                } else {
+                    const rows = text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map(function (line) {
+                        return line.split("\t");
                     });
-                });
-                selectCell(cell);
+                    finalCell = applyExternalGrid(startRow, startColumn, rows, range);
+                }
+                if (finalCell) {
+                    selectionAnchor = cellAt(startRow, startColumn);
+                    selectionFocus = finalCell;
+                    paintSelection();
+                    updateFormulaBar(finalCell);
+                }
                 markDirty();
             });
+        });
+
+        document.querySelectorAll("[data-fill-handle]").forEach(function (handle) {
+            handle.addEventListener("pointerdown", function (event) {
+                const range = selectedRange();
+                if (!range) return;
+                event.preventDefault();
+                event.stopPropagation();
+                filling = true;
+                fillSource = snapshotRange(range);
+                fillTarget = range;
+            });
+            handle.addEventListener("mousedown", function (event) {
+                const range = selectedRange();
+                if (!range || event.button !== 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                filling = true;
+                fillSource = snapshotRange(range);
+                fillTarget = range;
+            });
+            handle.addEventListener("dragstart", function (event) {
+                const range = selectedRange();
+                if (!range) {
+                    event.preventDefault();
+                    return;
+                }
+                filling = true;
+                fillSource = snapshotRange(range);
+                fillTarget = range;
+                event.dataTransfer.effectAllowed = "copy";
+                event.dataTransfer.setData("text/plain", fillSource.text);
+            });
+            handle.addEventListener("dragend", function () {
+                paintFillPreview(null);
+                filling = false;
+                fillSource = null;
+                fillTarget = null;
+            });
+        });
+
+        document.addEventListener("pointerup", function () {
+            if (filling) applyFill();
+            filling = false;
+            selecting = false;
+            fillSource = null;
+            fillTarget = null;
+        });
+        document.addEventListener("mouseup", function () {
+            if (filling) applyFill();
+            filling = false;
+            selecting = false;
+            fillSource = null;
+            fillTarget = null;
+        });
+        document.addEventListener("mousemove", function (event) {
+            if (!filling || !fillSource || event.buttons !== 1) return;
+            const cell = sheetCellFromTarget(event.target);
+            if (cell) extendFillTo(cell);
+        });
+        document.addEventListener("dragover", function (event) {
+            if (!filling || !fillSource) return;
+            const cell = sheetCellFromTarget(event.target);
+            if (!cell) return;
+            event.preventDefault();
+            extendFillTo(cell);
+        });
+        document.addEventListener("drop", function (event) {
+            if (!filling || !fillSource) return;
+            const cell = sheetCellFromTarget(event.target);
+            if (!cell) return;
+            event.preventDefault();
+            extendFillTo(cell);
+            applyFill();
+            filling = false;
+            fillSource = null;
+            fillTarget = null;
+        });
+
+        document.addEventListener("keydown", function (event) {
+            if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c") return;
+            if (!document.activeElement?.matches("[data-sheet-cell]")) return;
+            const range = selectedRange();
+            if (!range) return;
+            event.preventDefault();
+            copiedRange = snapshotRange(range);
+            writeClipboard(copiedRange.text);
+            if (saveState) {
+                const count = rangeCellCount(range);
+                saveState.textContent = count + " cell" + (count === 1 ? " copied" : "s copied");
+            }
         });
 
         document.querySelectorAll("[data-sheet-row-select]").forEach(function (button) {
@@ -759,7 +1239,14 @@ APP_JS = r"""
                     item.classList.toggle("sheet-row-selected", String(position) === String(row));
                 });
                 const first = cellAt(row, 0);
-                if (first) first.focus();
+                const last = cellAt(row, document.querySelectorAll(".table-header-input").length - 1);
+                if (first && last) {
+                    first.focus();
+                    selectionAnchor = first;
+                    selectionFocus = last;
+                    paintSelection();
+                    updateFormulaBar(last);
+                }
             });
         });
 
@@ -768,10 +1255,7 @@ APP_JS = r"""
         });
         formula?.addEventListener("input", function () {
             if (!activeCell) return;
-            const entered = formula.value.trim();
-            activeCell.value = entered;
-            if (entered.startsWith("=")) activeCell.dataset.cellFormula = entered;
-            else delete activeCell.dataset.cellFormula;
+            setCellValue(activeCell, formula.value);
             markDirty();
         });
         formula?.addEventListener("keydown", function (event) {
@@ -782,7 +1266,11 @@ APP_JS = r"""
         });
 
         const firstCell = document.querySelector("[data-sheet-cell]");
-        if (firstCell) selectCell(firstCell);
+        if (firstCell) selectCell(firstCell, false);
+
+        window.addEventListener("pagehide", function () {
+            if (savedRevision < editRevision) saveTableNow({ keepalive: true });
+        });
     }
 
     function updateOutlierRemoveButton() {
@@ -820,7 +1308,14 @@ APP_JS = r"""
         button.addEventListener("click", function () { activateControlTab(button.dataset.tab); });
     });
     document.querySelectorAll(".workspace-tab").forEach(function (button) {
-        button.addEventListener("click", function () { activateWorkspaceTab(button.dataset.workspaceTab); });
+        button.addEventListener("click", function () {
+            const name = button.dataset.workspaceTab;
+            if (name !== "data" && typeof window.figurecheckCommitTable === "function") {
+                window.figurecheckCommitTable(name);
+                return;
+            }
+            activateWorkspaceTab(name);
+        });
     });
     document.querySelectorAll("[data-open-workspace]").forEach(function (button) {
         button.addEventListener("click", function () { activateWorkspaceTab(button.dataset.openWorkspace); });
