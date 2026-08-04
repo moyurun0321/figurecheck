@@ -644,6 +644,13 @@ html[data-theme="dark"] .tutorial-tour-progress { color: #c9bcff; }
 .tutorial-note { padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--accent-soft); line-height: 1.55; }
 .tutorial-warning { border-left-color: var(--warning); background: var(--warning-bg); }
 .tutorial-next { display: flex; max-width: 820px; padding-top: 26px; align-items: center; justify-content: space-between; gap: 16px; }
+.tutorial-related { max-width: 820px; margin-top: 34px; padding-top: 24px; border-top: 1px solid var(--border); }
+.tutorial-related h2 { margin: 0 0 14px; font-size: 20px; }
+.tutorial-related ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 0; gap: 10px; list-style: none; }
+.tutorial-related li { padding: 13px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+.tutorial-related a { color: var(--text); font-weight: 700; text-decoration: none; }
+.tutorial-related a:hover { color: var(--accent); text-decoration: underline; }
+.tutorial-related p { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .tutorial-figure { max-width: 820px; margin: 22px 0 5px; }
 .tutorial-figure a { display: block; }
 .tutorial-figure img {
@@ -752,6 +759,7 @@ html[data-theme="dark"] .tutorial-tour-progress { color: #c9bcff; }
     .tutorial-search span { padding: 0; text-align: left; }
     .tutorial-practice { grid-template-columns: 1fr; }
     .tutorial-practice .button { width: 100%; min-width: 0; }
+    .tutorial-related ul { grid-template-columns: 1fr; }
     .download-button { width: 100%; }
     .tab-button { padding-inline: 9px; }
     .workspace-toolbar { padding-inline: 8px; }

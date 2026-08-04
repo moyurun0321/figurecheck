@@ -26,6 +26,7 @@ def sitemap_xml() -> bytes:
             ["/static/examples/scientific-scatter-plot-with-error-bars.png"],
         ),
         ("/tutorial", "0.9", "monthly", []),
+        ("/windows", "0.7", "monthly", []),
     ]
     pages.extend(
         (f"/tutorial/{slug}", "0.8", "monthly", [image_paths[slug]] if slug in image_paths else [])

@@ -1,22 +1,18 @@
-# FigureCheck v0.26.0 Release Notes
+# FigureCheck v1.0.0 Release Notes
 
-Build timestamp: `20260804-233403`
+Build timestamp: `20260804-235101`
 
-FigureCheck v0.26.0 improves graph inspection and comparison while retaining the non-destructive project recovery guarantees introduced in v0.25.0.
+FigureCheck v1.0.0 establishes the first public release and expands the tutorial library into a connected learning network for scientific plotting and analysis.
 
 ## Release highlights
 
-- Uses the same selected baseline for plotted outlier markers and the Suggested points list.
-- Labels every suggested point with its source row and exact X/Y coordinates.
-- Removes stale checked-outlier state when a method or baseline no longer suggests that row.
-- Adds compact dual-handle X and Y range selectors to both Simple and Pro modes.
-- Keeps manual lower and upper numeric inputs synchronized with each range slider.
-- Maps slider movement logarithmically whenever the corresponding axis is logarithmic.
-- Adds configurable legend placement and preserves it in exported Python code.
-- Applies both X and Y visible ranges consistently to plotted data, fits, statistics, and generated code.
-- Allows up to four Figure panes in the modular workspace.
-- Automatically freezes each additional Figure pane as an independent snapshot for side-by-side comparison.
-- Keeps each frozen Figure pane's image and settings separate through page updates.
+- Adds seven substantial tutorials covering CSV scatter plots, scatter versus line graphs, scientific axis labels and units, standard deviation versus standard error, R-squared and correlation, residual plots, and t-tests versus Mann-Whitney tests.
+- Gives every new tutorial a tailored, editable hands-on session with guided in-app steps.
+- Organizes all 23 tutorials into six clear topic sections with searchable navigation.
+- Adds contextual related-guide links to every tutorial so readers can continue within the same topic.
+- Adds Article and breadcrumb structured data, canonical URLs, descriptive image metadata, and crawlable internal links.
+- Automatically includes every registered tutorial and its example image in the XML sitemap.
+- Adds the stable Windows download page to the sitemap.
 
 ## Data safety
 
@@ -24,4 +20,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v0.26.0. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v0.26.0 as an executable.
+The public web application and local source use v1.0.0. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.0 as an executable.

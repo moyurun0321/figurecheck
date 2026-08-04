@@ -683,6 +683,239 @@ TUTORIALS = (
         </section>
         """,
     ),
+    Tutorial(
+        slug="csv-to-scatter-plot",
+        title="Create a scatter plot from CSV data online",
+        eyebrow="CSV plotting",
+        lead=(
+            "Turn a CSV, TSV, or Excel table into a labeled scientific scatter plot, then "
+            "check the data mapping before exporting the result."
+        ),
+        image_filename="scientific-scatter-plot-with-error-bars.png",
+        image_alt="Scientific scatter plot created from tabular CSV data with labeled axes and uncertainty bars",
+        image_caption="A CSV table becomes a scientific graph only after X, Y, units, and uncertainty are assigned deliberately.",
+        content="""
+        <section class="tutorial-section">
+          <h2>Structure the data before plotting</h2>
+          <p>Keep one variable per column and one observation per row. Put short, unique column names in the first row. A useful table might contain Time, Temperature, Temperature uncertainty, and Treatment. Avoid merged cells, decorative headings, totals, and notes inside the measurement area.</p>
+          <p>CSV stores values as plain text, so check decimal separators, missing-value markers, and units after import. FigureCheck also opens TSV and XLSX files when those formats preserve the table more reliably.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Assign X, Y, and uncertainty</h2>
+          <ol>
+            <li>Open the data file and inspect the spreadsheet preview.</li>
+            <li>Choose the independent variable as X and the measured response as Y.</li>
+            <li>Select an uncertainty column only when every value has a defined scientific meaning.</li>
+            <li>Use a category column to split observations into meaningful series.</li>
+          </ol>
+          <p>FigureCheck updates the graph without modifying the original file. See <a href="/tutorial/data-and-series">Prepare data and build series</a> for multiple Y columns and grouped data.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Check before downloading</h2>
+          <ul>
+            <li>Confirm that no column was interpreted as the wrong axis.</li>
+            <li>Include quantity names and units in both axis labels.</li>
+            <li>Inspect missing values and unusually distant points rather than silently deleting them.</li>
+            <li>Choose final dimensions before judging text, markers, or legend size.</li>
+          </ul>
+          <p>Continue with <a href="/tutorial/scatter-plots-and-error-bars">scatter plots and error bars</a> or the <a href="/tutorial/publication-ready-figures">publication-ready figure checklist</a>.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="scatter-plot-vs-line-graph",
+        title="Scatter plot or line graph: which should you use?",
+        eyebrow="Choosing a graph type",
+        lead=(
+            "Choose between points and connected lines by asking whether the observations are "
+            "independent measurements or an ordered continuous sequence."
+        ),
+        image_filename="scientific-scatter-plot-with-error-bars.png",
+        image_alt="Scientific scatter plot showing separate measured observations without misleading connecting lines",
+        image_caption="Separate markers emphasize measured observations; connecting lines imply an ordered path between them.",
+        content="""
+        <section class="tutorial-section">
+          <h2>Use a scatter plot for measured relationships</h2>
+          <p>A scatter plot shows each observed X-Y pair without claiming what happened between measurements. It is usually the safest choice for calibration data, correlations, repeated samples, and experiments where X values were tested independently.</p>
+          <p>A fitted curve is different from joining the points. A fit expresses a model supported by assumptions; point-to-point lines merely follow the measurement order.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Use a line graph for a meaningful sequence</h2>
+          <p>Connect points when order itself carries information, such as a time series, a continuously sampled sensor trace, or cumulative progress. Sort the X values first. A line that doubles back because rows are unsorted can suggest behavior that never occurred.</p>
+          <p>Do not connect unrelated categories or measurements collected from different subjects merely because they appear in adjacent rows.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>A practical decision rule</h2>
+          <ul>
+            <li>If the space between observations is unknown, start with scatter.</li>
+            <li>If the path and order are observed or scientifically meaningful, consider a line.</li>
+            <li>If you need a model, keep the points visible and add a justified fit.</li>
+            <li>If uncertainty differs by observation, use error bars with either appropriate presentation.</li>
+          </ul>
+          <p>Read <a href="/tutorial/choosing-a-curve-fit">how to choose a curve fit</a> before replacing raw observations with a smooth line.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="scientific-axis-labels-and-units",
+        title="How to label scientific graph axes and units",
+        eyebrow="Axis labels",
+        lead=(
+            "Write axis labels that identify the measured quantity, its unit, and any "
+            "transformation without forcing the reader to guess."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Name the quantity, not the column</h2>
+          <p>Replace internal names such as temp_avg or Column B with the quantity a reader understands. Good labels include <strong>Time (s)</strong>, <strong>Mass (kg)</strong>, and <strong>Absorbance at 600 nm</strong>. Keep the same terminology in the graph, caption, and method.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Place units consistently</h2>
+          <p>Put units in parentheses or after a slash according to the convention required by your course or journal. Do not attach units to every tick label. Dimensionless quantities should be named clearly rather than given invented units.</p>
+          <p>If the plotted value is transformed, state it: <strong>log10 concentration</strong> is not the same axis as concentration displayed on a logarithmic scale. The <a href="/tutorial/logarithmic-axes">logarithmic axes guide</a> explains this distinction.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Check labels at the final size</h2>
+          <ul>
+            <li>Use readable wording instead of unexplained abbreviations.</li>
+            <li>Keep significant figures in the data, not in an overlong axis title.</li>
+            <li>Make the title describe the relationship rather than repeating Y versus X.</li>
+            <li>Verify that labels are not clipped in the exported image.</li>
+          </ul>
+          <p>Use the <a href="/tutorial/better-graphs">clear scientific graph guide</a> for a complete visual checklist.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="standard-deviation-vs-standard-error",
+        title="Standard deviation vs standard error on a graph",
+        eyebrow="Uncertainty and spread",
+        lead=(
+            "Distinguish variation among observations from uncertainty in an estimated mean "
+            "before choosing error bars or shaded bands."
+        ),
+        image_filename="scientific-scatter-plot-with-error-bars.png",
+        image_alt="Scientific data points with uncertainty bars illustrating that error-bar meaning must be stated",
+        image_caption="The visual shape of an error bar does not reveal whether it represents SD, SEM, confidence limits, or measurement uncertainty.",
+        content="""
+        <section class="tutorial-section">
+          <h2>Standard deviation describes spread</h2>
+          <p>Sample standard deviation summarizes how far observations typically vary around their sample mean. It describes the observed distribution, not the precision of one instrument reading and not automatically the uncertainty of every plotted point.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Standard error describes an estimate</h2>
+          <p>The standard error of the mean estimates how precisely the sample mean represents the population mean under the sampling assumptions. For independent observations it is commonly calculated as SD divided by the square root of the sample size. It becomes narrower as the sample size grows, even when the underlying variation is unchanged.</p>
+          <p>A confidence interval is generally more interpretable than showing plus or minus one SEM, but its calculation depends on the design and distributional assumptions.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Label the uncertainty honestly</h2>
+          <ul>
+            <li>State SD, SEM, confidence interval, or measurement uncertainty explicitly.</li>
+            <li>Report the sample size and whether observations are independent.</li>
+            <li>Do not use SEM to make variable data look artificially consistent.</li>
+            <li>For individual measurements, use the uncertainty assigned to each measurement rather than a group SEM.</li>
+          </ul>
+          <p>See <a href="/tutorial/uncertainty-calculations">measurement and gradient uncertainty</a> for propagation and max-min gradient methods.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="interpreting-r-squared-and-correlation",
+        title="How to interpret R-squared and Pearson correlation",
+        eyebrow="Fit interpretation",
+        lead=(
+            "Use R-squared and Pearson correlation as limited summaries, not as proof that a "
+            "model is correct or that one variable causes another."
+        ),
+        image_filename="polynomial-overfitting-and-residuals.png",
+        image_alt="Polynomial fit and residual plot demonstrating why high R-squared alone cannot establish a good model",
+        image_caption="A high fit score can coexist with systematic residuals or unnecessary model complexity.",
+        content="""
+        <section class="tutorial-section">
+          <h2>What R-squared summarizes</h2>
+          <p>R-squared compares the fitted residual variation with the variation around the mean in the selected data. Values closer to one indicate that the fitted predictions account for more of that sample variation. The number does not show whether the model form is scientifically justified, whether errors are independent, or whether predictions generalize.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>What Pearson r summarizes</h2>
+          <p>Pearson correlation measures the direction and strength of a linear association. It is sensitive to outliers and can be near zero for a strong curved relationship. Correlation is symmetric: swapping X and Y does not change r, even though a predictive model may change.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Read the graph and residuals together</h2>
+          <ul>
+            <li>Inspect whether residuals show curves, changing spread, or clusters.</li>
+            <li>Compare simpler and more complex models on validation data.</li>
+            <li>Report uncertainty and the domain over which the fit was evaluated.</li>
+            <li>Never interpret association alone as causation.</li>
+          </ul>
+          <p>Continue with <a href="/tutorial/how-to-read-residual-plot">how to read a residual plot</a> and <a href="/tutorial/choosing-a-curve-fit">how to choose model complexity</a>.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="how-to-read-residual-plot",
+        title="How to read a residual plot for curve fitting",
+        eyebrow="Residual plots",
+        lead=(
+            "Use residual patterns to identify bias, missing curvature, changing variance, and "
+            "individual observations that a fit score can hide."
+        ),
+        image_filename="polynomial-overfitting-and-residuals.png",
+        image_alt="Residual plot beneath a polynomial curve fit with positive and negative deviations around zero",
+        image_caption="Residuals should be interpreted as deviations relative to a chosen model, not as model-free properties of the data.",
+        content="""
+        <section class="tutorial-section">
+          <h2>Residuals are observed minus predicted</h2>
+          <p>A positive residual means the observation lies above the fitted value; a negative residual lies below it. The vertical zero line is therefore the model prediction. Residual size has the same Y unit as the plotted response unless it has been standardized.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Patterns that deserve attention</h2>
+          <ul>
+            <li>A broad curve suggests that the model missed systematic curvature.</li>
+            <li>A funnel shape suggests that residual variation changes across X.</li>
+            <li>Long runs above or below zero can indicate time dependence or group structure.</li>
+            <li>One distant residual may be an unusual observation, but its meaning depends on the fitted baseline.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>A random-looking plot is not sufficient proof</h2>
+          <p>Residual plots help falsify inadequate models, but they cannot prove a model is true. Check the experimental mechanism, sample size, uncertainty, validation behavior, and plausible alternatives. A very flexible model can force training residuals near zero while predicting new observations poorly.</p>
+          <p>Use <a href="/tutorial/outliers-and-data-cleaning">responsible outlier review</a> and <a href="/tutorial/interpreting-r-squared-and-correlation">R-squared interpretation</a> alongside the residual plot.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="t-test-vs-mann-whitney",
+        title="Welch t-test vs Mann-Whitney U test",
+        eyebrow="Choosing a statistical test",
+        lead=(
+            "Choose an independent-group comparison by matching the scientific question and "
+            "sampling design, then report effect size alongside the p-value."
+        ),
+        image_filename="two-independent-group-distributions.png",
+        image_alt="Two independent group distributions compared using average, rank, and distribution tests",
+        image_caption="Different tests ask different questions; disagreement can be informative rather than an error.",
+        content="""
+        <section class="tutorial-section">
+          <h2>Welch's t-test compares means</h2>
+          <p>Welch's independent t-test asks whether two population means differ under independent sampling. It does not require equal group variances and is generally preferable to the equal-variance Student t-test when that equality is not established. Strong skew, tiny samples, or influential outliers can still make a mean comparison unstable.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Mann-Whitney compares ranks</h2>
+          <p>The Mann-Whitney U test asks whether observations from one group tend to rank higher than observations from the other. It is not automatically a test of medians; a median interpretation needs compatible distribution shapes. Tied values and the sampling design also matter.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Use several pieces of evidence</h2>
+          <ul>
+            <li>Plot both distributions and report group sizes.</li>
+            <li>Use Welch when the scientific question concerns average values.</li>
+            <li>Use Mann-Whitney when an ordered rank comparison is meaningful.</li>
+            <li>Report Hedges' g or a rank effect size, not only statistical significance.</li>
+            <li>Do not use a paired test unless observations were intentionally matched.</li>
+          </ul>
+          <p>FigureCheck runs complementary tests for two selected visible series. See the broader <a href="/tutorial/comparing-two-groups">independent-group comparison guide</a> for KS tests, multiple evidence, and limitations.</p>
+        </section>
+        """,
+    ),
 )
 
 
@@ -880,6 +1113,57 @@ TUTORIAL_PRACTICES = {
         tab="graph",
         extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty"), ("fit_model", "Linear")),
     ),
+    "csv-to-scatter-plot": _practice(
+        "Open a realistic tabular dataset, confirm X and Y, and create a labeled scatter plot.",
+        "Plot example CSV data",
+        tab="data",
+        workspace="data",
+    ),
+    "scatter-plot-vs-line-graph": _practice(
+        "Switch the same ordered measurements between Scatter and Line to inspect what connecting points implies.",
+        "Compare scatter and line",
+        tab="graph",
+    ),
+    "scientific-axis-labels-and-units": _practice(
+        "Replace generic labels with quantity names and units, then check them at the final figure size.",
+        "Practice scientific labels",
+        tab="graph",
+    ),
+    "standard-deviation-vs-standard-error": _practice(
+        "Inspect measured uncertainty and residual spread while distinguishing both from uncertainty in a sample mean.",
+        "Explore uncertainty displays",
+        tab="stats",
+        mode="Pro",
+        extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty"), ("fit_model", "Linear")),
+    ),
+    "interpreting-r-squared-and-correlation": _practice(
+        "Fit curved data and compare R squared, Pearson correlation, the plotted shape, and residual evidence.",
+        "Interpret fit statistics",
+        tab="fit",
+        mode="Pro",
+        dataset="curve",
+        extra_query=(("fit_model", "Polynomial"), ("degree", "2"), ("show_residuals", "1")),
+    ),
+    "how-to-read-residual-plot": _practice(
+        "Show residuals for a quadratic fit and look for curvature, changing spread, and unusual deviations.",
+        "Read a residual plot",
+        tab="fit",
+        mode="Pro",
+        dataset="curve",
+        extra_query=(("fit_model", "Polynomial"), ("degree", "2"), ("show_residuals", "1")),
+    ),
+    "t-test-vs-mann-whitney": _practice(
+        "Compare Control and Treatment with Welch and Mann-Whitney results, then read both effect sizes.",
+        "Compare independent groups",
+        tab="stats",
+        mode="Pro",
+        dataset="groups",
+        extra_query=(
+            ("group_col", "Group"),
+            ("study_series_a", '["Measurement","Control"]'),
+            ("study_series_b", '["Measurement","Treatment"]'),
+        ),
+    ),
 }
 
 
@@ -1017,6 +1301,50 @@ _TUTORIAL_FOCUS_STEPS = {
         "input[name='width_px']",
         control_tab="graph",
     ),
+    "csv-to-scatter-plot": TutorialTourStep(
+        "Confirm the plotted columns",
+        "Use the column letters or Data controls to assign X and Y before styling the graph.",
+        ".table-wrap",
+        workspace_tab="data",
+    ),
+    "scatter-plot-vs-line-graph": TutorialTourStep(
+        "Change only the graph type",
+        "Switch between Scatter and Line while keeping the data fixed, then decide whether connecting observations is scientifically meaningful.",
+        "select[name='graph_type']",
+        control_tab="graph",
+    ),
+    "scientific-axis-labels-and-units": TutorialTourStep(
+        "Write quantities and units",
+        "Replace the generic labels with names such as Time (s) and Measurement (unit).",
+        "input[name='x_label']",
+        control_tab="graph",
+    ),
+    "standard-deviation-vs-standard-error": TutorialTourStep(
+        "Inspect the uncertainty meaning",
+        "Compare the supplied point uncertainties with the residual-spread controls; they answer different questions.",
+        ".stats-subpage[data-stats-page='outliers']",
+        control_tab="stats",
+        stats_tab="outliers",
+    ),
+    "interpreting-r-squared-and-correlation": TutorialTourStep(
+        "Read more than one score",
+        "Compare R squared and Pearson r with the visible fit and residual pattern before accepting the model.",
+        ".fit-card",
+        control_tab="fit",
+    ),
+    "how-to-read-residual-plot": TutorialTourStep(
+        "Show the residual panel",
+        "Residuals are observed minus predicted. Look for structure around zero rather than judging only their size.",
+        "input[name='show_residuals']",
+        control_tab="fit",
+    ),
+    "t-test-vs-mann-whitney": TutorialTourStep(
+        "Compare the same two groups",
+        "Read Welch as an average comparison and Mann-Whitney as a rank comparison, then inspect both effect sizes.",
+        ".stats-subpage[data-stats-page='compare']",
+        control_tab="stats",
+        stats_tab="compare",
+    ),
 }
 
 
@@ -1062,7 +1390,7 @@ TUTORIAL_SECTIONS = (
         slug="start-here",
         title="Start here",
         description="Build a first graph and understand the main FigureCheck workflow.",
-        tutorial_slugs=("getting-started",),
+        tutorial_slugs=("getting-started", "csv-to-scatter-plot"),
     ),
     TutorialSection(
         slug="data-spreadsheets",
@@ -1076,7 +1404,10 @@ TUTORIAL_SECTIONS = (
         description="Choose an honest presentation, show uncertainty, and prepare final figures.",
         tutorial_slugs=(
             "better-graphs",
+            "scatter-plot-vs-line-graph",
+            "scientific-axis-labels-and-units",
             "scatter-plots-and-error-bars",
+            "standard-deviation-vs-standard-error",
             "uncertainty-calculations",
             "ib-gradient-uncertainty",
             "logarithmic-axes",
@@ -1090,6 +1421,8 @@ TUTORIAL_SECTIONS = (
         tutorial_slugs=(
             "fits-and-statistics",
             "choosing-a-curve-fit",
+            "interpreting-r-squared-and-correlation",
+            "how-to-read-residual-plot",
             "outliers-and-data-cleaning",
         ),
     ),
@@ -1097,7 +1430,7 @@ TUTORIAL_SECTIONS = (
         slug="statistical-comparisons",
         title="Statistical comparisons",
         description="Compare visible groups with tests and effect sizes that match the design.",
-        tutorial_slugs=("comparing-two-groups",),
+        tutorial_slugs=("comparing-two-groups", "t-test-vs-mann-whitney"),
     ),
     TutorialSection(
         slug="export-saving",
@@ -1154,6 +1487,17 @@ def _tutorial_lookup() -> dict[str, Tutorial]:
 def _section_tutorials(section: TutorialSection) -> tuple[Tutorial, ...]:
     tutorials = _tutorial_lookup()
     return tuple(tutorials[slug] for slug in section.tutorial_slugs)
+
+
+def _related_tutorials(slug: str) -> tuple[Tutorial, ...]:
+    for section in TUTORIAL_SECTIONS:
+        if slug in section.tutorial_slugs:
+            return tuple(
+                tutorial
+                for tutorial in _section_tutorials(section)
+                if tutorial.slug != slug
+            )[:4]
+    return ()
 
 
 def _tutorial_navigation(active_slug: str) -> str:
@@ -1296,6 +1640,22 @@ def render_tutorial_page(slug: str) -> bytes | None:
     )
     image_path = tutorial_image_paths().get(tutorial.slug)
     practice = tutorial_practice(tutorial.slug)
+    related_tutorials = _related_tutorials(tutorial.slug)
+    related_html = ""
+    if related_tutorials:
+        related_links = "".join(
+            '<li><a href="/tutorial/'
+            f'{escape(item.slug, quote=True)}">{escape(item.title)}</a>'
+            f"<p>{escape(item.lead)}</p></li>"
+            for item in related_tutorials
+        )
+        related_html = f"""
+          <aside class="tutorial-related" aria-labelledby="related-guides-title">
+            <p class="tutorial-practice-kicker">Keep learning</p>
+            <h2 id="related-guides-title">Related guides</h2>
+            <ul>{related_links}</ul>
+          </aside>
+        """
     practice_html = ""
     if practice is not None:
         practice_html = f"""
@@ -1325,8 +1685,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
         )
     canonical_path = f"/tutorial/{tutorial.slug}"
     canonical_url = f"https://figurecheck.app{canonical_path}"
-    structured_data: dict[str, object] = {
-        "@context": "https://schema.org",
+    article_data: dict[str, object] = {
         "@type": "Article",
         "headline": tutorial.title,
         "description": tutorial.lead,
@@ -1342,7 +1701,36 @@ def render_tutorial_page(slug: str) -> bytes | None:
         },
     }
     if image_path:
-        structured_data["image"] = f"https://figurecheck.app{image_path}"
+        article_data["image"] = f"https://figurecheck.app{image_path}"
+    structured_data: dict[str, object] = {
+        "@context": "https://schema.org",
+        "@graph": [
+            article_data,
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {
+                        "@type": "ListItem",
+                        "position": 1,
+                        "name": "FigureCheck",
+                        "item": "https://figurecheck.app/",
+                    },
+                    {
+                        "@type": "ListItem",
+                        "position": 2,
+                        "name": "Tutorials",
+                        "item": "https://figurecheck.app/tutorial",
+                    },
+                    {
+                        "@type": "ListItem",
+                        "position": 3,
+                        "name": tutorial.title,
+                        "item": canonical_url,
+                    },
+                ],
+            },
+        ],
+    }
     body = f"""
     <main class="tutorial-page">
       <header class="tutorial-header">
@@ -1366,6 +1754,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
           {practice_html}
           {figure}
           {tutorial.content}
+          {related_html}
           <div class="tutorial-next">
             <span>FigureCheck Web {escape(build_label())}</span>
             {next_link}

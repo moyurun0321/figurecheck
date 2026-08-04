@@ -201,6 +201,13 @@ def test_named_tutorial_pages_explain_the_main_workflows():
         "exporting",
         "saving-work",
         "publication-ready-figures",
+        "csv-to-scatter-plot",
+        "scatter-plot-vs-line-graph",
+        "scientific-axis-labels-and-units",
+        "standard-deviation-vs-standard-error",
+        "interpreting-r-squared-and-correlation",
+        "how-to-read-residual-plot",
+        "t-test-vs-mann-whitney",
     )
     getting_started = render_tutorial_page("getting-started").decode("utf-8")
     data_tutorial = render_tutorial_page("data-and-series").decode("utf-8")
@@ -216,6 +223,13 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     export_tutorial = render_tutorial_page("exporting").decode("utf-8")
     saving_tutorial = render_tutorial_page("saving-work").decode("utf-8")
     publication_tutorial = render_tutorial_page("publication-ready-figures").decode("utf-8")
+    csv_tutorial = render_tutorial_page("csv-to-scatter-plot").decode("utf-8")
+    graph_type_tutorial = render_tutorial_page("scatter-plot-vs-line-graph").decode("utf-8")
+    labels_tutorial = render_tutorial_page("scientific-axis-labels-and-units").decode("utf-8")
+    spread_tutorial = render_tutorial_page("standard-deviation-vs-standard-error").decode("utf-8")
+    fit_scores_tutorial = render_tutorial_page("interpreting-r-squared-and-correlation").decode("utf-8")
+    residual_tutorial = render_tutorial_page("how-to-read-residual-plot").decode("utf-8")
+    test_choice_tutorial = render_tutorial_page("t-test-vs-mann-whitney").decode("utf-8")
 
     assert "Create your first scientific figure" in getting_started
     assert "Start with blank table" in data_tutorial
@@ -235,6 +249,13 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     assert "Browser autosave" in saving_tutorial
     assert "private cloud sync" in saving_tutorial
     assert "Final scientific checks" in publication_tutorial
+    assert "Assign X, Y, and uncertainty" in csv_tutorial
+    assert "Use a line graph for a meaningful sequence" in graph_type_tutorial
+    assert "Name the quantity, not the column" in labels_tutorial
+    assert "Standard error describes an estimate" in spread_tutorial
+    assert "What Pearson r summarizes" in fit_scores_tutorial
+    assert "Patterns that deserve attention" in residual_tutorial
+    assert "Mann-Whitney compares ranks" in test_choice_tutorial
     assert render_tutorial_page("not-a-tutorial") is None
 
 
@@ -261,6 +282,17 @@ def test_tutorial_hub_and_images_are_crawlable_and_descriptive():
         assert payload is not None and payload.startswith(b"\x89PNG\r\n\x1a\n")
 
     assert load_example_image("../scientific-scatter-plot-with-error-bars.png") is None
+
+
+def test_tutorial_pages_have_breadcrumb_metadata_and_contextual_related_links():
+    for slug in tutorial_slugs():
+        html = render_tutorial_page(slug).decode("utf-8")
+
+        assert '"@type":"Article"' in html
+        assert '"@type":"BreadcrumbList"' in html
+        assert '<aside class="tutorial-related"' in html
+        assert "Related guides" in html
+        assert html.count('<li><a href="/tutorial/') >= 1
 
 
 def test_every_tutorial_has_a_tailored_editable_practice_session():
@@ -643,8 +675,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.26.0-figure.png" in app_html
-    assert "figurecheck-v0.26.0-plot.py" in app_html
+    assert "figurecheck-v1.0.0-figure.png" in app_html
+    assert "figurecheck-v1.0.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -839,4 +871,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.26.0-plot.py"' in python_link
+    assert 'download="figurecheck-v1.0.0-plot.py"' in python_link
