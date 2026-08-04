@@ -2270,6 +2270,13 @@ class MainWindow(QMainWindow):
         self.invert_y_check = QCheckBox("Invert y-axis")
         self.show_sd_band_check = QCheckBox("Show fit/trend +/- 1 residual SD")
         self.show_sem_band_check = QCheckBox("Show visual 95% residual band")
+        self.show_gradient_bounds_check = QCheckBox(
+            "Show maximum and minimum gradient lines on graph"
+        )
+        self.show_gradient_bounds_check.setToolTip(
+            "Uses the endpoint Y-error method reported in the statistical summary; X uncertainty is not included."
+        )
+        self.show_gradient_bounds_check.setEnabled(False)
         self.highlight_outliers_check = QCheckBox("Highlight suggested x-y outliers relative to baseline")
         self.paired_data_check = QCheckBox("Data are intentionally matched")
 
@@ -3310,6 +3317,19 @@ class MainWindow(QMainWindow):
         )
         overview_intro.setWordWrap(True)
         summary_layout.addWidget(overview_intro)
+
+        gradient_display_group = QGroupBox("Gradient display")
+        gradient_display_layout = QVBoxLayout(gradient_display_group)
+        gradient_display_layout.setContentsMargins(10, 10, 10, 10)
+        gradient_display_layout.setSpacing(6)
+        gradient_display_layout.addWidget(self.show_gradient_bounds_check)
+        gradient_display_hint = QLabel(
+            "Available when the selected primary Y series has a valid Y-error column."
+        )
+        gradient_display_hint.setObjectName("MutedText")
+        gradient_display_hint.setWordWrap(True)
+        gradient_display_layout.addWidget(gradient_display_hint)
+        summary_layout.addWidget(gradient_display_group)
         summary_layout.addWidget(self.stats_box, stretch=1)
 
         outlier_page = QWidget()
@@ -3575,6 +3595,7 @@ class MainWindow(QMainWindow):
             self.invert_y_check,
             self.show_sd_band_check,
             self.show_sem_band_check,
+            self.show_gradient_bounds_check,
             self.highlight_outliers_check,
             self.paired_data_check,
             self.stats_trend_baseline_combo,
@@ -5782,6 +5803,7 @@ class MainWindow(QMainWindow):
             self.invert_y_check,
             self.show_sd_band_check,
             self.show_sem_band_check,
+            self.show_gradient_bounds_check,
             self.highlight_outliers_check,
             self.paired_data_check,
             self.title_edit,
@@ -5840,6 +5862,7 @@ class MainWindow(QMainWindow):
         self.invert_y_check.setChecked(spec.invert_y_axis)
         self.show_sd_band_check.setChecked(spec.show_standard_deviation_band)
         self.show_sem_band_check.setChecked(spec.show_standard_error_band)
+        self.show_gradient_bounds_check.setChecked(spec.show_gradient_bounds)
         self.highlight_outliers_check.setChecked(spec.highlight_outliers)
         self.paired_data_check.setChecked(False)
 
@@ -5979,6 +6002,7 @@ class MainWindow(QMainWindow):
             x_range_max=range_maximum,
             show_standard_deviation_band=self.show_sd_band_check.isChecked(),
             show_standard_error_band=self.show_sem_band_check.isChecked(),
+            show_gradient_bounds=self.show_gradient_bounds_check.isChecked(),
             highlight_outliers=self.highlight_outliers_check.isChecked(),
             outlier_method=self.outlier_method_combo.currentText(),
             selected_outlier_rows=tuple(self._selected_outlier_row_labels()),
@@ -6385,6 +6409,7 @@ class MainWindow(QMainWindow):
             self.current_outlier_row_labels = []
             self.current_outlier_plot_points = []
             self.remove_outliers_button.setEnabled(False)
+            self.show_gradient_bounds_check.setEnabled(False)
             self.stats_box.setPlainText("Open a data file to calculate statistics.")
             return
 
@@ -6396,6 +6421,7 @@ class MainWindow(QMainWindow):
             self.current_outlier_row_labels = []
             self.current_outlier_plot_points = []
             self.remove_outliers_button.setEnabled(False)
+            self.show_gradient_bounds_check.setEnabled(False)
             self.stats_box.setPlainText("No numeric data are available for the selected series.")
             return
 
@@ -6441,6 +6467,8 @@ class MainWindow(QMainWindow):
             spec,
             analysis_y_col,
         )
+        self.show_gradient_bounds_check.setEnabled(gradient is not None)
+        self.show_gradient_bounds_check.setToolTip(gradient_note)
         if gradient is None:
             gradient_rows = [("status", gradient_note)]
         else:

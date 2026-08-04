@@ -1003,6 +1003,48 @@ for _language, _strings in _WORKSPACE_PANEL_TRANSLATIONS.items():
     TRANSLATIONS[_language].update(_strings)
 
 
+_GRADIENT_DISPLAY_TRANSLATIONS = {
+    LANGUAGES[1]: {
+        "Gradient display": "勾配線の表示",
+        "Show maximum and minimum gradient lines on graph": "グラフに最大・最小勾配線を表示",
+        "Available when the selected primary Y series has a valid Y-error column.": "選択した主Y系列に有効なY誤差列がある場合に利用できます。",
+    },
+    LANGUAGES[2]: {
+        "Gradient display": "Visualización de gradientes",
+        "Show maximum and minimum gradient lines on graph": "Mostrar las líneas de gradiente máximo y mínimo en el gráfico",
+        "Available when the selected primary Y series has a valid Y-error column.": "Disponible cuando la serie Y principal seleccionada tiene una columna válida de error Y.",
+    },
+    LANGUAGES[3]: {
+        "Gradient display": "Affichage des pentes",
+        "Show maximum and minimum gradient lines on graph": "Afficher les droites de pente maximale et minimale sur le graphique",
+        "Available when the selected primary Y series has a valid Y-error column.": "Disponible lorsque la série Y principale sélectionnée possède une colonne d'incertitude Y valide.",
+    },
+    LANGUAGES[4]: {
+        "Gradient display": "Steigungsanzeige",
+        "Show maximum and minimum gradient lines on graph": "Linien für maximale und minimale Steigung im Diagramm anzeigen",
+        "Available when the selected primary Y series has a valid Y-error column.": "Verfügbar, wenn die ausgewählte primäre Y-Reihe eine gültige Y-Fehlerspalte besitzt.",
+    },
+    LANGUAGES[5]: {
+        "Gradient display": "梯度线显示",
+        "Show maximum and minimum gradient lines on graph": "在图中显示最大和最小梯度线",
+        "Available when the selected primary Y series has a valid Y-error column.": "当所选主 Y 系列具有有效的 Y 误差列时可用。",
+    },
+    LANGUAGES[6]: {
+        "Gradient display": "斜率線顯示",
+        "Show maximum and minimum gradient lines on graph": "喺圖中顯示最大同最小斜率線",
+        "Available when the selected primary Y series has a valid Y-error column.": "當所選主要 Y 數列有有效嘅 Y 誤差欄時可用。",
+    },
+    LANGUAGES[7]: {
+        "Gradient display": "ढाल रेखा प्रदर्शन",
+        "Show maximum and minimum gradient lines on graph": "ग्राफ पर अधिकतम और न्यूनतम ढाल रेखाएँ दिखाएँ",
+        "Available when the selected primary Y series has a valid Y-error column.": "चयनित मुख्य Y श्रेणी में मान्य Y-त्रुटि स्तंभ होने पर उपलब्ध।",
+    },
+}
+
+for _language, _strings in _GRADIENT_DISPLAY_TRANSLATIONS.items():
+    TRANSLATIONS[_language].update(_strings)
+
+
 TRANSLATABLE_TEXTS = frozenset(
     text for language_strings in TRANSLATIONS.values() for text in language_strings
 )

@@ -203,6 +203,40 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             trend = slope * x_sorted + intercept if baseline is None else baseline[order]
             return x_sorted, trend - band, trend + band
 
+        def gradient_bound_lines(x_values, y_values, y_uncertainties):
+            finite = (
+                np.isfinite(x_values)
+                & np.isfinite(y_values)
+                & np.isfinite(y_uncertainties)
+                & (y_uncertainties >= 0)
+            )
+            x_valid = x_values[finite]
+            y_valid = y_values[finite]
+            uncertainty_valid = y_uncertainties[finite]
+            if len(x_valid) < 2:
+                return None
+            x_min = float(np.min(x_valid))
+            x_max = float(np.max(x_valid))
+            x_span = x_max - x_min
+            if np.isclose(x_span, 0.0, atol=1e-12):
+                return None
+            tolerance = max(abs(x_min), abs(x_max), 1.0) * 1e-12
+            left = np.isclose(x_valid, x_min, rtol=0.0, atol=tolerance)
+            right = np.isclose(x_valid, x_max, rtol=0.0, atol=tolerance)
+            left_lower = float(np.min(y_valid[left] - uncertainty_valid[left]))
+            left_upper = float(np.max(y_valid[left] + uncertainty_valid[left]))
+            right_lower = float(np.min(y_valid[right] - uncertainty_valid[right]))
+            right_upper = float(np.max(y_valid[right] + uncertainty_valid[right]))
+            minimum_gradient = (right_lower - left_upper) / x_span
+            maximum_gradient = (right_upper - left_lower) / x_span
+            return (
+                np.asarray([x_min, x_max]),
+                np.asarray([left_upper, right_lower]),
+                np.asarray([left_lower, right_upper]),
+                minimum_gradient,
+                maximum_gradient,
+            )
+
         def xy_outlier_mask(x_values, y_values, method, baseline=None):
             mask = np.zeros(y_values.shape, dtype=bool)
             if len(y_values) < 4:
@@ -390,6 +424,41 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
                     alpha=0.16,
                     label=f"{{residual_label}} +/- visual 95% residual band",
                 )
+
+        if {(
+            spec.show_gradient_bounds
+            and bool(spec.yerr_col)
+            and analysis_y_col == spec.y_col
+            and spec.y_transform == "None"
+            and spec.y_calc_op == "None"
+        )!r} and yerr is not None:
+            gradient_lines = gradient_bound_lines(x, y, yerr)
+            if gradient_lines is not None:
+                gradient_x, minimum_y, maximum_y, minimum_gradient, maximum_gradient = gradient_lines
+                endpoints_are_valid = (
+                    not ({spec.log_x!r} and np.any(gradient_x <= 0))
+                    and not ({spec.log_y!r} and (np.any(minimum_y <= 0) or np.any(maximum_y <= 0)))
+                )
+                if endpoints_are_valid:
+                    gradient_width = max(line_width * 1.35, 1.5)
+                    ax.plot(
+                        gradient_x,
+                        minimum_y,
+                        color="#7c3aed",
+                        linestyle="-.",
+                        linewidth=gradient_width,
+                        label=f"Minimum gradient (m_min = {{minimum_gradient:.4g}})",
+                        zorder=4,
+                    )
+                    ax.plot(
+                        gradient_x,
+                        maximum_y,
+                        color="#d97706",
+                        linestyle="--",
+                        linewidth=gradient_width,
+                        label=f"Maximum gradient (m_max = {{maximum_gradient:.4g}})",
+                        zorder=4,
+                    )
 
         if {spec.highlight_outliers!r}:
             outlier_method = {spec.outlier_method!r}

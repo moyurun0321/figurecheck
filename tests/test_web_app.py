@@ -329,6 +329,7 @@ def test_web_stats_calculates_endpoint_gradient_uncertainty_and_exports_it():
         "y_col": ["y"],
         "yerr_col": ["dy"],
         "active_tab": ["stats"],
+        "show_gradient_bounds": ["1"],
     }
     html = _render_app_page("gradient", df, query, "data.csv").decode("utf-8")
     spec = _spec_from_query(df, query, "data.csv")
@@ -338,6 +339,10 @@ def test_web_stats_calculates_endpoint_gradient_uncertainty_and_exports_it():
     assert "Best gradient" in html
     assert "Minimum gradient" in html
     assert "Maximum gradient" in html
+    assert "Show maximum and minimum gradient lines on graph" in html
+    assert 'name="show_gradient_bounds" value="1" checked' in html
+    assert spec.show_gradient_bounds
+    assert "show_gradient_bounds=1" in _query_from_spec("gradient", spec)
     assert "+/- 0.1333" in html
     assert "6.667%" in html
     assert 'href="/tutorial/uncertainty-calculations"' in html
@@ -358,6 +363,7 @@ def test_web_gradient_uncertainty_requires_propagation_for_transformed_y():
     ).decode("utf-8")
 
     assert "Create a propagated uncertainty column" in html
+    assert 'name="show_gradient_bounds" value="1" disabled' in html
 
 
 def test_web_matches_desktop_shell_and_updates_automatically():
@@ -510,8 +516,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.21.3-figure.png" in app_html
-    assert "figurecheck-v0.21.3-plot.py" in app_html
+    assert "figurecheck-v0.21.4-figure.png" in app_html
+    assert "figurecheck-v0.21.4-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -576,4 +582,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.21.3-plot.py"' in python_link
+    assert 'download="figurecheck-v0.21.4-plot.py"' in python_link

@@ -647,6 +647,11 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         show_standard_error_band=(
             default_spec.show_standard_error_band if initial_request else _checked(query, "show_95")
         ),
+        show_gradient_bounds=(
+            default_spec.show_gradient_bounds
+            if initial_request
+            else _checked(query, "show_gradient_bounds")
+        ),
         highlight_outliers=default_spec.highlight_outliers if initial_request else _checked(query, "highlight_outliers"),
         outlier_method=_choice(
             _first(query, "outlier_method", "Residual 1.5 IQR"), OUTLIER_METHODS, "Residual 1.5 IQR"
@@ -733,6 +738,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("invert_y_axis", spec.invert_y_axis),
         ("show_sd", spec.show_standard_deviation_band),
         ("show_95", spec.show_standard_error_band),
+        ("show_gradient_bounds", spec.show_gradient_bounds),
         ("highlight_outliers", spec.highlight_outliers),
     ]:
         if enabled:
@@ -964,6 +970,12 @@ def _statistics_html(
     gradient, gradient_note = _gradient_uncertainty_result(clean, spec, analysis_y_col)
     if gradient is None:
         gradient_metrics = ""
+        gradient_control = f"""
+        <label class="check-row disabled-control" title="{escape(gradient_note, quote=True)}">
+          <input type="checkbox" name="show_gradient_bounds" value="1" disabled>
+          <span>Show maximum and minimum gradient lines on graph</span>
+        </label>
+        """
     else:
         gradient_percentage = (
             "n/a"
@@ -979,6 +991,12 @@ def _statistics_html(
         <div class="metric"><b>Gradient uncertainty</b><span>+/- {_fmt(gradient.absolute_uncertainty)}</span></div>
         <div class="metric"><b>Percentage uncertainty</b><span>{gradient_percentage}</span></div>
         """
+        gradient_control = f"""
+        <label class="check-row">
+          <input type="checkbox" name="show_gradient_bounds" value="1"{_checked_attr(spec.show_gradient_bounds)}>
+          <span>Show maximum and minimum gradient lines on graph</span>
+        </label>
+        """
     overview = f"""
     <div class="metric-grid">
       <div class="metric"><b>Usable points</b><span>{summary.count}</span></div>
@@ -990,6 +1008,7 @@ def _statistics_html(
     <div class="stats-card">
       <p><b>Gradient uncertainty</b></p>
       <div class="metric-grid">{gradient_metrics}</div>
+      {gradient_control}
       <p class="note">{escape(gradient_note)}</p>
       <p class="note"><a href="/tutorial/uncertainty-calculations">Uncertainty calculation guide</a> &middot; <a href="/tutorial/ib-gradient-uncertainty">IB gradient uncertainty guide</a></p>
     </div>

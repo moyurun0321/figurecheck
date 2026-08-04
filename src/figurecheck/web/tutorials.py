@@ -316,6 +316,7 @@ TUTORIALS = (
           <ol>
             <li>Select X, Y, and the matching Y-error column in Data.</li>
             <li>Open Stats and choose the visible series to inspect.</li>
+            <li>Enable <strong>Show maximum and minimum gradient lines on graph</strong> to display the two limiting lines.</li>
             <li>Read the best, minimum, and maximum gradients and the calculated uncertainty.</li>
             <li>Export stat data to preserve the method note and numerical result.</li>
           </ol>
@@ -798,7 +799,7 @@ TUTORIAL_PRACTICES = {
         "Calculate gradient uncertainty",
         tab="stats",
         mode="Pro",
-        extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty"), ("fit_model", "Linear")),
+        extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty"), ("fit_model", "Linear"), ("show_gradient_bounds", "1")),
     ),
     "ib-gradient-uncertainty": _practice(
         "Use the example error bars to rehearse an auditable IB-style max-min gradient calculation.",

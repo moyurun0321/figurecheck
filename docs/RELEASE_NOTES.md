@@ -1,26 +1,27 @@
-# FigureCheck v0.21.3 Release Notes
+# FigureCheck v0.21.4 Release Notes
 
-Build timestamp: `20260804-171720`
+Build timestamp: `20260804-173547`
 
-FigureCheck v0.21.3 repairs and clarifies Google sign-in for private cloud saves.
+FigureCheck v0.21.4 makes maximum/minimum gradient uncertainty visible on the graph as well as in the statistical summary.
 
 ## Release highlights
 
-- Added a stable `/auth/callback` endpoint for Supabase and Google OAuth returns.
-- Preserves the user's current FigureCheck project URL before leaving for Google.
-- Returns users to that project after authentication instead of leaving them on a temporary page.
-- Reopens Saved work after a successful sign-in and confirms that automatic cloud saving is active.
-- Shows immediate progress while Google is opening and prevents accidental duplicate sign-in clicks.
-- Displays clear, user-facing messages when OAuth is cancelled, misconfigured, or returns without a session.
-- Handles a missing Supabase redirect URL as an error instead of silently doing nothing.
-- Keeps browser saves available even when cloud sign-in is temporarily unavailable.
+- Added a Stats overview option to draw the calculated minimum- and maximum-gradient lines.
+- Uses the exact error-bar endpoints from the reported calculation, so the graph and exported statistics agree.
+- Labels the limiting lines with their slopes and gives them distinct purple and orange styles.
+- Applies the current series, category group, and visible X range before calculating the lines.
+- Disables the option when there is no valid Y-error column or when transformed/calculated Y values require propagated uncertainty.
+- Avoids invalid limiting lines on logarithmic axes when an endpoint is nonpositive.
+- Preserves the overlay in saved projects, shared web URLs, and exported Python code.
+- Updates the uncertainty tutorial and all supported desktop languages for the new control.
 
-## Configuration
+## Method note
 
-Supabase's redirect allow list must include `https://figurecheck.app/auth/callback`. The Google OAuth
-client continues to use Supabase's own `/auth/v1/callback` URL as its authorized redirect URI.
+The limiting-line display uses symmetric Y error bars at the minimum and maximum X values. It does
+not include X uncertainty and does not replace regression uncertainty. For transformed or calculated
+Y values, users should provide a correctly propagated uncertainty column before applying the method.
 
 ## Distribution note
 
-The public web application and local source use v0.21.3. The Windows package remains the most
-recent separately built desktop artifact until v0.21.3 is rebuilt and signed.
+The public web application and local source use v0.21.4. The Windows package remains the most
+recent separately built desktop artifact until v0.21.4 is rebuilt and signed.

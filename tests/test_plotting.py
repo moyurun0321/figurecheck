@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 
 from figurecheck.core.models import FigureSpec
@@ -37,6 +38,53 @@ def test_statistics_overlays_are_added_to_plot():
     assert "Trend +/- 1 residual SD" in labels
     assert "Trend +/- visual 95% residual band" in labels
     assert "Suggested x-y outliers vs trend (Residual 1.5 IQR)" in labels
+
+
+def test_gradient_bounds_are_drawn_from_reported_error_bar_endpoints():
+    df = pd.DataFrame(
+        {
+            "x": [0, 1, 2, 3],
+            "y": [1, 3, 5, 7],
+            "dy": [0.2, 0.2, 0.2, 0.2],
+        }
+    )
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        yerr_col="dy",
+        graph_type="Error bar",
+        show_gradient_bounds=True,
+    )
+
+    fig, _ = create_figure(df, spec)
+
+    minimum_line = next(
+        line for line in fig.axes[0].lines if line.get_label().startswith("Minimum gradient")
+    )
+    maximum_line = next(
+        line for line in fig.axes[0].lines if line.get_label().startswith("Maximum gradient")
+    )
+    np.testing.assert_allclose(minimum_line.get_xdata(), [0, 3])
+    np.testing.assert_allclose(minimum_line.get_ydata(), [1.2, 6.8])
+    np.testing.assert_allclose(maximum_line.get_ydata(), [0.8, 7.2])
+    assert minimum_line.get_color() == "#7c3aed"
+    assert maximum_line.get_color() == "#d97706"
+
+
+def test_gradient_bounds_skip_nonpositive_endpoints_on_log_y_axis():
+    df = pd.DataFrame({"x": [1, 2, 3], "y": [0.1, 1.0, 2.0], "dy": [0.2, 0.1, 0.1]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        yerr_col="dy",
+        log_y=True,
+        show_gradient_bounds=True,
+    )
+
+    fig, _ = create_figure(df, spec)
+
+    labels = [line.get_label() for line in fig.axes[0].lines]
+    assert not any(label.startswith(("Minimum gradient", "Maximum gradient")) for label in labels)
 
 
 def test_statistics_overlays_follow_curved_fit():

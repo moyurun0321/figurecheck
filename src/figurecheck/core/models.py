@@ -65,6 +65,7 @@ class FigureSpec:
     x_range_max: float | None = None
     show_standard_deviation_band: bool = False
     show_standard_error_band: bool = False
+    show_gradient_bounds: bool = False
     highlight_outliers: bool = False
     outlier_method: OutlierMethod = "Residual 1.5 IQR"
     selected_outlier_rows: tuple[str, ...] = ()

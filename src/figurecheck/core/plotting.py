@@ -18,7 +18,7 @@ from figurecheck.core.data import (
 )
 from figurecheck.core.fitting import fit_curve
 from figurecheck.core.models import FigureSpec, FitResult
-from figurecheck.core.statistics import detect_xy_outliers, trend_band
+from figurecheck.core.statistics import detect_xy_outliers, gradient_uncertainty, trend_band
 
 DEFAULT_SERIES_COLORS = (
     "#1f77b4",
@@ -283,6 +283,59 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                     alpha=0.16,
                     label=f"{residual_label.title()} +/- visual 95% residual band",
                 )
+
+    can_show_gradient_bounds = (
+        spec.show_gradient_bounds
+        and bool(spec.yerr_col)
+        and analysis_y_col == spec.y_col
+        and spec.y_transform == "None"
+        and spec.y_calc_op == "None"
+        and COMBINED_YERR_COL in clean.columns
+    )
+    if can_show_gradient_bounds:
+        gradient = gradient_uncertainty(
+            x,
+            y,
+            pd.to_numeric(clean[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float),
+        )
+        endpoint_x = np.asarray([gradient.x_min, gradient.x_max], dtype=float)
+        minimum_y = np.asarray(
+            [gradient.minimum_y_at_x_min, gradient.minimum_y_at_x_max],
+            dtype=float,
+        )
+        maximum_y = np.asarray(
+            [gradient.maximum_y_at_x_min, gradient.maximum_y_at_x_max],
+            dtype=float,
+        )
+        endpoints_are_valid = (
+            gradient.minimum_gradient is not None
+            and gradient.maximum_gradient is not None
+            and np.all(np.isfinite(endpoint_x))
+            and np.all(np.isfinite(minimum_y))
+            and np.all(np.isfinite(maximum_y))
+            and not (spec.log_x and np.any(endpoint_x <= 0))
+            and not (spec.log_y and (np.any(minimum_y <= 0) or np.any(maximum_y <= 0)))
+        )
+        if endpoints_are_valid:
+            gradient_width = max(line_width * 1.35, 1.5)
+            main_ax.plot(
+                endpoint_x,
+                minimum_y,
+                color="#7c3aed",
+                linestyle="-.",
+                linewidth=gradient_width,
+                label=f"Minimum gradient (m_min = {gradient.minimum_gradient:.4g})",
+                zorder=4,
+            )
+            main_ax.plot(
+                endpoint_x,
+                maximum_y,
+                color="#d97706",
+                linestyle="--",
+                linewidth=gradient_width,
+                label=f"Maximum gradient (m_max = {gradient.maximum_gradient:.4g})",
+                zorder=4,
+            )
 
     if spec.highlight_outliers:
         outliers = detect_xy_outliers(baseline_x, baseline_observed_y, spec.outlier_method, baseline_y)

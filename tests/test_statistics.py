@@ -77,6 +77,10 @@ def test_gradient_uncertainty_uses_endpoint_error_bar_extremes():
     assert abs(result.absolute_uncertainty - (0.4 / 3.0)) < 1e-12
     assert result.percentage_uncertainty is not None
     assert abs(result.percentage_uncertainty - (20.0 / 3.0)) < 1e-12
+    assert result.minimum_y_at_x_min == 1.2
+    assert result.minimum_y_at_x_max == 6.8
+    assert result.maximum_y_at_x_min == 0.8
+    assert result.maximum_y_at_x_max == 7.2
 
 
 def test_gradient_uncertainty_uses_outer_envelope_for_repeated_endpoints():
@@ -88,6 +92,10 @@ def test_gradient_uncertainty_uses_outer_envelope_for_repeated_endpoints():
 
     assert result.maximum_gradient == (5.3 - 0.9) / 2
     assert result.minimum_gradient == (4.7 - 1.4) / 2
+    assert result.minimum_y_at_x_min == 1.4
+    assert result.minimum_y_at_x_max == 4.7
+    assert result.maximum_y_at_x_min == 0.9
+    assert result.maximum_y_at_x_max == 5.3
 
 
 def test_gradient_uncertainty_is_unavailable_without_x_span():
@@ -96,6 +104,8 @@ def test_gradient_uncertainty_is_unavailable_without_x_span():
     assert result.count == 3
     assert result.best_gradient is None
     assert result.absolute_uncertainty is None
+    assert result.minimum_y_at_x_min is None
+    assert result.maximum_y_at_x_max is None
 
 
 def test_t_test_comparison_reports_significant_mean_difference():

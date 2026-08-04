@@ -59,6 +59,10 @@ class GradientUncertainty:
     maximum_gradient: float | None
     absolute_uncertainty: float | None
     percentage_uncertainty: float | None
+    minimum_y_at_x_min: float | None
+    minimum_y_at_x_max: float | None
+    maximum_y_at_x_min: float | None
+    maximum_y_at_x_max: float | None
 
 
 @dataclass(frozen=True)
@@ -220,7 +224,20 @@ def gradient_uncertainty(
     x = x[finite]
     y = y[finite]
     uncertainty = uncertainty[finite]
-    unavailable = GradientUncertainty(len(x), None, None, None, None, None, None, None)
+    unavailable = GradientUncertainty(
+        count=len(x),
+        x_min=None,
+        x_max=None,
+        best_gradient=None,
+        minimum_gradient=None,
+        maximum_gradient=None,
+        absolute_uncertainty=None,
+        percentage_uncertainty=None,
+        minimum_y_at_x_min=None,
+        minimum_y_at_x_max=None,
+        maximum_y_at_x_min=None,
+        maximum_y_at_x_max=None,
+    )
     if len(x) < 2:
         return unavailable
 
@@ -257,6 +274,10 @@ def gradient_uncertainty(
         percentage_uncertainty=(
             None if percentage_uncertainty is None else float(percentage_uncertainty)
         ),
+        minimum_y_at_x_min=left_upper,
+        minimum_y_at_x_max=right_lower,
+        maximum_y_at_x_min=left_lower,
+        maximum_y_at_x_max=right_upper,
     )
 
 

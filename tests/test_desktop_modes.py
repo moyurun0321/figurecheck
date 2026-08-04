@@ -298,6 +298,9 @@ def test_desktop_stats_reports_and_exports_gradient_uncertainty() -> None:
     assert "minimum_gradient" in gradient_metrics
     assert "maximum_gradient" in gradient_metrics
     assert "absolute_uncertainty" in gradient_metrics
+    assert window.show_gradient_bounds_check.isEnabled()
+    window.show_gradient_bounds_check.setChecked(True)
+    assert window.make_spec().show_gradient_bounds
 
     window.close()
     app.processEvents()
