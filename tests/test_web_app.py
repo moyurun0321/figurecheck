@@ -15,7 +15,13 @@ from figurecheck.web.app import (
     _spec_from_query,
     _updated_table_from_query,
 )
-from figurecheck.web.tutorials import render_tutorial_page, tutorial_slugs
+from figurecheck.web.tutorials import (
+    load_example_image,
+    render_tutorial_index,
+    render_tutorial_page,
+    tutorial_image_paths,
+    tutorial_slugs,
+)
 
 
 def test_web_reads_csv_bytes():
@@ -111,6 +117,7 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
     pages = [
         _render_upload_page().decode("utf-8"),
         _render_app_page("abc", df, {"x_col": ["x"], "y_col": ["y"]}, "data.csv").decode("utf-8"),
+        render_tutorial_index().decode("utf-8"),
         render_tutorial_page("getting-started").decode("utf-8"),
     ]
 
@@ -162,27 +169,74 @@ def test_named_tutorial_pages_explain_the_main_workflows():
         "data-and-series",
         "spreadsheet-formulas",
         "better-graphs",
+        "scatter-plots-and-error-bars",
+        "logarithmic-axes",
         "fits-and-statistics",
+        "choosing-a-curve-fit",
+        "outliers-and-data-cleaning",
+        "comparing-two-groups",
         "exporting",
         "saving-work",
+        "publication-ready-figures",
     )
     getting_started = render_tutorial_page("getting-started").decode("utf-8")
     data_tutorial = render_tutorial_page("data-and-series").decode("utf-8")
     formula_tutorial = render_tutorial_page("spreadsheet-formulas").decode("utf-8")
     graph_tutorial = render_tutorial_page("better-graphs").decode("utf-8")
     stats_tutorial = render_tutorial_page("fits-and-statistics").decode("utf-8")
+    fit_tutorial = render_tutorial_page("choosing-a-curve-fit").decode("utf-8")
+    outlier_tutorial = render_tutorial_page("outliers-and-data-cleaning").decode("utf-8")
+    comparison_tutorial = render_tutorial_page("comparing-two-groups").decode("utf-8")
     export_tutorial = render_tutorial_page("exporting").decode("utf-8")
     saving_tutorial = render_tutorial_page("saving-work").decode("utf-8")
+    publication_tutorial = render_tutorial_page("publication-ready-figures").decode("utf-8")
 
     assert "Create your first scientific figure" in getting_started
     assert "Start with blank table" in data_tutorial
     assert "=AVERAGE(A1:A10)" in formula_tutorial
     assert "Final checklist" in graph_tutorial
     assert "ML fit signal" in stats_tutorial
+    assert "training and validation errors" in fit_tutorial
+    assert "relative to a model" in outlier_tutorial
+    assert "Welch's t-test" in comparison_tutorial
     assert "Export Python code" in export_tutorial
     assert "Browser autosave" in saving_tutorial
     assert "private cloud sync" in saving_tutorial
+    assert "Final scientific checks" in publication_tutorial
     assert render_tutorial_page("not-a-tutorial") is None
+
+
+def test_tutorial_hub_and_images_are_crawlable_and_descriptive():
+    index_html = render_tutorial_index().decode("utf-8")
+    paths = tutorial_image_paths()
+
+    assert '<link rel="canonical" href="https://figurecheck.app/tutorial">' in index_html
+    assert '"@type":"CollectionPage"' in index_html
+    assert '<meta property="og:type" content="website">' in index_html
+    for slug in tutorial_slugs():
+        assert f'href="/tutorial/{slug}"' in index_html
+
+    for slug, image_path in paths.items():
+        html = render_tutorial_page(slug).decode("utf-8")
+        filename = image_path.rsplit("/", 1)[-1]
+        assert f'<img src="{image_path}"' in html
+        assert 'alt=""' not in html
+        assert 'width="1200" height="675"' in html
+        assert '<meta name="robots" content="index,follow,max-image-preview:large">' in html
+        assert f'"image":"https://figurecheck.app{image_path}"' in html
+        payload = load_example_image(filename)
+        assert payload is not None and payload.startswith(b"\x89PNG\r\n\x1a\n")
+
+    assert load_example_image("../scientific-scatter-plot-with-error-bars.png") is None
+
+
+def test_system_theme_uses_browser_preference_and_saved_override():
+    html = render_tutorial_index().decode("utf-8")
+
+    assert 'data-theme="system"' in html
+    assert "prefers-color-scheme: dark" in html
+    assert "figurecheck-preferences" in html
+    assert 'if (theme === "light" || theme === "dark")' in html
 
 
 def test_web_matches_desktop_shell_and_updates_automatically():
@@ -320,8 +374,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.18.0-figure.png" in app_html
-    assert "figurecheck-v0.18.0-plot.py" in app_html
+    assert "figurecheck-v0.19.0-figure.png" in app_html
+    assert "figurecheck-v0.19.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -386,4 +440,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.18.0-plot.py"' in python_link
+    assert 'download="figurecheck-v0.19.0-plot.py"' in python_link

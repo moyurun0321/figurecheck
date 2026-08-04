@@ -3,7 +3,7 @@ from __future__ import annotations
 from xml.sax.saxutils import escape
 
 from figurecheck import __build_timestamp__
-from figurecheck.web.tutorials import tutorial_slugs
+from figurecheck.web.tutorials import tutorial_image_paths, tutorial_slugs
 
 
 PUBLIC_ORIGIN = "https://figurecheck.app"
@@ -17,8 +17,20 @@ def _last_modified_date() -> str:
 
 
 def sitemap_xml() -> bytes:
-    pages = [("/", "1.0", "weekly")]
-    pages.extend((f"/tutorial/{slug}", "0.8", "monthly") for slug in tutorial_slugs())
+    image_paths = tutorial_image_paths()
+    pages = [
+        (
+            "/",
+            "1.0",
+            "weekly",
+            ["/static/examples/scientific-scatter-plot-with-error-bars.png"],
+        ),
+        ("/tutorial", "0.9", "monthly", []),
+    ]
+    pages.extend(
+        (f"/tutorial/{slug}", "0.8", "monthly", [image_paths[slug]] if slug in image_paths else [])
+        for slug in tutorial_slugs()
+    )
     last_modified = _last_modified_date()
     entries = "".join(
         "  <url>\n"
@@ -26,12 +38,19 @@ def sitemap_xml() -> bytes:
         f"    <lastmod>{last_modified}</lastmod>\n"
         f"    <changefreq>{change_frequency}</changefreq>\n"
         f"    <priority>{priority}</priority>\n"
-        "  </url>\n"
-        for path, priority, change_frequency in pages
+        + "".join(
+            "    <image:image>\n"
+            f"      <image:loc>{escape(PUBLIC_ORIGIN + image_path)}</image:loc>\n"
+            "    </image:image>\n"
+            for image_path in images
+        )
+        + "  </url>\n"
+        for path, priority, change_frequency, images in pages
     )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+        'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n'
         f"{entries}"
         "</urlset>\n"
     ).encode("utf-8")

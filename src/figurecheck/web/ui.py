@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from html import escape
+import json
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web.persistence_ui import (
@@ -19,6 +20,19 @@ GOOGLE_TAG = """<!-- Google tag (gtag.js) -->
   gtag('js', new Date());
 
   gtag('config', 'G-G0658477EP');
+</script>"""
+
+
+THEME_BOOTSTRAP = """<script>
+(function () {
+  var root = document.documentElement;
+  if (root.dataset.theme !== "system") return;
+  try {
+    var saved = JSON.parse(localStorage.getItem("figurecheck-preferences") || "{}");
+    var theme = String(saved.theme || "System").toLowerCase();
+    if (theme === "light" || theme === "dark") root.dataset.theme = theme;
+  } catch (_) {}
+})();
 </script>"""
 
 
@@ -398,7 +412,14 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     grid-template-columns: 220px minmax(0, 1fr);
     gap: 34px;
 }
-.tutorial-nav { position: sticky; top: 0; align-self: start; padding: 28px 0; }
+.tutorial-nav {
+    position: sticky;
+    top: 0;
+    max-height: calc(100vh - 66px);
+    align-self: start;
+    overflow-y: auto;
+    padding: 28px 0;
+}
 .tutorial-nav strong { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; text-transform: uppercase; }
 .tutorial-nav a {
     display: block;
@@ -437,6 +458,31 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .tutorial-note { padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--accent-soft); line-height: 1.55; }
 .tutorial-warning { border-left-color: var(--warning); background: var(--warning-bg); }
 .tutorial-next { display: flex; max-width: 820px; padding-top: 26px; align-items: center; justify-content: space-between; gap: 16px; }
+.tutorial-figure { max-width: 820px; margin: 22px 0 5px; }
+.tutorial-figure a { display: block; }
+.tutorial-figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #ffffff;
+}
+.tutorial-figure figcaption { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.tutorial-hub-grid { display: grid; max-width: 900px; margin-top: 24px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tutorial-card {
+    display: block;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel);
+    color: var(--text);
+    text-decoration: none;
+}
+.tutorial-card:hover { border-color: var(--accent); background: var(--accent-soft); }
+.tutorial-card strong { display: block; margin-bottom: 6px; font-size: 16px; }
+.tutorial-card span { color: var(--muted); line-height: 1.5; }
 
 .simple-mode .pro-only { display: none !important; }
 .simple-mode .pro-tab { display: none !important; }
@@ -457,13 +503,13 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     .mode-choices, .startup-grid, .metric-grid, .download-panel { grid-template-columns: 1fr; }
     .tutorial-header-inner, .tutorial-layout { width: min(100% - 24px, 680px); }
     .tutorial-layout { display: block; }
-    .tutorial-nav { position: static; padding: 16px 0 0; }
+    .tutorial-nav { position: static; max-height: none; overflow: visible; padding: 16px 0 0; }
     .tutorial-nav strong { margin-bottom: 5px; }
     .tutorial-nav a { display: inline-block; margin: 0 4px 5px 0; border: 1px solid var(--line); border-radius: 4px; }
     .tutorial-nav a.active { border-color: var(--accent); }
     .tutorial-content { padding-top: 24px; }
     .tutorial-content h1 { font-size: 25px; }
-    .tutorial-steps { grid-template-columns: 1fr; }
+    .tutorial-steps, .tutorial-hub-grid { grid-template-columns: 1fr; }
     .download-button { width: 100%; }
     .tab-button { padding-inline: 9px; }
     .workspace-toolbar strong { display: none; }
@@ -900,17 +946,63 @@ APP_JS = r"""
 """
 
 
-def page(title: str, body: str, *, theme: str = "System", ui_scale: int = 100, mode: str = "Simple") -> str:
+def page(
+    title: str,
+    body: str,
+    *,
+    theme: str = "System",
+    ui_scale: int = 100,
+    mode: str = "Simple",
+    description: str = "Create, review, and export clear scientific graphs with FigureCheck.",
+    canonical_path: str | None = None,
+    image_path: str | None = None,
+    og_type: str = "article",
+    robots: str = "index,follow,max-image-preview:large",
+    structured_data: dict[str, object] | list[dict[str, object]] | None = None,
+) -> str:
     safe_theme = theme.strip().lower() if theme.strip().lower() in {"system", "light", "dark"} else "system"
     safe_scale = max(50, min(200, int(ui_scale)))
     safe_mode = "pro-mode" if mode.strip().casefold() == "pro" else "simple-mode"
+    origin = "https://figurecheck.app"
+    canonical_url = f"{origin}{canonical_path}" if canonical_path else ""
+    image_url = f"{origin}{image_path}" if image_path else ""
+    metadata = [
+        f'  <meta name="description" content="{escape(description, quote=True)}">',
+        f'  <meta name="robots" content="{escape(robots, quote=True)}">',
+        '  <meta property="og:site_name" content="FigureCheck">',
+        f'  <meta property="og:title" content="{escape(title, quote=True)}">',
+        f'  <meta property="og:description" content="{escape(description, quote=True)}">',
+        f'  <meta property="og:type" content="{escape(og_type, quote=True)}">',
+        '  <meta name="twitter:card" content="summary_large_image">',
+    ]
+    if canonical_url:
+        metadata.extend(
+            [
+                f'  <link rel="canonical" href="{escape(canonical_url, quote=True)}">',
+                f'  <meta property="og:url" content="{escape(canonical_url, quote=True)}">',
+            ]
+        )
+    if image_url:
+        metadata.extend(
+            [
+                f'  <meta property="og:image" content="{escape(image_url, quote=True)}">',
+                f'  <meta name="twitter:image" content="{escape(image_url, quote=True)}">',
+            ]
+        )
+    if structured_data is not None:
+        encoded = json.dumps(structured_data, ensure_ascii=False, separators=(",", ":"))
+        encoded = encoded.replace("</", "<\\/")
+        metadata.append(f'  <script type="application/ld+json">{encoded}</script>')
+    metadata_html = "\n".join(metadata)
     return f"""<!doctype html>
 <html lang="en" data-theme="{safe_theme}" style="--ui-scale:{safe_scale / 100:.2f}">
 <head>
 {GOOGLE_TAG}
+{THEME_BOOTSTRAP}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+{metadata_html}
   <title>{escape(title)}</title>
   <style>{APP_CSS}{PERSISTENCE_CSS}</style>
   {persistence_head_html()}
@@ -935,7 +1027,7 @@ def brand_row(settings_label: str = "Open settings", tutorial_label: str = "Open
   <span class="brand-spacer"></span>
   <span class="autosave-state" id="autosave-state">Saving locally</span>
   <button class="toolbar-button" id="saves-button" type="button">Saves</button>
-  <a class="icon-button" href="/tutorial/getting-started" title="{escape(tutorial_label)}" aria-label="{escape(tutorial_label)}">?</a>
+  <a class="icon-button" href="/tutorial" title="{escape(tutorial_label)}" aria-label="{escape(tutorial_label)}">?</a>
   <button class="icon-button" id="settings-button" type="button" title="{escape(settings_label)}" aria-label="{escape(settings_label)}">&#9881;</button>
 </div>"""
 

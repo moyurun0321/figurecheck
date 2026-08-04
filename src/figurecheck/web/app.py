@@ -47,7 +47,11 @@ from figurecheck.core.reviewer import review_figure
 from figurecheck.core.statistics import describe_xy, detect_xy_outliers
 from figurecheck.desktop.translations import LANGUAGES, translate
 from figurecheck.web.seo import robots_txt, sitemap_xml
-from figurecheck.web.tutorials import render_tutorial_page
+from figurecheck.web.tutorials import (
+    load_example_image,
+    render_tutorial_index,
+    render_tutorial_page,
+)
 from figurecheck.web.ui import brand_row, build_label, page
 from figurecheck.web.projects import restore_web_project, serialize_web_project
 
@@ -1072,7 +1076,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
         <div class="startup-card">
           <h1>{escape(t('Choose your workspace'))}</h1>
           <p class="startup-intro">{escape(t('Start with the essentials or open the complete FigureCheck toolset. You can change this later in Settings.'))}</p>
-          <a class="button tutorial-start-button" href="/tutorial/getting-started">View tutorial</a>
+          <a class="button tutorial-start-button" href="/tutorial">View tutorials</a>
           <div class="startup-save-actions"><button class="button" id="startup-saves-button" type="button">Open saved work</button><span class="startup-autosave-note">Browser autosave is on</span></div>
           {error_html}
           <form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
@@ -1101,7 +1105,29 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
     </main>
     """
     return page(
-        f"FigureCheck Web v{WEB_VERSION}", body, theme=theme, mode=mode
+        f"FigureCheck Web v{WEB_VERSION}",
+        body,
+        theme=theme,
+        mode=mode,
+        description=(
+            "Create publication-ready scientific graphs online from CSV, TSV, XLSX, or a "
+            "built-in spreadsheet, with curve fitting, statistics, and reproducible exports."
+        ),
+        canonical_path="/",
+        image_path="/static/examples/scientific-scatter-plot-with-error-bars.png",
+        og_type="website",
+        structured_data={
+            "@context": "https://schema.org",
+            "@type": "SoftwareApplication",
+            "name": "FigureCheck",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Web, Windows, macOS",
+            "url": "https://figurecheck.app/",
+            "description": (
+                "No-code scientific plotting with fitting, statistics, figure review, and "
+                "reproducible export tools."
+            ),
+        },
     ).encode("utf-8")
 
 
@@ -1344,6 +1370,7 @@ def _render_app_page(
         theme=settings.theme,
         ui_scale=settings.ui_scale,
         mode=settings.workspace_mode,
+        robots="noindex,nofollow",
     ).encode("utf-8")
 
 
@@ -1437,8 +1464,18 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_reference_image(query)
             elif parsed.path == "/windows":
                 self._handle_windows_download()
+            elif parsed.path.startswith("/static/examples/"):
+                payload = load_example_image(parsed.path.removeprefix("/static/examples/"))
+                if payload is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                else:
+                    self._send_bytes(
+                        payload,
+                        "image/png",
+                        cache_control="public, max-age=31536000, immutable",
+                    )
             elif parsed.path == "/tutorial":
-                self._redirect("/tutorial/getting-started")
+                self._send_html(render_tutorial_index())
             elif parsed.path.startswith("/tutorial/"):
                 payload = render_tutorial_page(parsed.path.removeprefix("/tutorial/"))
                 if payload is None:
@@ -1702,11 +1739,12 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         content_type: str,
         filename: str | None = None,
         status: HTTPStatus = HTTPStatus.OK,
+        cache_control: str = "no-store",
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")

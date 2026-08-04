@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 import pandas as pd
 
 from figurecheck.web.app import SESSIONS
+from figurecheck.web.tutorials import tutorial_image_paths, tutorial_slugs
 from figurecheck.web.wsgi import application
 
 
@@ -44,8 +45,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.18.0",
-        "build": "20260804-114958",
+        "version": "0.19.0",
+        "build": "20260804-122711",
     }
 
 
@@ -70,22 +71,16 @@ def test_production_named_tutorial_routes_and_entry_button():
     root_html = root_payload.decode("utf-8")
 
     assert status == "200 OK"
-    assert 'href="/tutorial/getting-started"' in root_html
-    assert "View tutorial" in root_html
+    assert 'href="/tutorial"' in root_html
+    assert "View tutorials" in root_html
 
-    status, headers, _ = _request("/tutorial")
-    assert status == "303 See Other"
-    assert headers["Location"] == "/tutorial/getting-started"
+    status, _, payload = _request("/tutorial")
+    index_html = payload.decode("utf-8")
+    assert status == "200 OK"
+    assert "Scientific plotting tutorials and practical guides" in index_html
+    assert '<link rel="canonical" href="https://figurecheck.app/tutorial">' in index_html
 
-    for slug in (
-        "getting-started",
-        "data-and-series",
-        "spreadsheet-formulas",
-        "better-graphs",
-        "fits-and-statistics",
-        "exporting",
-        "saving-work",
-    ):
+    for slug in tutorial_slugs():
         status, _, payload = _request(f"/tutorial/{slug}")
         html = payload.decode("utf-8")
         assert status == "200 OK"
@@ -103,20 +98,23 @@ def test_production_sitemap_lists_only_stable_public_pages():
     assert status == "200 OK"
     assert headers["Content-Type"] == "application/xml; charset=utf-8"
     root = ET.fromstring(payload)
-    namespace = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    namespace = {
+        "sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
+        "image": "http://www.google.com/schemas/sitemap-image/1.1",
+    }
     locations = [node.text for node in root.findall("sm:url/sm:loc", namespace)]
     modified = [node.text for node in root.findall("sm:url/sm:lastmod", namespace)]
     assert locations == [
         "https://figurecheck.app/",
-        "https://figurecheck.app/tutorial/getting-started",
-        "https://figurecheck.app/tutorial/data-and-series",
-        "https://figurecheck.app/tutorial/spreadsheet-formulas",
-        "https://figurecheck.app/tutorial/better-graphs",
-            "https://figurecheck.app/tutorial/fits-and-statistics",
-            "https://figurecheck.app/tutorial/exporting",
-            "https://figurecheck.app/tutorial/saving-work",
-        ]
+        "https://figurecheck.app/tutorial",
+        *(f"https://figurecheck.app/tutorial/{slug}" for slug in tutorial_slugs()),
+    ]
     assert modified == ["2026-08-04"] * len(locations)
+    image_locations = [node.text for node in root.findall("sm:url/image:image/image:loc", namespace)]
+    assert image_locations == [
+        "https://figurecheck.app/static/examples/scientific-scatter-plot-with-error-bars.png",
+        *(f"https://figurecheck.app{path}" for path in tutorial_image_paths().values()),
+    ]
     assert b"sid=" not in payload
     assert b"/download" not in payload
 
@@ -130,8 +128,21 @@ def test_production_sitemap_lists_only_stable_public_pages():
     )
 
 
+def test_production_example_images_are_public_cacheable_pngs():
+    for image_path in tutorial_image_paths().values():
+        status, headers, payload = _request(image_path)
+        assert status == "200 OK"
+        assert headers["Content-Type"] == "image/png"
+        assert headers["Cache-Control"] == "public, max-age=31536000, immutable"
+        assert payload.startswith(b"\x89PNG\r\n\x1a\n")
+
+    status, _, payload = _request("/static/examples/not-allowed.png")
+    assert status == "404 Not Found"
+    assert payload == b"Image not found."
+
+
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.18.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.19.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -284,7 +295,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.18.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.19.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

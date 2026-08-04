@@ -13,5 +13,6 @@ src/*.egg-info/
 *.zip
 *.sha256.txt
 *.png
+!src/figurecheck/web/static/examples/*.png
 *.pdf
 *.svg

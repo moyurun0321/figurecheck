@@ -38,7 +38,11 @@ from figurecheck.web.app import (
 )
 from figurecheck.web.projects import serialize_web_project
 from figurecheck.web.seo import robots_txt, sitemap_xml
-from figurecheck.web.tutorials import render_tutorial_page
+from figurecheck.web.tutorials import (
+    load_example_image,
+    render_tutorial_index,
+    render_tutorial_page,
+)
 
 StartResponse = Callable[[str, list[tuple[str, str]]], Any]
 
@@ -47,9 +51,9 @@ class UploadTooLargeError(ValueError):
     pass
 
 
-def _security_headers(content_type: str) -> list[tuple[str, str]]:
+def _security_headers(content_type: str, cache_control: str) -> list[tuple[str, str]]:
     headers = [
-        ("Cache-Control", "no-store"),
+        ("Cache-Control", cache_control),
         ("Referrer-Policy", "strict-origin-when-cross-origin"),
         ("X-Content-Type-Options", "nosniff"),
         ("X-Frame-Options", "DENY"),
@@ -80,11 +84,12 @@ def _response(
     status: HTTPStatus = HTTPStatus.OK,
     filename: str | None = None,
     extra_headers: list[tuple[str, str]] | None = None,
+    cache_control: str = "no-store",
 ) -> Iterable[bytes]:
     headers = [
         ("Content-Type", content_type),
         ("Content-Length", str(len(payload))),
-        *_security_headers(content_type),
+        *_security_headers(content_type, cache_control),
     ]
     if filename:
         headers.append(("Content-Disposition", f'attachment; filename="{filename}"'))
@@ -180,8 +185,25 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             extra_headers=[("Location", download_url)],
         )
 
+    if path.startswith("/static/examples/"):
+        filename = path.removeprefix("/static/examples/")
+        payload = load_example_image(filename)
+        if payload is None:
+            return _response(
+                start_response,
+                b"Image not found.",
+                "text/plain; charset=utf-8",
+                status=HTTPStatus.NOT_FOUND,
+            )
+        return _response(
+            start_response,
+            payload,
+            "image/png",
+            cache_control="public, max-age=31536000, immutable",
+        )
+
     if path == "/tutorial":
-        return _redirect(start_response, "/tutorial/getting-started")
+        return _response(start_response, render_tutorial_index(), "text/html; charset=utf-8")
 
     if path.startswith("/tutorial/"):
         payload = render_tutorial_page(path.removeprefix("/tutorial/"))

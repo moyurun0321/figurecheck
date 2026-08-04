@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html import escape
+from pathlib import Path
 
-from figurecheck import __version__
+from figurecheck import __build_timestamp__, __version__
 from figurecheck.web.ui import build_label, page
 
 
@@ -14,6 +15,9 @@ class Tutorial:
     eyebrow: str
     lead: str
     content: str
+    image_filename: str = ""
+    image_alt: str = ""
+    image_caption: str = ""
 
 
 TUTORIALS = (
@@ -171,6 +175,87 @@ TUTORIALS = (
         """,
     ),
     Tutorial(
+        slug="scatter-plots-and-error-bars",
+        title="Create a scientific scatter plot with error bars",
+        eyebrow="Scatter plots and uncertainty",
+        lead=(
+            "Show the relationship between two measured variables while making the uncertainty "
+            "and meaning of every point clear."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>When a scatter plot is appropriate</h2>
+          <p>Use a scatter plot when every marker represents a paired X and Y observation. Do not connect points unless their order is meaningful, such as measurements collected through time or increasing concentration.</p>
+          <p>Choose axis limits that show the data without implying a stronger or weaker relationship. Starting at zero is not required for a scatter plot, but any restricted range should remain visually honest and clearly labeled.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Choose the correct uncertainty</h2>
+          <ul>
+            <li><strong>Standard deviation (SD)</strong> describes the spread of observations.</li>
+            <li><strong>Standard error of the mean (SEM)</strong> describes uncertainty in an estimated mean and becomes narrower as sample size increases.</li>
+            <li><strong>A confidence interval</strong> gives a range produced by a stated procedure, commonly a 95% interval.</li>
+          </ul>
+          <p class="tutorial-note tutorial-warning">SD, SEM, and confidence intervals answer different questions. Name the quantity in the caption or legend rather than labeling every one as simply "error."</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Build it in FigureCheck</h2>
+          <ol>
+            <li>Select the independent measurement as X and the response as Y.</li>
+            <li>Select the column containing Y uncertainty under Error bars.</li>
+            <li>Use color groups only when the categories represent a real comparison.</li>
+            <li>Export and inspect marker, error-bar, and label visibility at the final size.</li>
+          </ol>
+        </section>
+        """,
+        image_filename="scientific-scatter-plot-with-error-bars.png",
+        image_alt=(
+            "Scientific scatter plot of reaction rate against temperature with vertical "
+            "measurement error bars and a linear trend"
+        ),
+        image_caption=(
+            "Example: paired measurements with visible uncertainty, descriptive axis labels, "
+            "and a restrained fitted trend."
+        ),
+    ),
+    Tutorial(
+        slug="logarithmic-axes",
+        title="Use logarithmic axes without misleading readers",
+        eyebrow="Logarithmic axes",
+        lead=(
+            "Use a log scale when ratios and orders of magnitude matter, and make the transformed "
+            "visual interpretation explicit."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>What changes on a log axis</h2>
+          <p>Equal distances represent equal ratios rather than equal differences. On a base-10 logarithmic axis, moving from 1 to 10 occupies the same distance as moving from 10 to 100.</p>
+          <p>Log axes are useful for exponential relationships, multiplicative processes, and measurements spanning several orders of magnitude.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Check the data first</h2>
+          <ul>
+            <li>A standard logarithmic axis cannot display zero or negative values.</li>
+            <li>Do not delete zero values silently to make a log plot work.</li>
+            <li>State the log base or use tick labels that visibly show the original values.</li>
+            <li>Fit interpretation depends on whether the axis is transformed or the underlying values are transformed.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>Linear and logarithmic views answer different questions</h2>
+          <p>The same measurements can look compressed on a linear axis and well separated on a logarithmic axis. Select the scale from the scientific mechanism and intended comparison, not from whichever version looks more dramatic.</p>
+        </section>
+        """,
+        image_filename="linear-versus-logarithmic-scale.png",
+        image_alt=(
+            "Side-by-side scientific plots showing the same exponential data on linear and "
+            "base-10 logarithmic y axes"
+        ),
+        image_caption=(
+            "The same data on linear and logarithmic axes. A log axis reveals multiplicative "
+            "change without altering the observations."
+        ),
+    ),
+    Tutorial(
         slug="fits-and-statistics",
         title="Interpret fits and statistical checks",
         eyebrow="Fits and statistics",
@@ -204,6 +289,122 @@ TUTORIALS = (
           <p class="tutorial-note tutorial-warning">Statistical significance does not measure practical importance. Report the effect size, uncertainty, sample size, and study design alongside the p-value.</p>
         </section>
         """,
+    ),
+    Tutorial(
+        slug="choosing-a-curve-fit",
+        title="Choose a curve fit and detect overfitting",
+        eyebrow="Choosing a fit",
+        lead=(
+            "Match the model to the scientific question, then use residuals and validation evidence "
+            "to distinguish useful structure from an unnecessarily flexible curve."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Choose from the mechanism, not only the score</h2>
+          <ul>
+            <li><strong>Linear</strong> models a constant rate of change.</li>
+            <li><strong>Polynomial</strong> models curvature but high degrees can oscillate between observations.</li>
+            <li><strong>Exponential</strong> models a response proportional to its current value.</li>
+            <li><strong>Sine and Fourier</strong> models repeatable periodic structure when the sampling covers the cycle adequately.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>Look beyond training fit</h2>
+          <p>An overfit model can have very small error on the observations used to create it and much larger error on held-out observations. FigureCheck's ML signal combines validation behavior with curve-shape evidence, but its probability remains diagnostic guidance rather than proof.</p>
+          <p>Underfitting is different: both training and validation errors remain high because the selected model is too simple to capture important structure.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Inspect residuals and stability</h2>
+          <p>A useful fit normally leaves residuals without a strong pattern. Repeating curves, changing variance, isolated extremes, or large changes after removing one point deserve investigation.</p>
+          <p class="tutorial-note tutorial-warning">A higher degree is not automatically a better scientific model. Prefer the simplest model that is plausible, stable, and supported by validation evidence.</p>
+        </section>
+        """,
+        image_filename="polynomial-overfitting-and-residuals.png",
+        image_alt=(
+            "Comparison of a stable quadratic fit and an oscillating high-degree polynomial fit "
+            "with residual plots"
+        ),
+        image_caption=(
+            "A high-degree polynomial can follow noise and create unstable oscillations even when "
+            "its training fit looks excellent."
+        ),
+    ),
+    Tutorial(
+        slug="outliers-and-data-cleaning",
+        title="Review and remove outliers responsibly",
+        eyebrow="Outliers and data cleaning",
+        lead=(
+            "Identify unusual observations relative to a stated baseline, inspect them individually, "
+            "and preserve a defensible record of any exclusion."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>An outlier is relative to a model</h2>
+          <p>For X-Y data, an unusual point is often defined by its residual from a trend rather than by its Y value alone. A point can be extreme relative to a linear model and reasonable relative to a curved model.</p>
+          <p>Because the same observations are used to estimate the baseline, an extreme point can pull the fitted curve toward itself. Compare plausible baselines and inspect influential points rather than treating one automatic label as final.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Use FigureCheck's selection workflow</h2>
+          <ol>
+            <li>Choose the series and baseline in Stats.</li>
+            <li>Highlight suggested points and select a marker to inspect its row values.</li>
+            <li>Check only the observations you intend to remove.</li>
+            <li>Remove them from the working copy and compare the revised result with the original.</li>
+          </ol>
+        </section>
+        <section class="tutorial-section">
+          <h2>Reasons that can justify exclusion</h2>
+          <p>Examples include a documented instrument failure, impossible transcription, failed quality-control criterion established before analysis, or a measurement outside the method's valid range. Disagreement with the hypothesis is not a sufficient reason.</p>
+          <p class="tutorial-note tutorial-warning">Keep the original measurements. Report the rule, affected rows, and analysis with and without exclusions when the decision could change the conclusion.</p>
+        </section>
+        """,
+        image_filename="outlier-relative-to-fitted-trend.png",
+        image_alt=(
+            "Scatter plot showing an observation outside a 95 percent residual band relative to "
+            "a fitted curved trend"
+        ),
+        image_caption=(
+            "Suggested outliers are relative to the chosen baseline. The highlighted observation "
+            "is unusual for this fitted trend, not universally invalid."
+        ),
+    ),
+    Tutorial(
+        slug="comparing-two-groups",
+        title="Compare two independent groups statistically",
+        eyebrow="Comparing two groups",
+        lead=(
+            "Compare two visible series with a test that matches the study design, then report the "
+            "effect size and uncertainty alongside the p-value."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Start with the study design</h2>
+          <p>Use an independent comparison when observations in Series A are not deliberately matched to observations in Series B. Use a paired method only when each point has a meaningful partner, such as before-and-after measurements from the same subject.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>What the common tests ask</h2>
+          <ul>
+            <li><strong>Welch's t-test</strong> assesses a difference in means without assuming equal variances.</li>
+            <li><strong>Mann-Whitney U</strong> assesses whether values in one independent group tend to rank higher than values in the other.</li>
+            <li><strong>Kolmogorov-Smirnov</strong> detects broader differences between two continuous distributions, including shape and spread.</li>
+            <li><strong>Effect sizes</strong> describe the magnitude and direction of the observed difference.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>A p-value is not the result by itself</h2>
+          <p>Interpret the sample size, overlap, effect size, uncertainty, and measurement process together. When many variables are tested, use a multiple-comparison correction such as Benjamini-Hochberg and distinguish planned tests from exploratory ones.</p>
+          <p class="tutorial-note">A small p-value can accompany a scientifically tiny effect, while an important effect can remain uncertain in a small sample.</p>
+        </section>
+        """,
+        image_filename="two-independent-group-distributions.png",
+        image_alt=(
+            "Violin and point plots comparing two independent scientific measurement groups with "
+            "overlap, medians, and sample sizes"
+        ),
+        image_caption=(
+            "Show individual measurements and distribution overlap rather than reporting only two "
+            "means or a p-value."
+        ),
     ),
     Tutorial(
         slug="exporting",
@@ -270,11 +471,113 @@ TUTORIALS = (
         </section>
         """,
     ),
+    Tutorial(
+        slug="publication-ready-figures",
+        title="Prepare a publication-ready scientific figure",
+        eyebrow="Publication-ready figures",
+        lead=(
+            "Design for the final physical size, verify legibility and accessibility, and export a "
+            "format appropriate for the journal, report, poster, or presentation."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Set the destination size first</h2>
+          <p>Publisher requirements differ, but a single-column figure is often about 85 mm wide and a double-column figure about 170 mm wide. Confirm the actual instructions before submission.</p>
+          <p>At 300 DPI, the pixel width is approximately the width in millimetres divided by 25.4 and multiplied by 300. FigureCheck previews oversized output at a smaller screen scale while preserving the requested export dimensions.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Make every element survive reduction</h2>
+          <ul>
+            <li>Inspect text, marker, line, error-bar, and legend size at the final physical width.</li>
+            <li>Use direct labels or a compact legend with meaningful series names.</li>
+            <li>Use colorblind-friendly distinctions and do not encode the result by color alone.</li>
+            <li>Avoid JPEG when crisp text and lines matter; prefer PDF or SVG when accepted.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>Final scientific checks</h2>
+          <ol>
+            <li>Verify quantities, units, transformations, uncertainty definitions, and sample sizes.</li>
+            <li>Check that axis ranges and omitted observations are defensible.</li>
+            <li>Open the exported file independently and inspect it at 100%.</li>
+            <li>Keep the generated Python code and statistical export with the analysis record.</li>
+          </ol>
+        </section>
+        """,
+    ),
 )
 
 
 def tutorial_slugs() -> tuple[str, ...]:
     return tuple(tutorial.slug for tutorial in TUTORIALS)
+
+
+def tutorial_image_paths() -> dict[str, str]:
+    return {
+        tutorial.slug: f"/static/examples/{tutorial.image_filename}"
+        for tutorial in TUTORIALS
+        if tutorial.image_filename
+    }
+
+
+def load_example_image(filename: str) -> bytes | None:
+    allowed = {tutorial.image_filename for tutorial in TUTORIALS if tutorial.image_filename}
+    if filename not in allowed or Path(filename).name != filename:
+        return None
+    path = Path(__file__).with_name("static") / "examples" / filename
+    return path.read_bytes() if path.is_file() else None
+
+
+def render_tutorial_index() -> bytes:
+    cards = "".join(
+        f'<a class="tutorial-card" href="/tutorial/{escape(item.slug, quote=True)}">'
+        f"<strong>{escape(item.title)}</strong><span>{escape(item.lead)}</span></a>"
+        for item in TUTORIALS
+    )
+    body = f"""
+    <main class="tutorial-page">
+      <header class="tutorial-header">
+        <div class="tutorial-header-inner">
+          <span class="brand-title">FigureCheck</span>
+          <span class="version-badge">v{escape(__version__)}</span>
+          <div class="tutorial-header-actions"><a class="button compact" href="/">Open app</a></div>
+        </div>
+      </header>
+      <div class="tutorial-layout">
+        <nav class="tutorial-nav" aria-label="FigureCheck tutorials">
+          <strong>Learning centre</strong>
+          <a class="active" aria-current="page" href="/tutorial">All tutorials</a>
+        </nav>
+        <article class="tutorial-content">
+          <p class="tutorial-eyebrow">FigureCheck learning centre</p>
+          <h1>Scientific plotting tutorials and practical guides</h1>
+          <p class="tutorial-lead">Learn how to prepare data, choose an honest graph, fit curves, compare groups, review outliers, and export reproducible scientific figures.</p>
+          <div class="tutorial-hub-grid">{cards}</div>
+          <div class="tutorial-next"><span>FigureCheck Web {escape(build_label())}</span><a class="button primary compact" href="/tutorial/getting-started">Start here</a></div>
+        </article>
+      </div>
+    </main>
+    """
+    return page(
+        "Scientific Plotting Tutorials | FigureCheck",
+        body,
+        description=(
+            "Free practical tutorials for scientific plotting, error bars, curve fitting, "
+            "outlier review, statistical comparisons, and publication-ready figures."
+        ),
+        canonical_path="/tutorial",
+        image_path="/static/examples/scientific-scatter-plot-with-error-bars.png",
+        og_type="website",
+        structured_data={
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "FigureCheck Scientific Plotting Tutorials",
+            "url": "https://figurecheck.app/tutorial",
+            "description": (
+                "Practical guides for creating, checking, and exporting scientific graphs."
+            ),
+        },
+    ).encode("utf-8")
 
 
 def render_tutorial_page(slug: str) -> bytes | None:
@@ -291,13 +594,45 @@ def render_tutorial_page(slug: str) -> bytes | None:
             f'<a href="/tutorial/{escape(item.slug, quote=True)}"{active}>'
             f"{escape(item.eyebrow)}</a>"
         )
-    navigation = "".join(navigation_links)
+    navigation = '<a href="/tutorial">All tutorials</a>' + "".join(navigation_links)
     next_link = (
         f'<a class="button primary compact" href="/tutorial/{escape(next_tutorial.slug, quote=True)}">'
         f"Next: {escape(next_tutorial.eyebrow)}</a>"
         if next_tutorial is not None
         else '<a class="button primary compact" href="/">Open FigureCheck</a>'
     )
+    image_path = tutorial_image_paths().get(tutorial.slug)
+    figure = ""
+    if image_path:
+        figure = (
+            '<figure class="tutorial-figure">'
+            f'<a href="{escape(image_path, quote=True)}">'
+            f'<img src="{escape(image_path, quote=True)}" '
+            f'alt="{escape(tutorial.image_alt, quote=True)}" width="1200" height="675" '
+            'loading="lazy" decoding="async"></a>'
+            f"<figcaption>{escape(tutorial.image_caption)}</figcaption>"
+            "</figure>"
+        )
+    canonical_path = f"/tutorial/{tutorial.slug}"
+    canonical_url = f"https://figurecheck.app{canonical_path}"
+    structured_data: dict[str, object] = {
+        "@context": "https://schema.org",
+        "@type": "Article",
+        "headline": tutorial.title,
+        "description": tutorial.lead,
+        "url": canonical_url,
+        "dateModified": (
+            f"{__build_timestamp__[0:4]}-{__build_timestamp__[4:6]}-"
+            f"{__build_timestamp__[6:8]}"
+        ),
+        "author": {
+            "@type": "Organization",
+            "name": "FigureCheck",
+            "url": "https://figurecheck.app/",
+        },
+    }
+    if image_path:
+        structured_data["image"] = f"https://figurecheck.app{image_path}"
     body = f"""
     <main class="tutorial-page">
       <header class="tutorial-header">
@@ -318,6 +653,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
           <p class="tutorial-eyebrow">{escape(tutorial.eyebrow)}</p>
           <h1>{escape(tutorial.title)}</h1>
           <p class="tutorial-lead">{escape(tutorial.lead)}</p>
+          {figure}
           {tutorial.content}
           <div class="tutorial-next">
             <span>FigureCheck Web {escape(build_label())}</span>
@@ -327,4 +663,11 @@ def render_tutorial_page(slug: str) -> bytes | None:
       </div>
     </main>
     """
-    return page(f"{tutorial.title} | FigureCheck", body).encode("utf-8")
+    return page(
+        f"{tutorial.title} | FigureCheck",
+        body,
+        description=tutorial.lead,
+        canonical_path=canonical_path,
+        image_path=image_path,
+        structured_data=structured_data,
+    ).encode("utf-8")

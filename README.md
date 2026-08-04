@@ -1,4 +1,4 @@
-# FigureCheck v0.18.0
+# FigureCheck v0.19.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -31,7 +31,9 @@ This starter repo is structured as a real project, not a single prototype file.
 - Light, dark, and system themes with adjustable UI size
 - Local web companion app
 - Automatic browser saves, named projects, and optional private Supabase cloud sync
-- Named web tutorials for getting started, data and series, spreadsheet formulas, better graphs, fitting and statistics, exporting, and saving work
+- Search-friendly web learning centre with guides for data, graph design, error bars,
+  logarithmic axes, curve fitting, outliers, group comparisons, exporting, and saving work
+- Crawlable scientific example images with descriptive captions and image-sitemap entries
 - Production-ready web entry point and Render deployment configuration
 - Automated tests for data, fitting, plotting, review, statistics, ML diagnostics, and web behavior
 - Windows PyInstaller build script
@@ -89,9 +91,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v0.18.0-windows\FigureCheck.exe
-output\FigureCheck-v0.18.0-windows.zip
-output\FigureCheck-v0.18.0-windows.zip.sha256.txt
+output\FigureCheck-v0.19.0-windows\FigureCheck.exe
+output\FigureCheck-v0.19.0-windows.zip
+output\FigureCheck-v0.19.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -129,7 +131,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v0.18.0 interface and runs behind
+The public web build keeps the FigureCheck v0.19.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
@@ -142,8 +144,10 @@ Browser autosave needs no account. See [`docs/CLOUD_SAVES.md`](docs/CLOUD_SAVES.
 Supabase row-level-security migration and optional Google sign-in setup used by private
 cross-device saves.
 
-The web tutorial begins at `https://figurecheck.app/tutorial/getting-started` and links to focused
-data, spreadsheet formula, graph design, fitting, statistics, export, and saving guides.
+The learning centre begins at `https://figurecheck.app/tutorial` and links to focused data,
+spreadsheet, graph design, error-bar, logarithmic-axis, fitting, outlier, statistics, export,
+publication, and saving guides. Public guide images use stable descriptive URLs and are listed
+in the image-aware sitemap.
 
 The production sitemap is available at `https://figurecheck.app/sitemap.xml`, and
 `https://figurecheck.app/robots.txt` advertises it to search engines.
