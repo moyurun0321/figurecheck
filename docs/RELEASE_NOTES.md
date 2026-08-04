@@ -1,22 +1,26 @@
-# FigureCheck v0.16.3 Release Notes
+# FigureCheck v0.17.0 Release Notes
 
-Build timestamp: `20260804-101441`
+Build timestamp: `20260804-105236`
 
-FigureCheck v0.16.3 adds search-engine discovery files for the public application and tutorial
-library.
+FigureCheck v0.17.0 adds safe spreadsheet calculations, reliable browser exports, and a larger
+beginner-friendly tutorial library.
 
 ## Release highlights
 
-- `https://figurecheck.app/sitemap.xml` lists the stable app entry point and all four named
-  tutorial pages using canonical HTTPS URLs.
-- Sitemap entries are generated from the tutorial registry, so newly registered tutorials can
-  be included without maintaining a separate hardcoded page list.
-- Every sitemap entry includes the release date, a change frequency, and a priority.
-- Temporary sessions, query strings, generated plots, downloads, and statistics exports are not
-  included in the sitemap.
-- `https://figurecheck.app/robots.txt` allows public crawling and advertises the sitemap URL.
+- Desktop and web tables accept formulas such as `=A1+B1`, `=AVERAGE(A1:A10)`, `=SUM(...)`,
+  `=SQRT(...)`, and other documented arithmetic and summary functions.
+- Formula evaluation uses a restricted parser. It cannot run Python, open files, or access the
+  network, and errors leave the existing working table unchanged.
+- Formulas remain editable after calculation and are retained in saved desktop FigureCheck
+  projects.
+- Export Python code is available in both Simple and Pro mode.
+- Browser exports now validate the response before downloading. Invalid figures display a clear
+  in-app error instead of creating a failed `download.htm` item.
+- Exported figures, Python scripts, and statistics use descriptive versioned filenames.
+- New tutorials explain spreadsheet formulas and practical scientific graph design. The sitemap
+  automatically includes all six tutorial pages.
 
 ## Distribution note
 
-The public web application and local source use v0.16.3. The Windows package remains the most
-recent separately built desktop artifact until v0.16.3 is rebuilt and signed.
+The public web application and local source use v0.17.0. The Windows package remains the most
+recent separately built desktop artifact until v0.17.0 is rebuilt and signed.

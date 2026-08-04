@@ -238,6 +238,7 @@ textarea { min-height: 110px; resize: vertical; }
 .checks { max-height: 132px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-soft); }
 .muted, .note { color: var(--muted); }
 .note { margin: 7px 0 10px; font-size: 12px; line-height: 1.45; }
+.download-error { color: var(--danger); font-weight: 700; }
 .status-card, .fit-card, .review-card, .stats-card, .point-card {
     padding: 10px 11px;
     border: 1px solid var(--line);
@@ -335,6 +336,7 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     cursor: text;
 }
 .data-table .table-header-input { min-height: 30px; font-weight: 700; text-align: center; }
+.data-table .table-cell-input[data-cell-formula] { color: var(--accent); font-style: italic; }
 .data-table .table-header-input:hover,
 .data-table .table-cell-input:hover { background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel)); }
 .data-table .table-header-input:focus,
@@ -525,6 +527,9 @@ APP_JS = r"""
     function prepareTableFields() {
         document.querySelectorAll("[data-table-name]").forEach(function (field) {
             field.setAttribute("name", field.dataset.tableName);
+            if (field.matches("[data-sheet-cell]") && field.dataset.cellFormula) {
+                field.value = field.dataset.cellFormula;
+            }
         });
     }
 
@@ -566,7 +571,7 @@ APP_JS = r"""
             if (reference) {
                 reference.textContent = spreadsheetColumnName(cell.dataset.sheetColumn) + (Number(cell.dataset.sheetRow) + 1);
             }
-            if (formula) formula.value = cell.value;
+            if (formula) formula.value = cell.dataset.cellFormula || cell.value;
         }
 
         function moveFrom(cell, rowDelta, columnDelta) {
@@ -582,7 +587,10 @@ APP_JS = r"""
         document.querySelectorAll("[data-sheet-cell]").forEach(function (cell) {
             cell.addEventListener("focus", function () { selectCell(cell); });
             cell.addEventListener("input", function () {
-                if (activeCell === cell && formula) formula.value = cell.value;
+                const entered = cell.value.trim();
+                if (entered.startsWith("=")) cell.dataset.cellFormula = entered;
+                else delete cell.dataset.cellFormula;
+                if (activeCell === cell && formula) formula.value = entered;
                 markDirty();
             });
             cell.addEventListener("keydown", function (event) {
@@ -611,7 +619,11 @@ APP_JS = r"""
                 rows.forEach(function (values, rowOffset) {
                     values.forEach(function (value, columnOffset) {
                         const target = cellAt(startRow + rowOffset, startColumn + columnOffset);
-                        if (target) target.value = value;
+                        if (target) {
+                            target.value = value;
+                            if (value.trim().startsWith("=")) target.dataset.cellFormula = value.trim();
+                            else delete target.dataset.cellFormula;
+                        }
                     });
                 });
                 selectCell(cell);
@@ -635,7 +647,10 @@ APP_JS = r"""
         });
         formula?.addEventListener("input", function () {
             if (!activeCell) return;
-            activeCell.value = formula.value;
+            const entered = formula.value.trim();
+            activeCell.value = entered;
+            if (entered.startsWith("=")) activeCell.dataset.cellFormula = entered;
+            else delete activeCell.dataset.cellFormula;
             markDirty();
         });
         formula?.addEventListener("keydown", function (event) {
@@ -749,13 +764,48 @@ APP_JS = r"""
     updateOutlierRemoveButton();
 
     document.querySelectorAll("[data-download-link]").forEach(function (link) {
-        link.addEventListener("click", function () {
+        link.addEventListener("click", async function (event) {
+            event.preventDefault();
             const status = document.getElementById("download-status");
-            if (!status) return;
-            status.textContent = "Download requested. You can continue working while it is prepared.";
-            window.setTimeout(function () {
-                status.textContent = "Downloads are saved by your browser.";
-            }, 3500);
+            if (link.dataset.downloading === "true") return;
+            link.dataset.downloading = "true";
+            link.setAttribute("aria-disabled", "true");
+            if (status) {
+                status.classList.remove("download-error");
+                status.textContent = "Preparing " + (link.dataset.downloadName || "download") + "...";
+            }
+            try {
+                const response = await fetch(link.href, { credentials: "same-origin" });
+                const contentType = response.headers.get("Content-Type") || "";
+                if (!response.ok || contentType.includes("text/html")) {
+                    let message = await response.text();
+                    if (contentType.includes("text/html")) {
+                        message = new DOMParser().parseFromString(message, "text/html").body.textContent || "";
+                    }
+                    throw new Error(message.trim() || "The server could not create this export.");
+                }
+                const disposition = response.headers.get("Content-Disposition") || "";
+                const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+                const filename = filenameMatch?.[1] || link.dataset.downloadName || "figurecheck-export";
+                const blob = await response.blob();
+                const objectUrl = URL.createObjectURL(blob);
+                const saveLink = document.createElement("a");
+                saveLink.href = objectUrl;
+                saveLink.download = filename;
+                document.body.appendChild(saveLink);
+                saveLink.click();
+                saveLink.remove();
+                window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
+                if (status) status.textContent = "Downloaded " + filename + ".";
+            } catch (error) {
+                if (status) {
+                    status.classList.add("download-error");
+                    status.textContent = "Could not export: " + (error instanceof Error ? error.message : String(error));
+                }
+            } finally {
+                delete link.dataset.downloading;
+                link.removeAttribute("aria-disabled");
+            }
         });
     });
 

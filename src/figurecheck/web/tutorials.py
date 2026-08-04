@@ -80,6 +80,97 @@ TUTORIALS = (
         """,
     ),
     Tutorial(
+        slug="spreadsheet-formulas",
+        title="Calculate values with spreadsheet formulas",
+        eyebrow="Spreadsheet formulas",
+        lead=(
+            "Create calculated values directly in the FigureCheck table with familiar cell "
+            "references, arithmetic, ranges, and summary functions."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Enter a formula</h2>
+          <ol>
+            <li>Select a spreadsheet cell.</li>
+            <li>Type a formula beginning with <strong>=</strong> in the cell or formula bar.</li>
+            <li>Choose <strong>Apply changes</strong> or <strong>Update figure from table</strong>.</li>
+            <li>The cell shows the calculated value; selecting it again reveals the formula in the formula bar.</li>
+          </ol>
+          <p class="tutorial-note">Cell references use column letters and row numbers. For example, A1 is the first visible cell and C4 is the third column on row four.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Common examples</h2>
+          <ul>
+            <li><strong>=A1+B1</strong> adds two cells. The operators +, -, *, /, %, and ^ are supported.</li>
+            <li><strong>=AVERAGE(A1:A10)</strong> calculates the arithmetic mean of a range.</li>
+            <li><strong>=SUM(B1:B10)</strong> adds the numeric values in a range.</li>
+            <li><strong>=MIN(A1:A10)</strong>, <strong>=MAX(A1:A10)</strong>, and <strong>=MEDIAN(A1:A10)</strong> summarize a range.</li>
+            <li><strong>=COUNT(A1:A10)</strong> counts numeric cells and ignores blanks or text.</li>
+            <li><strong>=ABS(A1)</strong>, <strong>=SQRT(A1)</strong>, <strong>=POWER(A1, 2)</strong>, and <strong>=ROUND(A1, 2)</strong> perform common calculations.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>Formula safety and errors</h2>
+          <p>FigureCheck accepts only the documented mathematical operations. Formulas cannot open files, run Python, access the internet, or call arbitrary functions.</p>
+          <p>If a formula divides by zero, refers outside the table, or contains a circular reference, FigureCheck keeps the current table and identifies the problem instead of applying partial results.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="better-graphs",
+        title="Make a clearer scientific graph",
+        eyebrow="Better graphs",
+        lead=(
+            "A strong graph makes the comparison obvious, represents uncertainty honestly, and "
+            "remains readable at the final size."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>Start with the scientific question</h2>
+          <p>Decide what the reader should compare before choosing colors or fitting a curve. A graph should usually answer one main question rather than display every available variable.</p>
+          <ul>
+            <li>Use a <strong>scatter plot</strong> to show the relationship between two measured variables.</li>
+            <li>Use a <strong>line plot</strong> when observations have a meaningful continuous order, such as time.</li>
+            <li>Use <strong>error bars</strong> when each point has measured or estimated uncertainty.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>Make labels do real work</h2>
+          <ul>
+            <li>Use axis labels that name the quantity and unit, such as Temperature (°C).</li>
+            <li>Write a short, specific title. Avoid repeating the axis labels as “Y vs X” when the scientific relationship can be named.</li>
+            <li>Give series meaningful labels instead of Data 1 or Column B.</li>
+            <li>Keep tick labels, legends, and annotations readable at the exported image size.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>Represent the evidence honestly</h2>
+          <ul>
+            <li>Show uncertainty and sample size when they affect interpretation.</li>
+            <li>Use logarithmic axes only when multiplicative changes are scientifically meaningful, and label them clearly.</li>
+            <li>Do not remove points only because they weaken a trend. Review outliers relative to the model and document exclusions.</li>
+            <li>Inspect residuals before accepting a fit. A high R² can coexist with systematic model errors or overfitting.</li>
+          </ul>
+          <p class="tutorial-note tutorial-warning">A fitted line is a model of the selected data, not proof of the underlying mechanism.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Use color and space carefully</h2>
+          <p>Use distinct colors to separate meaningful series, but do not rely on color alone. Prefer a restrained palette with strong contrast, avoid crowded legends, and leave enough space around labels and data.</p>
+          <p>Before exporting, check the graph in light and dark surroundings and inspect the final PNG, SVG, or PDF at the size where readers will see it.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Final checklist</h2>
+          <ol>
+            <li>Can a reader identify X, Y, units, and groups without guessing?</li>
+            <li>Is the chosen graph type appropriate for the measurement and ordering?</li>
+            <li>Are uncertainty and excluded data handled transparently?</li>
+            <li>Does the fit remain plausible when residuals and validation evidence are considered?</li>
+            <li>Are text, markers, and legends readable at final size?</li>
+          </ol>
+        </section>
+        """,
+    ),
+    Tutorial(
         slug="fits-and-statistics",
         title="Interpret fits and statistical checks",
         eyebrow="Fits and statistics",
@@ -139,7 +230,8 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Keep the work reproducible</h2>
-          <p><strong>Export Python code</strong> creates a Matplotlib script with the current data and settings. <strong>Export statistics</strong> includes release and source provenance with the calculated results.</p>
+          <p><strong>Export Python code</strong> is available in both Simple and Pro mode. It creates a Matplotlib script containing the current data and graph settings, so the figure can be recreated outside FigureCheck.</p>
+          <p><strong>Export statistics</strong> includes release and source provenance with the calculated results.</p>
           <p class="tutorial-note">Open the downloaded result and inspect it at its final size before submitting or publishing it.</p>
         </section>
         """,

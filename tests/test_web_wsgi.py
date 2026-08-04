@@ -44,8 +44,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.16.3",
-        "build": "20260804-101441",
+        "version": "0.17.0",
+        "build": "20260804-105236",
     }
 
 
@@ -75,7 +75,14 @@ def test_production_named_tutorial_routes_and_entry_button():
     assert status == "303 See Other"
     assert headers["Location"] == "/tutorial/getting-started"
 
-    for slug in ("getting-started", "data-and-series", "fits-and-statistics", "exporting"):
+    for slug in (
+        "getting-started",
+        "data-and-series",
+        "spreadsheet-formulas",
+        "better-graphs",
+        "fits-and-statistics",
+        "exporting",
+    ):
         status, _, payload = _request(f"/tutorial/{slug}")
         html = payload.decode("utf-8")
         assert status == "200 OK"
@@ -100,6 +107,8 @@ def test_production_sitemap_lists_only_stable_public_pages():
         "https://figurecheck.app/",
         "https://figurecheck.app/tutorial/getting-started",
         "https://figurecheck.app/tutorial/data-and-series",
+        "https://figurecheck.app/tutorial/spreadsheet-formulas",
+        "https://figurecheck.app/tutorial/better-graphs",
         "https://figurecheck.app/tutorial/fits-and-statistics",
         "https://figurecheck.app/tutorial/exporting",
     ]
@@ -118,7 +127,7 @@ def test_production_sitemap_lists_only_stable_public_pages():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.16.3-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.17.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -240,5 +249,65 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.16.3-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.17.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_production_invalid_figure_download_returns_text_not_html_attachment():
+    sid = "invalid-download-test"
+    SESSIONS[sid] = {
+        "df": pd.DataFrame({"X": [pd.NA] * 8, "Y": [pd.NA] * 8}),
+        "filename": "Untitled spreadsheet",
+    }
+
+    status, headers, payload = _request(f"/download?sid={sid}&x_col=X&y_col=Y")
+
+    assert status == "400 Bad Request"
+    assert headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert "Content-Disposition" not in headers
+    assert b"<!doctype html>" not in payload.lower()
+    assert payload
+
+
+def test_production_table_formula_calculates_and_reports_friendly_errors():
+    sid = "formula-table-test"
+    SESSIONS[sid] = {
+        "df": pd.DataFrame({"X": [pd.NA, pd.NA], "Y": [pd.NA, pd.NA]}),
+        "filename": "Untitled spreadsheet",
+        "table_formulas": {},
+    }
+    body = urlencode(
+        [
+            ("sid", sid),
+            ("x_col", "X"),
+            ("y_col", "Y"),
+            ("table_column", "X"),
+            ("table_column", "Y"),
+            ("table_row_position", "0"),
+            ("table_row_position", "1"),
+            ("table_cell", "2"),
+            ("table_cell", "10"),
+            ("table_cell", "4"),
+            ("table_cell", "=AVERAGE(A1:A2)"),
+            ("table_action", "apply"),
+        ]
+    ).encode("utf-8")
+
+    status, headers, _ = _request("/table", method="POST", body=body)
+
+    assert status == "303 See Other"
+    assert SESSIONS[sid]["df"].to_dict(orient="list") == {
+        "X": [2.0, 4.0],
+        "Y": [10.0, 3.0],
+    }
+    assert SESSIONS[sid]["table_formulas"] == {("1", "Y"): "=AVERAGE(A1:A2)"}
+    assert "table_error" not in str(headers["Location"])
+
+    bad_body = body.replace(b"%3DAVERAGE%28A1%3AA2%29", b"%3D1%2F0")
+    status, headers, _ = _request("/table", method="POST", body=bad_body)
+    assert status == "303 See Other"
+    assert "table_error=" in str(headers["Location"])
+    assert SESSIONS[sid]["df"].to_dict(orient="list") == {
+        "X": [2.0, 4.0],
+        "Y": [10.0, 3.0],
+    }

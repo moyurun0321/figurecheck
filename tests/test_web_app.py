@@ -124,16 +124,22 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     assert tutorial_slugs() == (
         "getting-started",
         "data-and-series",
+        "spreadsheet-formulas",
+        "better-graphs",
         "fits-and-statistics",
         "exporting",
     )
     getting_started = render_tutorial_page("getting-started").decode("utf-8")
     data_tutorial = render_tutorial_page("data-and-series").decode("utf-8")
+    formula_tutorial = render_tutorial_page("spreadsheet-formulas").decode("utf-8")
+    graph_tutorial = render_tutorial_page("better-graphs").decode("utf-8")
     stats_tutorial = render_tutorial_page("fits-and-statistics").decode("utf-8")
     export_tutorial = render_tutorial_page("exporting").decode("utf-8")
 
     assert "Create your first scientific figure" in getting_started
     assert "Start with blank table" in data_tutorial
+    assert "=AVERAGE(A1:A10)" in formula_tutorial
+    assert "Final checklist" in graph_tutorial
     assert "ML fit signal" in stats_tutorial
     assert "Export Python code" in export_tutorial
     assert render_tutorial_page("not-a-tutorial") is None
@@ -273,7 +279,11 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "data-no-auto='true' data-outlier-choice" in app_html
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
-    assert app_html.count("download data-download-link") == 3
+    assert app_html.count("data-download-name=") == 3
+    assert "figurecheck-v0.17.0-figure.png" in app_html
+    assert "figurecheck-v0.17.0-plot.py" in app_html
+    assert "text/html" in app_html
+    assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
 
 
@@ -289,9 +299,51 @@ def test_web_table_update_converts_entered_values_and_preserves_unshown_rows():
         "table_action": ["apply"],
     }
 
-    updated, rename_map = _updated_table_from_query(df, query)
+    updated, rename_map, formulas = _updated_table_from_query(df, query)
 
     assert rename_map == {}
+    assert formulas == {}
     assert len(updated) == 5
     assert updated.loc[0, "Y"] == 9999
     assert updated.loc[4, "Y"] == 1004
+
+
+def test_web_table_formulas_calculate_and_remain_editable():
+    df = blank_data_table().head(2)
+    query = {
+        "table_column": ["X", "Y"],
+        "table_row_position": ["0", "1"],
+        "table_cell": ["2", "10", "4", "=AVERAGE(A1:A2)"],
+        "table_action": ["apply"],
+    }
+
+    updated, rename_map, formulas = _updated_table_from_query(df, query)
+
+    assert rename_map == {}
+    assert updated.to_dict(orient="list") == {"X": [2.0, 4.0], "Y": [10.0, 3.0]}
+    assert formulas == {("1", "Y"): "=AVERAGE(A1:A2)"}
+
+    html = _render_app_page(
+        "formula-session",
+        updated,
+        {"x_col": ["X"], "y_col": ["Y"], "active_tab": ["data"]},
+        "Untitled spreadsheet",
+        session={"table_formulas": formulas},
+    ).decode("utf-8")
+    assert "data-cell-formula='=AVERAGE(A1:A2)'" in html
+    assert "Enter a value or formula" in html
+
+
+def test_python_export_is_available_in_simple_mode():
+    df = pd.DataFrame({"x": [1, 2, 3], "y": [2, 4, 8]})
+
+    html = _render_app_page(
+        "simple-export",
+        df,
+        {"x_col": ["x"], "y_col": ["y"], "workspace_mode": ["Simple"]},
+        "data.csv",
+    ).decode("utf-8")
+
+    python_link = html[html.index('href="/code?') : html.index("Export Python code")]
+    assert "pro-only" not in python_link
+    assert 'download="figurecheck-v0.17.0-plot.py"' in python_link

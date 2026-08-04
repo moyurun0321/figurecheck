@@ -74,6 +74,7 @@ load_csv = None
 numeric_columns = None
 blank_data_table = None
 normalize_edited_table = None
+evaluate_spreadsheet_formulas = None
 axis_validation_messages = None
 infer_figure_spec = None
 assess_fit_overfitting = None
@@ -114,6 +115,7 @@ def _load_runtime_dependencies() -> None:
     global numeric_columns
     global blank_data_table
     global normalize_edited_table
+    global evaluate_spreadsheet_formulas
     global axis_validation_messages
     global infer_figure_spec
     global assess_fit_overfitting
@@ -171,6 +173,7 @@ def _load_runtime_dependencies() -> None:
     from figurecheck.core.data import y_series_columns as y_series_columns_func
     from figurecheck.core.inference import infer_figure_spec as infer_figure_spec_func
     from figurecheck.core.fitting import fit_curve as fit_curve_func
+    from figurecheck.core.formulas import evaluate_spreadsheet_formulas as evaluate_spreadsheet_formulas_func
     from figurecheck.core.models import FigureSpec as FigureSpec_class
     from figurecheck.core.overfitting import assess_fit_overfitting as assess_fit_overfitting_func
     from figurecheck.core.plotting import create_figure as create_figure_func
@@ -194,6 +197,7 @@ def _load_runtime_dependencies() -> None:
     numeric_columns = numeric_columns_func
     blank_data_table = blank_data_table_func
     normalize_edited_table = normalize_edited_table_func
+    evaluate_spreadsheet_formulas = evaluate_spreadsheet_formulas_func
     axis_validation_messages = axis_validation_messages_func
     infer_figure_spec = infer_figure_spec_func
     assess_fit_overfitting = assess_fit_overfitting_func
@@ -2332,7 +2336,7 @@ class MainWindow(QMainWindow):
         self.table_cell_reference.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.table_formula_edit = QLineEdit()
         self.table_formula_edit.setObjectName("FormulaBar")
-        self.table_formula_edit.setPlaceholderText("Select a cell to view or edit its value")
+        self.table_formula_edit.setPlaceholderText("Enter a value or formula, such as =AVERAGE(A1:A5)")
         self.table_formula_edit.setEnabled(False)
         self.table_edit_status = QLabel("Saved")
         self.table_edit_status.setObjectName("TableEditStatus")
@@ -2395,6 +2399,7 @@ class MainWindow(QMainWindow):
         self._current_canvas = None
         self._table_row_labels: list[object] = []
         self._table_source_row_labels: list[object] = []
+        self._table_formulas: dict[tuple[str, str], str] = {}
         self._table_dirty = False
         self._syncing_table_formula = False
         self.table_highlight_row_labels: set[str] = set()
@@ -3156,6 +3161,10 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(toolbar_widget)
         layout.addWidget(formula_widget)
+        formula_hint = QLabel("Formulas: =A1+B1, =AVERAGE(A1:A5), =SUM(B1:B5), =SQRT(A1)")
+        formula_hint.setObjectName("MutedText")
+        formula_hint.setWordWrap(True)
+        layout.addWidget(formula_hint)
         layout.addWidget(self.data_table, stretch=1)
         return page
 
@@ -3668,7 +3677,7 @@ class MainWindow(QMainWindow):
         if not is_pro and self.stats_mode_tabs.currentIndex() == self.stats_compare_tab_index:
             self.stats_mode_tabs.setCurrentIndex(self.stats_overview_tab_index)
 
-        self.export_code_button.setVisible(is_pro)
+        self.export_code_button.setVisible(True)
         self.export_stats_button.setVisible(is_pro)
 
         self.data_table_panel_action.setVisible(True)
@@ -4513,6 +4522,7 @@ class MainWindow(QMainWindow):
     def _set_loaded_dataframe(self, df: object, source_path: str | None) -> None:
         self.df = df
         self.csv_path = source_path
+        self._table_formulas = {}
         cols = numeric_columns(self.df)
 
         if len(cols) < 2:
@@ -4610,14 +4620,20 @@ class MainWindow(QMainWindow):
         spec = self.make_spec()
         if self.df is None or spec is None:
             raise ValueError("Open a data file before saving settings.")
+        row_positions = {str(index): position for position, index in enumerate(self.df.index)}
         return {
             "file_type": "FigureCheck project",
-            "schema_version": 1,
+            "schema_version": 2,
             "app_version": APP_VERSION,
             "build_timestamp": BUILD_TIMESTAMP,
             "saved_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "source_path": self.csv_path,
             "data_csv": self.df.to_csv(index=False),
+            "table_formulas": [
+                {"row": row_positions[row_label], "column": column, "formula": formula}
+                for (row_label, column), formula in self._table_formulas.items()
+                if row_label in row_positions and column in self.df.columns
+            ],
             "spec": asdict(spec),
             "settings": {
                 "workspace_mode": self.workspace_mode,
@@ -4723,6 +4739,20 @@ class MainWindow(QMainWindow):
             imported_df = pd.read_csv(StringIO(str(payload["data_csv"])))
             source_path = str(payload.get("source_path") or "") or None
             self._set_loaded_dataframe(imported_df, source_path)
+            restored_formulas: dict[tuple[str, str], str] = {}
+            for saved_formula in payload.get("table_formulas", []) or []:
+                if not isinstance(saved_formula, dict):
+                    continue
+                try:
+                    row_position = int(saved_formula.get("row", -1))
+                except (TypeError, ValueError):
+                    continue
+                column = str(saved_formula.get("column", ""))
+                formula = str(saved_formula.get("formula", ""))
+                if 0 <= row_position < len(self.df) and column in self.df.columns and formula.startswith("="):
+                    restored_formulas[(str(self.df.index[row_position]), column)] = formula
+            self._table_formulas = restored_formulas
+            self.populate_data_table()
             spec = self._figure_spec_from_payload(payload.get("spec", {}))
             self._apply_auto_result(type("ProjectImportResult", (), {"spec": spec})())
 
@@ -5327,7 +5357,10 @@ class MainWindow(QMainWindow):
                 f"{SpreadsheetTableWidget._column_name(column)}{row + 1}"
             )
             item = self.data_table.item(row, column)
-            self.table_formula_edit.setText("" if item is None else item.text())
+            formula = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+            self.table_formula_edit.setText(
+                str(formula) if formula else "" if item is None else item.text()
+            )
             self.table_formula_edit.setEnabled(True)
         finally:
             self._syncing_table_formula = False
@@ -5343,8 +5376,11 @@ class MainWindow(QMainWindow):
         if item is None:
             item = QTableWidgetItem()
             self.data_table.setItem(row, column, item)
-        if item.text() != self.table_formula_edit.text():
-            item.setText(self.table_formula_edit.text())
+        entered = self.table_formula_edit.text().strip()
+        current = item.data(Qt.ItemDataRole.UserRole) or item.text()
+        if current != entered:
+            item.setData(Qt.ItemDataRole.UserRole, entered if entered.startswith("=") else None)
+            item.setText(entered)
             self.mark_table_dirty("Edited the selected spreadsheet cell. Apply changes to update the figure.")
 
     def _next_table_row_label(self) -> int:
@@ -5405,8 +5441,16 @@ class MainWindow(QMainWindow):
             header.setToolTip(f"Source row: {index}")
             self.data_table.setVerticalHeaderItem(row_number, header)
         for row_number, (_, row) in enumerate(preview.iterrows()):
-            for column_number, value in enumerate(row):
+            source_label = preview.index[row_number]
+            for column_number, (column_name, value) in enumerate(row.items()):
                 item = QTableWidgetItem("" if pd.isna(value) else str(value))
+                formula = self._table_formulas.get((str(source_label), str(column_name)))
+                if formula:
+                    item.setData(Qt.ItemDataRole.UserRole, formula)
+                    item.setToolTip(f"Formula: {formula}\nCalculated value: {item.text()}")
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
                 self.data_table.setItem(row_number, column_number, item)
         self.data_table.resizeColumnsToContents()
         for column in range(self.data_table.columnCount()):
@@ -5434,10 +5478,14 @@ class MainWindow(QMainWindow):
     def apply_table_edit(self, item: QTableWidgetItem) -> None:
         if self.df is None or item.row() >= len(self._table_row_labels):
             return
+        entered = item.text().strip()
+        item.setData(Qt.ItemDataRole.UserRole, entered if entered.startswith("=") else None)
         if item.row() == self.data_table.currentRow() and item.column() == self.data_table.currentColumn():
             self._syncing_table_formula = True
             try:
-                self.table_formula_edit.setText(item.text())
+                self.table_formula_edit.setText(
+                    str(item.data(Qt.ItemDataRole.UserRole) or item.text())
+                )
             finally:
                 self._syncing_table_formula = False
         self.mark_table_dirty()
@@ -5462,29 +5510,62 @@ class MainWindow(QMainWindow):
             values: list[object] = []
             for column in range(self.data_table.columnCount()):
                 item = self.data_table.item(row, column)
-                text = "" if item is None else item.text()
+                formula = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+                text = str(formula) if formula else "" if item is None else item.text()
                 values.append(np.nan if text == "" else text)
             rows.append(values)
 
-        edited = pd.DataFrame(
+        raw_edited = pd.DataFrame(
             rows,
             columns=column_names,
             index=self._table_row_labels[: len(rows)],
         )
-        edited = normalize_edited_table(edited, blank_row_count=max(1, len(rows)))
+        try:
+            formula_result = evaluate_spreadsheet_formulas(raw_edited)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Formula could not be calculated", str(exc))
+            self.status_label.setText("Fix the highlighted spreadsheet formula and apply the table again.")
+            return
+        edited = normalize_edited_table(
+            formula_result.values,
+            blank_row_count=max(1, len(rows)),
+        )
+        visible_formulas = {
+            (str(raw_edited.index[row]), str(column_names[column])): formula
+            for (row, column), formula in formula_result.formulas.items()
+            if raw_edited.index[row] in edited.index
+        }
 
         source_rows = {str(label) for label in self._table_source_row_labels}
         untouched = self.df.loc[~self.df.index.map(str).isin(source_rows)].copy()
+        source_to_name: dict[str, str] = {}
         if not untouched.empty:
             preserved = pd.DataFrame(index=untouched.index)
             for column, name in enumerate(column_names):
                 header = self.data_table.horizontalHeaderItem(column)
                 source = header.data(Qt.ItemDataRole.UserRole) if header else None
+                source_to_name[str(source)] = name
                 preserved[name] = untouched[source] if source in untouched.columns else np.nan
             self.df = pd.concat([edited, preserved], axis=0)
         else:
             self.df = edited
+            for column, name in enumerate(column_names):
+                header = self.data_table.horizontalHeaderItem(column)
+                source = header.data(Qt.ItemDataRole.UserRole) if header else None
+                source_to_name[str(source)] = name
+        preserved_formulas = {
+            (row_label, source_to_name.get(column_name, column_name)): formula
+            for (row_label, column_name), formula in self._table_formulas.items()
+            if row_label not in source_rows
+            and source_to_name.get(column_name, column_name) in self.df.columns
+        }
+        self._table_formulas = {**preserved_formulas, **visible_formulas}
         available_rows = {str(index) for index in self.df.index}
+        self._table_formulas = {
+            key: formula
+            for key, formula in self._table_formulas.items()
+            if key[0] in available_rows and key[1] in self.df.columns
+        }
         self.table_highlight_row_labels.intersection_update(available_rows)
         self._table_dirty = False
         self.update_from_table_button.setEnabled(False)

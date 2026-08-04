@@ -11,6 +11,7 @@ import json
 from matplotlib import pyplot as plt
 
 from figurecheck.core.codegen import generate_matplotlib_script
+from figurecheck.core.formulas import SpreadsheetFormulaError
 from figurecheck.core.plotting import create_figure
 from figurecheck.web.app import (
     BUILD_TIMESTAMP,
@@ -28,6 +29,7 @@ from figurecheck.web.app import (
     _settings_from_query,
     _spec_from_query,
     _stats_csv,
+    _table_formula_error_location,
     _updated_table_from_query,
     _windows_download_url,
     blank_data_table,
@@ -311,8 +313,16 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         session = SESSIONS.get(sid)
         if session is None:
             raise ValueError("The data session has expired. Open a data file or start a new table again.")
-        updated, rename_map = _updated_table_from_query(session["df"], query)
+        try:
+            updated, rename_map, formulas = _updated_table_from_query(
+                session["df"],
+                query,
+                session.get("table_formulas"),
+            )
+        except SpreadsheetFormulaError as exc:
+            return _redirect(start_response, _table_formula_error_location(query, exc))
         session["df"] = updated
+        session["table_formulas"] = formulas
         session["filename"] = session.get("filename") or "Untitled table"
         clean_query = _clean_table_query(query, rename_map)
         location = "/?" + urlencode(
@@ -383,6 +393,14 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
             status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         )
     except Exception as exc:
+        path = environ.get("PATH_INFO", "/")
+        if method == "GET" and path in {"/download", "/code", "/stats.csv"}:
+            return _response(
+                start_response,
+                _friendly_error(exc).encode("utf-8"),
+                "text/plain; charset=utf-8",
+                status=HTTPStatus.BAD_REQUEST,
+            )
         status = HTTPStatus.BAD_REQUEST if method == "POST" else HTTPStatus.INTERNAL_SERVER_ERROR
         return _response(
             start_response,

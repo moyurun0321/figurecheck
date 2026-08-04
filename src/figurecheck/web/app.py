@@ -38,6 +38,7 @@ from figurecheck.core.data import (
     y_series_columns,
 )
 from figurecheck.core.fitting import fit_curve
+from figurecheck.core.formulas import SpreadsheetFormulaError, evaluate_spreadsheet_formulas
 from figurecheck.core.inference import infer_figure_spec
 from figurecheck.core.models import FigureSpec
 from figurecheck.core.overfitting import assess_fit_overfitting
@@ -162,6 +163,7 @@ def _create_web_session(
     SESSIONS[sid] = {
         "df": df,
         "filename": filename,
+        "table_formulas": {},
         "settings": {"workspace_mode": mode, "language": language, "theme": theme},
     }
     location = "/?" + urlencode(
@@ -187,7 +189,8 @@ def _unique_row_index(df: pd.DataFrame) -> int:
 def _updated_table_from_query(
     df: pd.DataFrame,
     query: dict[str, list[str]],
-) -> tuple[pd.DataFrame, dict[str, str]]:
+    existing_formulas: dict[tuple[str, str], str] | None = None,
+) -> tuple[pd.DataFrame, dict[str, str], dict[tuple[str, str], str]]:
     column_names = [name.strip() for name in query.get("table_column", [])]
     if len(column_names) != len(df.columns):
         raise ValueError("The table columns changed unexpectedly. Reload the page and try again.")
@@ -219,8 +222,17 @@ def _updated_table_from_query(
         for offset in range(0, len(cells), len(column_names))
     ]
     edited_index = [df.index[position] for position in positions]
-    edited = pd.DataFrame(records, columns=column_names, index=edited_index)
-    edited = normalize_edited_table(edited, blank_row_count=max(1, len(positions)))
+    raw_edited = pd.DataFrame(records, columns=column_names, index=edited_index)
+    formula_result = evaluate_spreadsheet_formulas(raw_edited)
+    edited = normalize_edited_table(
+        formula_result.values,
+        blank_row_count=max(1, len(positions)),
+    )
+    visible_formulas = {
+        (str(raw_edited.index[row]), str(column_names[column])): formula
+        for (row, column), formula in formula_result.formulas.items()
+        if raw_edited.index[row] in edited.index
+    }
 
     position_set = set(positions)
     untouched = df.iloc[[position for position in range(len(df)) if position not in position_set]]
@@ -260,7 +272,21 @@ def _updated_table_from_query(
         for old, new in zip(df.columns, column_names, strict=True)
         if str(old) != new
     }
-    return updated, rename_map
+    position_set_labels = {str(df.index[position]) for position in positions}
+    preserved_formulas = {
+        (row_label, rename_map.get(column_name, column_name)): formula
+        for (row_label, column_name), formula in (existing_formulas or {}).items()
+        if row_label not in position_set_labels
+        and rename_map.get(column_name, column_name) in updated.columns
+    }
+    formulas = {**preserved_formulas, **visible_formulas}
+    available_rows = {str(index) for index in updated.index}
+    formulas = {
+        key: formula
+        for key, formula in formulas.items()
+        if key[0] in available_rows and key[1] in updated.columns
+    }
+    return updated, rename_map, formulas
 
 
 def _clean_table_query(
@@ -274,6 +300,7 @@ def _clean_table_query(
         "table_cell",
         "table_action",
         "new_column",
+        "table_error",
         "x_range_min",
         "x_range_max",
         "analysis_series",
@@ -295,6 +322,17 @@ def _clean_table_query(
             cleaned[key] = [rename_map.get(value, value) for value in cleaned[key]]
     cleaned["workspace"] = ["data"]
     return cleaned
+
+
+def _table_formula_error_location(
+    query: dict[str, list[str]],
+    error: SpreadsheetFormulaError,
+) -> str:
+    cleaned = _clean_table_query(query, {})
+    cleaned["table_error"] = [str(error)]
+    return "/?" + urlencode(
+        [(key, value) for key, values in cleaned.items() for value in values]
+    )
 
 
 def _first(values: dict[str, list[str]], key: str, default_value: str = "") -> str:
@@ -930,7 +968,11 @@ def _spreadsheet_column_name(position: int) -> str:
     return name
 
 
-def _data_table_html(df: pd.DataFrame, spec: FigureSpec) -> str:
+def _data_table_html(
+    df: pd.DataFrame,
+    spec: FigureSpec,
+    formulas: dict[tuple[str, str], str] | None = None,
+) -> str:
     preview = df.head(TABLE_PREVIEW_ROWS)
     header = "".join(
         "<th class='sheet-column-header'>"
@@ -944,13 +986,20 @@ def _data_table_html(df: pd.DataFrame, spec: FigureSpec) -> str:
     rows = []
     for position, (index, row) in enumerate(preview.iterrows()):
         row_label = str(index)
-        cells = "".join(
-            "<td class='sheet-cell'><input class='table-cell-input' type='text' data-table-name='table_cell' "
-            f"data-no-auto='true' value='{escape('' if pd.isna(value) else str(value), quote=True)}' "
-            f"data-sheet-cell data-sheet-row='{position}' data-sheet-column='{column_position}' "
-            f"aria-label='Row {escape(row_label, quote=True)}, {escape(str(column), quote=True)}'></td>"
-            for column_position, (column, value) in enumerate(row.items())
-        )
+        cell_html: list[str] = []
+        for column_position, (column, value) in enumerate(row.items()):
+            formula = (formulas or {}).get((row_label, str(column)), "")
+            formula_attribute = (
+                f" data-cell-formula='{escape(formula, quote=True)}'" if formula else ""
+            )
+            cell_html.append(
+                "<td class='sheet-cell'><input class='table-cell-input' type='text' data-table-name='table_cell' "
+                f"data-no-auto='true' value='{escape('' if pd.isna(value) else str(value), quote=True)}'"
+                f"{formula_attribute} data-sheet-cell data-sheet-row='{position}' "
+                f"data-sheet-column='{column_position}' "
+                f"aria-label='Row {escape(row_label, quote=True)}, {escape(str(column), quote=True)}'></td>"
+            )
+        cells = "".join(cell_html)
         rows.append(
             "<tr>"
             f"<td class='sheet-highlight-cell'><input type='checkbox' name='table_highlight_rows' value='{escape(row_label, quote=True)}'"
@@ -976,8 +1025,8 @@ def _data_table_html(df: pd.DataFrame, spec: FigureSpec) -> str:
         "name='table_action' value='apply' data-table-submit data-show-busy='Updating figure from table...'>Apply changes</button>"
         "</div>"
         "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span>"
-        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Select a cell to view or edit its value' aria-label='Selected cell value'></div>"
-        "<p class='note table-note'>Paste rows directly from Excel or Google Sheets. Use Enter or the arrow keys to move between cells; checked rows are highlighted on the graph.</p>"
+        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Enter a value or formula, such as =AVERAGE(A1:A5)' aria-label='Selected cell value'></div>"
+        "<p class='note table-note'>Use formulas such as =A1+B1, =AVERAGE(A1:A5), =SUM(B1:B5), or =SQRT(A1). Paste rows from Excel or Google Sheets; checked rows are highlighted on the graph.</p>"
         f"<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr><th class='sheet-highlight-header'>Graph</th><th class='sheet-corner-header'></th>{header}</tr>"
         f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
     )
@@ -1038,6 +1087,13 @@ def _render_app_page(
 ) -> bytes:
     settings = _settings_from_query(query, session)
     spec = _spec_from_query(df, query, filename)
+    table_error = _first(query, "table_error")
+    table_error_html = (
+        f'<div class="alert table-error" role="alert">{escape(table_error)}</div>'
+        if table_error
+        else ""
+    )
+    table_formulas = session.get("table_formulas", {}) if session else {}
 
     def t(text: str) -> str:
         return translate(text, settings.language)
@@ -1055,6 +1111,10 @@ def _render_app_page(
         settings = replace(settings, study_series_a=default_a, study_series_b=default_b)
 
     query_string = _query_from_spec(sid, spec, settings)
+    image_extension = settings.export_format.casefold()
+    figure_download_name = f"figurecheck-v{WEB_VERSION}-figure.{image_extension}"
+    code_download_name = f"figurecheck-v{WEB_VERSION}-plot.py"
+    stats_download_name = f"figurecheck-v{WEB_VERSION}-statistics.csv"
     cols = numeric_columns(df)
     all_cols = [str(column) for column in df.columns]
     fit_summary, fit = _fit_summary(df, spec)
@@ -1211,9 +1271,9 @@ def _render_app_page(
           <section class="control-page" data-page="review"><h2>{escape(t('Figure reviewer'))}</h2><div class="review-card"><ul class="review-list">{findings_html}</ul></div></section>
 
           <section class="control-page" data-page="export">
-            <a class="button primary" href="/download?{query_string}" download data-download-link>{escape(t('Export figure'))} {escape(settings.export_format)}</a>
-            <a class="button pro-only" href="/code?{query_string}" download data-download-link>{escape(t('Export Python code'))}</a>
-            <a class="button pro-only" href="/stats.csv?{query_string}" download data-download-link>{escape(t('Export stat data'))}</a>
+            <a class="button primary" href="/download?{query_string}" download="{escape(figure_download_name, quote=True)}" data-download-link data-download-name="{escape(figure_download_name, quote=True)}">{escape(t('Export figure'))} {escape(settings.export_format)}</a>
+            <a class="button" href="/code?{query_string}" download="{escape(code_download_name, quote=True)}" data-download-link data-download-name="{escape(code_download_name, quote=True)}">{escape(t('Export Python code'))}</a>
+            <a class="button pro-only" href="/stats.csv?{query_string}" download="{escape(stats_download_name, quote=True)}" data-download-link data-download-name="{escape(stats_download_name, quote=True)}">{escape(t('Export stat data'))}</a>
             <p class="note" id="download-status" role="status">Downloads are saved by your browser.</p>
           </section>
 
@@ -1245,7 +1305,7 @@ def _render_app_page(
           <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
         </nav>
         <section class="workspace-page figure-workspace" data-workspace-page="figure"><div class="figure-surface"><img id="plot-preview" src="/plot?{query_string}" alt="Figure preview"></div></section>
-        <section class="workspace-page table-workspace" data-workspace-page="data">{_data_table_html(df, spec)}</section>
+        <section class="workspace-page table-workspace" data-workspace-page="data">{table_error_html}{_data_table_html(df, spec, table_formulas)}</section>
         <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference">{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
         <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><div style="width:100%">{comparison}</div></section>
       </main>
@@ -1368,7 +1428,15 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            self._send_html(_render_upload_page(_friendly_error(exc)), HTTPStatus.INTERNAL_SERVER_ERROR)
+            parsed = urlparse(self.path)
+            if parsed.path in {"/download", "/code", "/stats.csv"}:
+                self._send_bytes(
+                    _friendly_error(exc).encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            else:
+                self._send_html(_render_upload_page(_friendly_error(exc)), HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
@@ -1415,8 +1483,17 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         session = SESSIONS.get(sid)
         if session is None:
             raise ValueError("The data session has expired. Open a data file or start a new table again.")
-        updated, rename_map = _updated_table_from_query(session["df"], query)
+        try:
+            updated, rename_map, formulas = _updated_table_from_query(
+                session["df"],
+                query,
+                session.get("table_formulas"),
+            )
+        except SpreadsheetFormulaError as exc:
+            self._redirect(_table_formula_error_location(query, exc))
+            return
         session["df"] = updated
+        session["table_formulas"] = formulas
         session["filename"] = session.get("filename") or "Untitled table"
         clean_query = _clean_table_query(query, rename_map)
         self._redirect(

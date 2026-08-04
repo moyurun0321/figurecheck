@@ -146,7 +146,7 @@ def test_simple_and_pro_modes_control_advanced_ui_visibility() -> None:
     assert window.data_series_group.isHidden()
     assert window.graph_range_group.isHidden()
     assert window.fit_series_combo.isHidden()
-    assert window.export_code_button.isHidden()
+    assert not window.export_code_button.isHidden()
     assert window.stats_mode_tabs.tabBar().isTabVisible(window.stats_outlier_tab_index)
     assert not window.open_table_button.isHidden()
     assert window.data_table_panel_action.isVisible()
@@ -283,6 +283,54 @@ def test_spreadsheet_table_pastes_cell_ranges_and_tracks_unsaved_edits() -> None
         "X": [1.0, 2.0, 3.0],
         "Y": [10.0, 20.0, 30.0],
     }
+    window.close()
+    app.processEvents()
+
+
+def test_spreadsheet_formulas_calculate_and_remain_editable() -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.update_figure = lambda: None
+    window.start_blank_table()
+
+    window.data_table.item(0, 0).setText("2")
+    window.data_table.item(0, 1).setText("=A1*3")
+    window.update_figure_from_table()
+
+    assert window.df.iloc[0].to_dict() == {"X": 2.0, "Y": 6.0}
+    formula_item = window.data_table.item(0, 1)
+    assert formula_item.text() == "6.0"
+    assert formula_item.data(Qt.ItemDataRole.UserRole) == "=A1*3"
+    window.data_table.setCurrentCell(0, 1)
+    app.processEvents()
+    assert window.table_formula_edit.text() == "=A1*3"
+
+    window.close()
+    app.processEvents()
+
+
+def test_spreadsheet_formula_error_does_not_replace_current_data(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.update_figure = lambda: None
+    window.start_blank_table()
+    original = window.df.copy()
+    messages: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda _parent, title, message: messages.append((title, message)),
+    )
+    window.data_table.item(0, 0).setText("=1/0")
+
+    window.update_figure_from_table()
+
+    pd.testing.assert_frame_equal(window.df, original)
+    assert messages
+    assert messages[0][0] == "Formula could not be calculated"
+    assert "zero" in messages[0][1].lower()
+    assert window.update_from_table_button.isEnabled()
+
     window.close()
     app.processEvents()
 
