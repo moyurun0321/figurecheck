@@ -4,13 +4,14 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pandas as pd
-from PySide6.QtCore import QThread
-from PySide6.QtWidgets import QApplication, QDockWidget
+from PySide6.QtCore import QThread, Qt
+from PySide6.QtWidgets import QApplication, QDockWidget, QListWidgetItem, QMessageBox
 
 import figurecheck.desktop.app as desktop_app
 from figurecheck.desktop.app import MainWindow, WorkspaceModeDialog
 from figurecheck.desktop.app import RuntimeDependencyWorker
 from figurecheck.desktop.translations import LANGUAGES, TRANSLATIONS, translate
+from figurecheck.core.models import FigureSpec
 
 
 def test_workspace_chooser_returns_selected_mode() -> None:
@@ -259,3 +260,75 @@ def test_blank_table_can_start_without_a_file_and_build_a_figure_dataset() -> No
 
     window.close()
     app.processEvents()
+
+
+def test_spreadsheet_table_pastes_cell_ranges_and_tracks_unsaved_edits() -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.update_figure = lambda: None
+    window.start_blank_table()
+    window.data_table.setCurrentCell(0, 0)
+    QApplication.clipboard().setText("1\t10\n2\t20\n3\t30")
+
+    window.data_table._paste_clipboard()
+
+    assert window.data_table.item(2, 1).text() == "30"
+    assert window.table_cell_reference.text() == "A1"
+    assert window.table_edit_status.text() == "Unsaved edits"
+    assert window.update_from_table_button.isEnabled()
+
+    window.update_figure_from_table()
+
+    assert window.df.to_dict(orient="list") == {
+        "X": [1.0, 2.0, 3.0],
+        "Y": [10.0, 20.0, 30.0],
+    }
+    window.close()
+    app.processEvents()
+
+
+def test_remove_checked_outlier_matches_numeric_source_index(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.update_figure = lambda: None
+    window._set_loaded_dataframe(
+        pd.DataFrame({"x": [1, 2, 3], "y": [2, 50, 6]}, index=[10, 11, 12]),
+        None,
+    )
+    item = QListWidgetItem("row 11")
+    item.setData(Qt.ItemDataRole.UserRole, "11")
+    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+    item.setCheckState(Qt.CheckState.Checked)
+    window.outlier_list.clear()
+    window.outlier_list.addItem(item)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    window.remove_suggested_outliers()
+
+    assert list(window.df.index) == [10, 12]
+    window.close()
+    app.processEvents()
+
+
+def test_figure_export_worker_writes_the_requested_image(tmp_path) -> None:
+    desktop_app._load_runtime_dependencies()
+    output = tmp_path / "figure.png"
+    worker = desktop_app.FigureExportWorker(
+        pd.DataFrame({"x": [1, 2, 3], "y": [2, 4, 8]}),
+        FigureSpec(x_col="x", y_col="y"),
+        output,
+        "png",
+        120,
+        95,
+    )
+    errors: list[object] = []
+    worker.failed.connect(errors.append)
+
+    worker.run()
+
+    assert not errors
+    assert output.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")

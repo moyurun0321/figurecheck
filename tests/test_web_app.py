@@ -213,9 +213,34 @@ def test_web_blank_table_page_is_editable_without_a_csv():
     assert "Start with blank table" in upload_html
     assert "data-table-name='table_column'" in app_html
     assert "data-table-name='table_cell'" in app_html
-    assert "Apply table changes" in app_html
-    assert app_html.count("formnovalidate") == 3
+    assert "Apply changes" in app_html
+    assert "data-sheet-cell" in app_html
+    assert "sheet-formula-input" in app_html
+    assert "Editable data spreadsheet" in app_html
+    assert app_html.count("formnovalidate") == 4
     assert 'id="active-workspace" value="data"' in app_html
+
+
+def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block():
+    df = pd.DataFrame(
+        {
+            "x": list(range(10)),
+            "y": [0, 1, 2, 3, 4, 5, 6, 7, 8, 100],
+        }
+    )
+
+    app_html = _render_app_page(
+        "controls",
+        df,
+        {"x_col": ["x"], "y_col": ["y"], "active_tab": ["stats"]},
+        "data.csv",
+    ).decode("utf-8")
+
+    assert "data-no-auto='true' data-outlier-choice" in app_html
+    assert 'id="remove-outliers-button"' in app_html
+    assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
+    assert app_html.count("download data-download-link") == 3
+    assert "Preparing figure export" not in app_html
 
 
 def test_web_table_update_converts_entered_values_and_preserves_unshown_rows():

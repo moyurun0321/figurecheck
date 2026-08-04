@@ -4,6 +4,8 @@ from io import BytesIO
 import json
 from urllib.parse import parse_qs, urlencode, urlparse
 
+import pandas as pd
+
 from figurecheck.web.app import SESSIONS
 from figurecheck.web.wsgi import application
 
@@ -41,8 +43,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.16.0",
-        "build": "20260804-020907",
+        "version": "0.16.1",
+        "build": "20260804-091716",
     }
 
 
@@ -59,7 +61,7 @@ def test_production_root_has_windows_download_and_security_headers():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.16.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.16.1-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -145,4 +147,41 @@ def test_production_blank_table_can_be_created_and_edited_without_upload():
     status, headers, payload = _request(f"/plot?sid={sid}&x_col=X&y_col=Y")
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
+    assert payload.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_production_outlier_removal_matches_string_and_numeric_row_labels():
+    sid = "remove-outlier-test"
+    SESSIONS[sid] = {
+        "df": pd.DataFrame({"x": [1, 2, 3], "y": [2, 50, 6]}, index=[10, 11, 12]),
+        "filename": "data.csv",
+    }
+    body = urlencode(
+        [
+            ("sid", sid),
+            ("x_col", "x"),
+            ("y_col", "y"),
+            ("selected_outlier_rows", "11"),
+        ]
+    ).encode("utf-8")
+
+    status, headers, _ = _request("/remove", method="POST", body=body)
+
+    assert status == "303 See Other"
+    assert list(SESSIONS[sid]["df"].index) == [10, 12]
+    assert "active_tab=stats" in str(headers["Location"])
+
+
+def test_production_figure_download_returns_a_named_file():
+    sid = "download-test"
+    SESSIONS[sid] = {
+        "df": pd.DataFrame({"x": [1, 2, 3], "y": [2, 4, 8]}),
+        "filename": "data.csv",
+    }
+
+    status, headers, payload = _request(f"/download?sid={sid}&x_col=x&y_col=y")
+
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "image/png"
+    assert "figurecheck-v0.16.1-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")

@@ -13,7 +13,7 @@ from figurecheck import __build_timestamp__, __version__
 from figurecheck.desktop.translations import LANGUAGES, has_translation, translate
 
 from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGroupBox,
+    QHeaderView,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -504,6 +505,51 @@ QListWidget, QTableWidget {
     selection-background-color: #dceeff;
     selection-color: #182230;
 }
+QWidget#SpreadsheetToolbar, QWidget#FormulaToolbar {
+    background: #f8fafc;
+    border-bottom: 1px solid #d6dee8;
+}
+QWidget#SpreadsheetToolbar QPushButton {
+    min-height: 28px;
+    padding: 4px 8px;
+}
+QLabel#CellReference {
+    min-height: 28px;
+    background: #eef3f8;
+    border: 1px solid #c9d4df;
+    color: #344055;
+    font-weight: 700;
+}
+QLabel#TableEditStatus { color: #66788a; padding: 0 5px; }
+QLineEdit#FormulaBar {
+    min-height: 28px;
+    padding: 3px 8px;
+    border-radius: 0;
+    background: #ffffff;
+}
+QTableWidget#SpreadsheetTable {
+    border: 0;
+    border-radius: 0;
+    gridline-color: #d9e0e7;
+    selection-background-color: #dceeff;
+    selection-color: #182230;
+}
+QTableWidget#SpreadsheetTable QHeaderView::section {
+    min-height: 27px;
+    padding: 4px 7px;
+    background: #eef2f6;
+    border: 0;
+    border-right: 1px solid #cfd8e2;
+    border-bottom: 1px solid #c5d0dc;
+    color: #344055;
+    font-weight: 700;
+}
+QTableWidget#SpreadsheetTable QTableCornerButton::section {
+    background: #e6ebf1;
+    border: 0;
+    border-right: 1px solid #c5d0dc;
+    border-bottom: 1px solid #c5d0dc;
+}
 QSlider::groove:horizontal {
     height: 5px;
     background: #d7e1eb;
@@ -819,6 +865,51 @@ QListWidget, QTableWidget {
     border-radius: 6px;
     selection-background-color: #24547b;
     selection-color: #ffffff;
+}
+QWidget#SpreadsheetToolbar, QWidget#FormulaToolbar {
+    background: #141c25;
+    border-bottom: 1px solid #344354;
+}
+QWidget#SpreadsheetToolbar QPushButton {
+    min-height: 28px;
+    padding: 4px 8px;
+}
+QLabel#CellReference {
+    min-height: 28px;
+    background: #202c38;
+    border: 1px solid #3a4a5b;
+    color: #d9e1ea;
+    font-weight: 700;
+}
+QLabel#TableEditStatus { color: #9aa8b8; padding: 0 5px; }
+QLineEdit#FormulaBar {
+    min-height: 28px;
+    padding: 3px 8px;
+    border-radius: 0;
+    background: #18222d;
+}
+QTableWidget#SpreadsheetTable {
+    border: 0;
+    border-radius: 0;
+    gridline-color: #334150;
+    selection-background-color: #24547b;
+    selection-color: #ffffff;
+}
+QTableWidget#SpreadsheetTable QHeaderView::section {
+    min-height: 27px;
+    padding: 4px 7px;
+    background: #202b36;
+    border: 0;
+    border-right: 1px solid #3a4856;
+    border-bottom: 1px solid #3a4856;
+    color: #cbd5df;
+    font-weight: 700;
+}
+QTableWidget#SpreadsheetTable QTableCornerButton::section {
+    background: #27333f;
+    border: 0;
+    border-right: 1px solid #3a4856;
+    border-bottom: 1px solid #3a4856;
 }
 QSlider::groove:horizontal {
     height: 5px;
@@ -1198,6 +1289,109 @@ class ButtonDoubleSpinBox(QDoubleSpinBox):
         )
 
 
+class SpreadsheetTableWidget(QTableWidget):
+    """Compact table editor with familiar spreadsheet copy, paste, and navigation."""
+
+    rowsAppended = Signal(int)
+    structureEdited = Signal()
+
+    @staticmethod
+    def _column_name(column: int) -> str:
+        name = ""
+        value = column + 1
+        while value:
+            value, remainder = divmod(value - 1, 26)
+            name = chr(65 + remainder) + name
+        return name
+
+    def _copy_selection(self) -> None:
+        indexes = self.selectedIndexes()
+        if not indexes:
+            return
+        rows = range(min(index.row() for index in indexes), max(index.row() for index in indexes) + 1)
+        columns = range(
+            min(index.column() for index in indexes),
+            max(index.column() for index in indexes) + 1,
+        )
+        selected = {(index.row(), index.column()) for index in indexes}
+        text = "\n".join(
+            "\t".join(
+                self.item(row, column).text()
+                if (row, column) in selected and self.item(row, column) is not None
+                else ""
+                for column in columns
+            )
+            for row in rows
+        )
+        QApplication.clipboard().setText(text)
+
+    def _paste_clipboard(self) -> None:
+        text = QApplication.clipboard().text()
+        if not text:
+            return
+        matrix = [line.split("\t") for line in text.rstrip("\r\n").splitlines()]
+        if not matrix:
+            return
+        start_row = max(0, self.currentRow())
+        start_column = max(0, self.currentColumn())
+        required_rows = start_row + len(matrix)
+        required_columns = start_column + max(len(row) for row in matrix)
+
+        added_rows = max(0, required_rows - self.rowCount())
+        for _ in range(added_rows):
+            self.insertRow(self.rowCount())
+        if added_rows:
+            self.rowsAppended.emit(added_rows)
+
+        for column in range(self.columnCount(), required_columns):
+            self.insertColumn(column)
+            self.setHorizontalHeaderItem(
+                column,
+                QTableWidgetItem(f"Column {self._column_name(column)}"),
+            )
+
+        for row_offset, values in enumerate(matrix):
+            for column_offset, value in enumerate(values):
+                row = start_row + row_offset
+                column = start_column + column_offset
+                item = self.item(row, column)
+                if item is None:
+                    item = QTableWidgetItem()
+                    self.setItem(row, column, item)
+                item.setText(value)
+        self.setCurrentCell(start_row, start_column)
+        self.structureEdited.emit()
+
+    def _clear_selection_values(self) -> None:
+        for index in self.selectedIndexes():
+            item = self.item(index.row(), index.column())
+            if item is None:
+                item = QTableWidgetItem()
+                self.setItem(index.row(), index.column(), item)
+            item.setText("")
+        self.structureEdited.emit()
+
+    def keyPressEvent(self, event) -> None:
+        if event.matches(QKeySequence.StandardKey.Copy):
+            self._copy_selection()
+            return
+        if event.matches(QKeySequence.StandardKey.Paste):
+            self._paste_clipboard()
+            return
+        if (
+            event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
+            and self.state() != QAbstractItemView.State.EditingState
+            and self.selectedIndexes()
+        ):
+            self._clear_selection_values()
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.state() != QAbstractItemView.State.EditingState:
+            next_row = min(self.rowCount() - 1, max(0, self.currentRow() + 1))
+            self.setCurrentCell(next_row, max(0, self.currentColumn()))
+            return
+        super().keyPressEvent(event)
+
+
 class DataRangeControl(QWidget):
     rangeChanged = Signal(float, float)
 
@@ -1353,6 +1547,47 @@ class FigureUpdateWorker(QObject):
             self.finished.emit(self.request_id, fig, fit)
         except Exception as exc:
             self.failed.emit(self.request_id, exc)
+
+
+class FigureExportWorker(QObject):
+    finished = Signal(str)
+    failed = Signal(object)
+
+    def __init__(
+        self,
+        df: object,
+        spec: object,
+        export_path: Path,
+        export_format: str,
+        dpi: int,
+        jpeg_quality: int,
+    ) -> None:
+        super().__init__()
+        self.df = df
+        self.spec = spec
+        self.export_path = export_path
+        self.export_format = export_format
+        self.dpi = dpi
+        self.jpeg_quality = jpeg_quality
+
+    @Slot()
+    def run(self) -> None:
+        fig = None
+        try:
+            fig, _ = create_figure(self.df, self.spec)
+            save_kwargs: dict[str, object] = {
+                "dpi": self.dpi,
+                "format": self.export_format,
+            }
+            if self.export_format == "jpeg":
+                save_kwargs["pil_kwargs"] = {"quality": self.jpeg_quality}
+            fig.savefig(self.export_path, **save_kwargs)
+            self.finished.emit(str(self.export_path))
+        except Exception as exc:
+            self.failed.emit(exc)
+        finally:
+            if fig is not None:
+                fig.clear()
 
 
 def _clean_series_xy(df: object, spec: object, y_col: str, group: str | None) -> object:
@@ -1675,6 +1910,8 @@ class MainWindow(QMainWindow):
         self._figure_worker_thread: QThread | None = None
         self._figure_worker: FigureUpdateWorker | None = None
         self._figure_request_specs: dict[int, FigureSpec] = {}
+        self._export_worker_thread: QThread | None = None
+        self._export_worker: FigureExportWorker | None = None
         self._analysis_worker_thread: QThread | None = None
         self._analysis_worker: FigureAnalysisWorker | None = None
         self._analysis_request_specs: dict[int, FigureSpec] = {}
@@ -1784,6 +2021,7 @@ class MainWindow(QMainWindow):
         self.delete_table_columns_button = QPushButton("Delete selected columns")
         self.rename_table_column_button = QPushButton("Rename selected column")
         self.update_from_table_button = QPushButton("Update figure from table")
+        self.update_from_table_button.setObjectName("PrimaryButton")
         self.update_from_table_button.setEnabled(False)
         self.add_table_selection_button = QPushButton("Highlight selection on graph")
         self.add_table_selection_button.setObjectName("PrimaryButton")
@@ -2067,7 +2305,8 @@ class MainWindow(QMainWindow):
         self.outlier_list.setMaximumHeight(150)
         self.outlier_list.setAlternatingRowColors(True)
 
-        self.data_table = QTableWidget()
+        self.data_table = SpreadsheetTableWidget()
+        self.data_table.setObjectName("SpreadsheetTable")
         self.data_table.setEditTriggers(
             QAbstractItemView.EditTrigger.DoubleClicked
             | QAbstractItemView.EditTrigger.EditKeyPressed
@@ -2075,7 +2314,28 @@ class MainWindow(QMainWindow):
         )
         self.data_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.data_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
-        self.data_table.setAlternatingRowColors(True)
+        self.data_table.setAlternatingRowColors(False)
+        self.data_table.setShowGrid(True)
+        self.data_table.setWordWrap(False)
+        self.data_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.data_table.horizontalHeader().setMinimumSectionSize(72)
+        self.data_table.horizontalHeader().setDefaultSectionSize(128)
+        self.data_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.data_table.verticalHeader().setDefaultSectionSize(27)
+        self.data_table.verticalHeader().setMinimumWidth(52)
+        self.data_table.horizontalHeader().setSectionsClickable(True)
+        self.data_table.verticalHeader().setSectionsClickable(True)
+
+        self.table_cell_reference = QLabel("A1")
+        self.table_cell_reference.setObjectName("CellReference")
+        self.table_cell_reference.setFixedWidth(58)
+        self.table_cell_reference.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.table_formula_edit = QLineEdit()
+        self.table_formula_edit.setObjectName("FormulaBar")
+        self.table_formula_edit.setPlaceholderText("Select a cell to view or edit its value")
+        self.table_formula_edit.setEnabled(False)
+        self.table_edit_status = QLabel("Saved")
+        self.table_edit_status.setObjectName("TableEditStatus")
 
         self.reference_label = QLabel("Open a PNG reference graph to compare while rebuilding.")
         self.reference_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -2136,6 +2396,7 @@ class MainWindow(QMainWindow):
         self._table_row_labels: list[object] = []
         self._table_source_row_labels: list[object] = []
         self._table_dirty = False
+        self._syncing_table_formula = False
         self.table_highlight_row_labels: set[str] = set()
         self.reference_graph_path: str | None = None
         self.reference_pixmap: QPixmap | None = None
@@ -2865,29 +3126,36 @@ class MainWindow(QMainWindow):
     def _build_data_table_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        selection_toolbar = QHBoxLayout()
-        selection_toolbar.setContentsMargins(0, 0, 0, 0)
-        selection_toolbar.setSpacing(8)
-        selection_toolbar.addWidget(self.add_table_selection_button)
-        selection_toolbar.addWidget(self.clear_table_selection_button)
-        selection_toolbar.addStretch(1)
-
-        toolbar = QHBoxLayout()
-        toolbar.setContentsMargins(0, 0, 0, 0)
-        toolbar.setSpacing(8)
+        toolbar_widget = QWidget()
+        toolbar_widget.setObjectName("SpreadsheetToolbar")
+        toolbar = QHBoxLayout(toolbar_widget)
+        toolbar.setContentsMargins(8, 6, 8, 6)
+        toolbar.setSpacing(6)
         toolbar.addWidget(self.add_table_row_button)
         toolbar.addWidget(self.add_table_column_button)
         toolbar.addWidget(self.delete_table_rows_button)
         toolbar.addWidget(self.delete_table_columns_button)
         toolbar.addWidget(self.rename_table_column_button)
-        toolbar.addWidget(self.update_from_table_button)
+        toolbar.addSpacing(8)
+        toolbar.addWidget(self.add_table_selection_button)
+        toolbar.addWidget(self.clear_table_selection_button)
         toolbar.addStretch(1)
+        toolbar.addWidget(self.table_edit_status)
+        toolbar.addWidget(self.update_from_table_button)
 
-        layout.addLayout(selection_toolbar)
-        layout.addLayout(toolbar)
+        formula_widget = QWidget()
+        formula_widget.setObjectName("FormulaToolbar")
+        formula_layout = QHBoxLayout(formula_widget)
+        formula_layout.setContentsMargins(8, 4, 8, 4)
+        formula_layout.setSpacing(6)
+        formula_layout.addWidget(self.table_cell_reference)
+        formula_layout.addWidget(self.table_formula_edit, 1)
+
+        layout.addWidget(toolbar_widget)
+        layout.addWidget(formula_widget)
         layout.addWidget(self.data_table, stretch=1)
         return page
 
@@ -3246,6 +3514,16 @@ class MainWindow(QMainWindow):
         self.stats_series_combo.currentIndexChanged.connect(lambda _index: self.sync_analysis_series("stats"))
         self.data_table.itemChanged.connect(self.apply_table_edit)
         self.data_table.itemSelectionChanged.connect(self.update_table_selection_actions)
+        self.data_table.currentCellChanged.connect(self._sync_table_formula_bar)
+        self.data_table.horizontalHeader().sectionClicked.connect(self.data_table.selectColumn)
+        self.data_table.verticalHeader().sectionClicked.connect(self.data_table.selectRow)
+        self.data_table.rowsAppended.connect(self._register_pasted_table_rows)
+        self.data_table.structureEdited.connect(
+            lambda: self.mark_table_dirty(
+                "Pasted or cleared spreadsheet cells. Apply changes to update the figure."
+            )
+        )
+        self.table_formula_edit.editingFinished.connect(self._apply_table_formula_bar)
         self.settings_button.clicked.connect(self.open_settings)
         self.settings_back_button.clicked.connect(self.close_settings)
         self.tabs.currentChanged.connect(self._remember_visible_tab)
@@ -5031,6 +5309,66 @@ class MainWindow(QMainWindow):
         self.status_label.setText("Cleared the graph highlight.")
         self.update_figure()
 
+    def _sync_table_formula_bar(
+        self,
+        row: int,
+        column: int,
+        _previous_row: int,
+        _previous_column: int,
+    ) -> None:
+        self._syncing_table_formula = True
+        try:
+            if row < 0 or column < 0:
+                self.table_cell_reference.setText("-")
+                self.table_formula_edit.clear()
+                self.table_formula_edit.setEnabled(False)
+                return
+            self.table_cell_reference.setText(
+                f"{SpreadsheetTableWidget._column_name(column)}{row + 1}"
+            )
+            item = self.data_table.item(row, column)
+            self.table_formula_edit.setText("" if item is None else item.text())
+            self.table_formula_edit.setEnabled(True)
+        finally:
+            self._syncing_table_formula = False
+
+    def _apply_table_formula_bar(self) -> None:
+        if self._syncing_table_formula or not self.table_formula_edit.isEnabled():
+            return
+        row = self.data_table.currentRow()
+        column = self.data_table.currentColumn()
+        if row < 0 or column < 0:
+            return
+        item = self.data_table.item(row, column)
+        if item is None:
+            item = QTableWidgetItem()
+            self.data_table.setItem(row, column, item)
+        if item.text() != self.table_formula_edit.text():
+            item.setText(self.table_formula_edit.text())
+            self.mark_table_dirty("Edited the selected spreadsheet cell. Apply changes to update the figure.")
+
+    def _next_table_row_label(self) -> int:
+        existing_labels = set(str(label) for label in self.df.index) if self.df is not None else set()
+        existing_labels.update(str(label) for label in self._table_row_labels)
+        new_index = 0
+        while str(new_index) in existing_labels:
+            new_index += 1
+        return new_index
+
+    def _register_pasted_table_rows(self, count: int) -> None:
+        for _ in range(max(0, count)):
+            new_index = self._next_table_row_label()
+            self._table_row_labels.append(new_index)
+        self._renumber_table_rows()
+        self.mark_table_dirty("Pasted new spreadsheet rows. Apply changes to update the figure.")
+
+    def _renumber_table_rows(self) -> None:
+        for row, source_label in enumerate(self._table_row_labels):
+            header = QTableWidgetItem(str(row + 1))
+            header.setData(Qt.ItemDataRole.UserRole, source_label)
+            header.setToolTip(f"Source row: {source_label}")
+            self.data_table.setVerticalHeaderItem(row, header)
+
     def populate_data_table(self) -> None:
         if self.df is None:
             self.data_table.blockSignals(True)
@@ -5041,6 +5379,10 @@ class MainWindow(QMainWindow):
             self._table_source_row_labels = []
             self._table_dirty = False
             self.update_from_table_button.setEnabled(False)
+            self.table_edit_status.setText("Saved")
+            self.table_cell_reference.setText("-")
+            self.table_formula_edit.clear()
+            self.table_formula_edit.setEnabled(False)
             self.data_table.blockSignals(False)
             self._update_data_table_dock_title()
             self.update_table_selection_actions()
@@ -5055,18 +5397,30 @@ class MainWindow(QMainWindow):
             header = QTableWidgetItem(str(column))
             header.setData(Qt.ItemDataRole.UserRole, column)
             self.data_table.setHorizontalHeaderItem(column_number, header)
-        self.data_table.setVerticalHeaderLabels([str(index) for index in preview.index])
         self._table_row_labels = list(preview.index)
         self._table_source_row_labels = list(preview.index)
+        for row_number, index in enumerate(preview.index):
+            header = QTableWidgetItem(str(row_number + 1))
+            header.setData(Qt.ItemDataRole.UserRole, index)
+            header.setToolTip(f"Source row: {index}")
+            self.data_table.setVerticalHeaderItem(row_number, header)
         for row_number, (_, row) in enumerate(preview.iterrows()):
             for column_number, value in enumerate(row):
                 item = QTableWidgetItem("" if pd.isna(value) else str(value))
                 self.data_table.setItem(row_number, column_number, item)
         self.data_table.resizeColumnsToContents()
+        for column in range(self.data_table.columnCount()):
+            self.data_table.setColumnWidth(
+                column,
+                min(260, max(96, self.data_table.columnWidth(column))),
+            )
         self._update_data_table_dock_title()
         self._table_dirty = False
         self.update_from_table_button.setEnabled(False)
+        self.table_edit_status.setText("Saved")
         self.data_table.blockSignals(False)
+        if self.data_table.rowCount() and self.data_table.columnCount():
+            self.data_table.setCurrentCell(0, 0)
         self.update_table_selection_actions()
 
     def mark_table_dirty(self, message: str = "Data table edited. Click Update figure from table to apply changes.") -> None:
@@ -5074,11 +5428,18 @@ class MainWindow(QMainWindow):
             return
         self._table_dirty = True
         self.update_from_table_button.setEnabled(True)
+        self.table_edit_status.setText("Unsaved edits")
         self.status_label.setText(message)
 
     def apply_table_edit(self, item: QTableWidgetItem) -> None:
         if self.df is None or item.row() >= len(self._table_row_labels):
             return
+        if item.row() == self.data_table.currentRow() and item.column() == self.data_table.currentColumn():
+            self._syncing_table_formula = True
+            try:
+                self.table_formula_edit.setText(item.text())
+            finally:
+                self._syncing_table_formula = False
         self.mark_table_dirty()
 
     def _table_column_names(self) -> list[str]:
@@ -5140,15 +5501,14 @@ class MainWindow(QMainWindow):
     def add_table_row(self) -> None:
         if self.df is None:
             return
-        new_index = 0
-        existing_labels = set(str(label) for label in self.df.index)
-        existing_labels.update(str(label) for label in self._table_row_labels)
-        while str(new_index) in existing_labels:
-            new_index += 1
+        new_index = self._next_table_row_label()
         row = self.data_table.rowCount()
         self.data_table.insertRow(row)
         self._table_row_labels.append(new_index)
-        self.data_table.setVerticalHeaderItem(row, QTableWidgetItem(str(new_index)))
+        header = QTableWidgetItem(str(row + 1))
+        header.setData(Qt.ItemDataRole.UserRole, new_index)
+        header.setToolTip(f"Source row: {new_index}")
+        self.data_table.setVerticalHeaderItem(row, header)
         for column in range(self.data_table.columnCount()):
             self.data_table.setItem(row, column, QTableWidgetItem(""))
         self._show_workspace_panel(self.data_table_dock)
@@ -5186,6 +5546,7 @@ class MainWindow(QMainWindow):
             self.data_table.removeRow(row)
             if row < len(self._table_row_labels):
                 self._table_row_labels.pop(row)
+        self._renumber_table_rows()
         self._show_workspace_panel(self.data_table_dock)
         self.mark_table_dirty(
             f"Deleted {len(labels)} selected row{'s' if len(labels) != 1 else ''}. Click Update figure from table to apply changes."
@@ -6609,12 +6970,24 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        self.df = self.df.drop(index=checked_rows, errors="ignore")
+        selected_bounds = self.data_range_control.selected_bounds()
+        checked_labels = {str(row) for row in checked_rows}
+        before = len(self.df)
+        self.df = self.df.loc[~self.df.index.map(str).isin(checked_labels)].copy()
+        removed = before - len(self.df)
+        if removed == 0:
+            QMessageBox.information(
+                self,
+                "Rows already removed",
+                "The checked rows are no longer present in the working data.",
+            )
+            return
         self.current_outlier_row_labels = []
         self.outlier_list.clear()
         self.remove_outliers_button.setEnabled(False)
-        self.status_label.setText(f"Removed {count} suggested outlier row{'s' if count != 1 else ''} from the working data.")
+        self.status_label.setText(f"Removed {removed} suggested outlier row{'s' if removed != 1 else ''} from the working data.")
         self.populate_data_table()
+        self.refresh_data_range(selected_bounds=selected_bounds)
         self.update_figure()
 
     def run_review(self, spec: FigureSpec) -> None:
@@ -6650,6 +7023,9 @@ class MainWindow(QMainWindow):
     def export_figure(self) -> None:
         if self.df is None:
             return
+        if self._export_worker_thread is not None:
+            self.status_label.setText("A figure export is already running.")
+            return
 
         export_format, extension, file_filter = self._export_format_settings()
         path, _ = QFileDialog.getSaveFileName(
@@ -6672,17 +7048,51 @@ class MainWindow(QMainWindow):
 
         try:
             self.begin_busy("Exporting figure...")
-            fig, _ = create_figure(self.df, spec)
-            save_kwargs = {"dpi": self.export_dpi_spin.value(), "format": export_format}
-            if export_format == "jpeg":
-                save_kwargs["pil_kwargs"] = {"quality": self.jpeg_quality_spin.value()}
-            fig.savefig(export_path, **save_kwargs)
-            self.status_label.setText(f"Saved figure to {export_path}")
-
+            self.export_figure_button.setEnabled(False)
+            thread = QThread(self)
+            self._track_background_thread(thread)
+            worker = FigureExportWorker(
+                self.df.copy(),
+                spec,
+                export_path,
+                export_format,
+                self.export_dpi_spin.value(),
+                self.jpeg_quality_spin.value(),
+            )
+            worker.moveToThread(thread)
+            thread.started.connect(worker.run)
+            worker.finished.connect(self._finish_figure_export, Qt.ConnectionType.QueuedConnection)
+            worker.failed.connect(self._fail_figure_export, Qt.ConnectionType.QueuedConnection)
+            worker.finished.connect(thread.quit)
+            worker.failed.connect(thread.quit)
+            worker.finished.connect(worker.deleteLater)
+            worker.failed.connect(worker.deleteLater)
+            thread.finished.connect(thread.deleteLater)
+            thread.finished.connect(self._clear_figure_export_worker)
+            self._export_worker_thread = thread
+            self._export_worker = worker
+            thread.start()
         except Exception as exc:
-            self._show_user_error("Could not export figure.", self._friendly_exception_messages(exc))
-        finally:
+            self.export_figure_button.setEnabled(True)
             self.end_busy()
+            self._show_user_error("Could not export figure.", self._friendly_exception_messages(exc))
+
+    @Slot(str)
+    def _finish_figure_export(self, path: str) -> None:
+        self.status_label.setText(f"Saved figure to {path}")
+        self.export_figure_button.setEnabled(self.df is not None)
+        self.end_busy()
+
+    @Slot(object)
+    def _fail_figure_export(self, exc: object) -> None:
+        error = exc if isinstance(exc, Exception) else Exception(str(exc))
+        self._show_user_error("Could not export figure.", self._friendly_exception_messages(error))
+        self.export_figure_button.setEnabled(self.df is not None)
+        self.end_busy()
+
+    def _clear_figure_export_worker(self) -> None:
+        self._export_worker_thread = None
+        self._export_worker = None
 
     def export_stat_data(self) -> None:
         if self.df is None:

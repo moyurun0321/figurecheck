@@ -821,7 +821,8 @@ def _statistics_html(
         candidate_html = "".join(
             "<label class='check-row'>"
             f"<input type='checkbox' name='selected_outlier_rows' value='{escape(row, quote=True)}'"
-            f"{_checked_attr(row in spec.selected_outlier_rows)}><span>Row {escape(row)}</span></label>"
+            f"{_checked_attr(row in spec.selected_outlier_rows)} data-no-auto='true' data-outlier-choice>"
+            f"<span>Row {escape(row)}</span></label>"
             for row in candidates
         )
     else:
@@ -918,10 +919,21 @@ def _range_bounds(df: pd.DataFrame, spec: FigureSpec) -> tuple[float, float]:
     return 0.0, 1.0
 
 
+def _spreadsheet_column_name(position: int) -> str:
+    name = ""
+    value = position + 1
+    while value:
+        value, remainder = divmod(value - 1, 26)
+        name = chr(65 + remainder) + name
+    return name
+
+
 def _data_table_html(df: pd.DataFrame, spec: FigureSpec) -> str:
     preview = df.head(TABLE_PREVIEW_ROWS)
     header = "".join(
-        "<th><input class='table-header-input' type='text' "
+        "<th class='sheet-column-header'>"
+        f"<span class='sheet-column-letter'>{_spreadsheet_column_name(position)}</span>"
+        "<input class='table-header-input' type='text' "
         f"data-table-name='table_column' data-no-auto='true' value='{escape(str(column), quote=True)}' "
         f"aria-label='Column {position + 1} name'></th>"
         for position, column in enumerate(preview.columns)
@@ -931,33 +943,40 @@ def _data_table_html(df: pd.DataFrame, spec: FigureSpec) -> str:
     for position, (index, row) in enumerate(preview.iterrows()):
         row_label = str(index)
         cells = "".join(
-            "<td><input class='table-cell-input' type='text' data-table-name='table_cell' "
+            "<td class='sheet-cell'><input class='table-cell-input' type='text' data-table-name='table_cell' "
             f"data-no-auto='true' value='{escape('' if pd.isna(value) else str(value), quote=True)}' "
+            f"data-sheet-cell data-sheet-row='{position}' data-sheet-column='{column_position}' "
             f"aria-label='Row {escape(row_label, quote=True)}, {escape(str(column), quote=True)}'></td>"
-            for column, value in row.items()
+            for column_position, (column, value) in enumerate(row.items())
         )
         rows.append(
             "<tr>"
-            f"<td><input type='checkbox' name='table_highlight_rows' value='{escape(row_label, quote=True)}'"
+            f"<td class='sheet-highlight-cell'><input type='checkbox' name='table_highlight_rows' value='{escape(row_label, quote=True)}'"
             f"{_checked_attr(row_label in selected)} data-no-auto='true' aria-label='Highlight row {escape(row_label, quote=True)}'></td>"
-            f"<td>{escape(row_label)}<input type='hidden' data-table-name='table_row_position' "
-            f"data-no-auto='true' value='{position}'></td>{cells}</tr>"
+            f"<th class='sheet-row-header' scope='row' title='Source row: {escape(row_label, quote=True)}'>"
+            f"<button type='button' data-sheet-row-select='{position}' aria-label='Select row {position + 1}'>{position + 1}</button>"
+            f"<input type='hidden' data-table-name='table_row_position' "
+            f"data-no-auto='true' value='{position}'></th>{cells}</tr>"
         )
     note = ""
     if len(df) > len(preview):
         note = f"<p class='note'>Showing the first {len(preview):,} of {len(df):,} rows.</p>"
     return (
         "<div class='table-editor'>"
-        "<div class='table-toolbar'>"
-        "<button class='button primary compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
-        "name='table_action' value='apply' data-table-submit data-show-busy='Updating figure from table...'>Apply table changes</button>"
+        "<div class='table-toolbar' role='toolbar' aria-label='Spreadsheet actions'>"
         "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
-        "name='table_action' value='add_row' data-table-submit>Add row</button>"
+        "name='table_action' value='add_row' data-table-submit title='Add a row'>+ Row</button>"
         "<input class='new-column-input' type='text' data-table-name='new_column' data-no-auto='true' placeholder='New column name' aria-label='New column name'>"
         "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
-        "name='table_action' value='add_column' data-table-submit>Add column</button>"
-        "</div><p class='note table-note'>Edit cells or column names, then apply the table to update the figure. Checked rows are highlighted.</p>"
-        f"<div class='table-wrap'><table class='data-table'><thead><tr><th>Highlight</th><th>Row</th>{header}</tr>"
+        "name='table_action' value='add_column' data-table-submit title='Add a column'>+ Column</button>"
+        "<span class='table-toolbar-spacer'></span><span class='table-save-state' id='table-save-state'>Saved</span>"
+        "<button class='button primary compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
+        "name='table_action' value='apply' data-table-submit data-show-busy='Updating figure from table...'>Apply changes</button>"
+        "</div>"
+        "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span>"
+        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Select a cell to view or edit its value' aria-label='Selected cell value'></div>"
+        "<p class='note table-note'>Paste rows directly from Excel or Google Sheets. Use Enter or the arrow keys to move between cells; checked rows are highlighted on the graph.</p>"
+        f"<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr><th class='sheet-highlight-header'>Graph</th><th class='sheet-corner-header'></th>{header}</tr>"
         f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
     )
 
@@ -1173,7 +1192,7 @@ def _render_app_page(
                 <label class="check-row"><input type="checkbox" name="show_sd" value="1"{_checked_attr(spec.show_standard_deviation_band)}><span>{escape(t('Show fit/trend +/- 1 residual SD'))}</span></label>
                 <label class="check-row"><input type="checkbox" name="show_95" value="1"{_checked_attr(spec.show_standard_error_band)}><span>{escape(t('Show visual 95% residual band'))}</span></label>
               </fieldset>
-              <fieldset class="control-section"><legend>{escape(t('Suggested points'))}</legend><div class="checks">{outlier_candidates}</div><button class="button danger" type="submit" formaction="/remove" formmethod="post" data-show-busy="Removing selected rows...">{escape(t('Remove checked outliers'))}</button></fieldset>
+              <fieldset class="control-section"><legend>{escape(t('Suggested points'))}</legend><div class="checks">{outlier_candidates}</div><button class="button danger" id="remove-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate data-show-busy="Removing selected rows...">{escape(t('Remove checked outliers'))}</button></fieldset>
             </div>
             <div class="stats-subpage pro-only" data-stats-page="compare">
               <p class="note">Choose two visible series once. FigureCheck runs every comparison only on Series A and Series B.</p>
@@ -1189,9 +1208,10 @@ def _render_app_page(
           <section class="control-page" data-page="review"><h2>{escape(t('Figure reviewer'))}</h2><div class="review-card"><ul class="review-list">{findings_html}</ul></div></section>
 
           <section class="control-page" data-page="export">
-            <a class="button primary" href="/download?{query_string}" data-show-busy="Preparing figure export...">{escape(t('Export figure'))} {escape(settings.export_format)}</a>
-            <a class="button pro-only" href="/code?{query_string}">{escape(t('Export Python code'))}</a>
-            <a class="button pro-only" href="/stats.csv?{query_string}">{escape(t('Export stat data'))}</a>
+            <a class="button primary" href="/download?{query_string}" download data-download-link>{escape(t('Export figure'))} {escape(settings.export_format)}</a>
+            <a class="button pro-only" href="/code?{query_string}" download data-download-link>{escape(t('Export Python code'))}</a>
+            <a class="button pro-only" href="/stats.csv?{query_string}" download data-download-link>{escape(t('Export stat data'))}</a>
+            <p class="note" id="download-status" role="status">Downloads are saved by your browser.</p>
           </section>
 
           <section class="settings-page">

@@ -280,33 +280,53 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .workspace-empty { width: 100%; padding: 50px 20px; color: var(--muted); text-align: center; }
 .table-workspace, .reference-workspace, .results-workspace { display: none; align-items: flex-start; }
 .table-workspace.active, .reference-workspace.active, .results-workspace.active { display: flex; }
-.table-wrap { width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
-.data-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 12px; }
-.data-table th, .data-table td { padding: 6px 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; }
-.data-table th { position: sticky; top: 0; z-index: 1; background: var(--panel-soft); }
-.data-table tr:nth-child(even) td { background: color-mix(in srgb, var(--panel-soft) 55%, var(--panel)); }
-.data-table input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
-.table-editor { width: 100%; }
-.table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 5px; }
-.table-toolbar .button { flex: 0 0 auto; }
-.new-column-input { width: min(220px, 100%) !important; min-height: 32px !important; padding: 5px 8px !important; }
-.table-note { margin-bottom: 9px; }
+.table-wrap { width: 100%; max-height: calc(100vh - 180px); overflow: auto; border: 1px solid var(--line-strong); background: var(--panel); }
+.data-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; white-space: nowrap; font-size: 12px; }
+.data-table th, .data-table td { height: 31px; padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; }
+.data-table thead th { position: sticky; top: 0; z-index: 4; background: var(--panel-soft); }
+.data-table input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
+.table-editor { width: 100%; min-width: 0; }
+.table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 6px 8px; border: 1px solid var(--line); border-bottom: 0; background: var(--surface); }
+.table-toolbar .button { width: auto; min-height: 30px; flex: 0 0 auto; margin: 0; padding: 5px 9px; }
+.table-toolbar-spacer { flex: 1 1 20px; }
+.table-save-state { color: var(--muted); font-size: 12px; font-weight: 700; }
+.table-editor.dirty .table-save-state { color: #b56600; }
+.new-column-input { width: min(190px, 100%) !important; min-height: 30px !important; padding: 4px 8px !important; border-radius: 3px !important; }
+.formula-bar { display: grid; grid-template-columns: 62px minmax(0, 1fr); min-height: 36px; border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
+.cell-reference { display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--line); background: var(--panel-soft); color: var(--muted); font-size: 12px; font-weight: 700; }
+.formula-bar input { min-height: 34px; padding: 5px 9px; border: 0; border-radius: 0; background: transparent; color: var(--text); }
+.formula-bar input:focus { box-shadow: inset 0 0 0 2px var(--focus); }
+.table-note { margin: 7px 2px 9px; }
+.sheet-highlight-header, .sheet-highlight-cell { position: sticky; left: 0; width: 52px; min-width: 52px; text-align: center !important; }
+.sheet-highlight-header { z-index: 7 !important; }
+.sheet-highlight-cell { z-index: 2; }
+.sheet-corner-header, .sheet-row-header { left: 52px; width: 48px; min-width: 48px; text-align: center !important; }
+.sheet-corner-header { z-index: 6 !important; }
+.sheet-row-header { position: sticky; left: 0; z-index: 3; background: var(--panel-soft); }
+.sheet-row-header button { width: 100%; height: 30px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; }
+.sheet-row-header button:hover, .data-table tr.sheet-row-selected .sheet-row-header button { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.sheet-highlight-cell { text-align: center !important; background: var(--panel-soft); }
+.sheet-column-header { width: 138px; min-width: 138px; }
+.sheet-column-letter { display: block; height: 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 10px; line-height: 16px; text-align: center; }
+.sheet-cell { width: 138px; min-width: 138px; background: var(--panel); }
+.sheet-cell.sheet-cell-selected { box-shadow: inset 0 0 0 2px var(--focus); }
 .data-table .table-header-input,
 .data-table .table-cell-input {
-    width: max(112px, 100%);
+    width: 100%;
+    min-width: 138px;
     min-height: 30px;
     padding: 4px 7px;
-    border: 1px solid transparent;
-    border-radius: 3px;
+    border: 0;
+    border-radius: 0;
     background: transparent;
     color: var(--text);
     cursor: text;
 }
-.data-table .table-header-input { min-width: 130px; font-weight: 700; }
+.data-table .table-header-input { min-height: 30px; font-weight: 700; text-align: center; }
 .data-table .table-header-input:hover,
-.data-table .table-cell-input:hover { border-color: var(--line-strong); background: var(--panel); }
+.data-table .table-cell-input:hover { background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel)); }
 .data-table .table-header-input:focus,
-.data-table .table-cell-input:focus { border-color: var(--focus); background: var(--panel); }
+.data-table .table-cell-input:focus { outline: 0; background: var(--panel); box-shadow: inset 0 0 0 2px var(--focus); }
 .reference-image { display: block; max-width: 100%; max-height: calc(100vh - 100px); margin: 0 auto; object-fit: contain; background: #fff; }
 
 .busy-overlay { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; background: rgba(15, 21, 29, 0.28); backdrop-filter: blur(1px); }
@@ -427,6 +447,135 @@ APP_JS = r"""
         });
     }
 
+    function spreadsheetColumnName(column) {
+        let name = "";
+        let value = Number(column) + 1;
+        while (value > 0) {
+            const remainder = (value - 1) % 26;
+            name = String.fromCharCode(65 + remainder) + name;
+            value = Math.floor((value - 1) / 26);
+        }
+        return name;
+    }
+
+    function setupSpreadsheet() {
+        const editor = document.querySelector(".table-editor");
+        const formula = document.getElementById("sheet-formula-input");
+        const reference = document.getElementById("sheet-cell-reference");
+        const saveState = document.getElementById("table-save-state");
+        let activeCell = null;
+
+        function markDirty() {
+            editor?.classList.add("dirty");
+            if (saveState) saveState.textContent = "Unsaved edits";
+        }
+
+        function cellAt(row, column) {
+            return document.querySelector(
+                "[data-sheet-cell][data-sheet-row='" + row + "'][data-sheet-column='" + column + "']"
+            );
+        }
+
+        function selectCell(cell) {
+            document.querySelectorAll(".sheet-cell-selected").forEach(function (item) {
+                item.classList.remove("sheet-cell-selected");
+            });
+            activeCell = cell;
+            cell.closest(".sheet-cell")?.classList.add("sheet-cell-selected");
+            if (reference) {
+                reference.textContent = spreadsheetColumnName(cell.dataset.sheetColumn) + (Number(cell.dataset.sheetRow) + 1);
+            }
+            if (formula) formula.value = cell.value;
+        }
+
+        function moveFrom(cell, rowDelta, columnDelta) {
+            const row = Math.max(0, Number(cell.dataset.sheetRow) + rowDelta);
+            const column = Math.max(0, Number(cell.dataset.sheetColumn) + columnDelta);
+            const target = cellAt(row, column);
+            if (target) {
+                target.focus();
+                target.select();
+            }
+        }
+
+        document.querySelectorAll("[data-sheet-cell]").forEach(function (cell) {
+            cell.addEventListener("focus", function () { selectCell(cell); });
+            cell.addEventListener("input", function () {
+                if (activeCell === cell && formula) formula.value = cell.value;
+                markDirty();
+            });
+            cell.addEventListener("keydown", function (event) {
+                const movement = {
+                    ArrowUp: [-1, 0],
+                    ArrowDown: [1, 0],
+                    ArrowLeft: [0, -1],
+                    ArrowRight: [0, 1],
+                    Enter: [event.shiftKey ? -1 : 1, 0],
+                }[event.key];
+                if (!movement) return;
+                if ((event.key === "ArrowLeft" && cell.selectionStart) ||
+                    (event.key === "ArrowRight" && cell.selectionEnd !== cell.value.length)) return;
+                event.preventDefault();
+                moveFrom(cell, movement[0], movement[1]);
+            });
+            cell.addEventListener("paste", function (event) {
+                const text = event.clipboardData?.getData("text/plain") || "";
+                if (!text.includes("\t") && !text.includes("\n")) return;
+                event.preventDefault();
+                const rows = text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map(function (line) {
+                    return line.split("\t");
+                });
+                const startRow = Number(cell.dataset.sheetRow);
+                const startColumn = Number(cell.dataset.sheetColumn);
+                rows.forEach(function (values, rowOffset) {
+                    values.forEach(function (value, columnOffset) {
+                        const target = cellAt(startRow + rowOffset, startColumn + columnOffset);
+                        if (target) target.value = value;
+                    });
+                });
+                selectCell(cell);
+                markDirty();
+            });
+        });
+
+        document.querySelectorAll("[data-sheet-row-select]").forEach(function (button) {
+            button.addEventListener("click", function () {
+                const row = button.dataset.sheetRowSelect;
+                document.querySelectorAll(".data-table tbody tr").forEach(function (item, position) {
+                    item.classList.toggle("sheet-row-selected", String(position) === String(row));
+                });
+                const first = cellAt(row, 0);
+                if (first) first.focus();
+            });
+        });
+
+        document.querySelectorAll(".table-header-input").forEach(function (field) {
+            field.addEventListener("input", markDirty);
+        });
+        formula?.addEventListener("input", function () {
+            if (!activeCell) return;
+            activeCell.value = formula.value;
+            markDirty();
+        });
+        formula?.addEventListener("keydown", function (event) {
+            if (event.key !== "Enter" || !activeCell) return;
+            event.preventDefault();
+            activeCell.focus();
+            moveFrom(activeCell, event.shiftKey ? -1 : 1, 0);
+        });
+
+        const firstCell = document.querySelector("[data-sheet-cell]");
+        if (firstCell) selectCell(firstCell);
+    }
+
+    function updateOutlierRemoveButton() {
+        const button = document.getElementById("remove-outliers-button");
+        if (!button) return;
+        const count = document.querySelectorAll("input[data-outlier-choice]:checked").length;
+        button.disabled = count === 0;
+        button.textContent = count ? "Remove checked outliers (" + count + ")" : "Remove checked outliers";
+    }
+
     function openSettings() {
         document.querySelector(".control-tabs")?.setAttribute("hidden", "hidden");
         document.querySelectorAll(".control-page").forEach(function (page) { page.classList.remove("active"); });
@@ -508,7 +657,24 @@ APP_JS = r"""
     });
     document.querySelectorAll("[data-table-name]").forEach(function (field) {
         field.addEventListener("keydown", function (event) {
-            if (event.key === "Enter") event.preventDefault();
+            if (event.key === "Enter" && !field.matches("[data-sheet-cell]")) event.preventDefault();
+        });
+    });
+    setupSpreadsheet();
+
+    document.querySelectorAll("input[data-outlier-choice]").forEach(function (choice) {
+        choice.addEventListener("change", updateOutlierRemoveButton);
+    });
+    updateOutlierRemoveButton();
+
+    document.querySelectorAll("[data-download-link]").forEach(function (link) {
+        link.addEventListener("click", function () {
+            const status = document.getElementById("download-status");
+            if (!status) return;
+            status.textContent = "Download requested. You can continue working while it is prepared.";
+            window.setTimeout(function () {
+                status.textContent = "Downloads are saved by your browser.";
+            }, 3500);
         });
     });
 

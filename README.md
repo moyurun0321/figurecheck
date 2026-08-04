@@ -1,4 +1,4 @@
-# FigureCheck v0.16.0
+# FigureCheck v0.16.1
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -15,7 +15,7 @@ This starter repo is structured as a real project, not a single prototype file.
 - Matplotlib figure canvas embedded inside the app
 - CSV, TSV, and XLSX loading with pandas
 - Blank-table project creation without importing a data file
-- Editable in-app data table and saved FigureCheck projects
+- Spreadsheet-style in-app data table with range paste, keyboard navigation, and saved FigureCheck projects
 - Table row/range selection that can be highlighted on the graph
 - Dockable and floating Data table, Reference, and Comparison panels for multi-view work
 - Multiple X/Y series, categorical splitting, merged groups, and calculated axes
@@ -87,9 +87,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v0.16.0-windows\FigureCheck.exe
-output\FigureCheck-v0.16.0-windows.zip
-output\FigureCheck-v0.16.0-windows.zip.sha256.txt
+output\FigureCheck-v0.16.1-windows\FigureCheck.exe
+output\FigureCheck-v0.16.1-windows.zip
+output\FigureCheck-v0.16.1-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -127,7 +127,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v0.16.0 interface and runs behind
+The public web build keeps the FigureCheck v0.16.1 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
