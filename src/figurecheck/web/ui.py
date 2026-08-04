@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 import json
+from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web.persistence_ui import (
@@ -21,6 +22,10 @@ GOOGLE_TAG = """<!-- Google tag (gtag.js) -->
 
   gtag('config', 'G-G0658477EP');
 </script>"""
+
+
+def load_favicon_png() -> bytes:
+    return (Path(__file__).with_name("static") / "favicon.png").read_bytes()
 
 
 THEME_BOOTSTRAP = """<script>
@@ -2508,6 +2513,9 @@ def page(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" sizes="1024x1024" href="/favicon.png?v={escape(__version__, quote=True)}">
+  <link rel="shortcut icon" type="image/png" href="/favicon.ico?v={escape(__version__, quote=True)}">
+  <link rel="apple-touch-icon" href="/favicon.png?v={escape(__version__, quote=True)}">
 {metadata_html}
   <title>{escape(title)}</title>
   <style>{APP_CSS}{PERSISTENCE_CSS}</style>

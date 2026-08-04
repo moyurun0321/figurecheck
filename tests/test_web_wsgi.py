@@ -45,8 +45,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.0.2",
-        "build": "20260805-000823",
+        "version": "1.0.3",
+        "build": "20260805-001639",
     }
 
 
@@ -180,8 +180,18 @@ def test_production_example_images_are_public_cacheable_pngs():
     assert payload == b"Image not found."
 
 
+def test_production_favicon_supports_explicit_and_browser_fallback_paths():
+    for path in ("/favicon.png", "/favicon.ico"):
+        status, headers, payload = _request(path)
+
+        assert status == "200 OK"
+        assert headers["Content-Type"] == "image/png"
+        assert headers["Cache-Control"] == "public, max-age=604800"
+        assert payload.startswith(b"\x89PNG\r\n\x1a\n")
+
+
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.0.2-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.0.3-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -377,7 +387,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.0.2-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.0.3-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

@@ -60,7 +60,7 @@ from figurecheck.web.tutorials import (
     tutorial_practice,
     tutorial_tour_steps,
 )
-from figurecheck.web.ui import brand_row, build_label, page
+from figurecheck.web.ui import brand_row, build_label, load_favicon_png, page
 from figurecheck.web.projects import restore_web_project, serialize_web_project
 
 WEB_VERSION = __version__
@@ -1971,6 +1971,12 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._send_bytes(sitemap_xml(), "application/xml; charset=utf-8")
             elif parsed.path == "/robots.txt":
                 self._send_bytes(robots_txt(), "text/plain; charset=utf-8")
+            elif parsed.path in {"/favicon.png", "/favicon.ico"}:
+                self._send_bytes(
+                    load_favicon_png(),
+                    "image/png",
+                    cache_control="public, max-age=604800",
+                )
             elif parsed.path == "/reference-image":
                 self._handle_reference_image(query)
             elif parsed.path == "/windows":

@@ -46,6 +46,7 @@ from figurecheck.web.tutorials import (
     render_tutorial_index,
     render_tutorial_page,
 )
+from figurecheck.web.ui import load_favicon_png
 
 StartResponse = Callable[[str, list[tuple[str, str]]], Any]
 
@@ -158,6 +159,14 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             {"status": "ok", "version": WEB_VERSION, "build": BUILD_TIMESTAMP}
         ).encode("utf-8")
         return _response(start_response, payload, "application/json; charset=utf-8")
+
+    if path in {"/favicon.png", "/favicon.ico"}:
+        return _response(
+            start_response,
+            load_favicon_png(),
+            "image/png",
+            cache_control="public, max-age=604800",
+        )
 
     if path == "/project.json":
         session = SESSIONS.get(_first(query, "sid"))
