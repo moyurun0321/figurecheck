@@ -769,6 +769,7 @@ def detect_xy_outliers(
     y_values: np.ndarray | list[float],
     method: OutlierMethod = "Residual 1.5 IQR",
     baseline_y_values: np.ndarray | list[float] | None = None,
+    iqr_multiplier: float = 1.5,
 ) -> OutlierDetection:
     x_original = np.asarray(x_values, dtype=float)
     y_original = np.asarray(y_values, dtype=float)
@@ -830,8 +831,9 @@ def detect_xy_outliers(
     iqr = float(q3 - q1)
     if iqr <= 0:
         return OutlierDetection(method, outlier_mask, None, None, scores)
-    lower = float(q1 - 1.5 * iqr)
-    upper = float(q3 + 1.5 * iqr)
+    multiplier = max(0.1, float(iqr_multiplier))
+    lower = float(q1 - multiplier * iqr)
+    upper = float(q3 + multiplier * iqr)
     outlier_mask[finite_mask] = (residuals < lower) | (residuals > upper)
     scores[finite_mask] = (residuals - float(np.median(residuals))) / iqr
     return OutlierDetection(method, outlier_mask, lower, upper, scores)

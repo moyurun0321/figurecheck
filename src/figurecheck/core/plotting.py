@@ -338,7 +338,13 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
             )
 
     if spec.highlight_outliers:
-        outliers = detect_xy_outliers(baseline_x, baseline_observed_y, spec.outlier_method, baseline_y)
+        outliers = detect_xy_outliers(
+            baseline_x,
+            baseline_observed_y,
+            spec.outlier_method,
+            baseline_y,
+            spec.outlier_iqr_multiplier,
+        )
         if len(outliers.indices) > 0:
             main_ax.scatter(
                 baseline_x[outliers.mask],

@@ -68,6 +68,7 @@ class FigureSpec:
     show_gradient_bounds: bool = False
     highlight_outliers: bool = False
     outlier_method: OutlierMethod = "Residual 1.5 IQR"
+    outlier_iqr_multiplier: float = 1.5
     selected_outlier_rows: tuple[str, ...] = ()
     table_highlight_rows: tuple[str, ...] = ()
     table_highlight_label: str = "Table selection"

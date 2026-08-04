@@ -5,7 +5,7 @@ from dataclasses import replace
 from http import HTTPStatus
 from io import BytesIO
 from typing import Any
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs
 import json
 
 from matplotlib import pyplot as plt
@@ -24,15 +24,18 @@ from figurecheck.web.app import (
     _friendly_error,
     _max_upload_bytes,
     _max_project_bytes,
+    _outlier_action_location,
     _parse_multipart,
     _read_table_bytes,
+    _remove_outlier_rows,
     _render_app_page,
     _render_upload_page,
     _restore_web_session,
+    _restore_outlier_rows,
     _settings_from_query,
     _spec_from_query,
     _stats_csv,
-    _table_formula_error_location,
+    _table_error_location,
     _windows_download_url,
     blank_data_table,
 )
@@ -365,8 +368,8 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
         try:
             _, _, location, _ = _apply_table_query(query)
-        except SpreadsheetFormulaError as exc:
-            return _redirect(start_response, _table_formula_error_location(query, exc))
+        except (SpreadsheetFormulaError, ValueError) as exc:
+            return _redirect(start_response, _table_error_location(query, exc))
         return _redirect(start_response, location)
 
     if path == "/table/autosave":
@@ -399,16 +402,25 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         session = SESSIONS.get(sid)
         if session is None:
             raise ValueError("The data session has expired. Open the data file again.")
-        rows = set(query.get("selected_outlier_rows", []))
-        if rows:
-            df = session["df"]
-            session["df"] = df.loc[~df.index.map(str).isin(rows)].copy()
-        query.pop("selected_outlier_rows", None)
-        query["active_tab"] = ["stats"]
-        location = "/?" + urlencode(
-            [(key, value) for key, values in query.items() for value in values]
+        action = _first(query, "outlier_action", "remove_selected")
+        rows = set(
+            query.get(
+                "suggested_outlier_rows" if action == "remove_all" else "selected_outlier_rows",
+                [],
+            )
         )
-        return _redirect(start_response, location)
+        _remove_outlier_rows(session, rows)
+        return _redirect(start_response, _outlier_action_location(query))
+
+    if path == "/restore-outliers":
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        session = SESSIONS.get(_first(query, "sid"))
+        if session is None:
+            raise ValueError("The data session has expired. Open the data file again.")
+        action = _first(query, "outlier_action", "restore_selected")
+        rows = None if action == "restore_all" else set(query.get("restore_outlier_rows", []))
+        _restore_outlier_rows(session, rows)
+        return _redirect(start_response, _outlier_action_location(query))
 
     return _response(
         start_response,

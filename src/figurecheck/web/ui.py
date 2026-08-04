@@ -313,6 +313,7 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .workspace-tab.figure-frozen::after { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: #7c3aed; content: ""; }
 .workspace-pane-grid { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
 .workspace-pane-grid.multi-pane { grid-template-columns: repeat(var(--pane-count), minmax(0, 1fr)); gap: 1px; background: var(--line); }
+.workspace-pane-grid.four-panes { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .workspace-page { display: none; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: auto; padding: 16px; }
 .workspace-page.active { display: flex; }
 .workspace-pane-grid.multi-pane .workspace-page.active { min-width: 0; background: var(--bg); }
@@ -359,7 +360,17 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .table-editor.dirty .table-save-state { color: #b56600; }
 .table-editor.saving .table-save-state { color: var(--accent); }
 .table-inline-error { max-width: 360px; color: #b42318; font-size: 12px; font-weight: 700; white-space: normal; }
-.new-column-input { width: min(190px, 100%) !important; min-height: 30px !important; padding: 4px 8px !important; border-radius: 3px !important; }
+.button-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+.button-row .button { width: auto; flex: 1 1 150px; margin: 0; }
+.secondary-danger { background: transparent !important; color: var(--danger) !important; }
+.range-control { display: grid; min-width: 0; grid-template-columns: minmax(100px, 1fr) auto; align-items: center; gap: 8px; }
+.range-control input { min-width: 0; }
+.range-control output { min-width: 58px; color: var(--text); font-weight: 700; text-align: right; }
+.removed-outlier-list { max-height: 190px; overflow-y: auto; }
+.removed-outlier-row span, .removed-outlier-row small { display: block; min-width: 0; }
+.removed-outlier-row small { margin-top: 2px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-new-column { background: color-mix(in srgb, var(--panel-soft) 72%, var(--surface)) !important; }
+.sheet-new-column .table-header-input::placeholder { color: var(--muted); font-style: italic; opacity: .9; }
 .sheet-column-actions {
     display: flex;
     min-height: 42px;
@@ -747,8 +758,8 @@ APP_JS = r"""
     const busy = document.getElementById("busy-overlay");
     const busyText = document.getElementById("busy-text");
     let submitTimer = null;
-    const workspacePaneStorageKey = "figurecheck-open-workspace-panes";
     const workspaceSessionId = form?.querySelector("input[name='sid']")?.value || "session";
+    const workspacePaneStorageKey = "figurecheck-open-workspace-panes:" + workspaceSessionId;
     const frozenFigureStorageKey = "figurecheck-frozen-figure:" + workspaceSessionId;
     let openWorkspacePanes = [];
     let focusedWorkspacePane = "figure";
@@ -797,13 +808,14 @@ APP_JS = r"""
 
     function renderWorkspacePanes(panes, focused, persist) {
         const available = availableWorkspaceButtons().map(function (button) { return button.dataset.workspaceTab; });
-        const unique = Array.from(new Set((panes || []).filter(function (name) { return available.includes(name); }))).slice(0, 3);
+        const unique = Array.from(new Set((panes || []).filter(function (name) { return available.includes(name); }))).slice(0, 4);
         if (!unique.length) unique.push(available[0] || "figure");
         openWorkspacePanes = unique;
         focusedWorkspacePane = unique.includes(focused) ? focused : unique[unique.length - 1];
         const grid = document.getElementById("workspace-pane-grid");
         if (grid) {
             grid.classList.toggle("multi-pane", unique.length > 1);
+            grid.classList.toggle("four-panes", unique.length === 4);
             grid.style.setProperty("--pane-count", String(unique.length));
         }
         document.querySelectorAll(".workspace-tab").forEach(function (button) {
@@ -1362,7 +1374,18 @@ APP_JS = r"""
             });
         }
 
+        function nameUsedTrailingColumn() {
+            const header = document.querySelector("[data-sheet-new-column]");
+            const field = header?.querySelector(".table-header-input");
+            if (!header || !field || field.value.trim()) return;
+            const position = Number(header.dataset.sheetColumnHeader);
+            const used = Array.from(document.querySelectorAll("[data-sheet-cell][data-sheet-column='" + position + "']"))
+                .some(function (cell) { return cell.value.trim() !== ""; });
+            if (used) field.value = "Column " + spreadsheetColumnName(position);
+        }
+
         function tablePayload() {
+            nameUsedTrailingColumn();
             prepareTableFields();
             const payload = new URLSearchParams();
             new FormData(form).forEach(function (value, key) {
@@ -1666,6 +1689,14 @@ APP_JS = r"""
         button.textContent = count ? "Remove checked outliers (" + count + ")" : "Remove checked outliers";
     }
 
+    function updateOutlierRestoreButton() {
+        const button = document.getElementById("restore-outliers-button");
+        if (!button) return;
+        const count = document.querySelectorAll("input[data-restore-outlier-choice]:checked").length;
+        button.disabled = count === 0;
+        button.textContent = count ? "Restore checked (" + count + ")" : "Restore checked";
+    }
+
     function openSettings() {
         document.querySelector(".control-tabs")?.setAttribute("hidden", "hidden");
         document.querySelectorAll(".control-page").forEach(function (page) { page.classList.remove("active"); });
@@ -1822,10 +1853,19 @@ APP_JS = r"""
         const layer = document.getElementById("workspace-pane-dialog");
         if (!layer) return;
         const status = document.getElementById("workspace-pane-dialog-status");
-        if (status) status.textContent = openWorkspacePanes.length >= 3 ? "Close a pane before adding another." : "";
+        const choices = Array.from(layer.querySelectorAll("[data-add-workspace-pane]"));
+        choices.forEach(function (choice) {
+            const alreadyOpen = openWorkspacePanes.includes(choice.dataset.addWorkspacePane);
+            choice.disabled = alreadyOpen;
+            choice.title = alreadyOpen ? "This pane is already open." : "Add this pane beside the current panes.";
+        });
+        const availableChoices = choices.filter(function (choice) {
+            return workspacePanelIsAvailable(choice) && !choice.disabled;
+        });
+        if (status) status.textContent = availableChoices.length ? "Your open panes will stay in place." : "All available panes are already open.";
         layer.hidden = false;
         body.classList.add("modal-open");
-        layer.querySelector("[data-add-workspace-pane]")?.focus();
+        availableChoices[0]?.focus();
     }
 
     function closeWorkspacePaneDialog() {
@@ -1843,9 +1883,9 @@ APP_JS = r"""
             closeWorkspacePaneDialog();
             return;
         }
-        if (openWorkspacePanes.length >= 3) {
+        if (openWorkspacePanes.length >= 4) {
             const status = document.getElementById("workspace-pane-dialog-status");
-            if (status) status.textContent = "Up to three panes can be open at once. Close one to continue.";
+            if (status) status.textContent = "Up to four panes can be open at once. Close one to continue.";
             return;
         }
         const next = openWorkspacePanes.concat(name);
@@ -1982,6 +2022,17 @@ APP_JS = r"""
     document.querySelectorAll(".workspace-tab").forEach(function (button) {
         button.addEventListener("click", function () {
             const name = button.dataset.workspaceTab;
+            if (openWorkspacePanes.length > 1) {
+                if (openWorkspacePanes.includes(name)) {
+                    renderWorkspacePanes(openWorkspacePanes, name, true);
+                    if (name !== "data" && typeof window.figurecheckCommitTable === "function") {
+                        window.figurecheckCommitTable(name, true);
+                    }
+                } else {
+                    addWorkspacePane(name);
+                }
+                return;
+            }
             if (name !== "data" && typeof window.figurecheckCommitTable === "function") {
                 renderWorkspacePanes([name], name, true);
                 window.figurecheckCommitTable(name, true).then(function (committed) {
@@ -2062,7 +2113,10 @@ APP_JS = r"""
             if (target.matches("input[name='ui_scale']")) setScale(target.value);
             if (target.matches("input[type='range']")) {
                 const output = document.querySelector("[data-range-output='" + target.name + "']");
-                if (output) output.textContent = Number(target.value).toLocaleString(undefined, { maximumSignificantDigits: 6 });
+                if (output) {
+                    const value = Number(target.value).toLocaleString(undefined, { maximumSignificantDigits: 6 });
+                    output.textContent = target.name === "outlier_iqr_multiplier" ? value + " x IQR" : value;
+                }
             }
             if (target.matches("input[type='text'], input[type='number'], input[type='range'], input[type='color']")) {
                 scheduleSubmit("Updating figure...");
@@ -2075,7 +2129,7 @@ APP_JS = r"""
                 showBusy(submitter.dataset.showBusy || "Updating table...");
                 return;
             }
-            showBusy("Checking figure and fit...");
+            showBusy(submitter instanceof HTMLElement && submitter.dataset.showBusy ? submitter.dataset.showBusy : "Checking figure and fit...");
         });
     }
 
@@ -2093,6 +2147,10 @@ APP_JS = r"""
         choice.addEventListener("change", updateOutlierRemoveButton);
     });
     updateOutlierRemoveButton();
+    document.querySelectorAll("input[data-restore-outlier-choice]").forEach(function (choice) {
+        choice.addEventListener("change", updateOutlierRestoreButton);
+    });
+    updateOutlierRestoreButton();
 
     document.querySelectorAll("[data-download-link]").forEach(function (link) {
         link.addEventListener("click", async function (event) {

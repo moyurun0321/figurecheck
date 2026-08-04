@@ -45,8 +45,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.23.0",
-        "build": "20260804-184509",
+        "version": "0.24.0",
+        "build": "20260804-191340",
     }
 
 
@@ -180,7 +180,7 @@ def test_production_example_images_are_public_cacheable_pngs():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.23.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.24.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -319,7 +319,50 @@ def test_production_outlier_removal_matches_string_and_numeric_row_labels():
 
     assert status == "303 See Other"
     assert list(SESSIONS[sid]["df"].index) == [10, 12]
+    assert list(SESSIONS[sid]["removed_outliers"].index) == [11]
     assert "active_tab=stats" in str(headers["Location"])
+
+    restore_body = urlencode(
+        [
+            ("sid", sid),
+            ("x_col", "x"),
+            ("y_col", "y"),
+            ("outlier_action", "restore_all"),
+        ]
+    ).encode("utf-8")
+    status, headers, _ = _request("/restore-outliers", method="POST", body=restore_body)
+
+    assert status == "303 See Other"
+    assert list(SESSIONS[sid]["df"].index) == [10, 11, 12]
+    assert SESSIONS[sid]["removed_outliers"].empty
+
+
+def test_production_table_error_stays_in_the_active_project():
+    sid = "table-error-test"
+    SESSIONS[sid] = {
+        "df": pd.DataFrame({"X": [1.0], "Y": [2.0]}),
+        "filename": "data.csv",
+    }
+    body = urlencode(
+        [
+            ("sid", sid),
+            ("x_col", "X"),
+            ("y_col", "Y"),
+            ("table_column", "X"),
+            ("table_column", "X"),
+            ("table_row_position", "0"),
+            ("table_cell", "1"),
+            ("table_cell", "2"),
+            ("table_action", "apply"),
+        ]
+    ).encode("utf-8")
+
+    status, headers, _ = _request("/table", method="POST", body=body)
+
+    assert status == "303 See Other"
+    location = str(headers["Location"])
+    assert f"sid={sid}" in location
+    assert "table_error=" in location
 
 
 def test_production_figure_download_returns_a_named_file():
@@ -333,7 +376,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.23.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.24.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

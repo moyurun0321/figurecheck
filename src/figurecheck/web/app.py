@@ -187,6 +187,7 @@ def _create_web_session(
         "filename": filename,
         "table_formulas": {},
         "settings": {"workspace_mode": mode, "language": language, "theme": theme},
+        "removed_outliers": pd.DataFrame(columns=df.columns),
     }
     location = "/?" + urlencode(
         {
@@ -246,6 +247,16 @@ def _unique_row_index(df: pd.DataFrame) -> int:
     return candidate
 
 
+def _unique_column_name(df: pd.DataFrame, preferred: str) -> str:
+    existing = {str(column) for column in df.columns}
+    if preferred not in existing:
+        return preferred
+    counter = 2
+    while f"{preferred} {counter}" in existing:
+        counter += 1
+    return f"{preferred} {counter}"
+
+
 def _updated_table_from_query(
     df: pd.DataFrame,
     query: dict[str, list[str]],
@@ -254,18 +265,35 @@ def _updated_table_from_query(
     preserve_blank_rows: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, str], dict[tuple[str, str], str]]:
     column_names = [name.strip() for name in query.get("table_column", [])]
-    if len(column_names) != len(df.columns):
+    original_column_count = len(df.columns)
+    if len(column_names) not in {original_column_count, original_column_count + 1}:
         raise ValueError("The table columns changed unexpectedly. Reload the page and try again.")
-    if any(not name for name in column_names):
-        raise ValueError("Every table column needs a name.")
-    if len(set(column_names)) != len(column_names):
-        raise ValueError("Table column names must be unique.")
 
     row_positions = query.get("table_row_position", [])
     cells = query.get("table_cell", [])
     expected_cells = len(row_positions) * len(column_names)
     if len(cells) != expected_cells:
         raise ValueError("Some edited table cells were missing. Reload the page and try again.")
+
+    if len(column_names) == original_column_count + 1:
+        new_values = cells[original_column_count:: len(column_names)]
+        new_column_used = bool(column_names[-1]) or any(value.strip() for value in new_values)
+        if new_column_used:
+            if not column_names[-1]:
+                letter = _spreadsheet_column_name(original_column_count)
+                column_names[-1] = _unique_column_name(df, f"Column {letter}")
+        else:
+            cells = [
+                value
+                for position, value in enumerate(cells)
+                if position % len(column_names) != original_column_count
+            ]
+            column_names.pop()
+
+    if any(not name for name in column_names):
+        raise ValueError("Every used table column needs a name.")
+    if len(set(column_names)) != len(column_names):
+        raise ValueError("Table column names must be unique.")
 
     positions: list[int] = []
     for value in row_positions:
@@ -302,8 +330,10 @@ def _updated_table_from_query(
     if not untouched.empty:
         preserved = pd.DataFrame(index=untouched.index)
         for position, name in enumerate(column_names):
-            source = df.columns[position]
-            preserved[name] = untouched[source]
+            if position < original_column_count:
+                preserved[name] = untouched[df.columns[position]]
+            else:
+                preserved[name] = np.nan
         updated = pd.concat([edited, preserved], axis=0)
     else:
         updated = edited
@@ -323,7 +353,8 @@ def _updated_table_from_query(
     elif action == "add_column":
         new_column = _first(query, "new_column").strip()
         if not new_column:
-            raise ValueError("Enter a name for the new column first.")
+            letter = _spreadsheet_column_name(len(updated.columns))
+            new_column = _unique_column_name(updated, f"Column {letter}")
         if new_column in updated.columns:
             raise ValueError(f"A column named '{new_column}' already exists.")
         updated[new_column] = np.nan
@@ -332,7 +363,7 @@ def _updated_table_from_query(
 
     rename_map = {
         str(old): new
-        for old, new in zip(df.columns, column_names, strict=True)
+        for old, new in zip(df.columns, column_names[:original_column_count], strict=True)
         if str(old) != new
     }
     position_set_labels = {str(df.index[position]) for position in positions}
@@ -412,15 +443,64 @@ def _apply_table_query(
     return session, clean_query, location, rename_map
 
 
-def _table_formula_error_location(
+def _table_error_location(
     query: dict[str, list[str]],
-    error: SpreadsheetFormulaError,
+    error: Exception,
 ) -> str:
     cleaned = _clean_table_query(query, {})
     cleaned["table_error"] = [str(error)]
     return "/?" + urlencode(
         [(key, value) for key, values in cleaned.items() for value in values]
     )
+
+
+def _outlier_action_location(query: dict[str, list[str]]) -> str:
+    cleaned = {key: list(values) for key, values in query.items()}
+    for key in (
+        "selected_outlier_rows",
+        "suggested_outlier_rows",
+        "restore_outlier_rows",
+        "outlier_action",
+    ):
+        cleaned.pop(key, None)
+    cleaned["active_tab"] = ["stats"]
+    return "/?" + urlencode(
+        [(key, value) for key, values in cleaned.items() for value in values]
+    )
+
+
+def _remove_outlier_rows(session: dict[str, Any], row_labels: set[str]) -> int:
+    if not row_labels:
+        return 0
+    df = session["df"]
+    mask = df.index.map(str).isin(row_labels)
+    removed = df.loc[mask].copy()
+    if removed.empty:
+        return 0
+    history = session.get("removed_outliers")
+    if not isinstance(history, pd.DataFrame):
+        history = pd.DataFrame(columns=df.columns)
+    session["removed_outliers"] = pd.concat([history, removed], axis=0)
+    session["df"] = df.loc[~mask].copy()
+    return len(removed)
+
+
+def _restore_outlier_rows(session: dict[str, Any], row_labels: set[str] | None) -> int:
+    history = session.get("removed_outliers")
+    if not isinstance(history, pd.DataFrame) or history.empty:
+        return 0
+    mask = np.ones(len(history), dtype=bool) if row_labels is None else history.index.map(str).isin(row_labels)
+    restored = history.loc[mask].copy()
+    if restored.empty:
+        return 0
+    combined = pd.concat([session["df"], restored], axis=0)
+    try:
+        combined = combined.sort_index(kind="stable")
+    except (TypeError, ValueError):
+        pass
+    session["df"] = combined
+    session["removed_outliers"] = history.loc[~mask].copy()
+    return len(restored)
 
 
 def _first(values: dict[str, list[str]], key: str, default_value: str = "") -> str:
@@ -658,6 +738,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         outlier_method=_choice(
             _first(query, "outlier_method", "Residual 1.5 IQR"), OUTLIER_METHODS, "Residual 1.5 IQR"
         ),  # type: ignore[arg-type]
+        outlier_iqr_multiplier=_float_value(query, "outlier_iqr_multiplier", 1.5, 0.5, 5.0),
         selected_outlier_rows=tuple(query.get("selected_outlier_rows", [])),
         table_highlight_rows=tuple(query.get("table_highlight_rows", [])),
         data_color=_first(query, "data_color", "#1f77b4"),
@@ -719,6 +800,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("x_range_min", "" if spec.x_range_min is None else str(spec.x_range_min)),
         ("x_range_max", "" if spec.x_range_max is None else str(spec.x_range_max)),
         ("outlier_method", spec.outlier_method),
+        ("outlier_iqr_multiplier", str(spec.outlier_iqr_multiplier)),
         ("data_color", spec.data_color),
         ("fit_color", spec.fit_color),
         ("outlier_color", spec.outlier_color),
@@ -1015,7 +1097,13 @@ def _statistics_html(
       <p class="note"><a href="/tutorial/uncertainty-calculations">Uncertainty calculation guide</a> &middot; <a href="/tutorial/ib-gradient-uncertainty">IB gradient uncertainty guide</a></p>
     </div>
     """
-    outliers = detect_xy_outliers(x, y, spec.outlier_method, baseline)
+    outliers = detect_xy_outliers(
+        x,
+        y,
+        spec.outlier_method,
+        baseline,
+        spec.outlier_iqr_multiplier,
+    )
     row_labels = clean[COMBINED_ROW_LABEL_COL].astype(str).to_numpy()
     candidates = tuple(row_labels[list(outliers.indices)]) if outliers.indices else ()
     if candidates:
@@ -1097,6 +1185,37 @@ def _comparison_html(
     """
 
 
+def _removed_outliers_html(session: dict[str, Any] | None) -> str:
+    history = (session or {}).get("removed_outliers")
+    if not isinstance(history, pd.DataFrame) or history.empty:
+        return "<p class='muted'>No removed outliers. Removed rows will remain available here.</p>"
+    rows: list[str] = []
+    for index, row in history.iterrows():
+        details = ", ".join(
+            f"{column}={value}"
+            for column, value in row.items()
+            if not pd.isna(value)
+        )
+        if len(details) > 120:
+            details = details[:117] + "..."
+        rows.append(
+            "<label class='check-row removed-outlier-row'>"
+            f"<input type='checkbox' name='restore_outlier_rows' value='{escape(str(index), quote=True)}' "
+            "data-no-auto='true' data-restore-outlier-choice>"
+            f"<span><b>Row {escape(str(index))}</b><small>{escape(details)}</small></span></label>"
+        )
+    return (
+        "<div class='checks removed-outlier-list'>" + "".join(rows) + "</div>"
+        "<div class='button-row'>"
+        "<button class='button' id='restore-outliers-button' type='submit' formaction='/restore-outliers' "
+        "formmethod='post' formnovalidate name='outlier_action' value='restore_selected' "
+        "data-show-busy='Restoring selected rows...' disabled>Restore checked</button>"
+        "<button class='button' type='submit' formaction='/restore-outliers' formmethod='post' formnovalidate "
+        "name='outlier_action' value='restore_all' data-show-busy='Restoring all removed rows...'>Restore all</button>"
+        "</div>"
+    )
+
+
 def _review_html(df: pd.DataFrame, spec: FigureSpec) -> str:
     findings = review_figure(df, spec)
     if not findings:
@@ -1165,6 +1284,18 @@ def _data_table_html(
             f"data-table-name='table_column' data-no-auto='true' value='{escape(column_name, quote=True)}' "
             f"aria-label='Column {position + 1} name'></th>"
         )
+    new_column_position = len(preview.columns)
+    new_column_letter = _spreadsheet_column_name(new_column_position)
+    header_parts.append(
+        "<th class='sheet-column-header sheet-new-column' "
+        f"data-sheet-column-header='{new_column_position}' data-column-name='' data-sheet-new-column>"
+        "<button class='sheet-column-selector' type='button' "
+        f"data-sheet-column-select='{new_column_position}' title='{escape(t('Select this column for the graph'), quote=True)}' "
+        f"aria-label='{escape(t('Select column'), quote=True)} {new_column_letter}'>"
+        f"<span class='sheet-column-letter'>{new_column_letter}</span></button>"
+        "<input class='table-header-input' type='text' data-table-name='table_column' data-no-auto='true' "
+        "value='' placeholder='New column' aria-label='New column name'></th>"
+    )
     header = "".join(header_parts)
     selected = set(spec.table_highlight_rows)
     rows = []
@@ -1184,6 +1315,13 @@ def _data_table_html(
                 f"aria-label='Row {escape(row_label, quote=True)}, {escape(str(column), quote=True)}'>"
                 "<span class='sheet-fill-handle' data-fill-handle draggable='true' aria-hidden='true'></span></td>"
             )
+        cell_html.append(
+            "<td class='sheet-cell sheet-new-column'><input class='table-cell-input' type='text' "
+            "data-table-name='table_cell' data-no-auto='true' value='' data-sheet-cell "
+            f"data-sheet-row='{position}' data-sheet-column='{new_column_position}' "
+            f"aria-label='Row {escape(row_label, quote=True)}, new column'>"
+            "<span class='sheet-fill-handle' data-fill-handle draggable='true' aria-hidden='true'></span></td>"
+        )
         cells = "".join(cell_html)
         rows.append(
             "<tr>"
@@ -1204,9 +1342,6 @@ def _data_table_html(
         "<div class='table-toolbar' role='toolbar' aria-label='Spreadsheet actions'>"
         "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
         "name='table_action' value='add_row' data-table-submit title='Add a row'>+ Row</button>"
-        "<input class='new-column-input' type='text' data-table-name='new_column' data-no-auto='true' placeholder='New column name' aria-label='New column name'>"
-        "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
-        "name='table_action' value='add_column' data-table-submit title='Add a column'>+ Column</button>"
         "<span class='table-toolbar-spacer'></span><span class='table-inline-error' id='table-inline-error' role='alert' hidden></span>"
         "<span class='table-save-state' id='table-save-state'>Saved automatically</span>"
         "</div>"
@@ -1337,7 +1472,14 @@ def _render_app_page(
     all_cols = [str(column) for column in df.columns]
     fit_summary, fit = _fit_summary(df, spec)
     fit_check, fit_state = _fit_check_text(df, spec)
-    stats_overview, outlier_candidates, _ = _statistics_html(df, spec, fit, settings.stats_trend)
+    stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(
+        df, spec, fit, settings.stats_trend
+    )
+    suggested_outlier_fields = "".join(
+        f"<input type='hidden' name='suggested_outlier_rows' value='{escape(row, quote=True)}'>"
+        for row in suggested_outlier_rows
+    )
+    removed_outliers = _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
     findings_html = _review_html(df, spec)
     minimum, maximum = _range_bounds(df, spec)
@@ -1503,6 +1645,7 @@ def _render_app_page(
             <div class="stats-subpage" data-stats-page="outliers">
               <fieldset class="control-section"><legend>{escape(t('Find unusual points'))}</legend>
                 <div class="field-row"><label>{escape(t('Detection method'))}</label><select name="outlier_method">{_options(list(OUTLIER_METHODS), spec.outlier_method)}</select></div>
+                <div class="field-row"><label>IQR distance from fit</label><div class="range-control"><input type="range" name="outlier_iqr_multiplier" min="0.5" max="5" step="0.1" value="{spec.outlier_iqr_multiplier:g}"><output data-range-output="outlier_iqr_multiplier">{spec.outlier_iqr_multiplier:g} x IQR</output></div></div>
                 <p class="note">Candidates are measured relative to the selected trend and are not automatically bad data.</p>
               </fieldset>
               <fieldset class="control-section"><legend>{escape(t('Show on graph'))}</legend>
@@ -1510,7 +1653,12 @@ def _render_app_page(
                 <label class="check-row"><input type="checkbox" name="show_sd" value="1"{_checked_attr(spec.show_standard_deviation_band)}><span>{escape(t('Show fit/trend +/- 1 residual SD'))}</span></label>
                 <label class="check-row"><input type="checkbox" name="show_95" value="1"{_checked_attr(spec.show_standard_error_band)}><span>{escape(t('Show visual 95% residual band'))}</span></label>
               </fieldset>
-              <fieldset class="control-section"><legend>{escape(t('Suggested points'))}</legend><div class="checks">{outlier_candidates}</div><button class="button danger" id="remove-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate data-show-busy="Removing selected rows...">{escape(t('Remove checked outliers'))}</button></fieldset>
+              <fieldset class="control-section"><legend>{escape(t('Suggested points'))}</legend>
+                <div class="checks">{outlier_candidates}</div>{suggested_outlier_fields}
+                <div class="button-row"><button class="button danger" id="remove-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="remove_selected" data-show-busy="Removing selected rows...">{escape(t('Remove checked outliers'))}</button>
+                <button class="button danger secondary-danger" id="remove-all-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="remove_all" data-show-busy="Removing all suggested rows..."{' disabled' if not suggested_outlier_rows else ''}>Remove all suggested</button></div>
+              </fieldset>
+              <fieldset class="control-section"><legend>Removed outliers</legend>{removed_outliers}</fieldset>
             </div>
             <div class="stats-subpage pro-only" data-stats-page="compare">
               <p class="note">Choose two visible series once. FigureCheck runs every comparison only on Series A and Series B.</p>
@@ -1770,6 +1918,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_reference_upload(parse_qs(parsed.query), body)
             elif parsed.path == "/remove":
                 self._handle_remove(body)
+            elif parsed.path == "/restore-outliers":
+                self._handle_restore_outliers(body)
             elif parsed.path == "/project/restore":
                 self._handle_project_restore(body)
             else:
@@ -1818,8 +1968,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
         try:
             _, _, location, _ = _apply_table_query(query)
-        except SpreadsheetFormulaError as exc:
-            self._redirect(_table_formula_error_location(query, exc))
+        except (SpreadsheetFormulaError, ValueError) as exc:
+            self._redirect(_table_error_location(query, exc))
             return
         self._redirect(location)
 
@@ -1851,13 +2001,25 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         session = SESSIONS.get(sid)
         if session is None:
             raise ValueError("The data session has expired. Open the data file again.")
-        rows = set(query.get("selected_outlier_rows", []))
-        if rows:
-            df = session["df"]
-            session["df"] = df.loc[~df.index.map(str).isin(rows)].copy()
-        query.pop("selected_outlier_rows", None)
-        query["active_tab"] = ["stats"]
-        self._redirect("/?" + urlencode([(key, value) for key, values in query.items() for value in values]))
+        action = _first(query, "outlier_action", "remove_selected")
+        rows = set(
+            query.get(
+                "suggested_outlier_rows" if action == "remove_all" else "selected_outlier_rows",
+                [],
+            )
+        )
+        _remove_outlier_rows(session, rows)
+        self._redirect(_outlier_action_location(query))
+
+    def _handle_restore_outliers(self, body: bytes) -> None:
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        session = SESSIONS.get(_first(query, "sid"))
+        if session is None:
+            raise ValueError("The data session has expired. Open the data file again.")
+        action = _first(query, "outlier_action", "restore_selected")
+        rows = None if action == "restore_all" else set(query.get("restore_outlier_rows", []))
+        _restore_outlier_rows(session, rows)
+        self._redirect(_outlier_action_location(query))
 
     def _handle_index(self, query: dict[str, list[str]]) -> None:
         sid = _first(query, "sid")

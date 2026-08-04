@@ -203,6 +203,18 @@ def test_residual_iqr_flags_two_variable_outlier():
     assert 3 in detection.indices
 
 
+def test_residual_iqr_multiplier_controls_detection_distance():
+    x = np.arange(8, dtype=float)
+    y = np.array([0, 1, 2, 3, 4, 5, 6, 10], dtype=float)
+    baseline = np.zeros_like(y)
+
+    narrow = detect_xy_outliers(x, y, "Residual 1.5 IQR", baseline, 0.5)
+    wide = detect_xy_outliers(x, y, "Residual 1.5 IQR", baseline, 2.0)
+
+    assert 7 in narrow.indices
+    assert 7 not in wide.indices
+
+
 def test_trend_band_returns_sorted_residual_band():
     band = trend_band([2, 0, 1, 3], [2, 0, 1.2, 2.8], "residual_sd")
 

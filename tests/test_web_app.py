@@ -433,7 +433,12 @@ def test_web_matches_desktop_shell_and_updates_automatically():
     assert 'data-add-workspace-pane="results"' in html
     assert 'data-close-workspace-pane="figure"' in html
     assert "figurecheck-open-workspace-panes" in html
-    assert "Up to three panes can be open at once" in html
+    assert '"figurecheck-open-workspace-panes:" + workspaceSessionId' in html
+    assert "Up to four panes can be open at once" in html
+    assert "Your open panes will stay in place" in html
+    assert 'grid.classList.toggle("four-panes", unique.length === 4)' in html
+    assert "renderWorkspacePanes(openWorkspacePanes, name, true)" in html
+    assert "window.figurecheckCommitTable(name, true)" in html
     assert 'id="workspace-panel-menu"' not in html
     assert 'id="figure-context-menu"' in html
     assert 'data-figure-action="freeze"' in html
@@ -566,6 +571,10 @@ def test_web_blank_table_page_is_editable_without_a_csv():
     assert "Updating graph from selected columns" in app_html
     assert 'window.location.assign(form.action + "?" + query.toString())' in app_html
     assert app_html.count("formnovalidate") == 3
+    assert "value='add_column'" not in app_html
+    assert "class='new-column-input'" not in app_html
+    assert "data-sheet-new-column" in app_html
+    assert "placeholder='New column'" in app_html
     assert 'id="active-workspace" value="data"' in app_html
 
 
@@ -615,10 +624,14 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
 
     assert "data-no-auto='true' data-outlier-choice" in app_html
     assert 'id="remove-outliers-button"' in app_html
+    assert 'id="remove-all-outliers-button"' in app_html
+    assert 'name="outlier_iqr_multiplier"' in app_html
+    assert "Removed outliers" in app_html
+    assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.23.0-figure.png" in app_html
-    assert "figurecheck-v0.23.0-plot.py" in app_html
+    assert "figurecheck-v0.24.0-figure.png" in app_html
+    assert "figurecheck-v0.24.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -671,6 +684,81 @@ def test_web_table_formulas_calculate_and_remain_editable():
     assert "Enter a value or formula" in html
 
 
+def test_web_spreadsheet_ignores_an_unused_trailing_column():
+    df = pd.DataFrame({"X": [1.0, 2.0], "Y": [3.0, 4.0]})
+    query = {
+        "table_column": ["X", "Y", ""],
+        "table_row_position": ["0", "1"],
+        "table_cell": ["1", "3", "", "2", "4", ""],
+        "table_action": ["apply"],
+    }
+
+    updated, rename_map, formulas = _updated_table_from_query(df, query)
+
+    assert list(updated.columns) == ["X", "Y"]
+    assert rename_map == {}
+    assert formulas == {}
+
+
+def test_web_spreadsheet_creates_a_trailing_column_from_cells_or_header():
+    df = pd.DataFrame({"X": [1.0, 2.0], "Y": [3.0, 4.0]})
+    cell_query = {
+        "table_column": ["X", "Y", ""],
+        "table_row_position": ["0", "1"],
+        "table_cell": ["1", "3", "5", "2", "4", "6"],
+        "table_action": ["apply"],
+    }
+
+    from_cells, _, _ = _updated_table_from_query(df, cell_query)
+    assert from_cells["Column C"].tolist() == [5.0, 6.0]
+
+    header_query = {
+        "table_column": ["X", "Y", "Temperature"],
+        "table_row_position": ["0", "1"],
+        "table_cell": ["1", "3", "", "2", "4", ""],
+        "table_action": ["apply"],
+    }
+    from_header, _, _ = _updated_table_from_query(df, header_query, preserve_blank_rows=True)
+    assert list(from_header.columns) == ["X", "Y", "Temperature"]
+    assert from_header["Temperature"].isna().all()
+
+
+def test_web_legacy_blank_add_column_action_is_safe():
+    df = pd.DataFrame({"X": [1.0], "Y": [2.0]})
+    query = {
+        "table_column": ["X", "Y"],
+        "table_row_position": ["0"],
+        "table_cell": ["1", "2"],
+        "table_action": ["add_column"],
+        "new_column": [""],
+    }
+
+    updated, _, _ = _updated_table_from_query(df, query, preserve_blank_rows=True)
+
+    assert list(updated.columns) == ["X", "Y", "Column C"]
+
+
+def test_web_removed_outliers_section_lists_reversible_rows():
+    df = pd.DataFrame({"x": [1.0, 2.0], "y": [3.0, 40.0]}, index=[10, 11])
+    session = {
+        "removed_outliers": df.loc[[11]].copy(),
+        "table_formulas": {},
+    }
+
+    html = _render_app_page(
+        "restore-rows",
+        df.loc[[10]],
+        {"x_col": ["x"], "y_col": ["y"], "active_tab": ["stats"]},
+        "data.csv",
+        session,
+    ).decode("utf-8")
+
+    assert "Row 11" in html
+    assert "y=40.0" in html
+    assert "id='restore-outliers-button'" in html
+    assert "Restore all" in html
+
+
 def test_python_export_is_available_in_simple_mode():
     df = pd.DataFrame({"x": [1, 2, 3], "y": [2, 4, 8]})
 
@@ -683,4 +771,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.23.0-plot.py"' in python_link
+    assert 'download="figurecheck-v0.24.0-plot.py"' in python_link
