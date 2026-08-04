@@ -13,7 +13,13 @@ services:
     envVars:
       - key: FIGURECHECK_MAX_UPLOAD_MB
         value: "25"
+      - key: FIGURECHECK_MAX_PROJECT_MB
+        value: "64"
       - key: FIGURECHECK_WEB_THREADS
         value: "4"
       - key: FIGURECHECK_REQUEST_TIMEOUT
         value: "180"
+      - key: FIGURECHECK_SUPABASE_URL
+        value: "https://hlmtvesvjaxnjeqartos.supabase.co"
+      - key: FIGURECHECK_SUPABASE_PUBLISHABLE_KEY
+        value: "sb_publishable_zIlrmkkxipH4xKF-dVUZow_eXGo4dTn"

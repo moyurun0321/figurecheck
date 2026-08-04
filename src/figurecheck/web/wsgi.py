@@ -22,10 +22,12 @@ from figurecheck.web.app import (
     _first,
     _friendly_error,
     _max_upload_bytes,
+    _max_project_bytes,
     _parse_multipart,
     _read_table_bytes,
     _render_app_page,
     _render_upload_page,
+    _restore_web_session,
     _settings_from_query,
     _spec_from_query,
     _stats_csv,
@@ -34,6 +36,7 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
+from figurecheck.web.projects import serialize_web_project
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.tutorials import render_tutorial_page
 
@@ -58,9 +61,11 @@ def _security_headers(content_type: str) -> list[tuple[str, str]]:
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data: https://*.google-analytics.com "
                 "https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; "
+                "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com "
+                "https://cdn.jsdelivr.net; "
                 "connect-src 'self' https://*.google-analytics.com https://analytics.google.com "
-                "https://www.googletagmanager.com; form-action 'self'; frame-ancestors 'none'; "
+                "https://www.googletagmanager.com https://*.supabase.co; "
+                "form-action 'self'; frame-ancestors 'none'; "
                 "base-uri 'self'",
             )
         )
@@ -99,13 +104,13 @@ def _redirect(start_response: StartResponse, location: str) -> Iterable[bytes]:
     )
 
 
-def _request_body(environ: dict[str, Any]) -> bytes:
+def _request_body(environ: dict[str, Any], limit: int | None = None) -> bytes:
     raw_length = str(environ.get("CONTENT_LENGTH") or "0")
     try:
         content_length = int(raw_length)
     except ValueError as exc:
         raise ValueError("The upload size could not be read.") from exc
-    limit = _max_upload_bytes()
+    limit = _max_upload_bytes() if limit is None else limit
     if content_length > limit:
         raise UploadTooLargeError(
             f"That upload is too large. The current limit is {limit // (1024 * 1024)} MB."
@@ -143,6 +148,16 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
     if path == "/healthz":
         payload = json.dumps(
             {"status": "ok", "version": WEB_VERSION, "build": BUILD_TIMESTAMP}
+        ).encode("utf-8")
+        return _response(start_response, payload, "application/json; charset=utf-8")
+
+    if path == "/project.json":
+        session = SESSIONS.get(_first(query, "sid"))
+        if session is None:
+            raise ValueError("The data session has expired. Open a saved project or data file again.")
+        payload = json.dumps(
+            serialize_web_project(session, query),
+            ensure_ascii=False,
         ).encode("utf-8")
         return _response(start_response, payload, "application/json; charset=utf-8")
 
@@ -291,7 +306,10 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
 
 def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     path = environ.get("PATH_INFO", "/")
-    body = _request_body(environ)
+    body = _request_body(
+        environ,
+        _max_project_bytes() if path == "/project/restore" else None,
+    )
 
     if path == "/upload":
         files, fields = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)
@@ -306,6 +324,15 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         _, fields = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)
         _, location = _create_web_session(blank_data_table(), "Untitled table", fields)
         return _redirect(start_response, location)
+
+    if path == "/project/restore":
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("That saved project is not valid JSON.") from exc
+        _, location = _restore_web_session(payload)
+        response = json.dumps({"location": location}).encode("utf-8")
+        return _response(start_response, response, "application/json; charset=utf-8")
 
     if path == "/table":
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
@@ -394,11 +421,19 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
         )
     except Exception as exc:
         path = environ.get("PATH_INFO", "/")
-        if method == "GET" and path in {"/download", "/code", "/stats.csv"}:
+        if method == "GET" and path in {"/download", "/code", "/stats.csv", "/project.json"}:
             return _response(
                 start_response,
                 _friendly_error(exc).encode("utf-8"),
                 "text/plain; charset=utf-8",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        if method == "POST" and path == "/project/restore":
+            payload = json.dumps({"error": _friendly_error(exc)}).encode("utf-8")
+            return _response(
+                start_response,
+                payload,
+                "application/json; charset=utf-8",
                 status=HTTPStatus.BAD_REQUEST,
             )
         status = HTTPStatus.BAD_REQUEST if method == "POST" else HTTPStatus.INTERNAL_SERVER_ERROR

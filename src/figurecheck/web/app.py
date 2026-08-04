@@ -49,6 +49,7 @@ from figurecheck.desktop.translations import LANGUAGES, translate
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.tutorials import render_tutorial_page
 from figurecheck.web.ui import brand_row, build_label, page
+from figurecheck.web.projects import restore_web_project, serialize_web_project
 
 WEB_VERSION = __version__
 BUILD_TIMESTAMP = __build_timestamp__
@@ -86,6 +87,15 @@ def _max_upload_bytes() -> int:
     except ValueError:
         configured_mb = DEFAULT_MAX_UPLOAD_MB
     return min(max(configured_mb, 1), 200) * 1024 * 1024
+
+
+def _max_project_bytes() -> int:
+    default_mb = max(64, (_max_upload_bytes() // (1024 * 1024)) * 4)
+    try:
+        configured_mb = int(os.getenv("FIGURECHECK_MAX_PROJECT_MB", default_mb))
+    except ValueError:
+        configured_mb = default_mb
+    return min(max(configured_mb, 8), 200) * 1024 * 1024
 
 
 def _windows_download_url() -> str:
@@ -174,6 +184,22 @@ def _create_web_session(
             "theme": theme,
             "workspace": "data",
         }
+    )
+    return sid, location
+
+
+def _restore_web_session(payload: object) -> tuple[str, str]:
+    df, filename, formulas, reference, query = restore_web_project(payload)
+    fields = {key: values[-1] for key, values in query.items() if values}
+    sid, _ = _create_web_session(df, filename, fields)
+    session = SESSIONS[sid]
+    session["table_formulas"] = formulas
+    if reference:
+        session["reference"] = reference
+    query["sid"] = [sid]
+    query.setdefault("workspace", ["figure"])
+    location = "/?" + urlencode(
+        [(key, value) for key, values in query.items() for value in values]
     )
     return sid, location
 
@@ -1047,6 +1073,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
           <h1>{escape(t('Choose your workspace'))}</h1>
           <p class="startup-intro">{escape(t('Start with the essentials or open the complete FigureCheck toolset. You can change this later in Settings.'))}</p>
           <a class="button tutorial-start-button" href="/tutorial/getting-started">View tutorial</a>
+          <div class="startup-save-actions"><button class="button" id="startup-saves-button" type="button">Open saved work</button><span class="startup-autosave-note">Browser autosave is on</span></div>
           {error_html}
           <form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
             <input type="hidden" name="workspace_mode" id="startup-mode" value="{escape(mode, quote=True)}">
@@ -1400,6 +1427,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_code(query)
             elif parsed.path == "/stats.csv":
                 self._handle_stats(query)
+            elif parsed.path == "/project.json":
+                self._handle_project_json(query)
             elif parsed.path == "/sitemap.xml":
                 self._send_bytes(sitemap_xml(), "application/xml; charset=utf-8")
             elif parsed.path == "/robots.txt":
@@ -1429,7 +1458,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
             parsed = urlparse(self.path)
-            if parsed.path in {"/download", "/code", "/stats.csv"}:
+            if parsed.path in {"/download", "/code", "/stats.csv", "/project.json"}:
                 self._send_bytes(
                     _friendly_error(exc).encode("utf-8"),
                     "text/plain; charset=utf-8",
@@ -1442,10 +1471,15 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         try:
             content_length = int(self.headers.get("Content-Length", "0"))
-            if content_length > _max_upload_bytes():
+            request_limit = (
+                _max_project_bytes()
+                if parsed.path == "/project/restore"
+                else _max_upload_bytes()
+            )
+            if content_length > request_limit:
                 raise ValueError(
                     f"That upload is too large. The current limit is "
-                    f"{_max_upload_bytes() // (1024 * 1024)} MB."
+                    f"{request_limit // (1024 * 1024)} MB."
                 )
             body = self.rfile.read(content_length)
             if parsed.path == "/upload":
@@ -1458,10 +1492,19 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_reference_upload(parse_qs(parsed.query), body)
             elif parsed.path == "/remove":
                 self._handle_remove(body)
+            elif parsed.path == "/project/restore":
+                self._handle_project_restore(body)
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            self._send_html(_render_upload_page(_friendly_error(exc)), HTTPStatus.BAD_REQUEST)
+            if parsed.path == "/project/restore":
+                self._send_bytes(
+                    json.dumps({"error": _friendly_error(exc)}).encode("utf-8"),
+                    "application/json; charset=utf-8",
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            else:
+                self._send_html(_render_upload_page(_friendly_error(exc)), HTTPStatus.BAD_REQUEST)
 
     def _handle_upload(self, body: bytes) -> None:
         files, fields = _parse_multipart(self.headers.get("Content-Type", ""), body)
@@ -1476,6 +1519,17 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         _, fields = _parse_multipart(self.headers.get("Content-Type", ""), body)
         _, location = _create_web_session(blank_data_table(), "Untitled table", fields)
         self._redirect(location)
+
+    def _handle_project_restore(self, body: bytes) -> None:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("That saved project is not valid JSON.") from exc
+        _, location = _restore_web_session(payload)
+        self._send_bytes(
+            json.dumps({"location": location}).encode("utf-8"),
+            "application/json; charset=utf-8",
+        )
 
     def _handle_table(self, body: bytes) -> None:
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
@@ -1602,6 +1656,16 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         payload = _stats_csv(session["df"], session.get("filename"), spec, settings)
         self._send_bytes(payload, "text/csv; charset=utf-8", f"figurecheck-v{WEB_VERSION}-statistics.csv")
 
+    def _handle_project_json(self, query: dict[str, list[str]]) -> None:
+        session = SESSIONS.get(_first(query, "sid"))
+        if session is None:
+            raise ValueError("The data session has expired. Open a saved project or data file again.")
+        payload = serialize_web_project(session, query)
+        self._send_bytes(
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            "application/json; charset=utf-8",
+        )
+
     def _handle_reference_image(self, query: dict[str, list[str]]) -> None:
         session = SESSIONS.get(_first(query, "sid"))
         if not session or not session.get("reference"):
@@ -1652,9 +1716,11 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data: https://*.google-analytics.com "
                 "https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; "
+                "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com "
+                "https://cdn.jsdelivr.net; "
                 "connect-src 'self' https://*.google-analytics.com https://analytics.google.com "
-                "https://www.googletagmanager.com; form-action 'self'; frame-ancestors 'none'; "
+                "https://www.googletagmanager.com https://*.supabase.co; "
+                "form-action 'self'; frame-ancestors 'none'; "
                 "base-uri 'self'",
             )
         if filename:

@@ -236,6 +236,40 @@ TUTORIALS = (
         </section>
         """,
     ),
+    Tutorial(
+        slug="saving-work",
+        title="Save and reopen your FigureCheck work",
+        eyebrow="Saving your work",
+        lead=(
+            "FigureCheck keeps a recent browser copy automatically and lets you create named "
+            "projects, with optional private cloud sync after you sign in."
+        ),
+        content="""
+        <section class="tutorial-section">
+          <h2>What a project includes</h2>
+          <p>A saved project contains the working data table, spreadsheet formulas, graph and fit controls, display preferences, and an optional reference PNG. Opening it creates a fresh FigureCheck session, so it does not depend on the original server session still being active.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Browser autosave</h2>
+          <p>After FigureCheck finishes updating a graph, it stores the latest project in this browser. Open <strong>Saves</strong> and choose the browser autosave to continue.</p>
+          <p class="tutorial-note">Browser saves do not require an account, but clearing site data or using another browser removes access to them. Create a named save when you reach an important stage.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Private cloud saves</h2>
+          <ol>
+            <li>Open <strong>Saves</strong> and choose <strong>Sign in with Google</strong>.</li>
+            <li>Return to the graph and let FigureCheck finish saving.</li>
+            <li>Named projects and the latest autosave then appear under <strong>Cloud saves</strong>.</li>
+          </ol>
+          <p>Sign in with the same Google account on another device to open those projects. Each account can read and change only its own rows in the cloud database.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Know the limits</h2>
+          <p>Cloud projects are limited to 8 MB each. Larger projects still save in the current browser, and FigureCheck clearly reports when the cloud copy was skipped.</p>
+          <p class="tutorial-note tutorial-warning">Autosave protects progress, but it is not a substitute for keeping the original measurements and a documented analysis record.</p>
+        </section>
+        """,
+    ),
 )
 
 

@@ -120,6 +120,42 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
 
 
+def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
+
+    startup_html = _render_upload_page().decode("utf-8")
+    app_html = _render_app_page(
+        "save-session",
+        df,
+        {"x_col": ["x"], "y_col": ["y"]},
+        "data.csv",
+    ).decode("utf-8")
+
+    assert 'id="startup-saves-button"' in startup_html
+    assert 'id="saves-button"' in app_html
+    assert 'id="save-manager"' in app_html
+    assert "figurecheck-projects-v1" in app_html
+    assert "signInWithOAuth" in app_html
+    assert 'provider: "google"' in app_html
+    assert "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" in app_html
+    assert "https://example.supabase.co" in app_html
+    assert "sb_publishable_test" in app_html
+    assert "sb_secret" not in app_html
+
+
+def test_save_manager_omits_supabase_sdk_when_cloud_is_not_configured(monkeypatch):
+    monkeypatch.delenv("FIGURECHECK_SUPABASE_URL", raising=False)
+    monkeypatch.delenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", raising=False)
+
+    html = _render_upload_page().decode("utf-8")
+
+    assert 'id="save-manager"' in html
+    assert "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" not in html
+    assert '"publishableKey": ""' in html
+
+
 def test_named_tutorial_pages_explain_the_main_workflows():
     assert tutorial_slugs() == (
         "getting-started",
@@ -128,6 +164,7 @@ def test_named_tutorial_pages_explain_the_main_workflows():
         "better-graphs",
         "fits-and-statistics",
         "exporting",
+        "saving-work",
     )
     getting_started = render_tutorial_page("getting-started").decode("utf-8")
     data_tutorial = render_tutorial_page("data-and-series").decode("utf-8")
@@ -135,6 +172,7 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     graph_tutorial = render_tutorial_page("better-graphs").decode("utf-8")
     stats_tutorial = render_tutorial_page("fits-and-statistics").decode("utf-8")
     export_tutorial = render_tutorial_page("exporting").decode("utf-8")
+    saving_tutorial = render_tutorial_page("saving-work").decode("utf-8")
 
     assert "Create your first scientific figure" in getting_started
     assert "Start with blank table" in data_tutorial
@@ -142,6 +180,8 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     assert "Final checklist" in graph_tutorial
     assert "ML fit signal" in stats_tutorial
     assert "Export Python code" in export_tutorial
+    assert "Browser autosave" in saving_tutorial
+    assert "private cloud sync" in saving_tutorial
     assert render_tutorial_page("not-a-tutorial") is None
 
 
@@ -280,8 +320,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.17.0-figure.png" in app_html
-    assert "figurecheck-v0.17.0-plot.py" in app_html
+    assert "figurecheck-v0.18.0-figure.png" in app_html
+    assert "figurecheck-v0.18.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -346,4 +386,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.17.0-plot.py"' in python_link
+    assert 'download="figurecheck-v0.18.0-plot.py"' in python_link

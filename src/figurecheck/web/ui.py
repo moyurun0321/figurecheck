@@ -3,6 +3,12 @@ from __future__ import annotations
 from html import escape
 
 from figurecheck import __build_timestamp__, __version__
+from figurecheck.web.persistence_ui import (
+    PERSISTENCE_CSS,
+    PERSISTENCE_JS,
+    persistence_head_html,
+    save_manager_html,
+)
 
 
 GOOGLE_TAG = """<!-- Google tag (gtag.js) -->
@@ -906,14 +912,17 @@ def page(title: str, body: str, *, theme: str = "System", ui_scale: int = 100, m
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>{escape(title)}</title>
-  <style>{APP_CSS}</style>
+  <style>{APP_CSS}{PERSISTENCE_CSS}</style>
+  {persistence_head_html()}
 </head>
 <body class="{safe_mode}">
 {body}
+{save_manager_html()}
 <div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
   <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
 </div>
 <script>{APP_JS}</script>
+<script>{PERSISTENCE_JS}</script>
 </body>
 </html>"""
 
@@ -924,6 +933,8 @@ def brand_row(settings_label: str = "Open settings", tutorial_label: str = "Open
   <span class="brand-title">FigureCheck</span>
   <span class="version-badge">v{escape(__version__)}</span>
   <span class="brand-spacer"></span>
+  <span class="autosave-state" id="autosave-state">Saving locally</span>
+  <button class="toolbar-button" id="saves-button" type="button">Saves</button>
   <a class="icon-button" href="/tutorial/getting-started" title="{escape(tutorial_label)}" aria-label="{escape(tutorial_label)}">?</a>
   <button class="icon-button" id="settings-button" type="button" title="{escape(settings_label)}" aria-label="{escape(settings_label)}">&#9881;</button>
 </div>"""

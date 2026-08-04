@@ -1,26 +1,24 @@
-# FigureCheck v0.17.0 Release Notes
+# FigureCheck v0.18.0 Release Notes
 
-Build timestamp: `20260804-105236`
+Build timestamp: `20260804-114958`
 
-FigureCheck v0.17.0 adds safe spreadsheet calculations, reliable browser exports, and a larger
-beginner-friendly tutorial library.
+FigureCheck v0.18.0 adds resilient browser autosave, named projects, and optional private
+cross-device cloud saves.
 
 ## Release highlights
 
-- Desktop and web tables accept formulas such as `=A1+B1`, `=AVERAGE(A1:A10)`, `=SUM(...)`,
-  `=SQRT(...)`, and other documented arithmetic and summary functions.
-- Formula evaluation uses a restricted parser. It cannot run Python, open files, or access the
-  network, and errors leave the existing working table unchanged.
-- Formulas remain editable after calculation and are retained in saved desktop FigureCheck
-  projects.
-- Export Python code is available in both Simple and Pro mode.
-- Browser exports now validate the response before downloading. Invalid figures display a clear
-  in-app error instead of creating a failed `download.htm` item.
-- Exported figures, Python scripts, and statistics use descriptive versioned filenames.
-- New tutorials explain spreadsheet formulas and practical scientific graph design. The sitemap
-  automatically includes all six tutorial pages.
+- FigureCheck automatically stores the latest completed web project in IndexedDB without
+  requiring an account.
+- Users can create, open, and delete named browser saves from the new **Saves** manager.
+- A project preserves the full working table, spreadsheet formulas, graph controls, preferences,
+  and an optional reference PNG, then restores them into a fresh server session.
+- Optional Google sign-in uses Supabase Auth for private cross-device autosaves and named saves.
+- Supabase row-level security restricts every project read and write to the signed-in owner.
+- Cloud failures never discard a successful browser save, and projects over the 8 MB cloud limit
+  remain available locally with a clear explanation.
+- A new saving tutorial explains autosave, named projects, privacy, restoration, and limits.
 
 ## Distribution note
 
-The public web application and local source use v0.17.0. The Windows package remains the most
-recent separately built desktop artifact until v0.17.0 is rebuilt and signed.
+The public web application and local source use v0.18.0. The Windows package remains the most
+recent separately built desktop artifact until v0.18.0 is rebuilt and signed.

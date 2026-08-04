@@ -44,8 +44,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.17.0",
-        "build": "20260804-105236",
+        "version": "0.18.0",
+        "build": "20260804-114958",
     }
 
 
@@ -60,6 +60,8 @@ def test_production_root_has_windows_download_and_security_headers():
     assert headers["X-Frame-Options"] == "DENY"
     assert "default-src 'self'" in headers["Content-Security-Policy"]
     assert "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com" in headers["Content-Security-Policy"]
+    assert "https://cdn.jsdelivr.net" in headers["Content-Security-Policy"]
+    assert "https://*.supabase.co" in headers["Content-Security-Policy"]
     assert "connect-src 'self' https://*.google-analytics.com" in headers["Content-Security-Policy"]
 
 
@@ -82,6 +84,7 @@ def test_production_named_tutorial_routes_and_entry_button():
         "better-graphs",
         "fits-and-statistics",
         "exporting",
+        "saving-work",
     ):
         status, _, payload = _request(f"/tutorial/{slug}")
         html = payload.decode("utf-8")
@@ -109,9 +112,10 @@ def test_production_sitemap_lists_only_stable_public_pages():
         "https://figurecheck.app/tutorial/data-and-series",
         "https://figurecheck.app/tutorial/spreadsheet-formulas",
         "https://figurecheck.app/tutorial/better-graphs",
-        "https://figurecheck.app/tutorial/fits-and-statistics",
-        "https://figurecheck.app/tutorial/exporting",
-    ]
+            "https://figurecheck.app/tutorial/fits-and-statistics",
+            "https://figurecheck.app/tutorial/exporting",
+            "https://figurecheck.app/tutorial/saving-work",
+        ]
     assert modified == ["2026-08-04"] * len(locations)
     assert b"sid=" not in payload
     assert b"/download" not in payload
@@ -127,7 +131,7 @@ def test_production_sitemap_lists_only_stable_public_pages():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.17.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.18.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -157,6 +161,37 @@ def test_production_upload_limit_returns_friendly_error(monkeypatch):
     assert str(captured["status"]).startswith("413 ")
     assert "That upload is too large" in payload
     assert "Traceback" not in payload
+
+
+def test_project_restore_uses_its_separate_larger_request_limit(monkeypatch):
+    monkeypatch.setenv("FIGURECHECK_MAX_UPLOAD_MB", "1")
+    monkeypatch.setenv("FIGURECHECK_MAX_PROJECT_MB", "8")
+
+    def request_with_length(length: int) -> tuple[str, str]:
+        captured: dict[str, object] = {}
+
+        def start_response(status, headers):
+            captured["status"] = status
+            captured["headers"] = dict(headers)
+
+        environ = {
+            "REQUEST_METHOD": "POST",
+            "PATH_INFO": "/project/restore",
+            "QUERY_STRING": "",
+            "CONTENT_LENGTH": str(length),
+            "CONTENT_TYPE": "application/json",
+            "wsgi.input": BytesIO(b""),
+        }
+        payload = b"".join(application(environ, start_response)).decode("utf-8")
+        return str(captured["status"]), payload
+
+    status, payload = request_with_length(1536 * 1024)
+    assert status.startswith("400 ")
+    assert "valid JSON" in payload
+
+    status, payload = request_with_length(9 * 1024 * 1024)
+    assert status.startswith("413 ")
+    assert "8 MB" in payload
 
 
 def test_production_blank_table_can_be_created_and_edited_without_upload():
@@ -249,7 +284,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.17.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.18.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -311,3 +346,56 @@ def test_production_table_formula_calculates_and_reports_friendly_errors():
         "X": [2.0, 4.0],
         "Y": [10.0, 3.0],
     }
+
+
+def test_production_project_package_restores_after_original_session_is_gone():
+    sid = "project-save-test"
+    SESSIONS[sid] = {
+        "df": pd.DataFrame({"X": [1.0, 2.0], "Y": [3.0, 4.0]}, index=[10, 11]),
+        "filename": "saved.csv",
+        "table_formulas": {("11", "Y"): "=A1+A2"},
+        "settings": {"workspace_mode": "Simple", "theme": "Dark", "language": "English"},
+    }
+
+    status, headers, payload = _request(
+        f"/project.json?sid={sid}&x_col=X&y_col=Y&theme=Dark&title=Saved+graph"
+    )
+
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    project = json.loads(payload)
+    assert project["schema_version"] == 1
+    assert project["query"]["title"] == ["Saved graph"]
+    assert "sid" not in project["query"]
+
+    del SESSIONS[sid]
+    status, headers, payload = _request(
+        "/project/restore",
+        method="POST",
+        body=json.dumps(project).encode("utf-8"),
+        content_type="application/json",
+    )
+
+    assert status == "200 OK"
+    result = json.loads(payload)
+    restored_query = parse_qs(urlparse(result["location"]).query)
+    restored_sid = restored_query["sid"][0]
+    assert restored_query["title"] == ["Saved graph"]
+    pd.testing.assert_frame_equal(
+        SESSIONS[restored_sid]["df"],
+        pd.DataFrame({"X": [1.0, 2.0], "Y": [3.0, 4.0]}, index=[10, 11]),
+    )
+    assert SESSIONS[restored_sid]["table_formulas"] == {("11", "Y"): "=A1+A2"}
+
+
+def test_production_project_restore_returns_json_error():
+    status, headers, payload = _request(
+        "/project/restore",
+        method="POST",
+        body=b"not-json",
+        content_type="application/json",
+    )
+
+    assert status == "400 Bad Request"
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert "valid JSON" in json.loads(payload)["error"]
