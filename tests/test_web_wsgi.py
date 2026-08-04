@@ -3,6 +3,7 @@ from __future__ import annotations
 from io import BytesIO
 import json
 from urllib.parse import parse_qs, urlencode, urlparse
+import xml.etree.ElementTree as ET
 
 import pandas as pd
 
@@ -43,8 +44,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "0.16.2",
-        "build": "20260804-095728",
+        "version": "0.16.3",
+        "build": "20260804-101441",
     }
 
 
@@ -86,8 +87,38 @@ def test_production_named_tutorial_routes_and_entry_button():
     assert payload == b"Tutorial not found."
 
 
+def test_production_sitemap_lists_only_stable_public_pages():
+    status, headers, payload = _request("/sitemap.xml")
+
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "application/xml; charset=utf-8"
+    root = ET.fromstring(payload)
+    namespace = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    locations = [node.text for node in root.findall("sm:url/sm:loc", namespace)]
+    modified = [node.text for node in root.findall("sm:url/sm:lastmod", namespace)]
+    assert locations == [
+        "https://figurecheck.app/",
+        "https://figurecheck.app/tutorial/getting-started",
+        "https://figurecheck.app/tutorial/data-and-series",
+        "https://figurecheck.app/tutorial/fits-and-statistics",
+        "https://figurecheck.app/tutorial/exporting",
+    ]
+    assert modified == ["2026-08-04"] * len(locations)
+    assert b"sid=" not in payload
+    assert b"/download" not in payload
+
+    status, headers, payload = _request("/robots.txt")
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert payload.decode("utf-8") == (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Sitemap: https://figurecheck.app/sitemap.xml\n"
+    )
+
+
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v0.16.2-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v0.16.3-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -209,5 +240,5 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v0.16.2-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v0.16.3-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")

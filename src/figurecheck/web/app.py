@@ -45,6 +45,7 @@ from figurecheck.core.plotting import create_figure
 from figurecheck.core.reviewer import review_figure
 from figurecheck.core.statistics import describe_xy, detect_xy_outliers
 from figurecheck.desktop.translations import LANGUAGES, translate
+from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.tutorials import render_tutorial_page
 from figurecheck.web.ui import brand_row, build_label, page
 
@@ -1339,6 +1340,10 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_code(query)
             elif parsed.path == "/stats.csv":
                 self._handle_stats(query)
+            elif parsed.path == "/sitemap.xml":
+                self._send_bytes(sitemap_xml(), "application/xml; charset=utf-8")
+            elif parsed.path == "/robots.txt":
+                self._send_bytes(robots_txt(), "text/plain; charset=utf-8")
             elif parsed.path == "/reference-image":
                 self._handle_reference_image(query)
             elif parsed.path == "/windows":

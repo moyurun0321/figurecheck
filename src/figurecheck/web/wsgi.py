@@ -32,6 +32,7 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
+from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.tutorials import render_tutorial_page
 
 StartResponse = Callable[[str, list[tuple[str, str]]], Any]
@@ -122,6 +123,20 @@ def _session_spec(query: dict[str, list[str]]):
 def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     path = environ.get("PATH_INFO", "/")
     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+
+    if path == "/sitemap.xml":
+        return _response(
+            start_response,
+            sitemap_xml(),
+            "application/xml; charset=utf-8",
+        )
+
+    if path == "/robots.txt":
+        return _response(
+            start_response,
+            robots_txt(),
+            "text/plain; charset=utf-8",
+        )
 
     if path == "/healthz":
         payload = json.dumps(
