@@ -1,18 +1,14 @@
-# FigureCheck v1.0.0 Release Notes
+# FigureCheck v1.0.1 Release Notes
 
-Build timestamp: `20260804-235101`
+Build timestamp: `20260804-235805`
 
-FigureCheck v1.0.0 establishes the first public release and expands the tutorial library into a connected learning network for scientific plotting and analysis.
+FigureCheck v1.0.1 is a navigation hotfix for the public tutorial release.
 
 ## Release highlights
 
-- Adds seven substantial tutorials covering CSV scatter plots, scatter versus line graphs, scientific axis labels and units, standard deviation versus standard error, R-squared and correlation, residual plots, and t-tests versus Mann-Whitney tests.
-- Gives every new tutorial a tailored, editable hands-on session with guided in-app steps.
-- Organizes all 23 tutorials into six clear topic sections with searchable navigation.
-- Adds contextual related-guide links to every tutorial so readers can continue within the same topic.
-- Adds Article and breadcrumb structured data, canonical URLs, descriptive image metadata, and crawlable internal links.
-- Automatically includes every registered tutorial and its example image in the XML sitemap.
-- Adds the stable Windows download page to the sitemap.
+- Makes the FigureCheck brand name a home link in the editor, tutorial hub, and tutorial pages.
+- Returns directly to the top-level splash screen without preserving the current session URL.
+- Adds keyboard focus styling and an accessible description while retaining the existing header design.
 
 ## Data safety
 
@@ -20,4 +16,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.0.0. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.0 as an executable.
+The public web application and local source use v1.0.1. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.1 as an executable.

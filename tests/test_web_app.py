@@ -371,6 +371,7 @@ def test_tutorials_are_grouped_once_into_clear_sections():
 def test_tutorial_hub_has_search_and_separate_topic_bands():
     html = render_tutorial_index().decode("utf-8")
 
+    assert '<a class="brand-title" href="/"' in html
     assert 'id="tutorial-search" type="search"' in html
     assert "Search by topic, such as uncertainty or outliers" in html
     assert html.count('<section class="tutorial-hub-section"') == 6
@@ -383,6 +384,7 @@ def test_tutorial_hub_has_search_and_separate_topic_bands():
 def test_tutorial_page_only_expands_its_current_topic_section():
     html = render_tutorial_page("uncertainty-calculations").decode("utf-8")
 
+    assert '<a class="brand-title" href="/"' in html
     assert html.count('<details class="tutorial-nav-group"') == 6
     assert html.count('<details class="tutorial-nav-group" open>') == 1
     assert (
@@ -456,7 +458,7 @@ def test_web_matches_desktop_shell_and_updates_automatically():
 
     html = _render_app_page("abc", df, {"x_col": ["x"], "y_col": ["y"]}, "data.csv").decode("utf-8")
 
-    assert 'class="brand-title">FigureCheck' in html
+    assert '<a class="brand-title" href="/"' in html
     assert 'id="settings-button"' in html
     assert 'class="app-shell"' in html
     assert 'class="controls"' in html
@@ -675,8 +677,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.0.0-figure.png" in app_html
-    assert "figurecheck-v1.0.0-plot.py" in app_html
+    assert "figurecheck-v1.0.1-figure.png" in app_html
+    assert "figurecheck-v1.0.1-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -871,4 +873,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.0.0-plot.py"' in python_link
+    assert 'download="figurecheck-v1.0.1-plot.py"' in python_link

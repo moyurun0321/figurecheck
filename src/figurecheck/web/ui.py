@@ -145,7 +145,9 @@ h3 { color: var(--muted); font-size: 12px; margin: 12px 0 7px; }
 }
 .controls-inner { display: flex; min-height: 100%; flex-direction: column; padding: 14px 16px 12px; }
 .brand-row { display: flex; min-height: 38px; flex: 0 0 auto; align-items: center; gap: 8px; margin-bottom: 2px; }
-.brand-title { color: var(--text); font-size: 20px; font-weight: 700; }
+.brand-title { color: var(--text); font-size: 20px; font-weight: 700; text-decoration: none; }
+.brand-title:hover { color: var(--accent); }
+.brand-title:focus-visible { border-radius: 3px; outline: 2px solid var(--focus); outline-offset: 3px; }
 .version-badge {
     padding: 3px 7px;
     border-radius: 6px;
@@ -2530,7 +2532,7 @@ def brand_row(
 ) -> str:
     return f"""
 <div class="brand-row">
-  <span class="brand-title">FigureCheck</span>
+  <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home">FigureCheck</a>
   <span class="version-badge">v{escape(__version__)}</span>
   <span class="brand-spacer"></span>
   <span class="autosave-state" id="autosave-state">Saving locally</span>
