@@ -1,14 +1,15 @@
-# FigureCheck v1.0.1 Release Notes
+# FigureCheck v1.0.2 Release Notes
 
-Build timestamp: `20260804-235805`
+Build timestamp: `20260805-000823`
 
-FigureCheck v1.0.1 is a navigation hotfix for the public tutorial release.
+FigureCheck v1.0.2 fixes independent freeze behavior in multi-Figure workspaces.
 
 ## Release highlights
 
-- Makes the FigureCheck brand name a home link in the editor, tutorial hub, and tutorial pages.
-- Returns directly to the top-level splash screen without preserving the current session URL.
-- Adds keyboard focus styling and an accessible description while retaining the existing header design.
+- Freezing a Figure pane now affects only that pane.
+- Newly added Figure panes always start live and follow the current graph settings.
+- Existing frozen panes remain frozen when another Figure pane is added.
+- The shared Figure toolbar indicates when any pane is frozen and directs users to the relevant pane header.
 
 ## Data safety
 
@@ -16,4 +17,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.0.1. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.1 as an executable.
+The public web application and local source use v1.0.2. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.0.2 as an executable.

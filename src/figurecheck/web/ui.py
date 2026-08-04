@@ -1936,13 +1936,13 @@ APP_JS = r"""
             if (status) status.textContent = "Up to four panes can be open at once. Close one to continue.";
             return;
         }
+        if (workspacePaneKind(paneName) === "figure") {
+            sessionStorage.removeItem(frozenFigureKey(paneName));
+        }
         const next = openWorkspacePanes.concat(paneName);
         renderWorkspacePanes(next, paneName, true);
         closeWorkspacePaneDialog();
-        if (paneName.startsWith("figure-") && !(await freezeFigurePane(paneName))) {
-            renderWorkspacePanes(next.filter(function (pane) { return pane !== paneName; }), focusedWorkspacePane, true);
-            return;
-        }
+        if (workspacePaneKind(paneName) === "figure") syncFrozenFigure(paneName);
         if (paneName !== "data" && next.includes("data") && typeof window.figurecheckCommitTable === "function") {
             const committed = await window.figurecheckCommitTable(paneName, true);
             if (!committed) renderWorkspacePanes(next.filter(function (pane) { return pane !== paneName; }), "data", true);
@@ -1995,7 +1995,7 @@ APP_JS = r"""
             return Boolean(readFrozenFigure(name));
         });
         figureTab?.classList.toggle("figure-frozen", anyFrozen);
-        if (figureTab) figureTab.title = frozen ? "Figure is frozen. Right-click for options." : "Right-click for figure options.";
+        if (figureTab) figureTab.title = anyFrozen ? "A Figure pane is frozen. Right-click its header for options." : "Right-click for figure options.";
         const revert = document.querySelector("[data-figure-action='revert']");
         const follow = document.querySelector("[data-figure-action='follow']");
         if (revert) revert.disabled = !frozen;

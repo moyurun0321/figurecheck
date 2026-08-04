@@ -492,6 +492,9 @@ def test_web_matches_desktop_shell_and_updates_automatically():
     assert 'data-workspace-page="figure-3"' in html
     assert 'data-workspace-page="figure-4"' in html
     assert "freezeFigurePane(paneName)" in html
+    assert 'sessionStorage.removeItem(frozenFigureKey(paneName));' in html
+    assert 'if (workspacePaneKind(paneName) === "figure") syncFrozenFigure(paneName);' in html
+    assert 'paneName.startsWith("figure-") && !(await freezeFigurePane' not in html
     assert 'openWorkspacePanes.includes("figure")' in html
     assert 'target.matches("select[name=\'yerr_col\']")' in html
     assert 'graphType.value = "Error bar"' in html
@@ -677,8 +680,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.0.1-figure.png" in app_html
-    assert "figurecheck-v1.0.1-plot.py" in app_html
+    assert "figurecheck-v1.0.2-figure.png" in app_html
+    assert "figurecheck-v1.0.2-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -873,4 +876,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.0.1-plot.py"' in python_link
+    assert 'download="figurecheck-v1.0.2-plot.py"' in python_link
