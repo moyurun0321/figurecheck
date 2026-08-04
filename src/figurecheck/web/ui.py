@@ -301,8 +301,48 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 
 .workspace { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; background: var(--bg); }
 .workspace-toolbar { display: flex; align-items: center; min-height: 43px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
-.workspace-toolbar strong { margin-right: 8px; color: var(--muted); font-size: 12px; }
+.workspace-tabs { display: flex; min-width: 0; align-self: stretch; align-items: stretch; overflow-x: auto; }
+.workspace-panel-menu { position: relative; z-index: 20; flex: 0 0 auto; margin-right: 6px; }
+.workspace-panel-menu > summary {
+    display: flex;
+    min-height: 32px;
+    padding: 6px 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    background: var(--panel);
+    color: var(--text);
+    list-style: none;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 700;
+}
+.workspace-panel-menu > summary::-webkit-details-marker { display: none; }
+.workspace-panel-menu > summary:hover, .workspace-panel-menu[open] > summary { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.workspace-panel-menu > summary span { font-size: 15px; line-height: 1; transition: transform 140ms ease; }
+.workspace-panel-menu[open] > summary span { transform: rotate(180deg); }
+.workspace-panel-popover {
+    position: absolute;
+    top: calc(100% + 7px);
+    left: 0;
+    width: 245px;
+    padding: 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--panel);
+    box-shadow: 0 12px 30px rgba(15, 23, 42, .2);
+}
+.workspace-panel-popover > strong { display: block; margin: 0 0 3px; color: var(--text); font-size: 13px; }
+.workspace-panel-popover > p { margin: 0 0 9px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.workspace-panel-popover label { display: flex; min-height: 34px; padding: 6px 7px; border-radius: 4px; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; }
+.workspace-panel-popover label:hover { background: var(--panel-soft); }
+.workspace-panel-popover input { width: 16px; height: 16px; accent-color: var(--accent); }
+.workspace-panel-reset { width: 100%; min-height: 32px; margin-top: 7px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); font-size: 12px; }
+.workspace-panel-reset:hover { border-color: var(--accent); color: var(--accent); }
+.workspace-panel-status { display: block; min-height: 15px; margin-top: 6px; color: var(--muted); font-size: 11px; line-height: 1.35; }
 .workspace-tab { min-height: 42px; padding: 9px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); }
+.workspace-tab[hidden] { display: none !important; }
 .workspace-tab:hover { background: var(--accent-soft); color: var(--accent); }
 .workspace-tab.active { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; }
 .workspace-page { display: none; min-height: 0; flex: 1; overflow: auto; padding: 16px; }
@@ -332,12 +372,12 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .formula-bar input { min-height: 34px; padding: 5px 9px; border: 0; border-radius: 0; background: transparent; color: var(--text); }
 .formula-bar input:focus { box-shadow: inset 0 0 0 2px var(--focus); }
 .table-note { margin: 7px 2px 9px; }
-.sheet-highlight-header, .sheet-highlight-cell { position: sticky; left: 0; width: 52px; min-width: 52px; text-align: center !important; }
+.sheet-highlight-header, .sheet-highlight-cell { position: sticky; left: 0; width: 72px; min-width: 72px; text-align: center !important; }
 .sheet-highlight-header { z-index: 7 !important; }
 .sheet-highlight-cell { z-index: 2; }
-.sheet-corner-header, .sheet-row-header { left: 52px; width: 48px; min-width: 48px; text-align: center !important; }
+.sheet-corner-header, .sheet-row-header { left: 72px; width: 48px; min-width: 48px; text-align: center !important; }
 .sheet-corner-header { z-index: 6 !important; }
-.sheet-row-header { position: sticky; left: 0; z-index: 3; background: var(--panel-soft); }
+.sheet-row-header { position: sticky; z-index: 3; background: var(--panel-soft); }
 .sheet-row-header button { width: 100%; height: 30px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; }
 .sheet-row-header button:hover, .data-table tr.sheet-row-selected .sheet-row-header button { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 .sheet-highlight-cell { text-align: center !important; background: var(--panel-soft); }
@@ -620,7 +660,8 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     .tutorial-practice .button { width: 100%; min-width: 0; }
     .download-button { width: 100%; }
     .tab-button { padding-inline: 9px; }
-    .workspace-toolbar strong { display: none; }
+    .workspace-toolbar { padding-inline: 8px; }
+    .workspace-panel-popover { position: fixed; top: 52px; left: 8px; width: min(280px, calc(100vw - 16px)); }
     .workspace-page { padding: 10px; }
 }
 """
@@ -634,6 +675,7 @@ APP_JS = r"""
     const busy = document.getElementById("busy-overlay");
     const busyText = document.getElementById("busy-text");
     let submitTimer = null;
+    const workspacePanelStorageKey = "figurecheck-hidden-workspace-panels";
 
     function showBusy(message) {
         if (!busy) return;
@@ -654,10 +696,64 @@ APP_JS = r"""
         html.style.setProperty("--ui-scale", String(numeric / 100));
     }
 
+    function readHiddenWorkspacePanels() {
+        try {
+            const stored = JSON.parse(localStorage.getItem(workspacePanelStorageKey) || "[]");
+            return new Set(Array.isArray(stored) ? stored.map(String) : []);
+        } catch (_) {
+            return new Set();
+        }
+    }
+
+    function writeHiddenWorkspacePanels(hidden) {
+        try { localStorage.setItem(workspacePanelStorageKey, JSON.stringify(Array.from(hidden))); } catch (_) {}
+    }
+
+    function workspacePanelIsAvailable(button) {
+        return Boolean(button) && !(body.classList.contains("simple-mode") && button.classList.contains("pro-only"));
+    }
+
+    function visibleWorkspaceButtons() {
+        return Array.from(document.querySelectorAll(".workspace-tab")).filter(function (button) {
+            return workspacePanelIsAvailable(button) && !button.hidden;
+        });
+    }
+
+    function syncWorkspacePanelVisibility(activateFallback) {
+        const hidden = readHiddenWorkspacePanels();
+        const available = Array.from(document.querySelectorAll(".workspace-tab")).filter(workspacePanelIsAvailable);
+        if (available.length && !available.some(function (button) { return !hidden.has(button.dataset.workspaceTab); })) {
+            hidden.delete(available[0].dataset.workspaceTab);
+            writeHiddenWorkspacePanels(hidden);
+        }
+        document.querySelectorAll(".workspace-tab").forEach(function (button) {
+            button.hidden = hidden.has(button.dataset.workspaceTab);
+        });
+        document.querySelectorAll("[data-workspace-panel-toggle]").forEach(function (input) {
+            input.checked = !hidden.has(input.dataset.workspacePanelToggle);
+        });
+        if (activateFallback !== false) {
+            const activeName = document.getElementById("active-workspace")?.value;
+            const activeButton = document.querySelector(".workspace-tab[data-workspace-tab='" + activeName + "']");
+            if (!workspacePanelIsAvailable(activeButton) || activeButton?.hidden) {
+                const fallback = visibleWorkspaceButtons()[0];
+                if (fallback) activateWorkspaceTab(fallback.dataset.workspaceTab);
+            }
+        }
+    }
+
+    function showWorkspacePanel(name) {
+        const hidden = readHiddenWorkspacePanels();
+        hidden.delete(String(name));
+        writeHiddenWorkspacePanels(hidden);
+        syncWorkspacePanelVisibility(false);
+    }
+
     function setMode(value) {
         const mode = String(value || "Simple").toLowerCase() === "pro" ? "Pro" : "Simple";
         body.classList.toggle("simple-mode", mode === "Simple");
         body.classList.toggle("pro-mode", mode === "Pro");
+        syncWorkspacePanelVisibility(true);
     }
 
     function activateControlTab(name) {
@@ -673,6 +769,11 @@ APP_JS = r"""
     }
 
     function activateWorkspaceTab(name) {
+        let target = document.querySelector(".workspace-tab[data-workspace-tab='" + name + "']");
+        if (!workspacePanelIsAvailable(target) || target?.hidden) {
+            target = visibleWorkspaceButtons()[0] || null;
+            name = target?.dataset.workspaceTab || "figure";
+        }
         document.querySelectorAll(".workspace-tab").forEach(function (button) {
             button.classList.toggle("active", button.dataset.workspaceTab === name);
         });
@@ -1072,15 +1173,16 @@ APP_JS = r"""
 
         window.figurecheckCommitTable = async function (workspaceName) {
             const saved = await saveTableNow();
-            if (!saved) return;
+            if (!saved) return false;
             if (graphLocation) {
                 const destination = new URL(graphLocation, window.location.origin);
                 destination.searchParams.set("workspace", workspaceName || "figure");
                 showBusy("Refreshing graph from the spreadsheet...");
                 window.location.assign(destination.pathname + destination.search);
-                return;
+                return true;
             }
             activateWorkspaceTab(workspaceName || "figure");
+            return true;
         };
 
         document.querySelectorAll("[data-sheet-cell]").forEach(function (cell) {
@@ -1339,7 +1441,57 @@ APP_JS = r"""
         });
     });
     document.querySelectorAll("[data-open-workspace]").forEach(function (button) {
-        button.addEventListener("click", function () { activateWorkspaceTab(button.dataset.openWorkspace); });
+        button.addEventListener("click", function () {
+            showWorkspacePanel(button.dataset.openWorkspace);
+            activateWorkspaceTab(button.dataset.openWorkspace);
+        });
+    });
+    document.querySelectorAll("[data-workspace-panel-toggle]").forEach(function (input) {
+        input.addEventListener("change", async function () {
+            const name = input.dataset.workspacePanelToggle;
+            const status = document.getElementById("workspace-panel-status");
+            const hidden = readHiddenWorkspacePanels();
+            const activeName = document.getElementById("active-workspace")?.value;
+            if (input.checked) hidden.delete(name); else hidden.add(name);
+            writeHiddenWorkspacePanels(hidden);
+            syncWorkspacePanelVisibility(false);
+
+            if (!visibleWorkspaceButtons().length) {
+                hidden.delete(name);
+                writeHiddenWorkspacePanels(hidden);
+                syncWorkspacePanelVisibility(false);
+                input.checked = true;
+                if (status) status.textContent = "Keep at least one panel visible.";
+                return;
+            }
+
+            if (!input.checked && activeName === name) {
+                const fallback = visibleWorkspaceButtons()[0]?.dataset.workspaceTab || "figure";
+                if (name === "data" && typeof window.figurecheckCommitTable === "function") {
+                    const committed = await window.figurecheckCommitTable(fallback);
+                    if (!committed) {
+                        showWorkspacePanel("data");
+                        activateWorkspaceTab("data");
+                        input.checked = true;
+                        if (status) status.textContent = "The table is still open because its latest edits could not be saved.";
+                        return;
+                    }
+                } else {
+                    activateWorkspaceTab(fallback);
+                }
+            }
+            if (status) status.textContent = input.checked ? "Panel shown." : "Panel hidden. Reopen it here at any time.";
+        });
+    });
+    document.getElementById("workspace-panel-reset")?.addEventListener("click", function () {
+        writeHiddenWorkspacePanels(new Set());
+        syncWorkspacePanelVisibility(true);
+        const status = document.getElementById("workspace-panel-status");
+        if (status) status.textContent = "All available panels are shown.";
+    });
+    document.addEventListener("pointerdown", function (event) {
+        const menu = document.getElementById("workspace-panel-menu");
+        if (menu?.open && !menu.contains(event.target)) menu.open = false;
     });
     document.getElementById("settings-button")?.addEventListener("click", openSettings);
     document.getElementById("settings-back")?.addEventListener("click", closeSettings);
@@ -1457,6 +1609,7 @@ APP_JS = r"""
     activateControlTab(requestedControl || savedControl || "data");
     const savedWorkspace = (function () { try { return sessionStorage.getItem("figurecheck-workspace-tab"); } catch (_) { return null; } })();
     const requestedWorkspace = document.getElementById("active-workspace")?.value;
+    syncWorkspacePanelVisibility(false);
     activateWorkspaceTab(requestedWorkspace || savedWorkspace || "figure");
     const savedStats = (function () { try { return sessionStorage.getItem("figurecheck-stats-tab"); } catch (_) { return null; } })();
     if (savedStats) document.querySelector(".stats-subtab[data-stats-tab='" + savedStats + "']")?.click();

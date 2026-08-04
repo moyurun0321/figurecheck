@@ -1112,7 +1112,9 @@ def _data_table_html(
     df: pd.DataFrame,
     spec: FigureSpec,
     formulas: dict[tuple[str, str], str] | None = None,
+    translate_text: Any | None = None,
 ) -> str:
+    t = translate_text or (lambda text: text)
     preview = df.head(TABLE_PREVIEW_ROWS)
     header = "".join(
         "<th class='sheet-column-header'>"
@@ -1144,7 +1146,9 @@ def _data_table_html(
         rows.append(
             "<tr>"
             f"<td class='sheet-highlight-cell'><input type='checkbox' name='table_highlight_rows' value='{escape(row_label, quote=True)}'"
-            f"{_checked_attr(row_label in selected)} data-no-auto='true' aria-label='Highlight row {escape(row_label, quote=True)}'></td>"
+            f"{_checked_attr(row_label in selected)} data-no-auto='true' "
+            f"title='{escape(t('Highlight this row on the figure'), quote=True)}' "
+            f"aria-label='{escape(t('Highlight row'), quote=True)} {escape(row_label, quote=True)}'></td>"
             f"<th class='sheet-row-header' scope='row' title='Source row: {escape(row_label, quote=True)}'>"
             f"<button type='button' data-sheet-row-select='{position}' aria-label='Select row {position + 1}'>{position + 1}</button>"
             f"<input type='hidden' data-table-name='table_row_position' "
@@ -1166,8 +1170,8 @@ def _data_table_html(
         "</div>"
         "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span>"
         "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Enter a value or formula, such as =AVERAGE(A1:A5)' aria-label='Selected cell value'></div>"
-        "<p class='note table-note'>Select a range to copy or paste it, then drag the blue handle to fill values or formulas. Changes save automatically; opening Figure refreshes the graph.</p>"
-        f"<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr><th class='sheet-highlight-header'>Graph</th><th class='sheet-corner-header'></th>{header}</tr>"
+        f"<p class='note table-note'>{escape(t('Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.'))}</p>"
+        f"<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr><th class='sheet-highlight-header' title='{escape(t('Highlight rows on the figure'), quote=True)}'>{escape(t('Highlight'))}</th><th class='sheet-corner-header'></th>{header}</tr>"
         f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
     )
 
@@ -1461,14 +1465,29 @@ def _render_app_page(
       </aside>
 
       <main class="workspace">
-        <nav class="workspace-toolbar" aria-label="Workspace panels"><strong>{escape(t('Panels'))}</strong>
-          <button class="workspace-tab" type="button" data-workspace-tab="figure">{escape(t('Figure'))}</button>
-          <button class="workspace-tab" type="button" data-workspace-tab="data">{escape(t('Data table'))}</button>
-          <button class="workspace-tab pro-only" type="button" data-workspace-tab="reference">{escape(t('Reference'))}</button>
-          <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
+        <nav class="workspace-toolbar" aria-label="Workspace panels">
+          <details class="workspace-panel-menu" id="workspace-panel-menu">
+            <summary aria-label="{escape(t('Show or hide panels'), quote=True)}">{escape(t('Panels'))}<span aria-hidden="true">&#8964;</span></summary>
+            <div class="workspace-panel-popover">
+              <strong>{escape(t('Visible panels'))}</strong>
+              <p>{escape(t('Choose which workspace sections appear above.'))}</p>
+              <label><input type="checkbox" data-workspace-panel-toggle="figure" data-no-auto="true" checked> {escape(t('Figure'))}</label>
+              <label><input type="checkbox" data-workspace-panel-toggle="data" data-no-auto="true" checked> {escape(t('Data table'))}</label>
+              <label class="pro-only"><input type="checkbox" data-workspace-panel-toggle="reference" data-no-auto="true" checked> {escape(t('Reference'))}</label>
+              <label class="pro-only"><input type="checkbox" data-workspace-panel-toggle="results" data-no-auto="true" checked> {escape(t('Results'))}</label>
+              <button class="workspace-panel-reset" id="workspace-panel-reset" type="button">{escape(t('Show all panels'))}</button>
+              <span class="workspace-panel-status" id="workspace-panel-status" role="status" aria-live="polite"></span>
+            </div>
+          </details>
+          <div class="workspace-tabs">
+            <button class="workspace-tab" type="button" data-workspace-tab="figure">{escape(t('Figure'))}</button>
+            <button class="workspace-tab" type="button" data-workspace-tab="data">{escape(t('Data table'))}</button>
+            <button class="workspace-tab pro-only" type="button" data-workspace-tab="reference">{escape(t('Reference'))}</button>
+            <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
+          </div>
         </nav>
         <section class="workspace-page figure-workspace" data-workspace-page="figure"><div class="figure-surface"><img id="plot-preview" src="/plot?{query_string}" alt="Figure preview"></div></section>
-        <section class="workspace-page table-workspace" data-workspace-page="data">{table_error_html}{_data_table_html(df, spec, table_formulas)}</section>
+        <section class="workspace-page table-workspace" data-workspace-page="data">{table_error_html}{_data_table_html(df, spec, table_formulas, t)}</section>
         <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference">{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
         <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><div style="width:100%">{comparison}</div></section>
       </main>

@@ -368,6 +368,11 @@ def test_web_matches_desktop_shell_and_updates_automatically():
     assert 'data-tab="data"' in html
     assert 'data-tab="stats"' in html
     assert 'data-workspace-tab="data"' in html
+    assert 'id="workspace-panel-menu"' in html
+    assert 'data-workspace-panel-toggle="figure"' in html
+    assert 'data-workspace-panel-toggle="data"' in html
+    assert 'id="workspace-panel-reset"' in html
+    assert "figurecheck-hidden-workspace-panels" in html
     assert "scheduleSubmit" in html
     assert ">Update figure</button>" not in html
 
@@ -473,6 +478,10 @@ def test_web_blank_table_page_is_editable_without_a_csv():
     assert "data-sheet-cell" in app_html
     assert "sheet-formula-input" in app_html
     assert "Editable data spreadsheet" in app_html
+    assert "Use Highlight to mark rows on the figure" in app_html
+    assert "class='sheet-highlight-header'" in app_html
+    assert ">Highlight</th>" in app_html
+    assert ">Graph</th>" not in app_html
     assert app_html.count("formnovalidate") == 3
     assert 'id="active-workspace" value="data"' in app_html
 
@@ -496,8 +505,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert 'id="remove-outliers-button"' in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v0.21.1-figure.png" in app_html
-    assert "figurecheck-v0.21.1-plot.py" in app_html
+    assert "figurecheck-v0.21.2-figure.png" in app_html
+    assert "figurecheck-v0.21.2-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -562,4 +571,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v0.21.1-plot.py"' in python_link
+    assert 'download="figurecheck-v0.21.2-plot.py"' in python_link

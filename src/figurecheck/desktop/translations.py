@@ -919,6 +919,90 @@ for _language, _strings in _BLANK_TABLE_TRANSLATIONS.items():
     TRANSLATIONS[_language].update(_strings)
 
 
+_WORKSPACE_PANEL_TRANSLATIONS = {
+    LANGUAGES[1]: {
+        "Highlight": "強調表示",
+        "Highlight row": "行を強調表示",
+        "Highlight this row on the figure": "この行を図上で強調表示",
+        "Highlight rows on the figure": "図上で行を強調表示",
+        "Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.": "セルを選択してコピー、貼り付け、または連続入力を行います。図上で行を目立たせるには「強調表示」を使用します。変更は自動保存され、「図」を開くとグラフが更新されます。",
+        "Show or hide panels": "パネルを表示または非表示",
+        "Visible panels": "表示するパネル",
+        "Choose which workspace sections appear above.": "上部に表示する作業領域を選択します。",
+        "Show all panels": "すべてのパネルを表示",
+    },
+    LANGUAGES[2]: {
+        "Highlight": "Resaltar",
+        "Highlight row": "Resaltar fila",
+        "Highlight this row on the figure": "Resaltar esta fila en la figura",
+        "Highlight rows on the figure": "Resaltar filas en la figura",
+        "Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.": "Selecciona celdas para copiar, pegar o rellenar. Usa Resaltar para marcar filas en la figura. Los cambios se guardan automáticamente; al abrir Figura se actualiza el gráfico.",
+        "Show or hide panels": "Mostrar u ocultar paneles",
+        "Visible panels": "Paneles visibles",
+        "Choose which workspace sections appear above.": "Elige qué secciones del espacio de trabajo aparecen arriba.",
+        "Show all panels": "Mostrar todos los paneles",
+    },
+    LANGUAGES[3]: {
+        "Highlight": "Surligner",
+        "Highlight row": "Surligner la ligne",
+        "Highlight this row on the figure": "Surligner cette ligne sur la figure",
+        "Highlight rows on the figure": "Surligner des lignes sur la figure",
+        "Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.": "Sélectionnez des cellules à copier, coller ou remplir. Utilisez Surligner pour marquer des lignes sur la figure. Les modifications sont enregistrées automatiquement ; ouvrir Figure actualise le graphique.",
+        "Show or hide panels": "Afficher ou masquer les panneaux",
+        "Visible panels": "Panneaux visibles",
+        "Choose which workspace sections appear above.": "Choisissez les sections de l’espace de travail affichées ci-dessus.",
+        "Show all panels": "Afficher tous les panneaux",
+    },
+    LANGUAGES[4]: {
+        "Highlight": "Hervorheben",
+        "Highlight row": "Zeile hervorheben",
+        "Highlight this row on the figure": "Diese Zeile in der Abbildung hervorheben",
+        "Highlight rows on the figure": "Zeilen in der Abbildung hervorheben",
+        "Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.": "Wählen Sie Zellen zum Kopieren, Einfügen oder Ausfüllen aus. Mit Hervorheben markieren Sie Zeilen in der Abbildung. Änderungen werden automatisch gespeichert; beim Öffnen von Abbildung wird das Diagramm aktualisiert.",
+        "Show or hide panels": "Bereiche ein- oder ausblenden",
+        "Visible panels": "Sichtbare Bereiche",
+        "Choose which workspace sections appear above.": "Wählen Sie, welche Arbeitsbereiche oben angezeigt werden.",
+        "Show all panels": "Alle Bereiche anzeigen",
+    },
+    LANGUAGES[5]: {
+        "Highlight": "突出显示",
+        "Highlight row": "突出显示行",
+        "Highlight this row on the figure": "在图中突出显示此行",
+        "Highlight rows on the figure": "在图中突出显示数据行",
+        "Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.": "选择单元格以复制、粘贴或填充。使用“突出显示”在图中标记数据行。更改会自动保存；打开“图形”会刷新图表。",
+        "Show or hide panels": "显示或隐藏面板",
+        "Visible panels": "可见面板",
+        "Choose which workspace sections appear above.": "选择要在上方显示的工作区部分。",
+        "Show all panels": "显示所有面板",
+    },
+    LANGUAGES[6]: {
+        "Highlight": "突出顯示",
+        "Highlight row": "突出顯示列",
+        "Highlight this row on the figure": "在圖中突出顯示此列",
+        "Highlight rows on the figure": "在圖中突出顯示數據列",
+        "Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.": "選取儲存格以複製、貼上或填滿。使用「突出顯示」在圖中標記數據列。變更會自動儲存；開啟「圖形」會重新整理圖表。",
+        "Show or hide panels": "顯示或隱藏面板",
+        "Visible panels": "可見面板",
+        "Choose which workspace sections appear above.": "選擇要在上方顯示的工作區部分。",
+        "Show all panels": "顯示所有面板",
+    },
+    LANGUAGES[7]: {
+        "Highlight": "हाइलाइट",
+        "Highlight row": "पंक्ति हाइलाइट करें",
+        "Highlight this row on the figure": "इस पंक्ति को चित्र पर हाइलाइट करें",
+        "Highlight rows on the figure": "चित्र पर पंक्तियां हाइलाइट करें",
+        "Select cells to copy, paste, or fill. Use Highlight to mark rows on the figure. Changes save automatically; opening Figure refreshes the graph.": "कॉपी, पेस्ट या भरने के लिए सेल चुनें। चित्र पर पंक्तियों को चिह्नित करने के लिए हाइलाइट का उपयोग करें। बदलाव अपने आप सहेजे जाते हैं; चित्र खोलने पर ग्राफ ताज़ा होता है।",
+        "Show or hide panels": "पैनल दिखाएं या छिपाएं",
+        "Visible panels": "दिखाई देने वाले पैनल",
+        "Choose which workspace sections appear above.": "चुनें कि ऊपर कौन से कार्यक्षेत्र भाग दिखाई दें।",
+        "Show all panels": "सभी पैनल दिखाएं",
+    },
+}
+
+for _language, _strings in _WORKSPACE_PANEL_TRANSLATIONS.items():
+    TRANSLATIONS[_language].update(_strings)
+
+
 TRANSLATABLE_TEXTS = frozenset(
     text for language_strings in TRANSLATIONS.values() for text in language_strings
 )
