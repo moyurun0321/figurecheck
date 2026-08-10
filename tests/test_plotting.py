@@ -316,6 +316,21 @@ def test_outlier_overlay_uses_the_selected_fit_baseline():
     assert "Suggested x-y outliers vs fit (Residual 1.5 IQR)" in labels
 
 
+def test_polynomial_fit_line_uses_dense_curve_instead_of_straight_segments():
+    x = np.linspace(0, 10, 12)
+    y = 0.01 * (x - 5) ** 4 + 2
+    df = pd.DataFrame({"x": x, "y": y})
+
+    fig, fit = create_figure(
+        df,
+        FigureSpec(x_col="x", y_col="y", fit_model="Polynomial", polynomial_degree=4),
+    )
+
+    assert fit is not None
+    fit_line = next(line for line in fig.axes[0].lines if len(line.get_xdata()) >= 400)
+    assert len(fit_line.get_xdata()) >= 400
+
+
 def test_plotted_points_keep_source_metadata_for_canvas_inspection():
     df = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]}, index=["a", "b", "c"])
     spec = FigureSpec(x_col="x", y_col="y")

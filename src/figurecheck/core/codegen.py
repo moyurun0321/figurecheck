@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from textwrap import dedent
 
+from figurecheck.core.fitting import manual_function_python_expression
 from figurecheck.core.models import FigureSpec
 
 
@@ -12,6 +13,11 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
     x_cols = tuple(dict.fromkeys((spec.x_col, *spec.x_cols)))
     analysis_y_col = spec.analysis_y_col or spec.y_col
     y_cols = tuple(dict.fromkeys((spec.y_col, *spec.y_cols, analysis_y_col)))
+    manual_expression = (
+        manual_function_python_expression(spec.manual_function)
+        if spec.fit_model == "Manual function"
+        else "x"
+    )
     if embedded_csv is not None:
         data_loader = f"embedded_csv = {embedded_csv!r}\n        df = pd.read_csv(StringIO(embedded_csv))"
     else:
@@ -25,9 +31,11 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
     return dedent(
         f'''
         from io import StringIO
+        import re
         import numpy as np
         import pandas as pd
         import matplotlib.pyplot as plt
+        from scipy.interpolate import make_lsq_spline
         from scipy.optimize import curve_fit
 
         {data_loader}
@@ -331,19 +339,20 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         fit_label = {spec.fit_label.strip()!r}
         baseline_y = None
         residual_label = "Trend"
+        curve_x = np.linspace(float(np.min(x)), float(np.max(x)), max(400, min(1200, len(x) * 30)))
         if fit_model == "Linear":
             m, b = np.polyfit(x, y, 1)
             y_fit = m * x + b
             baseline_y = y_fit
             residual_label = "Fit"
-            ax.plot(x, y_fit, color=fit_color, linewidth=fit_line_width, label=fit_label or f"y = {{m:.4g}}x + {{b:.4g}}")
+            ax.plot(curve_x, m * curve_x + b, color=fit_color, linewidth=fit_line_width, label=fit_label or f"y = {{m:.4g}}x + {{b:.4g}}")
         elif fit_model == "Polynomial":
             degree = max(2, min({spec.polynomial_degree}, len(x) - 1))
             coeffs = np.polyfit(x, y, degree)
             y_fit = np.polyval(coeffs, x)
             baseline_y = y_fit
             residual_label = "Fit"
-            ax.plot(x, y_fit, color=fit_color, linewidth=fit_line_width, label=fit_label or f"Polynomial degree {{degree}}")
+            ax.plot(curve_x, np.polyval(coeffs, curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or f"Polynomial degree {{degree}}")
         elif fit_model == "Exponential":
             def exponential(x, a, b, c):
                 return a * np.exp(b * x) + c
@@ -351,14 +360,14 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             params, _ = curve_fit(exponential, x, y, p0=p0, maxfev=20000)
             baseline_y = exponential(x, *params)
             residual_label = "Fit"
-            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Exponential fit")
+            ax.plot(curve_x, exponential(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Exponential fit")
         elif fit_model == "Logarithmic" and np.all(x > 0):
             def logarithmic(x, a, b):
                 return a * np.log(x) + b
             params, _ = curve_fit(logarithmic, x, y, p0=(1.0, float(np.mean(y))), maxfev=20000)
             baseline_y = logarithmic(x, *params)
             residual_label = "Fit"
-            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Logarithmic fit")
+            ax.plot(curve_x, logarithmic(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Logarithmic fit")
         elif fit_model == "Power" and np.all(x > 0):
             def power(x, a, b, c):
                 return a * np.power(x, b) + c
@@ -366,7 +375,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             params, _ = curve_fit(power, x, y, p0=p0, maxfev=20000)
             baseline_y = power(x, *params)
             residual_label = "Fit"
-            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Power fit")
+            ax.plot(curve_x, power(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Power fit")
         elif fit_model == "Gaussian":
             def gaussian(x, a, mu, sigma, c):
                 sigma = max(abs(float(sigma)), 1e-9)
@@ -380,7 +389,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             params, _ = curve_fit(gaussian, x, y, p0=p0, maxfev=20000)
             baseline_y = gaussian(x, *params)
             residual_label = "Fit"
-            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Gaussian fit")
+            ax.plot(curve_x, gaussian(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Gaussian fit")
         elif fit_model == "Sine":
             def sine(x, a, f, phi, c):
                 return a * np.sin(2 * np.pi * f * x + phi) + c
@@ -388,22 +397,50 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             params, _ = curve_fit(sine, x, y, p0=p0, maxfev=20000)
             baseline_y = sine(x, *params)
             residual_label = "Fit"
-            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or "Sine fit")
+            ax.plot(curve_x, sine(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Sine fit")
         elif fit_model == "Fourier":
-            def fourier_design_matrix(x, terms):
-                span = float(np.max(x) - np.min(x)) or 1.0
-                phase = 2 * np.pi * (x - float(np.min(x))) / span
+            def fourier_design_matrix(x, terms, origin, span):
+                phase = 2 * np.pi * (x - origin) / span
                 columns = [np.ones_like(x)]
                 for term in range(1, terms + 1):
                     columns.append(np.sin(term * phase))
                     columns.append(np.cos(term * phase))
                 return np.column_stack(columns)
             terms = max(1, min({spec.polynomial_degree}, (len(x) - 2) // 2))
-            design = fourier_design_matrix(x, terms)
+            origin = float(np.min(x))
+            span = float(np.max(x) - np.min(x)) or 1.0
+            design = fourier_design_matrix(x, terms, origin, span)
             params, *_ = np.linalg.lstsq(design, y, rcond=None)
             baseline_y = design @ params
             residual_label = "Fit"
-            ax.plot(x, baseline_y, color=fit_color, linewidth=fit_line_width, label=fit_label or f"Fourier series ({{terms}} terms)")
+            ax.plot(curve_x, fourier_design_matrix(curve_x, terms, origin, span) @ params, color=fit_color, linewidth=fit_line_width, label=fit_label or f"Fourier series ({{terms}} terms)")
+        elif fit_model == "Cubic spline":
+            unique_x, inverse = np.unique(x, return_inverse=True)
+            unique_y = np.bincount(inverse, weights=y) / np.bincount(inverse)
+            boundary_text = {spec.spline_boundaries!r}.strip()
+            if boundary_text:
+                boundaries = [float(value) for value in re.split(r"[,;\\s]+", boundary_text) if value]
+            else:
+                segment_count = min(4, max(1, len(unique_x) // 4))
+                positions = np.linspace(0, len(unique_x) - 1, segment_count + 1)
+                boundaries = list(dict.fromkeys(float(unique_x[int(round(position))]) for position in positions))
+            start, end = boundaries[0], boundaries[-1]
+            selected = (unique_x >= start) & (unique_x <= end)
+            x = unique_x[selected]
+            y = unique_y[selected]
+            interior = boundaries[1:-1]
+            knots = np.asarray([start] * 4 + interior + [end] * 4, dtype=float)
+            spline = make_lsq_spline(x, y, knots, k=3)
+            baseline_y = spline(x)
+            curve_x = np.linspace(start, end, max(400, min(1200, len(x) * 40)))
+            residual_label = "Fit"
+            ax.plot(curve_x, spline(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or f"Cubic spline ({{len(boundaries) - 1}} segments)")
+        elif fit_model == "Manual function":
+            def manual_fitted_y(x):
+                return {manual_expression}
+            baseline_y = np.asarray(manual_fitted_y(x), dtype=float)
+            residual_label = "Function"
+            ax.plot(curve_x, manual_fitted_y(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or {('y = ' + spec.manual_function.strip())!r})
 
         if {spec.show_standard_deviation_band!r}:
             band = residual_band(x, y, "sd", baseline_y)

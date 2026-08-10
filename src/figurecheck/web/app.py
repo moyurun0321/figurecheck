@@ -79,6 +79,8 @@ FIT_MODELS = (
     "Gaussian",
     "Sine",
     "Fourier",
+    "Cubic spline",
+    "Manual function",
 )
 OUTLIER_METHODS = (
     "Residual 1.5 IQR",
@@ -736,6 +738,8 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         graph_type=_choice(_first(query, "graph_type", default_spec.graph_type), GRAPH_TYPES, "Scatter"),  # type: ignore[arg-type]
         fit_model=_choice(_first(query, "fit_model", "None"), FIT_MODELS, "None"),  # type: ignore[arg-type]
         polynomial_degree=_int_value(query, "degree", default_spec.polynomial_degree, 1, 999),
+        spline_boundaries=_first(query, "spline_boundaries", default_spec.spline_boundaries),
+        manual_function=_first(query, "manual_function", default_spec.manual_function),
         fit_label=_first(query, "fit_label"),
         show_residuals=default_spec.show_residuals if initial_request else _checked(query, "show_residuals"),
         title=_first(query, "title", default_spec.title),
@@ -829,6 +833,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("graph_type", spec.graph_type),
         ("fit_model", spec.fit_model),
         ("degree", str(spec.polynomial_degree)),
+        ("spline_boundaries", spec.spline_boundaries),
+        ("manual_function", spec.manual_function),
         ("fit_label", spec.fit_label),
         ("title", spec.title),
         ("x_label", spec.x_label),
@@ -1072,8 +1078,22 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
         clean[COMBINED_Y_COL].to_numpy(dtype=float),
         spec.fit_model,
         spec.polynomial_degree,
+        spec.spline_boundaries,
+        spec.manual_function,
     )
     if fit is None:
+        if spec.fit_model == "Manual function":
+            return (
+                "<p><b>Fit quality</b><br>The manual function could not be drawn. "
+                "Check its syntax and make sure it is defined across the selected X range.</p>",
+                None,
+            )
+        if spec.fit_model == "Cubic spline":
+            return (
+                "<p><b>Fit quality</b><br>The spline could not be fitted. Check that its boundaries "
+                "are ordered, inside the data range, and supported by enough points.</p>",
+                None,
+            )
         return "<p><b>Fit quality</b><br>No fitted line selected.</p>", None
     quality = "Strong fit to the selected data." if (fit.r_squared or 0) >= 0.9 else "Inspect residuals and plot shape."
     html = (
@@ -1847,8 +1867,16 @@ def _render_app_page(
             <div class="field-row"><label>{escape(t('Fit model'))}</label><select name="fit_model">{_options(list(FIT_MODELS), spec.fit_model)}</select></div>
             <div class="fit-complexity" data-fit-complexity data-polynomial-label="{escape(t('Polynomial degree'), quote=True)}" data-fourier-label="{escape(t('Terms'), quote=True)}"{' hidden' if spec.fit_model not in {'Polynomial', 'Fourier'} else ''}><div class="field-row"><label data-fit-complexity-label>{escape(t('Terms') if spec.fit_model == 'Fourier' else t('Polynomial degree'))}</label><input type="number" name="degree" value="{spec.polynomial_degree}" min="1" max="999"></div>
             <p class="note">Above 6 is available, but not recommended unless the data strongly justifies it.</p></div>
+            <div class="fit-model-options" data-spline-options{' hidden' if spec.fit_model != 'Cubic spline' else ''}>
+              <div class="field-row"><label>Spline segment boundaries</label><input type="text" name="spline_boundaries" value="{escape(spec.spline_boundaries, quote=True)}" placeholder="Example: 0, 5, 10, 20"></div>
+              <p class="note">Enter ordered X values. Each adjacent pair defines a segment; the first and last values set the fitted span. Leave blank for automatic segments.</p>
+            </div>
+            <div class="fit-model-options" data-manual-function-options{' hidden' if spec.fit_model != 'Manual function' else ''}>
+              <div class="field-row"><label>Function y =</label><input type="text" name="manual_function" value="{escape(spec.manual_function, quote=True)}" placeholder="Example: sin(x) + 0.5*x"></div>
+              <p class="note">Use x with arithmetic, powers, sin, cos, tan, exp, ln/log, log10, sqrt, abs, pi, or e.</p>
+            </div>
             <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>
-            <button class="button pro-only" type="button" data-copy-fit="{escape(fit.equation if fit else '', quote=True)}">{escape(t('Copy fitted function'))}</button>
+            <button class="button" type="button" data-copy-fit="{escape((fit.copy_text or fit.equation) if fit else '', quote=True)}"{' disabled' if fit is None else ''}>{escape(t('Copy fitted function'))}</button>
             <label class="check-row"><input type="checkbox" name="show_residuals" value="1"{_checked_attr(spec.show_residuals)}><span>{escape(t('Show residuals'))}</span></label>
             <p class="note">The machine-learning fit check estimates whether a polynomial or Fourier fit is underfitting or overfitting the selected data.</p>
             <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>

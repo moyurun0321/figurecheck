@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -63,6 +64,8 @@ def test_web_query_round_trips_basic_spec():
         "group_merge_rules": ["Animals::A||B"],
         "fit_model": ["Linear"],
         "degree": ["3"],
+        "spline_boundaries": ["0, 1, 2"],
+        "manual_function": ["sin(x)"],
         "show_residuals": ["1"],
         "x_calc_op": ["/"],
         "x_calc_col": ["y1"],
@@ -86,6 +89,8 @@ def test_web_query_round_trips_basic_spec():
     assert spec.group_merge_rules == (("Animals", ("A", "B")),)
     assert spec.fit_model == "Linear"
     assert spec.polynomial_degree == 3
+    assert spec.spline_boundaries == "0, 1, 2"
+    assert spec.manual_function == "sin(x)"
     assert spec.show_residuals is True
     assert spec.x_calc_op == "/"
     assert spec.x_calc_col == "y1"
@@ -99,6 +104,8 @@ def test_web_query_round_trips_basic_spec():
     assert "group_col=group" in _query_from_spec("abc", spec)
     assert "group_values=A" in _query_from_spec("abc", spec)
     assert "group_label=Merged" in _query_from_spec("abc", spec)
+    assert "spline_boundaries=0%2C+1%2C+2" in _query_from_spec("abc", spec)
+    assert "manual_function=sin%28x%29" in _query_from_spec("abc", spec)
     assert "group_merge_rules=Animals%3A%3AA%7C%7CB" in _query_from_spec("abc", spec)
     assert "x_calc_op=%2F" in _query_from_spec("abc", spec)
     assert "x_transform=log10%28x%29" in _query_from_spec("abc", spec)
@@ -130,10 +137,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.0.5">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.0.5">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.0.5">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.0.5" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.1.0">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.1.0">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.1.0">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.1.0" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -685,8 +692,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.0.5-figure.png" in app_html
-    assert "figurecheck-v1.0.5-plot.py" in app_html
+    assert "figurecheck-v1.1.0-figure.png" in app_html
+    assert "figurecheck-v1.1.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -794,6 +801,52 @@ def test_fit_complexity_control_only_appears_for_models_that_use_it(
     assert f"data-fit-complexity-label>{label}</label>" in html
     assert "syncFitComplexityControl" in html
     assert "select[name='fit_model']" in html
+
+
+@pytest.mark.parametrize(
+    ("fit_model", "visible_control", "hidden_control"),
+    [
+        ("Cubic spline", "data-spline-options>", "data-manual-function-options hidden"),
+        ("Manual function", "data-manual-function-options>", "data-spline-options hidden"),
+        ("Linear", "data-spline-options hidden", "data-manual-function-options hidden"),
+    ],
+)
+def test_fit_model_specific_inputs_only_appear_when_relevant(
+    fit_model: str,
+    visible_control: str,
+    hidden_control: str,
+):
+    df = pd.DataFrame({"x": np.linspace(0, 10, 12), "y": np.linspace(1, 5, 12)})
+
+    html = _render_app_page(
+        f"fit-options-{fit_model}",
+        df,
+        {"x_col": ["x"], "y_col": ["y"], "fit_model": [fit_model], "active_tab": ["fit"]},
+        "data.csv",
+    ).decode("utf-8")
+
+    assert visible_control in html
+    assert hidden_control in html
+    assert 'name="spline_boundaries"' in html
+    assert 'name="manual_function"' in html
+    assert 'class="button" type="button" data-copy-fit=' in html
+    assert 'class="button pro-only" type="button" data-copy-fit=' not in html
+
+
+def test_web_text_inputs_wait_for_change_before_updating_figure():
+    df = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 4.0, 6.0]})
+
+    html = _render_app_page(
+        "deferred-text-update",
+        df,
+        {"x_col": ["x"], "y_col": ["y"], "active_tab": ["fit"]},
+        "data.csv",
+    ).decode("utf-8")
+
+    assert "input[type='range'], input[type='color']" in html
+    assert "input[type='text'], input[type='number'], input[type='range']" not in html
+    assert 'event.key === "Enter"' in html
+    assert "target.matches(\"input[type='text'], input[type='number']\")" in html
 
 
 def test_web_table_update_converts_entered_values_and_preserves_unshown_rows():
@@ -930,4 +983,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.0.5-plot.py"' in python_link
+    assert 'download="figurecheck-v1.1.0-plot.py"' in python_link

@@ -22,6 +22,47 @@ def test_polynomial_fit_returns_degree_three_params():
     assert len(fit.params) == 3
     assert fit.r_squared is not None
     assert fit.r_squared > 0.999999
+    assert len(fit.curve_x) >= 400
+    assert len(fit.curve_y) == len(fit.curve_x)
+
+
+def test_polynomial_copy_keeps_reproducible_precision():
+    x = np.linspace(-2, 2, 13)
+    y = 1.234567890123 * x**2 - 0.765432109876 * x + 4.56789012345
+
+    fit = fit_curve(x, y, "Polynomial", polynomial_degree=2)
+
+    assert fit is not None
+    assert "1.23456789012" in fit.copy_text
+    assert "np.polyval" in fit.copy_text
+
+
+def test_manual_function_is_evaluated_safely_and_drawn_smoothly():
+    x = np.linspace(0, 2 * np.pi, 12)
+    y = np.sin(x) + 0.5 * x
+
+    fit = fit_curve(x, y, "Manual function", manual_function="sin(x) + 0.5*x")
+
+    assert fit is not None
+    assert fit.r_squared is not None and fit.r_squared > 0.999999
+    assert len(fit.curve_x) >= 400
+    assert "def fitted_y" in fit.copy_text
+    assert fit_curve(x, y, "Manual function", manual_function="__import__('os').system('dir')") is None
+
+
+def test_cubic_spline_uses_user_segment_boundaries():
+    x = np.linspace(0, 12, 25)
+    y = np.sin(x / 2) + x / 5
+
+    fit = fit_curve(x, y, "Cubic spline", spline_boundaries="2, 5, 8, 10")
+
+    assert fit is not None
+    assert fit.x_sorted[0] >= 2
+    assert fit.x_sorted[-1] <= 10
+    assert fit.curve_x[0] == 2
+    assert fit.curve_x[-1] == 10
+    assert "3 segments" in fit.equation
+    assert "BSpline" in fit.copy_text
 
 
 def test_polynomial_fit_allows_degree_above_ten():

@@ -133,7 +133,14 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
     y_series = y_series_columns(spec.y_col, spec.y_cols, analysis_y_col)
     hidden_series = set(spec.hidden_series)
 
-    fit = fit_curve(x, y, spec.fit_model, spec.polynomial_degree)
+    fit = fit_curve(
+        x,
+        y,
+        spec.fit_model,
+        spec.polynomial_degree,
+        spec.spline_boundaries,
+        spec.manual_function,
+    )
     scale = max(spec.scale, 0.1)
     font_size = _px_to_points(spec.font_size)
     marker_size = 4 * scale
@@ -388,12 +395,19 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
         for series_col, display_label, group_data, color, grouped_by_category in plotted_series:
             series_x = group_data[COMBINED_X_COL].to_numpy(dtype=float)
             series_y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
-            series_fit = fit_curve(series_x, series_y, spec.fit_model, spec.polynomial_degree)
+            series_fit = fit_curve(
+                series_x,
+                series_y,
+                spec.fit_model,
+                spec.polynomial_degree,
+                spec.spline_boundaries,
+                spec.manual_function,
+            )
             if series_fit is None:
                 continue
             main_ax.plot(
-                series_fit.x_sorted,
-                series_fit.y_fit,
+                series_fit.curve_x,
+                series_fit.curve_y,
                 color=spec.fit_color if spec.fit_color and display_label == selected_display_label else color,
                 linewidth=fit_line_width,
                 label=_fit_label(

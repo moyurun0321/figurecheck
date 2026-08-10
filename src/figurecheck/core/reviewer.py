@@ -116,6 +116,8 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
             selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),
             spec.fit_model,
             spec.polynomial_degree,
+            spec.spline_boundaries,
+            spec.manual_function,
         )
 
         if fit is not None and fit.pearson_r is not None and abs(fit.pearson_r) < 0.75:

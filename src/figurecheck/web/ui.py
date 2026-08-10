@@ -298,6 +298,7 @@ input[type="range"] { width: 100%; min-height: 20px; accent-color: var(--accent)
 .axis-range-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .axis-range-heading span { color: var(--muted); font-size: 11px; }
 .fit-complexity[hidden] { display: none !important; }
+.fit-model-options[hidden] { display: none !important; }
 .dual-range { position: relative; height: 32px; margin: 5px 4px 2px; }
 .dual-range-track { position: absolute; top: 13px; right: 0; left: 0; height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--line-strong) 0 var(--range-start), var(--accent) var(--range-start) var(--range-end), var(--line-strong) var(--range-end) 100%); }
 .dual-range input[type="range"] { position: absolute; inset: 0; height: 32px; margin: 0; pointer-events: none; appearance: none; background: transparent; }
@@ -2176,10 +2177,14 @@ APP_JS = r"""
         if (!form) return;
         const fitModel = form.querySelector("select[name='fit_model']");
         const complexity = form.querySelector("[data-fit-complexity]");
+        const splineOptions = form.querySelector("[data-spline-options]");
+        const manualOptions = form.querySelector("[data-manual-function-options]");
         const label = complexity?.querySelector("[data-fit-complexity-label]");
         if (!fitModel || !complexity) return;
         const applicable = fitModel.value === "Polynomial" || fitModel.value === "Fourier";
         complexity.hidden = !applicable;
+        if (splineOptions) splineOptions.hidden = fitModel.value !== "Cubic spline";
+        if (manualOptions) manualOptions.hidden = fitModel.value !== "Manual function";
         if (label) {
             label.textContent = fitModel.value === "Fourier"
                 ? complexity.dataset.fourierLabel
@@ -2279,6 +2284,17 @@ APP_JS = r"""
     });
 
     if (form) {
+        form.addEventListener("keydown", function (event) {
+            const target = event.target;
+            if (
+                event.key === "Enter"
+                && target instanceof HTMLInputElement
+                && target.matches("input[type='text'], input[type='number']")
+            ) {
+                event.preventDefault();
+                scheduleSubmit("Updating figure...");
+            }
+        });
         form.addEventListener("change", function (event) {
             const target = event.target;
             if (!(target instanceof HTMLElement) || target.dataset.noAuto === "true") return;
@@ -2303,7 +2319,7 @@ APP_JS = r"""
                     output.textContent = target.name === "outlier_iqr_multiplier" ? value + " x IQR" : value;
                 }
             }
-            if (target.matches("input[type='text'], input[type='number'], input[type='range'], input[type='color']")) {
+            if (target.matches("input[type='range'], input[type='color']")) {
                 scheduleSubmit("Updating figure...");
             }
         });

@@ -20,6 +20,8 @@ FitModel = Literal[
     "Gaussian",
     "Sine",
     "Fourier",
+    "Cubic spline",
+    "Manual function",
 ]
 Severity = Literal["error", "warning", "info"]
 AxisOperation = Literal["None", "+", "-", "*", "/"]
@@ -60,6 +62,8 @@ class FigureSpec:
     graph_type: GraphType = "Scatter"
     fit_model: FitModel = "None"
     polynomial_degree: int = 2
+    spline_boundaries: str = ""
+    manual_function: str = ""
     fit_label: str = ""
     show_residuals: bool = False
     title: str = ""
@@ -107,6 +111,9 @@ class FitResult:
     r_squared: float | None
     pearson_r: float | None
     equation: str
+    curve_x: list[float]
+    curve_y: list[float]
+    copy_text: str = ""
 
 
 @dataclass(frozen=True)

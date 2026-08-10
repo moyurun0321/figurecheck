@@ -48,3 +48,41 @@ def test_codegen_preserves_y_range_legend_and_outlier_baseline() -> None:
     assert "outlier_baseline = baseline_y if False else None" in script
     assert "ax.legend(loc='lower right'" in script
     compile(script, "generated_figure.py", "exec")
+
+
+def test_codegen_draws_dense_polynomial_curve() -> None:
+    script = generate_matplotlib_script(
+        "measurements.csv",
+        FigureSpec(x_col="x", y_col="y", fit_model="Polynomial", polynomial_degree=4),
+    )
+
+    assert "curve_x = np.linspace" in script
+    assert "np.polyval(coeffs, curve_x)" in script
+    compile(script, "generated_figure.py", "exec")
+
+
+def test_codegen_supports_spline_and_safe_manual_functions() -> None:
+    spline_script = generate_matplotlib_script(
+        "measurements.csv",
+        FigureSpec(
+            x_col="x",
+            y_col="y",
+            fit_model="Cubic spline",
+            spline_boundaries="0, 5, 10",
+        ),
+    )
+    manual_script = generate_matplotlib_script(
+        "measurements.csv",
+        FigureSpec(
+            x_col="x",
+            y_col="y",
+            fit_model="Manual function",
+            manual_function="sin(x) + 0.5*x",
+        ),
+    )
+
+    assert "make_lsq_spline" in spline_script
+    assert "boundary_text = '0, 5, 10'" in spline_script
+    assert "return np.sin(x) + 0.5 * x" in manual_script
+    compile(spline_script, "generated_spline.py", "exec")
+    compile(manual_script, "generated_manual.py", "exec")

@@ -2102,6 +2102,8 @@ class MainWindow(QMainWindow):
                 "Gaussian",
                 "Sine",
                 "Fourier",
+                "Cubic spline",
+                "Manual function",
             ]
         )
         self.fit_series_combo = ButtonComboBox()
@@ -2263,6 +2265,18 @@ class MainWindow(QMainWindow):
 
         self.fit_label_edit = QLineEdit()
         self.fit_label_edit.setPlaceholderText("Leave blank for automatic equation label")
+
+        self.spline_boundaries_edit = QLineEdit()
+        self.spline_boundaries_edit.setPlaceholderText("Example: 0, 5, 10, 20")
+        self.spline_boundaries_edit.setToolTip(
+            "Enter ordered X boundaries. Adjacent values define each cubic segment; "
+            "the first and last values set the fitted span."
+        )
+        self.manual_function_edit = QLineEdit()
+        self.manual_function_edit.setPlaceholderText("Example: sin(x) + 0.5*x")
+        self.manual_function_edit.setToolTip(
+            "Use x with basic arithmetic, powers, sin, cos, tan, exp, ln/log, log10, sqrt, or abs."
+        )
 
         self.residuals_check = QCheckBox("Show residuals")
         self.log_x_check = QCheckBox("Log x")
@@ -2593,9 +2607,14 @@ class MainWindow(QMainWindow):
                 self.copy_fit_button.setEnabled(False)
             self.fit_summary_label.setProperty("qualityState", "neutral")
             self._apply_fit_summary_style("neutral")
-            self.fit_summary_label.setText(
-                "<b>Fit quality</b><br>No fitted line selected."
-            )
+            model = self.fit_combo.currentText() if hasattr(self, "fit_combo") else "None"
+            if model == "Manual function":
+                detail = "The manual function could not be drawn. Check its syntax and selected X range."
+            elif model == "Cubic spline":
+                detail = "The spline boundaries or available data points do not support this fit."
+            else:
+                detail = "No fitted line selected."
+            self.fit_summary_label.setText(f"<b>Fit quality</b><br>{detail}")
             return
 
         if hasattr(self, "copy_fit_button"):
@@ -2626,6 +2645,8 @@ class MainWindow(QMainWindow):
 
     def _fit_function_text(self, fit: FitResult) -> str:
         series = self._analysis_y_col() if hasattr(self, "fit_series_combo") else "selected series"
+        if fit.copy_text:
+            return f"{series} fit\n{fit.equation}\n\n{fit.copy_text}"
         if fit.model != "Fourier":
             return f"{series} fit\n{fit.equation}"
 
@@ -3270,6 +3291,8 @@ class MainWindow(QMainWindow):
         fit_form.addRow("Series", self.fit_series_combo)
         fit_form.addRow("Fit model", self.fit_combo)
         fit_form.addRow("Degree / terms", self.degree_spin)
+        fit_form.addRow("Spline segment boundaries", self.spline_boundaries_edit)
+        fit_form.addRow("Function y =", self.manual_function_edit)
         fit_form.addRow("Fitted line label", self.fit_label_edit)
         fit_layout.addLayout(fit_form)
         self.fit_form = fit_form
@@ -3500,6 +3523,7 @@ class MainWindow(QMainWindow):
         self.save_project_button.clicked.connect(self.save_project)
         self.import_project_button.clicked.connect(self.import_project)
         self.copy_fit_button.clicked.connect(self.copy_fitted_function)
+        self.fit_combo.currentTextChanged.connect(self._sync_fit_controls)
         self.remove_outliers_button.clicked.connect(self.remove_suggested_outliers)
         self.add_table_row_button.clicked.connect(self.add_table_row)
         self.add_table_column_button.clicked.connect(self.add_table_column)
@@ -3588,6 +3612,8 @@ class MainWindow(QMainWindow):
             self.fit_combo,
             self.outlier_method_combo,
             self.degree_spin,
+            self.spline_boundaries_edit,
+            self.manual_function_edit,
             self.fit_label_edit,
             self.residuals_check,
             self.log_x_check,
@@ -3658,6 +3684,12 @@ class MainWindow(QMainWindow):
             if label is not None:
                 label.setVisible(visible)
 
+    def _sync_fit_controls(self, _model: str = "") -> None:
+        model = self.fit_combo.currentText()
+        self._set_form_row_visible(self.fit_form, self.degree_spin, model in {"Polynomial", "Fourier"})
+        self._set_form_row_visible(self.fit_form, self.spline_boundaries_edit, model == "Cubic spline")
+        self._set_form_row_visible(self.fit_form, self.manual_function_edit, model == "Manual function")
+
     def set_workspace_mode(self, mode: str, *, update_status: bool = True) -> None:
         normalized = "Pro" if str(mode).strip().casefold() == "pro" else "Simple"
         self.workspace_mode = normalized
@@ -3695,9 +3727,10 @@ class MainWindow(QMainWindow):
 
         self._set_form_row_visible(self.fit_form, self.fit_series_combo, is_pro)
         self._set_form_row_visible(self.fit_form, self.fit_label_edit, is_pro)
-        self.copy_fit_button.setVisible(is_pro)
+        self.copy_fit_button.setVisible(True)
         self.fit_history_label.setVisible(is_pro)
         self.fit_history_box.setVisible(is_pro)
+        self._sync_fit_controls()
 
         self._set_form_row_visible(
             self.stats_setup_form,
@@ -5040,7 +5073,14 @@ class MainWindow(QMainWindow):
         compare_y = compare_xy[COMBINED_Y_COL].to_numpy(dtype=float)
         pooled_x = np.concatenate([selected_x, compare_x])
         pooled_y = np.concatenate([selected_y, compare_y])
-        shared_fit = fit_curve(pooled_x, pooled_y, spec.fit_model, spec.polynomial_degree)
+        shared_fit = fit_curve(
+            pooled_x,
+            pooled_y,
+            spec.fit_model,
+            spec.polynomial_degree,
+            spec.spline_boundaries,
+            spec.manual_function,
+        )
         if shared_fit is None:
             return None, None, f"selected {spec.fit_model} fit unavailable; using linear trend"
 
@@ -5801,6 +5841,8 @@ class MainWindow(QMainWindow):
             self.fit_combo,
             self.outlier_method_combo,
             self.degree_spin,
+            self.spline_boundaries_edit,
+            self.manual_function_edit,
             self.fit_label_edit,
             self.residuals_check,
             self.log_x_check,
@@ -5856,10 +5898,13 @@ class MainWindow(QMainWindow):
         self.y_calc_check.setChecked(bool(spec.y_calc_col and spec.y_calc_op != "None"))
         self._set_combo_text(self.graph_combo, spec.graph_type)
         self._set_combo_text(self.fit_combo, spec.fit_model)
+        self._sync_fit_controls()
         self._set_combo_text(self.stats_trend_baseline_combo, "Linear trend")
         self._set_combo_text(self.outlier_method_combo, spec.outlier_method)
 
         self.degree_spin.setValue(spec.polynomial_degree)
+        self.spline_boundaries_edit.setText(spec.spline_boundaries)
+        self.manual_function_edit.setText(spec.manual_function)
         self.fit_label_edit.setText(spec.fit_label)
         self.residuals_check.setChecked(spec.show_residuals)
         self.log_x_check.setChecked(spec.log_x)
@@ -5990,6 +6035,8 @@ class MainWindow(QMainWindow):
             graph_type=self.graph_combo.currentText(),
             fit_model=self.fit_combo.currentText(),
             polynomial_degree=self.degree_spin.value(),
+            spline_boundaries=self.spline_boundaries_edit.text(),
+            manual_function=self.manual_function_edit.text(),
             fit_label=self.fit_label_edit.text(),
             show_residuals=self.residuals_check.isChecked(),
             title=self.title_edit.text(),
