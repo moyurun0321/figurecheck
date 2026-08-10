@@ -35,7 +35,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         import numpy as np
         import pandas as pd
         import matplotlib.pyplot as plt
-        from scipy.interpolate import make_lsq_spline
+        from scipy.interpolate import BSpline, make_lsq_spline
         from scipy.optimize import curve_fit
 
         {data_loader}
@@ -337,18 +337,65 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
 
         fit_model = {spec.fit_model!r}
         fit_label = {spec.fit_label.strip()!r}
+        force_fit_point = {spec.force_fit_point!r}
+        fit_point_x = {spec.fit_point_x!r}
+        fit_point_y = {spec.fit_point_y!r}
         baseline_y = None
         residual_label = "Trend"
         curve_x = np.linspace(float(np.min(x)), float(np.max(x)), max(400, min(1200, len(x) * 30)))
+        if force_fit_point:
+            curve_x = np.linspace(
+                min(float(np.min(x)), fit_point_x),
+                max(float(np.max(x)), fit_point_x),
+                max(400, min(1200, len(x) * 30)),
+            )
+
+        def constrained_lstsq(design, values, constraint_row, constraint_value):
+            row = np.asarray(constraint_row, dtype=float).reshape(-1)
+            denominator = float(row @ row)
+            particular = row * (float(constraint_value) / denominator)
+            _, _, vh = np.linalg.svd(row.reshape(1, -1), full_matrices=True)
+            null_basis = vh[1:].T
+            if null_basis.shape[1]:
+                reduced, *_ = np.linalg.lstsq(
+                    np.asarray(design) @ null_basis,
+                    np.asarray(values) - np.asarray(design) @ particular,
+                    rcond=None,
+                )
+                result = particular + null_basis @ reduced
+            else:
+                result = particular
+            return result + row * ((constraint_value - float(row @ result)) / denominator)
+
         if fit_model == "Linear":
-            m, b = np.polyfit(x, y, 1)
+            if force_fit_point:
+                m, b = constrained_lstsq(
+                    np.column_stack((x, np.ones_like(x))), y, [fit_point_x, 1.0], fit_point_y
+                )
+            else:
+                m, b = np.polyfit(x, y, 1)
             y_fit = m * x + b
             baseline_y = y_fit
             residual_label = "Fit"
             ax.plot(curve_x, m * curve_x + b, color=fit_color, linewidth=fit_line_width, label=fit_label or f"y = {{m:.4g}}x + {{b:.4g}}")
         elif fit_model == "Polynomial":
             degree = max(2, min({spec.polynomial_degree}, len(x) - 1))
-            coeffs = np.polyfit(x, y, degree)
+            if force_fit_point:
+                center = float((np.min(x) + np.max(x)) / 2)
+                x_scale = float((np.max(x) - np.min(x)) / 2) or 1.0
+                normalized_x = (x - center) / x_scale
+                normalized_point = (fit_point_x - center) / x_scale
+                normalized_coeffs = constrained_lstsq(
+                    np.vander(normalized_x, degree + 1),
+                    y,
+                    np.vander(np.asarray([normalized_point]), degree + 1)[0],
+                    fit_point_y,
+                )
+                normalized_polynomial = np.polynomial.Polynomial(normalized_coeffs[::-1])
+                x_transform = np.polynomial.Polynomial([-center / x_scale, 1.0 / x_scale])
+                coeffs = np.asarray(normalized_polynomial(x_transform).coef[::-1], dtype=float)
+            else:
+                coeffs = np.polyfit(x, y, degree)
             y_fit = np.polyval(coeffs, x)
             baseline_y = y_fit
             residual_label = "Fit"
@@ -357,14 +404,31 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             def exponential(x, a, b, c):
                 return a * np.exp(b * x) + c
             p0 = (float(np.max(y) - np.min(y)) or 1.0, 0.1, float(np.min(y)))
-            params, _ = curve_fit(exponential, x, y, p0=p0, maxfev=20000)
+            if force_fit_point:
+                def constrained_exponential(x, a, b):
+                    return a * (np.exp(b * x) - np.exp(b * fit_point_x)) + fit_point_y
+                fitted, _ = curve_fit(constrained_exponential, x, y, p0=p0[:2], maxfev=20000)
+                a, b = fitted
+                params = np.asarray([a, b, fit_point_y - a * np.exp(b * fit_point_x)])
+            else:
+                params, _ = curve_fit(exponential, x, y, p0=p0, maxfev=20000)
             baseline_y = exponential(x, *params)
             residual_label = "Fit"
             ax.plot(curve_x, exponential(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Exponential fit")
         elif fit_model == "Logarithmic" and np.all(x > 0):
             def logarithmic(x, a, b):
                 return a * np.log(x) + b
-            params, _ = curve_fit(logarithmic, x, y, p0=(1.0, float(np.mean(y))), maxfev=20000)
+            if force_fit_point:
+                if fit_point_x <= 0:
+                    raise ValueError("A logarithmic fit requires a positive required X value")
+                params = constrained_lstsq(
+                    np.column_stack((np.log(x), np.ones_like(x))),
+                    y,
+                    [np.log(fit_point_x), 1.0],
+                    fit_point_y,
+                )
+            else:
+                params, _ = curve_fit(logarithmic, x, y, p0=(1.0, float(np.mean(y))), maxfev=20000)
             baseline_y = logarithmic(x, *params)
             residual_label = "Fit"
             ax.plot(curve_x, logarithmic(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Logarithmic fit")
@@ -372,7 +436,16 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             def power(x, a, b, c):
                 return a * np.power(x, b) + c
             p0 = (float(np.max(y) - np.min(y)) or 1.0, 1.0, float(np.min(y)))
-            params, _ = curve_fit(power, x, y, p0=p0, maxfev=20000)
+            if force_fit_point:
+                if fit_point_x <= 0:
+                    raise ValueError("A power fit requires a positive required X value")
+                def constrained_power(x, a, b):
+                    return a * (np.power(x, b) - fit_point_x**b) + fit_point_y
+                fitted, _ = curve_fit(constrained_power, x, y, p0=p0[:2], maxfev=20000)
+                a, b = fitted
+                params = np.asarray([a, b, fit_point_y - a * fit_point_x**b])
+            else:
+                params, _ = curve_fit(power, x, y, p0=p0, maxfev=20000)
             baseline_y = power(x, *params)
             residual_label = "Fit"
             ax.plot(curve_x, power(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Power fit")
@@ -386,7 +459,18 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
                 (float(np.max(x) - np.min(x)) or 1.0) / 4,
                 float(np.min(y)),
             )
-            params, _ = curve_fit(gaussian, x, y, p0=p0, maxfev=20000)
+            if force_fit_point:
+                def constrained_gaussian(x, a, mu, sigma):
+                    sigma = max(abs(float(sigma)), 1e-9)
+                    profile = np.exp(-0.5 * ((x - mu) / sigma) ** 2)
+                    required_profile = np.exp(-0.5 * ((fit_point_x - mu) / sigma) ** 2)
+                    return a * (profile - required_profile) + fit_point_y
+                fitted, _ = curve_fit(constrained_gaussian, x, y, p0=p0[:3], maxfev=20000)
+                a, mu, sigma = fitted
+                required_profile = np.exp(-0.5 * ((fit_point_x - mu) / max(abs(float(sigma)), 1e-9)) ** 2)
+                params = np.asarray([a, mu, sigma, fit_point_y - a * required_profile])
+            else:
+                params, _ = curve_fit(gaussian, x, y, p0=p0, maxfev=20000)
             baseline_y = gaussian(x, *params)
             residual_label = "Fit"
             ax.plot(curve_x, gaussian(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Gaussian fit")
@@ -394,7 +478,17 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             def sine(x, a, f, phi, c):
                 return a * np.sin(2 * np.pi * f * x + phi) + c
             p0 = ((float(np.max(y) - np.min(y)) / 2) or 1.0, 1.0 / (float(np.max(x) - np.min(x)) or 1.0), 0.0, float(np.mean(y)))
-            params, _ = curve_fit(sine, x, y, p0=p0, maxfev=20000)
+            if force_fit_point:
+                def constrained_sine(x, a, frequency, phase):
+                    profile = np.sin(2 * np.pi * frequency * x + phase)
+                    required_profile = np.sin(2 * np.pi * frequency * fit_point_x + phase)
+                    return a * (profile - required_profile) + fit_point_y
+                fitted, _ = curve_fit(constrained_sine, x, y, p0=p0[:3], maxfev=20000)
+                a, frequency, phase = fitted
+                offset = fit_point_y - a * np.sin(2 * np.pi * frequency * fit_point_x + phase)
+                params = np.asarray([a, frequency, phase, offset])
+            else:
+                params, _ = curve_fit(sine, x, y, p0=p0, maxfev=20000)
             baseline_y = sine(x, *params)
             residual_label = "Fit"
             ax.plot(curve_x, sine(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Sine fit")
@@ -410,7 +504,13 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             origin = float(np.min(x))
             span = float(np.max(x) - np.min(x)) or 1.0
             design = fourier_design_matrix(x, terms, origin, span)
-            params, *_ = np.linalg.lstsq(design, y, rcond=None)
+            if force_fit_point:
+                constraint_row = fourier_design_matrix(
+                    np.asarray([fit_point_x]), terms, origin, span
+                )[0]
+                params = constrained_lstsq(design, y, constraint_row, fit_point_y)
+            else:
+                params, *_ = np.linalg.lstsq(design, y, rcond=None)
             baseline_y = design @ params
             residual_label = "Fit"
             ax.plot(curve_x, fourier_design_matrix(curve_x, terms, origin, span) @ params, color=fit_color, linewidth=fit_line_width, label=fit_label or f"Fourier series ({{terms}} terms)")
@@ -430,7 +530,23 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             y = unique_y[selected]
             interior = boundaries[1:-1]
             knots = np.asarray([start] * 4 + interior + [end] * 4, dtype=float)
-            spline = make_lsq_spline(x, y, knots, k=3)
+            if force_fit_point:
+                if not start <= fit_point_x <= end:
+                    raise ValueError("The required point must be inside the cubic spline span")
+                coefficient_count = len(knots) - 4
+                basis_coefficients = np.eye(coefficient_count)
+                design = np.column_stack([
+                    BSpline(knots, basis_coefficients[index], 3)(x)
+                    for index in range(coefficient_count)
+                ])
+                constraint_row = np.asarray([
+                    BSpline(knots, basis_coefficients[index], 3)(fit_point_x)
+                    for index in range(coefficient_count)
+                ])
+                coefficients = constrained_lstsq(design, y, constraint_row, fit_point_y)
+                spline = BSpline(knots, coefficients, 3)
+            else:
+                spline = make_lsq_spline(x, y, knots, k=3)
             baseline_y = spline(x)
             curve_x = np.linspace(start, end, max(400, min(1200, len(x) * 40)))
             residual_label = "Fit"
@@ -438,9 +554,29 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         elif fit_model == "Manual function":
             def manual_fitted_y(x):
                 return {manual_expression}
+            if force_fit_point and not np.isclose(
+                float(np.asarray(manual_fitted_y(np.asarray([fit_point_x])))[0]),
+                fit_point_y,
+                rtol=0.0,
+                atol=1e-9 * max(1.0, abs(fit_point_y)),
+            ):
+                raise ValueError("The manual function does not pass through the required point")
             baseline_y = np.asarray(manual_fitted_y(x), dtype=float)
             residual_label = "Function"
             ax.plot(curve_x, manual_fitted_y(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or {('y = ' + spec.manual_function.strip())!r})
+
+        if force_fit_point and baseline_y is not None:
+            ax.scatter(
+                [fit_point_x],
+                [fit_point_y],
+                marker="X",
+                s=max(scatter_size * 1.8, 52),
+                color=fit_color,
+                edgecolors="#ffffff",
+                linewidths=max(line_width, 1.0),
+                label=f"Required fit point ({{fit_point_x:.4g}}, {{fit_point_y:.4g}})",
+                zorder=7,
+            )
 
         if {spec.show_standard_deviation_band!r}:
             band = residual_band(x, y, "sd", baseline_y)

@@ -118,6 +118,9 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
             spec.polynomial_degree,
             spec.spline_boundaries,
             spec.manual_function,
+            spec.force_fit_point,
+            spec.fit_point_x,
+            spec.fit_point_y,
         )
 
         if fit is not None and fit.pearson_r is not None and abs(fit.pearson_r) < 0.75:

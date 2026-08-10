@@ -61,6 +61,27 @@ def test_codegen_draws_dense_polynomial_curve() -> None:
     compile(script, "generated_figure.py", "exec")
 
 
+def test_codegen_preserves_required_fit_point() -> None:
+    script = generate_matplotlib_script(
+        "measurements.csv",
+        FigureSpec(
+            x_col="x",
+            y_col="y",
+            fit_model="Polynomial",
+            polynomial_degree=4,
+            force_fit_point=True,
+            fit_point_x=0.0,
+            fit_point_y=1.0,
+        ),
+    )
+
+    assert "force_fit_point = True" in script
+    assert "fit_point_x = 0.0" in script
+    assert "fit_point_y = 1.0" in script
+    assert "def constrained_lstsq" in script
+    compile(script, "generated_constrained_fit.py", "exec")
+
+
 def test_codegen_supports_spline_and_safe_manual_functions() -> None:
     spline_script = generate_matplotlib_script(
         "measurements.csv",

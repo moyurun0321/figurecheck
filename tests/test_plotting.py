@@ -22,6 +22,26 @@ def test_custom_fit_label_is_used_in_legend():
     assert "My fitted line" in labels
 
 
+def test_required_fit_point_is_visible_and_extends_curve_to_origin():
+    df = pd.DataFrame({"x": [2, 3, 4, 5], "y": [5.1, 7.0, 9.2, 10.8]})
+    spec = FigureSpec(
+        x_col="x",
+        y_col="y",
+        fit_model="Linear",
+        force_fit_point=True,
+        fit_point_x=0.0,
+        fit_point_y=0.0,
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    assert fit is not None
+    assert fit.curve_x[0] == 0.0
+    assert fit.curve_y[0] == pytest.approx(0.0, abs=1e-12)
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "Required fit point (0, 0)" in labels
+
+
 def test_statistics_overlays_are_added_to_plot():
     df = pd.DataFrame({"x": [0, 1, 2, 3, 4, 5, 6], "y": [10, 11, 12, 40, 14, 15, 16]})
     spec = FigureSpec(

@@ -140,6 +140,9 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
         spec.polynomial_degree,
         spec.spline_boundaries,
         spec.manual_function,
+        spec.force_fit_point,
+        spec.fit_point_x,
+        spec.fit_point_y,
     )
     scale = max(spec.scale, 0.1)
     font_size = _px_to_points(spec.font_size)
@@ -402,6 +405,9 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                 spec.polynomial_degree,
                 spec.spline_boundaries,
                 spec.manual_function,
+                spec.force_fit_point,
+                spec.fit_point_x,
+                spec.fit_point_y,
             )
             if series_fit is None:
                 continue
@@ -419,6 +425,18 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                     analysis_y_col,
                     selected_display_label,
                 ),
+            )
+        if fit is not None and spec.force_fit_point:
+            main_ax.scatter(
+                [spec.fit_point_x],
+                [spec.fit_point_y],
+                marker="X",
+                s=max(scatter_size * 1.8, 52),
+                color=spec.fit_color or spec.data_color,
+                edgecolors="#ffffff",
+                linewidths=max(line_width, 1.0),
+                label=f"Required fit point ({spec.fit_point_x:.4g}, {spec.fit_point_y:.4g})",
+                zorder=7,
             )
 
     main_ax.set_title(spec.title, fontsize=font_size + 2)

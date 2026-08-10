@@ -2179,12 +2179,18 @@ APP_JS = r"""
         const complexity = form.querySelector("[data-fit-complexity]");
         const splineOptions = form.querySelector("[data-spline-options]");
         const manualOptions = form.querySelector("[data-manual-function-options]");
+        const pointToggle = form.querySelector("[data-fit-point-toggle]");
+        const pointCheckbox = form.querySelector("input[name='force_fit_point']");
+        const pointOptions = form.querySelector("[data-fit-point-options]");
         const label = complexity?.querySelector("[data-fit-complexity-label]");
         if (!fitModel || !complexity) return;
         const applicable = fitModel.value === "Polynomial" || fitModel.value === "Fourier";
         complexity.hidden = !applicable;
         if (splineOptions) splineOptions.hidden = fitModel.value !== "Cubic spline";
         if (manualOptions) manualOptions.hidden = fitModel.value !== "Manual function";
+        const constraintAvailable = fitModel.value !== "None";
+        if (pointToggle) pointToggle.hidden = !constraintAvailable;
+        if (pointOptions) pointOptions.hidden = !constraintAvailable || !pointCheckbox?.checked;
         if (label) {
             label.textContent = fitModel.value === "Fourier"
                 ? complexity.dataset.fourierLabel
@@ -2302,6 +2308,7 @@ APP_JS = r"""
             if (target.matches("select[name='theme']")) setTheme(target.value);
             if (target.matches("input[name='ui_scale']")) setScale(target.value);
             if (target.matches("select[name='fit_model']")) syncFitComplexityControl();
+            if (target.matches("input[name='force_fit_point']")) syncFitComplexityControl();
             if (target.matches("select[name='yerr_col']") && target.value) {
                 const graphType = form.querySelector("select[name='graph_type']");
                 if (graphType) graphType.value = "Error bar";

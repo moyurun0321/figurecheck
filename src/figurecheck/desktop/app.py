@@ -2277,6 +2277,18 @@ class MainWindow(QMainWindow):
         self.manual_function_edit.setToolTip(
             "Use x with basic arithmetic, powers, sin, cos, tan, exp, ln/log, log10, sqrt, or abs."
         )
+        self.force_fit_point_check = QCheckBox("Require fit to pass through a point")
+        self.force_fit_point_check.setToolTip(
+            "Constrain the fitted curve to pass exactly through the specified X and Y coordinates."
+        )
+        self.fit_point_x_spin = ButtonDoubleSpinBox()
+        self.fit_point_x_spin.setRange(-1e100, 1e100)
+        self.fit_point_x_spin.setDecimals(8)
+        self.fit_point_x_spin.setValue(0.0)
+        self.fit_point_y_spin = ButtonDoubleSpinBox()
+        self.fit_point_y_spin.setRange(-1e100, 1e100)
+        self.fit_point_y_spin.setDecimals(8)
+        self.fit_point_y_spin.setValue(0.0)
 
         self.residuals_check = QCheckBox("Show residuals")
         self.log_x_check = QCheckBox("Log x")
@@ -2608,7 +2620,12 @@ class MainWindow(QMainWindow):
             self.fit_summary_label.setProperty("qualityState", "neutral")
             self._apply_fit_summary_style("neutral")
             model = self.fit_combo.currentText() if hasattr(self, "fit_combo") else "None"
-            if model == "Manual function":
+            if hasattr(self, "force_fit_point_check") and self.force_fit_point_check.isChecked():
+                detail = (
+                    "The selected fit could not satisfy the required point. Check the point and model domain; "
+                    "logarithmic and power fits need a positive X value, and spline points must be inside its span."
+                )
+            elif model == "Manual function":
                 detail = "The manual function could not be drawn. Check its syntax and selected X range."
             elif model == "Cubic spline":
                 detail = "The spline boundaries or available data points do not support this fit."
@@ -3293,6 +3310,9 @@ class MainWindow(QMainWindow):
         fit_form.addRow("Degree / terms", self.degree_spin)
         fit_form.addRow("Spline segment boundaries", self.spline_boundaries_edit)
         fit_form.addRow("Function y =", self.manual_function_edit)
+        fit_form.addRow(self.force_fit_point_check)
+        fit_form.addRow("Required X", self.fit_point_x_spin)
+        fit_form.addRow("Required Y", self.fit_point_y_spin)
         fit_form.addRow("Fitted line label", self.fit_label_edit)
         fit_layout.addLayout(fit_form)
         self.fit_form = fit_form
@@ -3524,6 +3544,7 @@ class MainWindow(QMainWindow):
         self.import_project_button.clicked.connect(self.import_project)
         self.copy_fit_button.clicked.connect(self.copy_fitted_function)
         self.fit_combo.currentTextChanged.connect(self._sync_fit_controls)
+        self.force_fit_point_check.toggled.connect(self._sync_fit_controls)
         self.remove_outliers_button.clicked.connect(self.remove_suggested_outliers)
         self.add_table_row_button.clicked.connect(self.add_table_row)
         self.add_table_column_button.clicked.connect(self.add_table_column)
@@ -3614,6 +3635,9 @@ class MainWindow(QMainWindow):
             self.degree_spin,
             self.spline_boundaries_edit,
             self.manual_function_edit,
+            self.force_fit_point_check,
+            self.fit_point_x_spin,
+            self.fit_point_y_spin,
             self.fit_label_edit,
             self.residuals_check,
             self.log_x_check,
@@ -3689,6 +3713,11 @@ class MainWindow(QMainWindow):
         self._set_form_row_visible(self.fit_form, self.degree_spin, model in {"Polynomial", "Fourier"})
         self._set_form_row_visible(self.fit_form, self.spline_boundaries_edit, model == "Cubic spline")
         self._set_form_row_visible(self.fit_form, self.manual_function_edit, model == "Manual function")
+        constraint_available = model != "None"
+        self._set_form_row_visible(self.fit_form, self.force_fit_point_check, constraint_available)
+        show_point = constraint_available and self.force_fit_point_check.isChecked()
+        self._set_form_row_visible(self.fit_form, self.fit_point_x_spin, show_point)
+        self._set_form_row_visible(self.fit_form, self.fit_point_y_spin, show_point)
 
     def set_workspace_mode(self, mode: str, *, update_status: bool = True) -> None:
         normalized = "Pro" if str(mode).strip().casefold() == "pro" else "Simple"
@@ -5080,6 +5109,9 @@ class MainWindow(QMainWindow):
             spec.polynomial_degree,
             spec.spline_boundaries,
             spec.manual_function,
+            spec.force_fit_point,
+            spec.fit_point_x,
+            spec.fit_point_y,
         )
         if shared_fit is None:
             return None, None, f"selected {spec.fit_model} fit unavailable; using linear trend"
@@ -5843,6 +5875,9 @@ class MainWindow(QMainWindow):
             self.degree_spin,
             self.spline_boundaries_edit,
             self.manual_function_edit,
+            self.force_fit_point_check,
+            self.fit_point_x_spin,
+            self.fit_point_y_spin,
             self.fit_label_edit,
             self.residuals_check,
             self.log_x_check,
@@ -5898,13 +5933,16 @@ class MainWindow(QMainWindow):
         self.y_calc_check.setChecked(bool(spec.y_calc_col and spec.y_calc_op != "None"))
         self._set_combo_text(self.graph_combo, spec.graph_type)
         self._set_combo_text(self.fit_combo, spec.fit_model)
-        self._sync_fit_controls()
         self._set_combo_text(self.stats_trend_baseline_combo, "Linear trend")
         self._set_combo_text(self.outlier_method_combo, spec.outlier_method)
 
         self.degree_spin.setValue(spec.polynomial_degree)
         self.spline_boundaries_edit.setText(spec.spline_boundaries)
         self.manual_function_edit.setText(spec.manual_function)
+        self.force_fit_point_check.setChecked(spec.force_fit_point)
+        self.fit_point_x_spin.setValue(spec.fit_point_x)
+        self.fit_point_y_spin.setValue(spec.fit_point_y)
+        self._sync_fit_controls()
         self.fit_label_edit.setText(spec.fit_label)
         self.residuals_check.setChecked(spec.show_residuals)
         self.log_x_check.setChecked(spec.log_x)
@@ -6037,6 +6075,9 @@ class MainWindow(QMainWindow):
             polynomial_degree=self.degree_spin.value(),
             spline_boundaries=self.spline_boundaries_edit.text(),
             manual_function=self.manual_function_edit.text(),
+            force_fit_point=self.force_fit_point_check.isChecked(),
+            fit_point_x=self.fit_point_x_spin.value(),
+            fit_point_y=self.fit_point_y_spin.value(),
             fit_label=self.fit_label_edit.text(),
             show_residuals=self.residuals_check.isChecked(),
             title=self.title_edit.text(),

@@ -64,6 +64,9 @@ class FigureSpec:
     polynomial_degree: int = 2
     spline_boundaries: str = ""
     manual_function: str = ""
+    force_fit_point: bool = False
+    fit_point_x: float = 0.0
+    fit_point_y: float = 0.0
     fit_label: str = ""
     show_residuals: bool = False
     title: str = ""

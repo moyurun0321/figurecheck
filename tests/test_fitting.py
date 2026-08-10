@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from figurecheck.core.fitting import fit_curve
 
@@ -35,6 +36,60 @@ def test_polynomial_copy_keeps_reproducible_precision():
     assert fit is not None
     assert "1.23456789012" in fit.copy_text
     assert "np.polyval" in fit.copy_text
+
+
+def test_linear_fit_can_be_forced_through_origin():
+    x = np.asarray([1.0, 2.0, 3.0, 4.0])
+    y = np.asarray([2.2, 3.9, 6.1, 7.8])
+
+    fit = fit_curve(x, y, "Linear", force_point=True, fit_point_x=0.0, fit_point_y=0.0)
+
+    assert fit is not None
+    assert np.polyval(fit.params, 0.0) == pytest.approx(0.0, abs=1e-12)
+    assert "passes through (0, 0)" in fit.equation
+
+
+def test_polynomial_fit_can_be_forced_through_arbitrary_point():
+    x = np.linspace(-3, 3, 15)
+    y = x**2 + 0.4 * x + 2
+
+    fit = fit_curve(x, y, "Polynomial", polynomial_degree=4, force_point=True, fit_point_x=0, fit_point_y=1)
+
+    assert fit is not None
+    assert np.polyval(fit.params, 0.0) == pytest.approx(1.0, abs=1e-10)
+
+
+def test_fourier_and_spline_constraints_are_exact():
+    x = np.linspace(0, 10, 30)
+    y = np.sin(x) + 0.1 * x
+
+    fourier = fit_curve(x, y, "Fourier", polynomial_degree=3, force_point=True, fit_point_x=0.0, fit_point_y=2.0)
+    spline = fit_curve(
+        x,
+        y,
+        "Cubic spline",
+        spline_boundaries="0, 3, 7, 10",
+        force_point=True,
+        fit_point_x=5.0,
+        fit_point_y=1.5,
+    )
+
+    assert fourier is not None
+    assert fourier.curve_y[0] == pytest.approx(2.0, abs=1e-10)
+    assert spline is not None
+    assert np.interp(5.0, spline.curve_x, spline.curve_y) == pytest.approx(1.5, abs=2e-4)
+
+
+def test_manual_function_constraint_must_already_be_satisfied():
+    x = np.linspace(0, 4, 10)
+    y = 2 * x + 1
+
+    assert fit_curve(
+        x, y, "Manual function", manual_function="2*x + 1", force_point=True, fit_point_x=0, fit_point_y=1
+    ) is not None
+    assert fit_curve(
+        x, y, "Manual function", manual_function="2*x + 1", force_point=True, fit_point_x=0, fit_point_y=0
+    ) is None
 
 
 def test_manual_function_is_evaluated_safely_and_drawn_smoothly():

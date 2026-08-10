@@ -90,6 +90,37 @@ def _safe_curve_fit(
     return params, covariance
 
 
+def _constrained_lstsq(
+    design: np.ndarray,
+    values: np.ndarray,
+    constraint_row: np.ndarray,
+    constraint_value: float,
+) -> np.ndarray:
+    """Solve least squares while enforcing one exact linear equality."""
+    row = np.asarray(constraint_row, dtype=float).reshape(-1)
+    denominator = float(row @ row)
+    if not np.isfinite(denominator) or denominator <= np.finfo(float).eps:
+        raise ValueError("The required point cannot constrain this fit")
+    particular = row * (float(constraint_value) / denominator)
+    _, _, vh = np.linalg.svd(row.reshape(1, -1), full_matrices=True)
+    null_basis = vh[1:].T
+    if null_basis.shape[1]:
+        reduced, *_ = np.linalg.lstsq(
+            np.asarray(design, dtype=float) @ null_basis,
+            np.asarray(values, dtype=float) - np.asarray(design, dtype=float) @ particular,
+            rcond=None,
+        )
+        result = particular + null_basis @ reduced
+    else:
+        result = particular
+    # Remove the final floating-point equality error without changing the null-space solution.
+    return result + row * ((float(constraint_value) - float(row @ result)) / denominator)
+
+
+def _constraint_text(x_value: float, y_value: float) -> str:
+    return f"passes through ({x_value:.4g}, {y_value:.4g})"
+
+
 _MANUAL_FUNCTIONS: dict[str, Callable[[np.ndarray], np.ndarray]] = {
     "sin": np.sin,
     "cos": np.cos,
@@ -275,6 +306,7 @@ def _fit_cubic_spline(
     x: np.ndarray,
     y: np.ndarray,
     boundary_text: str,
+    required_point: tuple[float, float] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, BSpline, list[float]]:
     unique_x, inverse = np.unique(x, return_inverse=True)
     if len(unique_x) < 4:
@@ -294,7 +326,23 @@ def _fit_cubic_spline(
     if len(fit_x) < len(interior) + 4:
         raise ValueError("Too many spline segments for the available data points")
     knots = np.asarray([start] * 4 + interior + [end] * 4, dtype=float)
-    spline = make_lsq_spline(fit_x, fit_y, knots, k=3)
+    if required_point is None:
+        spline = make_lsq_spline(fit_x, fit_y, knots, k=3)
+    else:
+        required_x, required_y = required_point
+        if required_x < start or required_x > end:
+            raise ValueError("The required point must be inside the cubic spline span")
+        coefficient_count = len(knots) - 4
+        basis_coefficients = np.eye(coefficient_count)
+        design = np.column_stack(
+            [BSpline(knots, basis_coefficients[index], 3)(fit_x) for index in range(coefficient_count)]
+        )
+        constraint_row = np.asarray(
+            [BSpline(knots, basis_coefficients[index], 3)(required_x) for index in range(coefficient_count)],
+            dtype=float,
+        )
+        coefficients = _constrained_lstsq(design, fit_y, constraint_row, required_y)
+        spline = BSpline(knots, coefficients, 3)
     return fit_x, fit_y, spline, boundaries
 
 
@@ -305,6 +353,9 @@ def fit_curve(
     polynomial_degree: int = 2,
     spline_boundaries: str = "",
     manual_function: str = "",
+    force_point: bool = False,
+    fit_point_x: float = 0.0,
+    fit_point_y: float = 0.0,
 ) -> FitResult | None:
     """Fit the selected model and return sorted fitted values and residuals."""
     if model == "None":
@@ -325,11 +376,28 @@ def fit_curve(
     curve_x = np.linspace(float(x[0]), float(x[-1]), max(400, min(1200, len(x) * 30)))
     curve_y: np.ndarray
     copy_text = ""
+    required_point = None
+    if force_point:
+        if not np.isfinite(fit_point_x) or not np.isfinite(fit_point_y):
+            return None
+        required_point = (float(fit_point_x), float(fit_point_y))
+        curve_x = np.linspace(
+            min(float(x[0]), required_point[0]),
+            max(float(x[-1]), required_point[0]),
+            max(400, min(1200, len(x) * 30)),
+        )
 
     if model == "Linear":
         if len(x) < 2:
             return None
-        m, b = np.polyfit(x, y, 1)
+        if required_point is None:
+            m, b = np.polyfit(x, y, 1)
+        else:
+            required_x, required_y = required_point
+            design = np.column_stack((x, np.ones_like(x)))
+            m, b = _constrained_lstsq(
+                design, y, np.asarray([required_x, 1.0]), required_y
+            )
         y_fit = m * x + b
         curve_y = m * curve_x + b
         equation = f"y = {m:.4g}x + {b:.4g}"
@@ -337,7 +405,23 @@ def fit_curve(
 
     elif model == "Polynomial":
         degree = max(2, min(int(polynomial_degree), len(x) - 1))
-        coeffs = np.polyfit(x, y, degree)
+        if required_point is None:
+            coeffs = np.polyfit(x, y, degree)
+        else:
+            required_x, required_y = required_point
+            center = float((np.min(x) + np.max(x)) / 2)
+            x_scale = float((np.max(x) - np.min(x)) / 2) or 1.0
+            normalized_x = (x - center) / x_scale
+            normalized_required_x = (required_x - center) / x_scale
+            normalized_coeffs = _constrained_lstsq(
+                np.vander(normalized_x, degree + 1),
+                y,
+                np.vander(np.asarray([normalized_required_x]), degree + 1)[0],
+                required_y,
+            )
+            normalized_polynomial = np.polynomial.Polynomial(normalized_coeffs[::-1])
+            x_transform = np.polynomial.Polynomial([-center / x_scale, 1.0 / x_scale])
+            coeffs = np.asarray(normalized_polynomial(x_transform).coef[::-1], dtype=float)
         y_fit = np.polyval(coeffs, x)
         curve_y = np.polyval(coeffs, curve_x)
         terms = []
@@ -358,7 +442,17 @@ def fit_curve(
         amplitude_guess = float(np.max(y) - np.min(y)) or 1.0
         p0 = (amplitude_guess, 0.1, float(np.min(y)))
         try:
-            params_arr, _ = _safe_curve_fit(_exponential, x, y, p0=p0)
+            if required_point is None:
+                params_arr, _ = _safe_curve_fit(_exponential, x, y, p0=p0)
+            else:
+                required_x, required_y = required_point
+
+                def constrained_exponential(values: np.ndarray, a: float, b: float) -> np.ndarray:
+                    return a * (np.exp(b * values) - np.exp(b * required_x)) + required_y
+
+                fitted, _ = _safe_curve_fit(constrained_exponential, x, y, p0=p0[:2])
+                a, b = fitted
+                params_arr = np.asarray([a, b, required_y - a * np.exp(b * required_x)])
         except (RuntimeError, ValueError, FloatingPointError):
             return None
         y_fit = _exponential(x, *params_arr)
@@ -368,10 +462,17 @@ def fit_curve(
         params = tuple(float(v) for v in params_arr)
 
     elif model == "Logarithmic":
-        if len(x) < 3 or np.any(x <= 0):
+        if len(x) < 3 or np.any(x <= 0) or (required_point is not None and required_point[0] <= 0):
             return None
         try:
-            params_arr, _ = _safe_curve_fit(_logarithmic, x, y, p0=(1.0, float(np.mean(y))))
+            if required_point is None:
+                params_arr, _ = _safe_curve_fit(_logarithmic, x, y, p0=(1.0, float(np.mean(y))))
+            else:
+                required_x, required_y = required_point
+                design = np.column_stack((np.log(x), np.ones_like(x)))
+                params_arr = _constrained_lstsq(
+                    design, y, np.asarray([np.log(required_x), 1.0]), required_y
+                )
         except (RuntimeError, ValueError, FloatingPointError):
             return None
         y_fit = _logarithmic(x, *params_arr)
@@ -381,12 +482,22 @@ def fit_curve(
         params = tuple(float(v) for v in params_arr)
 
     elif model == "Power":
-        if len(x) < 4 or np.any(x <= 0):
+        if len(x) < 4 or np.any(x <= 0) or (required_point is not None and required_point[0] <= 0):
             return None
         amplitude_guess = float(np.max(y) - np.min(y)) or 1.0
         p0 = (amplitude_guess, 1.0, float(np.min(y)))
         try:
-            params_arr, _ = _safe_curve_fit(_power, x, y, p0=p0)
+            if required_point is None:
+                params_arr, _ = _safe_curve_fit(_power, x, y, p0=p0)
+            else:
+                required_x, required_y = required_point
+
+                def constrained_power(values: np.ndarray, a: float, b: float) -> np.ndarray:
+                    return a * (np.power(values, b) - required_x**b) + required_y
+
+                fitted, _ = _safe_curve_fit(constrained_power, x, y, p0=p0[:2])
+                a, b = fitted
+                params_arr = np.asarray([a, b, required_y - a * required_x**b])
         except (RuntimeError, ValueError, FloatingPointError):
             return None
         y_fit = _power(x, *params_arr)
@@ -403,7 +514,23 @@ def fit_curve(
         sigma_guess = (float(np.max(x) - np.min(x)) or 1.0) / 4
         p0 = (amplitude_guess, mu_guess, sigma_guess, float(np.min(y)))
         try:
-            params_arr, _ = _safe_curve_fit(_gaussian, x, y, p0=p0)
+            if required_point is None:
+                params_arr, _ = _safe_curve_fit(_gaussian, x, y, p0=p0)
+            else:
+                required_x, required_y = required_point
+
+                def constrained_gaussian(
+                    values: np.ndarray, a: float, mu: float, sigma: float
+                ) -> np.ndarray:
+                    sigma = max(abs(float(sigma)), 1e-9)
+                    profile = np.exp(-0.5 * ((values - mu) / sigma) ** 2)
+                    required_profile = np.exp(-0.5 * ((required_x - mu) / sigma) ** 2)
+                    return a * (profile - required_profile) + required_y
+
+                fitted, _ = _safe_curve_fit(constrained_gaussian, x, y, p0=p0[:3])
+                a, mu, sigma = fitted
+                required_profile = np.exp(-0.5 * ((required_x - mu) / max(abs(float(sigma)), 1e-9)) ** 2)
+                params_arr = np.asarray([a, mu, sigma, required_y - a * required_profile])
         except (RuntimeError, ValueError, FloatingPointError):
             return None
         y_fit = _gaussian(x, *params_arr)
@@ -421,7 +548,22 @@ def fit_curve(
         frequency_guess = 1.0 / span
         p0 = (amplitude_guess, frequency_guess, 0.0, offset_guess)
         try:
-            params_arr, _ = _safe_curve_fit(_sine, x, y, p0=p0)
+            if required_point is None:
+                params_arr, _ = _safe_curve_fit(_sine, x, y, p0=p0)
+            else:
+                required_x, required_y = required_point
+
+                def constrained_sine(
+                    values: np.ndarray, a: float, frequency: float, phase: float
+                ) -> np.ndarray:
+                    profile = np.sin(2 * np.pi * frequency * values + phase)
+                    required_profile = np.sin(2 * np.pi * frequency * required_x + phase)
+                    return a * (profile - required_profile) + required_y
+
+                fitted, _ = _safe_curve_fit(constrained_sine, x, y, p0=p0[:3])
+                a, f, phi = fitted
+                c = required_y - a * np.sin(2 * np.pi * f * required_x + phi)
+                params_arr = np.asarray([a, f, phi, c])
         except (RuntimeError, ValueError, FloatingPointError):
             return None
         y_fit = _sine(x, *params_arr)
@@ -438,7 +580,14 @@ def fit_curve(
         x_span = float(np.max(x) - np.min(x)) or 1.0
         design = _fourier_design_matrix(x, terms, x_origin, x_span)
         try:
-            params_arr, *_ = np.linalg.lstsq(design, y, rcond=None)
+            if required_point is None:
+                params_arr, *_ = np.linalg.lstsq(design, y, rcond=None)
+            else:
+                required_x, required_y = required_point
+                constraint_row = _fourier_design_matrix(
+                    np.asarray([required_x]), terms, x_origin, x_span
+                )[0]
+                params_arr = _constrained_lstsq(design, y, constraint_row, required_y)
         except np.linalg.LinAlgError:
             return None
         y_fit = design @ params_arr
@@ -448,7 +597,9 @@ def fit_curve(
 
     elif model == "Cubic spline":
         try:
-            x, y, spline, boundaries = _fit_cubic_spline(x, y, spline_boundaries)
+            x, y, spline, boundaries = _fit_cubic_spline(
+                x, y, spline_boundaries, required_point
+            )
         except (ValueError, np.linalg.LinAlgError):
             return None
         y_fit = np.asarray(spline(x), dtype=float)
@@ -474,6 +625,11 @@ def fit_curve(
         try:
             y_fit = evaluate_manual_function(expression, x)
             curve_y = evaluate_manual_function(expression, curve_x)
+            if required_point is not None:
+                required_value = float(evaluate_manual_function(expression, np.asarray([required_point[0]]))[0])
+                tolerance = 1e-9 * max(1.0, abs(required_point[1]))
+                if not math.isclose(required_value, required_point[1], rel_tol=0.0, abs_tol=tolerance):
+                    return None
         except (SyntaxError, TypeError, ValueError, OverflowError):
             return None
         equation = f"y = {expression}"
@@ -491,6 +647,9 @@ def fit_curve(
 
     else:
         return None
+
+    if required_point is not None:
+        equation = f"{equation}; {_constraint_text(*required_point)}"
 
     if not copy_text:
         if model == "Linear":

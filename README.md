@@ -1,4 +1,4 @@
-# FigureCheck v1.1.0
+# FigureCheck v1.1.1
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -21,7 +21,8 @@ This starter repo is structured as a real project, not a single prototype file.
 - Dockable and floating Data table, Reference, and Comparison panels for multi-view work
 - Multiple X/Y series, categorical splitting, merged groups, and calculated axes
 - Scatter, line, and error-bar plots
-- Linear, polynomial, exponential, logarithmic, power, Gaussian, sine, and Fourier fitting
+- Linear, polynomial, exponential, logarithmic, power, Gaussian, sine, Fourier, and cubic-spline fitting
+- Optional exact fit-point constraints, including forcing a curve through the origin
 - Optional residual panel
 - Per-series fits, residual bands, fit diagnostics, and ML-assisted overfitting checks
 - Bivariate statistics, X-adjusted two-series comparisons, effect sizes, and outlier tools
@@ -95,9 +96,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.1.0-windows\FigureCheck.exe
-output\FigureCheck-v1.1.0-windows.zip
-output\FigureCheck-v1.1.0-windows.zip.sha256.txt
+output\FigureCheck-v1.1.1-windows\FigureCheck.exe
+output\FigureCheck-v1.1.1-windows.zip
+output\FigureCheck-v1.1.1-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -135,7 +136,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v1.1.0 interface and runs behind
+The public web build keeps the FigureCheck v1.1.1 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

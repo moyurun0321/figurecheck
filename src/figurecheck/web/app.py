@@ -740,6 +740,9 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         polynomial_degree=_int_value(query, "degree", default_spec.polynomial_degree, 1, 999),
         spline_boundaries=_first(query, "spline_boundaries", default_spec.spline_boundaries),
         manual_function=_first(query, "manual_function", default_spec.manual_function),
+        force_fit_point=default_spec.force_fit_point if initial_request else _checked(query, "force_fit_point"),
+        fit_point_x=_float_value(query, "fit_point_x", default_spec.fit_point_x, -1e300, 1e300),
+        fit_point_y=_float_value(query, "fit_point_y", default_spec.fit_point_y, -1e300, 1e300),
         fit_label=_first(query, "fit_label"),
         show_residuals=default_spec.show_residuals if initial_request else _checked(query, "show_residuals"),
         title=_first(query, "title", default_spec.title),
@@ -835,6 +838,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("degree", str(spec.polynomial_degree)),
         ("spline_boundaries", spec.spline_boundaries),
         ("manual_function", spec.manual_function),
+        ("fit_point_x", str(spec.fit_point_x)),
+        ("fit_point_y", str(spec.fit_point_y)),
         ("fit_label", spec.fit_label),
         ("title", spec.title),
         ("x_label", spec.x_label),
@@ -865,6 +870,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     pairs.extend(("selected_outlier_rows", value) for value in spec.selected_outlier_rows)
     pairs.extend(("table_highlight_rows", value) for value in spec.table_highlight_rows)
     for key, enabled in [
+        ("force_fit_point", spec.force_fit_point),
         ("show_residuals", spec.show_residuals),
         ("log_x", spec.log_x),
         ("log_y", spec.log_y),
@@ -1080,8 +1086,18 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
         spec.polynomial_degree,
         spec.spline_boundaries,
         spec.manual_function,
+        spec.force_fit_point,
+        spec.fit_point_x,
+        spec.fit_point_y,
     )
     if fit is None:
+        if spec.force_fit_point:
+            return (
+                "<p><b>Fit quality</b><br>The selected fit could not satisfy the required point. "
+                "Check the point and model domain; logarithmic and power fits require a positive X value, "
+                "and spline points must be inside the spline span.</p>",
+                None,
+            )
         if spec.fit_model == "Manual function":
             return (
                 "<p><b>Fit quality</b><br>The manual function could not be drawn. "
@@ -1874,6 +1890,12 @@ def _render_app_page(
             <div class="fit-model-options" data-manual-function-options{' hidden' if spec.fit_model != 'Manual function' else ''}>
               <div class="field-row"><label>Function y =</label><input type="text" name="manual_function" value="{escape(spec.manual_function, quote=True)}" placeholder="Example: sin(x) + 0.5*x"></div>
               <p class="note">Use x with arithmetic, powers, sin, cos, tan, exp, ln/log, log10, sqrt, abs, pi, or e.</p>
+            </div>
+            <label class="check-row fit-model-options" data-fit-point-toggle{' hidden' if spec.fit_model == 'None' else ''}><input type="checkbox" name="force_fit_point" value="1"{_checked_attr(spec.force_fit_point)}><span>Require fit to pass through a point</span></label>
+            <div class="fit-model-options" data-fit-point-options{' hidden' if spec.fit_model == 'None' or not spec.force_fit_point else ''}>
+              <div class="field-row"><label>Required X</label><input type="number" step="any" name="fit_point_x" value="{spec.fit_point_x:.12g}"></div>
+              <div class="field-row"><label>Required Y</label><input type="number" step="any" name="fit_point_y" value="{spec.fit_point_y:.12g}"></div>
+              <p class="note">The least-squares fit is constrained to pass exactly through this coordinate. Use X = 0 and Y = 0 for the origin.</p>
             </div>
             <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>
             <button class="button" type="button" data-copy-fit="{escape((fit.copy_text or fit.equation) if fit else '', quote=True)}"{' disabled' if fit is None else ''}>{escape(t('Copy fitted function'))}</button>

@@ -1,18 +1,17 @@
-# FigureCheck v1.1.0 Release Notes
+# FigureCheck v1.1.1 Release Notes
 
-Build timestamp: `20260810-193447`
+Build timestamp: `20260810-212335`
 
-FigureCheck v1.1.0 expands fitting tools and corrects the rendering of continuous fitted curves.
+FigureCheck v1.1.1 adds exact required-point constraints to fitted curves.
 
 ## Release highlights
 
-- Adds least-squares cubic splines with user-defined X segment boundaries and automatic defaults.
-- Adds safe manual functions of X using arithmetic, powers, common functions, pi, and e.
-- Draws polynomial, Fourier, and nonlinear models on dense curves instead of joining sparse fitted points.
-- Restores Copy fitted function in Simple mode and copies executable formulas with 12-significant-digit coefficients.
-- Shows only the controls relevant to the selected fit model.
-- Waits for Enter or focus loss before applying text and number field edits in the web app.
-- Preserves spline/manual settings in local projects, browser autosaves, and cloud saves.
+- Adds an optional compact control for requiring a fit to pass through an exact X/Y coordinate.
+- Supports common origin constraints by entering X = 0 and Y = 0.
+- Applies exact equality-constrained least squares to linear, polynomial, logarithmic, Fourier, and cubic-spline models.
+- Uses constrained parameterizations for exponential, power, Gaussian, and sine models.
+- Checks manual functions against the required point without silently changing the entered expression.
+- Preserves the constraint in local projects, browser/cloud saves, separately fitted series, review calculations, and exported Python.
 
 ## Data safety
 
@@ -20,4 +19,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.1.0. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.1.0 as an executable.
+The public web application and local source use v1.1.1. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.1.1 as an executable.
