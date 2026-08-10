@@ -62,6 +62,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         table_highlight_rows = set({list(spec.table_highlight_rows)!r})
         table_highlight_label = {spec.table_highlight_label!r}
         table_highlight_color = {spec.table_highlight_color!r}
+        data_label = {spec.data_label.strip() or 'Data'!r}
         x_cols = {list(x_cols)!r}
         y_cols = {list(y_cols)!r}
         yerr_col = {yerr_line}
@@ -302,7 +303,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             if group_col and group_col in data.columns:
                 grouped = [(str(group), group_data) for group, group_data in series_data.groupby("group", sort=True, dropna=False)]
             else:
-                grouped = [("Data" if len(y_cols) == 1 else series_col, series_data)]
+                grouped = [(data_label if len(y_cols) == 1 else series_col, series_data)]
             for label, group_data in grouped:
                 series_x = group_data["x"].to_numpy(dtype=float)
                 series_y = group_data["y"].to_numpy(dtype=float)
@@ -340,6 +341,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         force_fit_point = {spec.force_fit_point!r}
         fit_point_x = {spec.fit_point_x!r}
         fit_point_y = {spec.fit_point_y!r}
+        show_fit_point = {spec.show_fit_point!r}
         baseline_y = None
         residual_label = "Trend"
         curve_x = np.linspace(float(np.min(x)), float(np.max(x)), max(400, min(1200, len(x) * 30)))
@@ -565,7 +567,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             residual_label = "Function"
             ax.plot(curve_x, manual_fitted_y(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or {('y = ' + spec.manual_function.strip())!r})
 
-        if force_fit_point and baseline_y is not None:
+        if force_fit_point and show_fit_point and baseline_y is not None:
             ax.scatter(
                 [fit_point_x],
                 [fit_point_y],

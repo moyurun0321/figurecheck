@@ -6,7 +6,7 @@ import re
 from typing import Callable
 
 import numpy as np
-from scipy.interpolate import BSpline, make_lsq_spline
+from scipy.interpolate import BSpline, PPoly, make_lsq_spline
 from scipy.optimize import curve_fit
 
 from figurecheck.core.models import FitModel, FitResult
@@ -37,6 +37,35 @@ def _format_power(term: str, power: int) -> str:
     if power == 1:
         return term
     return f"{term}{_superscript(power)}"
+
+
+def _format_number(value: float, significant_digits: int = 12) -> str:
+    text = f"{float(value):.{significant_digits}g}"
+    if "e" not in text.casefold():
+        return text
+    mantissa, exponent = text.lower().split("e", 1)
+    return f"{mantissa}×10{_superscript(int(exponent))}"
+
+
+def _format_math_sum(terms: list[tuple[float, str]]) -> str:
+    pieces: list[str] = []
+    for coefficient, variable in terms:
+        magnitude = _format_number(abs(float(coefficient)))
+        body = f"{magnitude}{variable}" if variable else magnitude
+        if not pieces:
+            pieces.append(f"-{body}" if coefficient < 0 else body)
+        else:
+            pieces.append(f" {'−' if coefficient < 0 else '+'} {body}")
+    return "".join(pieces) or "0"
+
+
+def _polynomial_math(coefficients: tuple[float, ...] | np.ndarray, variable: str = "x") -> str:
+    degree = len(coefficients) - 1
+    terms = [
+        (float(coefficient), _format_power(variable, degree - index))
+        for index, coefficient in enumerate(coefficients)
+    ]
+    return f"y = {_format_math_sum(terms)}"
 
 
 def _exponential(x: np.ndarray, a: float, b: float, c: float) -> np.ndarray:
@@ -611,14 +640,17 @@ def fit_curve(
             f"x = {boundaries[0]:.4g} to {boundaries[-1]:.4g})"
         )
         params = tuple(float(value) for value in spline.c)
-        copy_text = (
-            "import numpy as np\n"
-            "from scipy.interpolate import BSpline\n\n"
-            f"knots = np.array({spline.t.tolist()!r}, dtype=float)\n"
-            f"coefficients = np.array({spline.c.tolist()!r}, dtype=float)\n\n"
-            "def fitted_y(x):\n"
-            f"    return BSpline(knots, coefficients, {spline.k})(np.asarray(x, dtype=float))\n"
-        )
+        piecewise = PPoly.from_spline(spline)
+        pieces: list[str] = []
+        for left, right in zip(boundaries, boundaries[1:]):
+            interval_index = int(np.searchsorted(piecewise.x, left, side="right") - 1)
+            interval_index = max(0, min(interval_index, piecewise.c.shape[1] - 1))
+            local_variable = f"(x − {_format_number(left)})"
+            local_equation = _polynomial_math(piecewise.c[:, interval_index], local_variable)
+            pieces.append(
+                f"{local_equation}    for {_format_number(left)} ≤ x ≤ {_format_number(right)}"
+            )
+        copy_text = "\n".join(pieces)
 
     elif model == "Manual function":
         expression = _manual_expression_text(manual_function)
@@ -634,16 +666,9 @@ def fit_curve(
             return None
         equation = f"y = {expression}"
         params = ()
-        python_expression = expression.replace("^", "**")
-        copy_text = (
-            "import numpy as np\n\n"
-            "sin, cos, tan = np.sin, np.cos, np.tan\n"
-            "exp, log, ln, log10 = np.exp, np.log, np.log, np.log10\n"
-            "sqrt, abs, pi, e = np.sqrt, np.abs, np.pi, np.e\n\n"
-            "def fitted_y(x):\n"
-            "    x = np.asarray(x, dtype=float)\n"
-            f"    return {python_expression}\n"
-        )
+        display_expression = expression.replace("np.pi", "π").replace("numpy.pi", "π")
+        display_expression = re.sub(r"\bpi\b", "π", display_expression).replace("**", "^")
+        copy_text = f"y = {display_expression}"
 
     else:
         return None
@@ -653,64 +678,57 @@ def fit_curve(
 
     if not copy_text:
         if model == "Linear":
-            m, b = params
-            expression = f"({m:.12g}) * x + ({b:.12g})"
+            copy_text = _polynomial_math(params)
         elif model == "Polynomial":
-            coefficients = [float(f"{value:.12g}") for value in params]
-            copy_text = (
-                "import numpy as np\n\n"
-                f"coefficients = np.array({coefficients!r}, dtype=float)\n\n"
-                "def fitted_y(x):\n"
-                "    return np.polyval(coefficients, np.asarray(x, dtype=float))\n"
-            )
-            expression = ""
+            copy_text = _polynomial_math(params)
         elif model == "Exponential":
             a, b, c = params
-            expression = f"({a:.12g}) * np.exp(({b:.12g}) * x) + ({c:.12g})"
+            copy_text = (
+                f"y = {_format_number(a)}e^({_format_number(b)}x) "
+                f"{'−' if c < 0 else '+'} {_format_number(abs(c))}"
+            )
         elif model == "Logarithmic":
             a, b = params
-            expression = f"({a:.12g}) * np.log(x) + ({b:.12g})"
+            copy_text = (
+                f"y = {_format_number(a)}ln(x) "
+                f"{'−' if b < 0 else '+'} {_format_number(abs(b))}"
+            )
         elif model == "Power":
             a, b, c = params
-            expression = f"({a:.12g}) * np.power(x, ({b:.12g})) + ({c:.12g})"
+            copy_text = (
+                f"y = {_format_number(a)}x^({_format_number(b)}) "
+                f"{'−' if c < 0 else '+'} {_format_number(abs(c))}"
+            )
         elif model == "Gaussian":
             a, mu, sigma, c = params
-            expression = (
-                f"({a:.12g}) * np.exp(-0.5 * ((x - ({mu:.12g})) / "
-                f"({abs(sigma):.12g})) ** 2) + ({c:.12g})"
+            copy_text = (
+                f"y = {_format_number(a)}e^(-0.5((x − {_format_number(mu)})/"
+                f"{_format_number(abs(sigma))})²) "
+                f"{'−' if c < 0 else '+'} {_format_number(abs(c))}"
             )
         elif model == "Sine":
             a, frequency, phase, c = params
-            expression = (
-                f"({a:.12g}) * np.sin(2 * np.pi * ({frequency:.12g}) * x + "
-                f"({phase:.12g})) + ({c:.12g})"
+            phase_sign = "−" if phase < 0 else "+"
+            copy_text = (
+                f"y = {_format_number(a)}sin(2π({_format_number(frequency)})x "
+                f"{phase_sign} {_format_number(abs(phase))}) "
+                f"{'−' if c < 0 else '+'} {_format_number(abs(c))}"
             )
         elif model == "Fourier":
             x_origin = float(np.min(x))
             x_span = float(np.max(x) - np.min(x)) or 1.0
             terms = max(0, (len(params) - 1) // 2)
-            parts = [f"({params[0]:.12g})"]
+            math_terms: list[tuple[float, str]] = [(params[0], "")]
             for term in range(1, terms + 1):
-                parts.append(f"({params[2 * term - 1]:.12g}) * np.sin({term} * theta)")
-                parts.append(f"({params[2 * term]:.12g}) * np.cos({term} * theta)")
+                angle = "θ" if term == 1 else f"{term}θ"
+                math_terms.append((params[2 * term - 1], f"sin({angle})"))
+                math_terms.append((params[2 * term], f"cos({angle})"))
             copy_text = (
-                "import numpy as np\n\n"
-                "def fitted_y(x):\n"
-                "    x = np.asarray(x, dtype=float)\n"
-                f"    theta = 2 * np.pi * (x - ({x_origin:.12g})) / ({x_span:.12g})\n"
-                f"    return {' + '.join(parts)}\n"
+                f"θ = 2π(x − {_format_number(x_origin)})/{_format_number(x_span)}\n"
+                f"y = {_format_math_sum(math_terms)}"
             )
-            expression = ""
         else:
-            expression = ""
-
-        if expression:
-            copy_text = (
-                "import numpy as np\n\n"
-                "def fitted_y(x):\n"
-                "    x = np.asarray(x, dtype=float)\n"
-                f"    return {expression}\n"
-            )
+            copy_text = equation
 
     return FitResult(
         model=model,

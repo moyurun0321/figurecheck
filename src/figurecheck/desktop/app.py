@@ -2289,6 +2289,8 @@ class MainWindow(QMainWindow):
         self.fit_point_y_spin.setRange(-1e100, 1e100)
         self.fit_point_y_spin.setDecimals(8)
         self.fit_point_y_spin.setValue(0.0)
+        self.show_fit_point_check = QCheckBox("Show required point on graph")
+        self.show_fit_point_check.setChecked(True)
 
         self.residuals_check = QCheckBox("Show residuals")
         self.log_x_check = QCheckBox("Log x")
@@ -2309,6 +2311,8 @@ class MainWindow(QMainWindow):
         self.title_edit = QLineEdit()
         self.x_label_edit = QLineEdit()
         self.y_label_edit = QLineEdit()
+        self.data_label_edit = QLineEdit("Data")
+        self.data_label_edit.setPlaceholderText("Data")
 
         self.scale_spin = ButtonDoubleSpinBox()
         self.scale_spin.setRange(0.5, 3.0)
@@ -2661,37 +2665,7 @@ class MainWindow(QMainWindow):
         )
 
     def _fit_function_text(self, fit: FitResult) -> str:
-        series = self._analysis_y_col() if hasattr(self, "fit_series_combo") else "selected series"
-        if fit.copy_text:
-            return f"{series} fit\n{fit.equation}\n\n{fit.copy_text}"
-        if fit.model != "Fourier":
-            return f"{series} fit\n{fit.equation}"
-
-        x_values = np.asarray(fit.x_sorted, dtype=float)
-        x0 = float(np.min(x_values)) if len(x_values) else 0.0
-        span = float(np.max(x_values) - np.min(x_values)) if len(x_values) else 1.0
-        if span == 0:
-            span = 1.0
-
-        params = list(fit.params)
-        offset = params[0] if params else 0.0
-        terms = max(0, (len(params) - 1) // 2)
-        expression_parts = [f"{offset:.12g}"]
-        for term in range(1, terms + 1):
-            sin_coeff = params[2 * term - 1]
-            cos_coeff = params[2 * term]
-            expression_parts.append(f"({sin_coeff:.12g}) * np.sin({term} * theta)")
-            expression_parts.append(f"({cos_coeff:.12g}) * np.cos({term} * theta)")
-
-        expression = " + ".join(expression_parts)
-        return (
-            f"{series} Fourier fit\n"
-            "import numpy as np\n\n"
-            "def fitted_y(x):\n"
-            "    x = np.asarray(x, dtype=float)\n"
-            f"    theta = 2 * np.pi * (x - {x0:.12g}) / {span:.12g}\n"
-            f"    return {expression}\n"
-        )
+        return fit.copy_text or fit.equation
 
     def copy_fitted_function(self) -> None:
         if self.current_fit is None:
@@ -3230,6 +3204,7 @@ class MainWindow(QMainWindow):
         content_form.addRow("Title", self.title_edit)
         content_form.addRow("X-axis label", self.x_label_edit)
         content_form.addRow("Y-axis label", self.y_label_edit)
+        content_form.addRow("Data legend label", self.data_label_edit)
         graph_layout.addWidget(content_group)
 
         range_group = QGroupBox("Visible data range")
@@ -3313,6 +3288,7 @@ class MainWindow(QMainWindow):
         fit_form.addRow(self.force_fit_point_check)
         fit_form.addRow("Required X", self.fit_point_x_spin)
         fit_form.addRow("Required Y", self.fit_point_y_spin)
+        fit_form.addRow(self.show_fit_point_check)
         fit_form.addRow("Fitted line label", self.fit_label_edit)
         fit_layout.addLayout(fit_form)
         self.fit_form = fit_form
@@ -3638,6 +3614,7 @@ class MainWindow(QMainWindow):
             self.force_fit_point_check,
             self.fit_point_x_spin,
             self.fit_point_y_spin,
+            self.show_fit_point_check,
             self.fit_label_edit,
             self.residuals_check,
             self.log_x_check,
@@ -3652,6 +3629,7 @@ class MainWindow(QMainWindow):
             self.title_edit,
             self.x_label_edit,
             self.y_label_edit,
+            self.data_label_edit,
             self.scale_spin,
             self.font_size_spin,
             self.width_spin,
@@ -3718,6 +3696,7 @@ class MainWindow(QMainWindow):
         show_point = constraint_available and self.force_fit_point_check.isChecked()
         self._set_form_row_visible(self.fit_form, self.fit_point_x_spin, show_point)
         self._set_form_row_visible(self.fit_form, self.fit_point_y_spin, show_point)
+        self._set_form_row_visible(self.fit_form, self.show_fit_point_check, show_point)
 
     def set_workspace_mode(self, mode: str, *, update_status: bool = True) -> None:
         normalized = "Pro" if str(mode).strip().casefold() == "pro" else "Simple"
@@ -5878,6 +5857,7 @@ class MainWindow(QMainWindow):
             self.force_fit_point_check,
             self.fit_point_x_spin,
             self.fit_point_y_spin,
+            self.show_fit_point_check,
             self.fit_label_edit,
             self.residuals_check,
             self.log_x_check,
@@ -5891,6 +5871,7 @@ class MainWindow(QMainWindow):
             self.title_edit,
             self.x_label_edit,
             self.y_label_edit,
+            self.data_label_edit,
             self.scale_spin,
             self.font_size_spin,
             self.width_spin,
@@ -5942,6 +5923,7 @@ class MainWindow(QMainWindow):
         self.force_fit_point_check.setChecked(spec.force_fit_point)
         self.fit_point_x_spin.setValue(spec.fit_point_x)
         self.fit_point_y_spin.setValue(spec.fit_point_y)
+        self.show_fit_point_check.setChecked(spec.show_fit_point)
         self._sync_fit_controls()
         self.fit_label_edit.setText(spec.fit_label)
         self.residuals_check.setChecked(spec.show_residuals)
@@ -5957,6 +5939,7 @@ class MainWindow(QMainWindow):
         self.title_edit.setText(spec.title)
         self.x_label_edit.setText(spec.x_label)
         self.y_label_edit.setText(spec.y_label)
+        self.data_label_edit.setText(spec.data_label)
         self.scale_spin.setValue(spec.scale)
         self.font_size_spin.setValue(spec.font_size)
         self.width_spin.setValue(spec.width_px)
@@ -6078,11 +6061,13 @@ class MainWindow(QMainWindow):
             force_fit_point=self.force_fit_point_check.isChecked(),
             fit_point_x=self.fit_point_x_spin.value(),
             fit_point_y=self.fit_point_y_spin.value(),
+            show_fit_point=self.show_fit_point_check.isChecked(),
             fit_label=self.fit_label_edit.text(),
             show_residuals=self.residuals_check.isChecked(),
             title=self.title_edit.text(),
             x_label=self.x_label_edit.text(),
             y_label=self.y_label_edit.text(),
+            data_label=self.data_label_edit.text().strip() or "Data",
             dpi=INTERNAL_DPI,
             scale=self.scale_spin.value(),
             font_size=self.font_size_spin.value(),

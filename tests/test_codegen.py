@@ -72,12 +72,16 @@ def test_codegen_preserves_required_fit_point() -> None:
             force_fit_point=True,
             fit_point_x=0.0,
             fit_point_y=1.0,
+            show_fit_point=False,
+            data_label="Measurements",
         ),
     )
 
     assert "force_fit_point = True" in script
     assert "fit_point_x = 0.0" in script
     assert "fit_point_y = 1.0" in script
+    assert "show_fit_point = False" in script
+    assert "data_label = 'Measurements'" in script
     assert "def constrained_lstsq" in script
     compile(script, "generated_constrained_fit.py", "exec")
 

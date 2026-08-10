@@ -1,17 +1,17 @@
-# FigureCheck v1.1.1 Release Notes
+# FigureCheck v1.1.2 Release Notes
 
-Build timestamp: `20260810-212335`
+Build timestamp: `20260810-221411`
 
-FigureCheck v1.1.1 adds exact required-point constraints to fitted curves.
+FigureCheck v1.1.2 improves legend naming, required-point display, and copied functions.
 
 ## Release highlights
 
-- Adds an optional compact control for requiring a fit to pass through an exact X/Y coordinate.
-- Supports common origin constraints by entering X = 0 and Y = 0.
-- Applies exact equality-constrained least squares to linear, polynomial, logarithmic, Fourier, and cubic-spline models.
-- Uses constrained parameterizations for exponential, power, Gaussian, and sine models.
-- Checks manual functions against the required point without silently changing the entered expression.
-- Preserves the constraint in local projects, browser/cloud saves, separately fitted series, review calculations, and exported Python.
+- Adds an editable primary data legend label instead of fixing it to `Data`.
+- Adds an independent option to hide the required-fit-point marker without removing its mathematical constraint.
+- Copies fitted functions as high-precision mathematical equations instead of NumPy program wrappers.
+- Uses proper powers, scientific notation, and pi symbols in copied functions.
+- Copies Fourier fits as theta-based equations and cubic splines as piecewise polynomial equations.
+- Preserves legend and marker-display preferences in local projects, browser/cloud saves, and exported Python.
 
 ## Data safety
 
@@ -19,4 +19,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.1.1. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.1.1 as an executable.
+The public web application and local source use v1.1.2. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.1.2 as an executable.

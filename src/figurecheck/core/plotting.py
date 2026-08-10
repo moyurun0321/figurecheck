@@ -195,7 +195,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                 for group, group_data in series_clean.groupby(COMBINED_GROUP_COL, sort=True, dropna=False)
             ]
         else:
-            label = "Data" if len(y_series) == 1 else str(series_col)
+            label = (spec.data_label.strip() or "Data") if len(y_series) == 1 else str(series_col)
             grouped_series = [(label, series_clean)]
 
         for label, group_data in grouped_series:
@@ -390,7 +390,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                 label="Selected outlier",
             )
 
-    selected_display_label = "Data" if len(y_series) == 1 else analysis_y_col
+    selected_display_label = (spec.data_label.strip() or "Data") if len(y_series) == 1 else analysis_y_col
     if analysis_group is not None:
         selected_display_label = analysis_group if len(y_series) == 1 else f"{analysis_y_col}: {analysis_group}"
 
@@ -426,7 +426,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                     selected_display_label,
                 ),
             )
-        if fit is not None and spec.force_fit_point:
+        if fit is not None and spec.force_fit_point and spec.show_fit_point:
             main_ax.scatter(
                 [spec.fit_point_x],
                 [spec.fit_point_y],

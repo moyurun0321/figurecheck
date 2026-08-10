@@ -743,7 +743,13 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         force_fit_point=default_spec.force_fit_point if initial_request else _checked(query, "force_fit_point"),
         fit_point_x=_float_value(query, "fit_point_x", default_spec.fit_point_x, -1e300, 1e300),
         fit_point_y=_float_value(query, "fit_point_y", default_spec.fit_point_y, -1e300, 1e300),
+        show_fit_point=(
+            default_spec.show_fit_point
+            if initial_request or "fit_point_display_present" not in query
+            else _checked(query, "show_fit_point")
+        ),
         fit_label=_first(query, "fit_label"),
+        data_label=_first(query, "data_label", default_spec.data_label).strip() or "Data",
         show_residuals=default_spec.show_residuals if initial_request else _checked(query, "show_residuals"),
         title=_first(query, "title", default_spec.title),
         x_label=_first(query, "x_label", default_spec.x_label),
@@ -840,7 +846,9 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("manual_function", spec.manual_function),
         ("fit_point_x", str(spec.fit_point_x)),
         ("fit_point_y", str(spec.fit_point_y)),
+        ("fit_point_display_present", "1"),
         ("fit_label", spec.fit_label),
+        ("data_label", spec.data_label),
         ("title", spec.title),
         ("x_label", spec.x_label),
         ("y_label", spec.y_label),
@@ -871,6 +879,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     pairs.extend(("table_highlight_rows", value) for value in spec.table_highlight_rows)
     for key, enabled in [
         ("force_fit_point", spec.force_fit_point),
+        ("show_fit_point", spec.show_fit_point),
         ("show_residuals", spec.show_residuals),
         ("log_x", spec.log_x),
         ("log_y", spec.log_y),
@@ -1853,6 +1862,7 @@ def _render_app_page(
               <div class="field-row"><label>{escape(t('Title'))}</label><input type="text" name="title" value="{escape(spec.title, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>
+              <div class="field-row"><label>Data legend label</label><input type="text" name="data_label" value="{escape(spec.data_label, quote=True)}" placeholder="Data"></div>
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Visible data range'))}</legend>
               {x_range_control}
@@ -1893,8 +1903,10 @@ def _render_app_page(
             </div>
             <label class="check-row fit-model-options" data-fit-point-toggle{' hidden' if spec.fit_model == 'None' else ''}><input type="checkbox" name="force_fit_point" value="1"{_checked_attr(spec.force_fit_point)}><span>Require fit to pass through a point</span></label>
             <div class="fit-model-options" data-fit-point-options{' hidden' if spec.fit_model == 'None' or not spec.force_fit_point else ''}>
+              <input type="hidden" name="fit_point_display_present" value="1">
               <div class="field-row"><label>Required X</label><input type="number" step="any" name="fit_point_x" value="{spec.fit_point_x:.12g}"></div>
               <div class="field-row"><label>Required Y</label><input type="number" step="any" name="fit_point_y" value="{spec.fit_point_y:.12g}"></div>
+              <label class="check-row"><input type="checkbox" name="show_fit_point" value="1"{_checked_attr(spec.show_fit_point)}><span>Show required point on graph</span></label>
               <p class="note">The least-squares fit is constrained to pass exactly through this coordinate. Use X = 0 and Y = 0 for the origin.</p>
             </div>
             <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>

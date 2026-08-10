@@ -35,7 +35,8 @@ def test_polynomial_copy_keeps_reproducible_precision():
 
     assert fit is not None
     assert "1.23456789012" in fit.copy_text
-    assert "np.polyval" in fit.copy_text
+    assert "x²" in fit.copy_text
+    assert "import numpy" not in fit.copy_text
 
 
 def test_linear_fit_can_be_forced_through_origin():
@@ -101,7 +102,7 @@ def test_manual_function_is_evaluated_safely_and_drawn_smoothly():
     assert fit is not None
     assert fit.r_squared is not None and fit.r_squared > 0.999999
     assert len(fit.curve_x) >= 400
-    assert "def fitted_y" in fit.copy_text
+    assert fit.copy_text == "y = sin(x) + 0.5*x"
     assert fit_curve(x, y, "Manual function", manual_function="__import__('os').system('dir')") is None
 
 
@@ -117,7 +118,8 @@ def test_cubic_spline_uses_user_segment_boundaries():
     assert fit.curve_x[0] == 2
     assert fit.curve_x[-1] == 10
     assert "3 segments" in fit.equation
-    assert "BSpline" in fit.copy_text
+    assert "for 2 ≤ x ≤ 5" in fit.copy_text
+    assert "import" not in fit.copy_text
 
 
 def test_polynomial_fit_allows_degree_above_ten():
