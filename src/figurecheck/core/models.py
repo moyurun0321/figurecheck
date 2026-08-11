@@ -67,6 +67,8 @@ class FigureSpec:
     force_fit_point: bool = False
     fit_point_x: float = 0.0
     fit_point_y: float = 0.0
+    force_fit_slope: bool = False
+    fit_slope: float = 0.0
     show_fit_point: bool = True
     fit_label: str = ""
     data_label: str = "Data"

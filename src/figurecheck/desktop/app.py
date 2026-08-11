@@ -2269,7 +2269,7 @@ class MainWindow(QMainWindow):
         self.spline_boundaries_edit = QLineEdit()
         self.spline_boundaries_edit.setPlaceholderText("Example: 0, 5, 10, 20")
         self.spline_boundaries_edit.setToolTip(
-            "Enter ordered X boundaries. Adjacent values define each cubic segment; "
+            "Enter ordered X boundaries to balance short and long fitting regions; "
             "the first and last values set the fitted span."
         )
         self.manual_function_edit = QLineEdit()
@@ -2289,6 +2289,14 @@ class MainWindow(QMainWindow):
         self.fit_point_y_spin.setRange(-1e100, 1e100)
         self.fit_point_y_spin.setDecimals(8)
         self.fit_point_y_spin.setValue(0.0)
+        self.force_fit_slope_check = QCheckBox("Also require a slope at this point")
+        self.force_fit_slope_check.setToolTip(
+            "Set the exact gradient dy/dx at the required point for linear, polynomial, Fourier, or cubic spline fits."
+        )
+        self.fit_slope_spin = ButtonDoubleSpinBox()
+        self.fit_slope_spin.setRange(-1e100, 1e100)
+        self.fit_slope_spin.setDecimals(8)
+        self.fit_slope_spin.setValue(0.0)
         self.show_fit_point_check = QCheckBox("Show required point on graph")
         self.show_fit_point_check.setChecked(True)
 
@@ -3283,11 +3291,13 @@ class MainWindow(QMainWindow):
         fit_form.addRow("Series", self.fit_series_combo)
         fit_form.addRow("Fit model", self.fit_combo)
         fit_form.addRow("Degree / terms", self.degree_spin)
-        fit_form.addRow("Spline segment boundaries", self.spline_boundaries_edit)
+        fit_form.addRow("Spline region boundaries", self.spline_boundaries_edit)
         fit_form.addRow("Function y =", self.manual_function_edit)
         fit_form.addRow(self.force_fit_point_check)
         fit_form.addRow("Required X", self.fit_point_x_spin)
         fit_form.addRow("Required Y", self.fit_point_y_spin)
+        fit_form.addRow(self.force_fit_slope_check)
+        fit_form.addRow("Required slope", self.fit_slope_spin)
         fit_form.addRow(self.show_fit_point_check)
         fit_form.addRow("Fitted line label", self.fit_label_edit)
         fit_layout.addLayout(fit_form)
@@ -3521,6 +3531,7 @@ class MainWindow(QMainWindow):
         self.copy_fit_button.clicked.connect(self.copy_fitted_function)
         self.fit_combo.currentTextChanged.connect(self._sync_fit_controls)
         self.force_fit_point_check.toggled.connect(self._sync_fit_controls)
+        self.force_fit_slope_check.toggled.connect(self._sync_fit_controls)
         self.remove_outliers_button.clicked.connect(self.remove_suggested_outliers)
         self.add_table_row_button.clicked.connect(self.add_table_row)
         self.add_table_column_button.clicked.connect(self.add_table_column)
@@ -3614,6 +3625,8 @@ class MainWindow(QMainWindow):
             self.force_fit_point_check,
             self.fit_point_x_spin,
             self.fit_point_y_spin,
+            self.force_fit_slope_check,
+            self.fit_slope_spin,
             self.show_fit_point_check,
             self.fit_label_edit,
             self.residuals_check,
@@ -3696,6 +3709,11 @@ class MainWindow(QMainWindow):
         show_point = constraint_available and self.force_fit_point_check.isChecked()
         self._set_form_row_visible(self.fit_form, self.fit_point_x_spin, show_point)
         self._set_form_row_visible(self.fit_form, self.fit_point_y_spin, show_point)
+        slope_available = show_point and model in {"Linear", "Polynomial", "Fourier", "Cubic spline"}
+        self._set_form_row_visible(self.fit_form, self.force_fit_slope_check, slope_available)
+        self._set_form_row_visible(
+            self.fit_form, self.fit_slope_spin, slope_available and self.force_fit_slope_check.isChecked()
+        )
         self._set_form_row_visible(self.fit_form, self.show_fit_point_check, show_point)
 
     def set_workspace_mode(self, mode: str, *, update_status: bool = True) -> None:
@@ -5091,6 +5109,8 @@ class MainWindow(QMainWindow):
             spec.force_fit_point,
             spec.fit_point_x,
             spec.fit_point_y,
+            spec.force_fit_slope,
+            spec.fit_slope,
         )
         if shared_fit is None:
             return None, None, f"selected {spec.fit_model} fit unavailable; using linear trend"
@@ -5857,6 +5877,8 @@ class MainWindow(QMainWindow):
             self.force_fit_point_check,
             self.fit_point_x_spin,
             self.fit_point_y_spin,
+            self.force_fit_slope_check,
+            self.fit_slope_spin,
             self.show_fit_point_check,
             self.fit_label_edit,
             self.residuals_check,
@@ -5923,6 +5945,8 @@ class MainWindow(QMainWindow):
         self.force_fit_point_check.setChecked(spec.force_fit_point)
         self.fit_point_x_spin.setValue(spec.fit_point_x)
         self.fit_point_y_spin.setValue(spec.fit_point_y)
+        self.force_fit_slope_check.setChecked(spec.force_fit_slope)
+        self.fit_slope_spin.setValue(spec.fit_slope)
         self.show_fit_point_check.setChecked(spec.show_fit_point)
         self._sync_fit_controls()
         self.fit_label_edit.setText(spec.fit_label)
@@ -6061,6 +6085,8 @@ class MainWindow(QMainWindow):
             force_fit_point=self.force_fit_point_check.isChecked(),
             fit_point_x=self.fit_point_x_spin.value(),
             fit_point_y=self.fit_point_y_spin.value(),
+            force_fit_slope=self.force_fit_slope_check.isChecked(),
+            fit_slope=self.fit_slope_spin.value(),
             show_fit_point=self.show_fit_point_check.isChecked(),
             fit_label=self.fit_label_edit.text(),
             show_residuals=self.residuals_check.isChecked(),

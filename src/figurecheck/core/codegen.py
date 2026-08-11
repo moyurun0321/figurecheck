@@ -35,7 +35,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         import numpy as np
         import pandas as pd
         import matplotlib.pyplot as plt
-        from scipy.interpolate import BSpline, make_lsq_spline
+        from scipy.interpolate import BSpline
         from scipy.optimize import curve_fit
 
         {data_loader}
@@ -341,6 +341,8 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         force_fit_point = {spec.force_fit_point!r}
         fit_point_x = {spec.fit_point_x!r}
         fit_point_y = {spec.fit_point_y!r}
+        force_fit_slope = {bool(spec.force_fit_point and spec.force_fit_slope)!r}
+        fit_slope = {spec.fit_slope!r}
         show_fit_point = {spec.show_fit_point!r}
         baseline_y = None
         residual_label = "Trend"
@@ -353,11 +355,13 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             )
 
         def constrained_lstsq(design, values, constraint_row, constraint_value):
-            row = np.asarray(constraint_row, dtype=float).reshape(-1)
-            denominator = float(row @ row)
-            particular = row * (float(constraint_value) / denominator)
-            _, _, vh = np.linalg.svd(row.reshape(1, -1), full_matrices=True)
-            null_basis = vh[1:].T
+            constraints = np.atleast_2d(np.asarray(constraint_row, dtype=float))
+            targets = np.atleast_1d(np.asarray(constraint_value, dtype=float))
+            particular, *_ = np.linalg.lstsq(constraints, targets, rcond=None)
+            _, singular_values, vh = np.linalg.svd(constraints, full_matrices=True)
+            tolerance = np.finfo(float).eps * max(constraints.shape) * singular_values[0]
+            rank = int(np.sum(singular_values > tolerance))
+            null_basis = vh[rank:].T
             if null_basis.shape[1]:
                 reduced, *_ = np.linalg.lstsq(
                     np.asarray(design) @ null_basis,
@@ -367,12 +371,21 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
                 result = particular + null_basis @ reduced
             else:
                 result = particular
-            return result + row * ((constraint_value - float(row @ result)) / denominator)
+            correction, *_ = np.linalg.lstsq(
+                constraints, targets - constraints @ result, rcond=None
+            )
+            return result + correction
 
         if fit_model == "Linear":
             if force_fit_point:
+                constraint_rows = [[fit_point_x, 1.0]]
+                constraint_values = [fit_point_y]
+                if force_fit_slope:
+                    constraint_rows.append([1.0, 0.0])
+                    constraint_values.append(fit_slope)
                 m, b = constrained_lstsq(
-                    np.column_stack((x, np.ones_like(x))), y, [fit_point_x, 1.0], fit_point_y
+                    np.column_stack((x, np.ones_like(x))), y,
+                    constraint_rows, constraint_values
                 )
             else:
                 m, b = np.polyfit(x, y, 1)
@@ -387,11 +400,21 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
                 x_scale = float((np.max(x) - np.min(x)) / 2) or 1.0
                 normalized_x = (x - center) / x_scale
                 normalized_point = (fit_point_x - center) / x_scale
+                constraint_rows = [np.vander(np.asarray([normalized_point]), degree + 1)[0]]
+                constraint_values = [fit_point_y]
+                if force_fit_slope:
+                    powers = np.arange(degree, -1, -1)
+                    constraint_rows.append(np.where(
+                        powers > 0,
+                        powers * normalized_point ** np.maximum(powers - 1, 0) / x_scale,
+                        0.0,
+                    ))
+                    constraint_values.append(fit_slope)
                 normalized_coeffs = constrained_lstsq(
                     np.vander(normalized_x, degree + 1),
                     y,
-                    np.vander(np.asarray([normalized_point]), degree + 1)[0],
-                    fit_point_y,
+                    np.vstack(constraint_rows),
+                    np.asarray(constraint_values),
                 )
                 normalized_polynomial = np.polynomial.Polynomial(normalized_coeffs[::-1])
                 x_transform = np.polynomial.Polynomial([-center / x_scale, 1.0 / x_scale])
@@ -507,10 +530,24 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             span = float(np.max(x) - np.min(x)) or 1.0
             design = fourier_design_matrix(x, terms, origin, span)
             if force_fit_point:
-                constraint_row = fourier_design_matrix(
+                constraint_rows = [fourier_design_matrix(
                     np.asarray([fit_point_x]), terms, origin, span
-                )[0]
-                params = constrained_lstsq(design, y, constraint_row, fit_point_y)
+                )[0]]
+                constraint_values = [fit_point_y]
+                if force_fit_slope:
+                    omega = 2.0 * np.pi / span
+                    phase = omega * (fit_point_x - origin)
+                    derivative_row = [0.0]
+                    for term in range(1, terms + 1):
+                        derivative_row.extend([
+                            term * omega * np.cos(term * phase),
+                            -term * omega * np.sin(term * phase),
+                        ])
+                    constraint_rows.append(np.asarray(derivative_row))
+                    constraint_values.append(fit_slope)
+                params = constrained_lstsq(
+                    design, y, np.vstack(constraint_rows), np.asarray(constraint_values)
+                )
             else:
                 params, *_ = np.linalg.lstsq(design, y, rcond=None)
             baseline_y = design @ params
@@ -530,29 +567,55 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             selected = (unique_x >= start) & (unique_x <= end)
             x = unique_x[selected]
             y = unique_y[selected]
-            interior = boundaries[1:-1]
+            interior = list(boundaries[1:-1])
+            for region_index, (left, right) in enumerate(zip(boundaries, boundaries[1:])):
+                include_right = region_index == len(boundaries) - 2
+                region_x = x[(x >= left) & ((x <= right) if include_right else (x < right))]
+                support_count = min(4, max(0, (len(region_x) - 2) // 2))
+                if support_count:
+                    positions = np.linspace(0, len(region_x) - 1, support_count + 2)[1:-1]
+                    interior.extend(float(region_x[int(round(position))]) for position in positions)
+            interior = sorted({{value for value in interior if start < value < end}})
             knots = np.asarray([start] * 4 + interior + [end] * 4, dtype=float)
+            coefficient_count = len(knots) - 4
+            if len(x) < coefficient_count:
+                raise ValueError("Too many spline regions for the available data points")
+            basis_coefficients = np.eye(coefficient_count)
+            design = np.column_stack([
+                BSpline(knots, basis_coefficients[index], 3)(x)
+                for index in range(coefficient_count)
+            ])
+            region_indices = np.searchsorted(np.asarray(boundaries[1:-1]), x, side="right")
+            region_counts = np.bincount(region_indices, minlength=len(boundaries) - 1)
+            weights = 1.0 / np.sqrt(region_counts[region_indices])
+            weights /= np.sqrt(float(np.mean(weights ** 2)))
+            weighted_design = design * weights[:, np.newaxis]
+            weighted_y = y * weights
             if force_fit_point:
                 if not start <= fit_point_x <= end:
                     raise ValueError("The required point must be inside the cubic spline span")
-                coefficient_count = len(knots) - 4
-                basis_coefficients = np.eye(coefficient_count)
-                design = np.column_stack([
-                    BSpline(knots, basis_coefficients[index], 3)(x)
-                    for index in range(coefficient_count)
-                ])
-                constraint_row = np.asarray([
+                constraint_rows = [np.asarray([
                     BSpline(knots, basis_coefficients[index], 3)(fit_point_x)
                     for index in range(coefficient_count)
-                ])
-                coefficients = constrained_lstsq(design, y, constraint_row, fit_point_y)
-                spline = BSpline(knots, coefficients, 3)
+                ])]
+                constraint_values = [fit_point_y]
+                if force_fit_slope:
+                    constraint_rows.append(np.asarray([
+                        BSpline(knots, basis_coefficients[index], 3)(fit_point_x, nu=1)
+                        for index in range(coefficient_count)
+                    ]))
+                    constraint_values.append(fit_slope)
+                coefficients = constrained_lstsq(
+                    weighted_design, weighted_y,
+                    np.vstack(constraint_rows), np.asarray(constraint_values)
+                )
             else:
-                spline = make_lsq_spline(x, y, knots, k=3)
+                coefficients, *_ = np.linalg.lstsq(weighted_design, weighted_y, rcond=None)
+            spline = BSpline(knots, coefficients, 3)
             baseline_y = spline(x)
             curve_x = np.linspace(start, end, max(400, min(1200, len(x) * 40)))
             residual_label = "Fit"
-            ax.plot(curve_x, spline(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or f"Cubic spline ({{len(boundaries) - 1}} segments)")
+            ax.plot(curve_x, spline(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or f"Cubic B-spline ({{len(boundaries) - 1}} regions)")
         elif fit_model == "Manual function":
             def manual_fitted_y(x):
                 return {manual_expression}

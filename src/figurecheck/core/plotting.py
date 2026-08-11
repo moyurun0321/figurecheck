@@ -143,6 +143,8 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
         spec.force_fit_point,
         spec.fit_point_x,
         spec.fit_point_y,
+        spec.force_fit_slope,
+        spec.fit_slope,
     )
     scale = max(spec.scale, 0.1)
     font_size = _px_to_points(spec.font_size)
@@ -408,6 +410,8 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                 spec.force_fit_point,
                 spec.fit_point_x,
                 spec.fit_point_y,
+                spec.force_fit_slope,
+                spec.fit_slope,
             )
             if series_fit is None:
                 continue

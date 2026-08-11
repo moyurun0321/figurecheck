@@ -1,17 +1,17 @@
-# FigureCheck v1.1.2 Release Notes
+# FigureCheck v1.1.3 Release Notes
 
-Build timestamp: `20260810-221411`
+Build timestamp: `20260811-085008`
 
-FigureCheck v1.1.2 improves legend naming, required-point display, and copied functions.
+FigureCheck v1.1.3 corrects cubic B-spline fits in short user-defined regions.
 
 ## Release highlights
 
-- Adds an editable primary data legend label instead of fixing it to `Data`.
-- Adds an independent option to hide the required-fit-point marker without removing its mathematical constraint.
-- Copies fitted functions as high-precision mathematical equations instead of NumPy program wrappers.
-- Uses proper powers, scientific notation, and pi symbols in copied functions.
-- Copies Fourier fits as theta-based equations and cubic splines as piecewise polynomial equations.
-- Preserves legend and marker-display preferences in local projects, browser/cloud saves, and exported Python.
+- Balances every user-defined spline region so short intervals are not overwhelmed by longer intervals.
+- Adds data-density-aware internal support knots while preserving one twice-differentiable cubic B-spline.
+- Copies the exact polynomial pieces created by the fitted B-spline.
+- Makes exported Python reproduce the same region-balanced spline as the application.
+- Renames spline segment boundaries to spline region boundaries for clearer controls.
+- Adds an optional exact slope constraint at a required point for linear, polynomial, Fourier, and cubic B-spline fits.
 
 ## Data safety
 
@@ -19,4 +19,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.1.2. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.1.2 as an executable.
+The public web application and local source use v1.1.3. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.1.3 as an executable.

@@ -72,6 +72,8 @@ def test_codegen_preserves_required_fit_point() -> None:
             force_fit_point=True,
             fit_point_x=0.0,
             fit_point_y=1.0,
+            force_fit_slope=True,
+            fit_slope=0.25,
             show_fit_point=False,
             data_label="Measurements",
         ),
@@ -80,6 +82,8 @@ def test_codegen_preserves_required_fit_point() -> None:
     assert "force_fit_point = True" in script
     assert "fit_point_x = 0.0" in script
     assert "fit_point_y = 1.0" in script
+    assert "force_fit_slope = True" in script
+    assert "fit_slope = 0.25" in script
     assert "show_fit_point = False" in script
     assert "data_label = 'Measurements'" in script
     assert "def constrained_lstsq" in script
@@ -106,7 +110,8 @@ def test_codegen_supports_spline_and_safe_manual_functions() -> None:
         ),
     )
 
-    assert "make_lsq_spline" in spline_script
+    assert "weighted_design" in spline_script
+    assert "support_count" in spline_script
     assert "boundary_text = '0, 5, 10'" in spline_script
     assert "return np.sin(x) + 0.5 * x" in manual_script
     compile(spline_script, "generated_spline.py", "exec")

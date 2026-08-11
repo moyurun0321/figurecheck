@@ -117,9 +117,62 @@ def test_cubic_spline_uses_user_segment_boundaries():
     assert fit.x_sorted[-1] <= 10
     assert fit.curve_x[0] == 2
     assert fit.curve_x[-1] == 10
-    assert "3 segments" in fit.equation
-    assert "for 2 ≤ x ≤ 5" in fit.copy_text
+    assert "3 regions" in fit.equation
+    assert "for 2 ≤ x" in fit.copy_text
+    assert "x ≤ 5" in fit.copy_text
     assert "import" not in fit.copy_text
+
+
+def test_cubic_spline_gives_short_regions_local_support():
+    x = np.arange(0.0, 149.0)
+    y = 10.0 + 0.2 * x
+    local = (x >= 50) & (x <= 57)
+    y[local] -= 4.0 * np.sin(np.pi * (x[local] - 50.0) / 7.0)
+
+    fit = fit_curve(x, y, "Cubic spline", spline_boundaries="0, 5, 50, 58, 135, 142, 148")
+
+    assert fit is not None
+    predicted = np.interp(x[local], fit.curve_x, fit.curve_y)
+    assert np.sqrt(np.mean((predicted - y[local]) ** 2)) < 0.8
+
+
+def test_cubic_spline_remains_twice_differentiable_at_support_knots():
+    from figurecheck.core.fitting import _fit_cubic_spline
+
+    x = np.arange(0.0, 149.0)
+    y = np.sin(x / 12.0) + 0.02 * x
+    _, _, spline, _ = _fit_cubic_spline(x, y, "0, 5, 50, 58, 135, 142, 148")
+
+    for knot in sorted(set(spline.t[4:-4])):
+        epsilon = 1e-7 * max(1.0, abs(float(knot)))
+        assert spline(knot - epsilon, nu=1) == pytest.approx(spline(knot + epsilon, nu=1), abs=1e-5)
+        assert spline(knot - epsilon, nu=2) == pytest.approx(spline(knot + epsilon, nu=2), abs=1e-5)
+
+
+@pytest.mark.parametrize("model,degree", [("Linear", 2), ("Polynomial", 4), ("Fourier", 3), ("Cubic spline", 2)])
+def test_required_fit_point_can_also_require_slope(model, degree):
+    x = np.linspace(0, 10, 40)
+    y = np.sin(x) + 0.2 * x
+    fit = fit_curve(
+        x,
+        y,
+        model,
+        polynomial_degree=degree,
+        spline_boundaries="0, 3, 7, 10",
+        force_point=True,
+        fit_point_x=5.0,
+        fit_point_y=2.0,
+        force_slope=True,
+        fit_slope=-0.25,
+    )
+
+    assert fit is not None
+    center = np.interp(5.0, fit.curve_x, fit.curve_y)
+    step = 1e-3
+    left = np.interp(5.0 - step, fit.curve_x, fit.curve_y)
+    right = np.interp(5.0 + step, fit.curve_x, fit.curve_y)
+    assert center == pytest.approx(2.0, abs=2e-4)
+    assert (right - left) / (2 * step) == pytest.approx(-0.25, abs=0.03)
 
 
 def test_polynomial_fit_allows_degree_above_ten():

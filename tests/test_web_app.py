@@ -69,6 +69,8 @@ def test_web_query_round_trips_basic_spec():
         "force_fit_point": ["1"],
         "fit_point_x": ["0"],
         "fit_point_y": ["1"],
+        "force_fit_slope": ["1"],
+        "fit_slope": ["0.25"],
         "fit_point_display_present": ["1"],
         "data_label": ["Measurements"],
         "show_residuals": ["1"],
@@ -99,6 +101,8 @@ def test_web_query_round_trips_basic_spec():
     assert spec.force_fit_point is True
     assert spec.fit_point_x == 0
     assert spec.fit_point_y == 1
+    assert spec.force_fit_slope is True
+    assert spec.fit_slope == 0.25
     assert spec.show_fit_point is False
     assert spec.data_label == "Measurements"
     assert spec.show_residuals is True
@@ -119,6 +123,8 @@ def test_web_query_round_trips_basic_spec():
     assert "force_fit_point=1" in _query_from_spec("abc", spec)
     assert "fit_point_x=0.0" in _query_from_spec("abc", spec)
     assert "fit_point_y=1.0" in _query_from_spec("abc", spec)
+    assert "force_fit_slope=1" in _query_from_spec("abc", spec)
+    assert "fit_slope=0.25" in _query_from_spec("abc", spec)
     assert "fit_point_display_present=1" in _query_from_spec("abc", spec)
     assert "data_label=Measurements" in _query_from_spec("abc", spec)
     assert "show_fit_point=1" not in _query_from_spec("abc", spec)
@@ -153,10 +159,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.1.2">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.1.2">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.1.2">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.1.2" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.1.3">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.1.3">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.1.3">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.1.3" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -708,8 +714,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.1.2-figure.png" in app_html
-    assert "figurecheck-v1.1.2-plot.py" in app_html
+    assert "figurecheck-v1.1.3-figure.png" in app_html
+    assert "figurecheck-v1.1.3-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -862,6 +868,8 @@ def test_required_fit_point_controls_are_compact_and_render_constrained_fit():
             "force_fit_point": ["1"],
             "fit_point_x": ["0"],
             "fit_point_y": ["0"],
+            "force_fit_slope": ["1"],
+            "fit_slope": ["1.5"],
             "active_tab": ["fit"],
         },
         "data.csv",
@@ -871,6 +879,8 @@ def test_required_fit_point_controls_are_compact_and_render_constrained_fit():
     assert 'data-fit-point-options>' in html
     assert 'name="fit_point_x" value="0"' in html
     assert 'name="fit_point_y" value="0"' in html
+    assert 'name="force_fit_slope" value="1" checked' in html
+    assert 'name="fit_slope" value="1.5"' in html
     assert 'name="show_fit_point" value="1" checked' in html
     assert "force_fit_point=1" in html
 
@@ -1039,4 +1049,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.1.2-plot.py"' in python_link
+    assert 'download="figurecheck-v1.1.3-plot.py"' in python_link

@@ -743,6 +743,10 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         force_fit_point=default_spec.force_fit_point if initial_request else _checked(query, "force_fit_point"),
         fit_point_x=_float_value(query, "fit_point_x", default_spec.fit_point_x, -1e300, 1e300),
         fit_point_y=_float_value(query, "fit_point_y", default_spec.fit_point_y, -1e300, 1e300),
+        force_fit_slope=(
+            default_spec.force_fit_slope if initial_request else _checked(query, "force_fit_slope")
+        ),
+        fit_slope=_float_value(query, "fit_slope", default_spec.fit_slope, -1e300, 1e300),
         show_fit_point=(
             default_spec.show_fit_point
             if initial_request or "fit_point_display_present" not in query
@@ -846,6 +850,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("manual_function", spec.manual_function),
         ("fit_point_x", str(spec.fit_point_x)),
         ("fit_point_y", str(spec.fit_point_y)),
+        ("fit_slope", str(spec.fit_slope)),
         ("fit_point_display_present", "1"),
         ("fit_label", spec.fit_label),
         ("data_label", spec.data_label),
@@ -879,6 +884,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     pairs.extend(("table_highlight_rows", value) for value in spec.table_highlight_rows)
     for key, enabled in [
         ("force_fit_point", spec.force_fit_point),
+        ("force_fit_slope", spec.force_fit_slope),
         ("show_fit_point", spec.show_fit_point),
         ("show_residuals", spec.show_residuals),
         ("log_x", spec.log_x),
@@ -1098,6 +1104,8 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
         spec.force_fit_point,
         spec.fit_point_x,
         spec.fit_point_y,
+        spec.force_fit_slope,
+        spec.fit_slope,
     )
     if fit is None:
         if spec.force_fit_point:
@@ -1894,8 +1902,8 @@ def _render_app_page(
             <div class="fit-complexity" data-fit-complexity data-polynomial-label="{escape(t('Polynomial degree'), quote=True)}" data-fourier-label="{escape(t('Terms'), quote=True)}"{' hidden' if spec.fit_model not in {'Polynomial', 'Fourier'} else ''}><div class="field-row"><label data-fit-complexity-label>{escape(t('Terms') if spec.fit_model == 'Fourier' else t('Polynomial degree'))}</label><input type="number" name="degree" value="{spec.polynomial_degree}" min="1" max="999"></div>
             <p class="note">Above 6 is available, but not recommended unless the data strongly justifies it.</p></div>
             <div class="fit-model-options" data-spline-options{' hidden' if spec.fit_model != 'Cubic spline' else ''}>
-              <div class="field-row"><label>Spline segment boundaries</label><input type="text" name="spline_boundaries" value="{escape(spec.spline_boundaries, quote=True)}" placeholder="Example: 0, 5, 10, 20"></div>
-              <p class="note">Enter ordered X values. Each adjacent pair defines a segment; the first and last values set the fitted span. Leave blank for automatic segments.</p>
+              <div class="field-row"><label>Spline region boundaries</label><input type="text" name="spline_boundaries" value="{escape(spec.spline_boundaries, quote=True)}" placeholder="Example: 0, 5, 10, 20"></div>
+              <p class="note">Enter ordered X values to balance short and long regions. The first and last values set the fitted span. Leave blank for automatic regions.</p>
             </div>
             <div class="fit-model-options" data-manual-function-options{' hidden' if spec.fit_model != 'Manual function' else ''}>
               <div class="field-row"><label>Function y =</label><input type="text" name="manual_function" value="{escape(spec.manual_function, quote=True)}" placeholder="Example: sin(x) + 0.5*x"></div>
@@ -1906,6 +1914,8 @@ def _render_app_page(
               <input type="hidden" name="fit_point_display_present" value="1">
               <div class="field-row"><label>Required X</label><input type="number" step="any" name="fit_point_x" value="{spec.fit_point_x:.12g}"></div>
               <div class="field-row"><label>Required Y</label><input type="number" step="any" name="fit_point_y" value="{spec.fit_point_y:.12g}"></div>
+              <label class="check-row" data-fit-slope-toggle{' hidden' if spec.fit_model not in {'Linear', 'Polynomial', 'Fourier', 'Cubic spline'} else ''}><input type="checkbox" name="force_fit_slope" value="1"{_checked_attr(spec.force_fit_slope)}><span>Also require a slope at this point</span></label>
+              <div class="field-row" data-fit-slope-options{' hidden' if spec.fit_model not in {'Linear', 'Polynomial', 'Fourier', 'Cubic spline'} or not spec.force_fit_slope else ''}><label>Required slope</label><input type="number" step="any" name="fit_slope" value="{spec.fit_slope:.12g}"></div>
               <label class="check-row"><input type="checkbox" name="show_fit_point" value="1"{_checked_attr(spec.show_fit_point)}><span>Show required point on graph</span></label>
               <p class="note">The least-squares fit is constrained to pass exactly through this coordinate. Use X = 0 and Y = 0 for the origin.</p>
             </div>

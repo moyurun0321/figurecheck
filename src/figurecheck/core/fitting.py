@@ -6,7 +6,7 @@ import re
 from typing import Callable
 
 import numpy as np
-from scipy.interpolate import BSpline, PPoly, make_lsq_spline
+from scipy.interpolate import BSpline, PPoly
 from scipy.optimize import curve_fit
 
 from figurecheck.core.models import FitModel, FitResult
@@ -123,16 +123,20 @@ def _constrained_lstsq(
     design: np.ndarray,
     values: np.ndarray,
     constraint_row: np.ndarray,
-    constraint_value: float,
+    constraint_value: float | np.ndarray,
 ) -> np.ndarray:
-    """Solve least squares while enforcing one exact linear equality."""
-    row = np.asarray(constraint_row, dtype=float).reshape(-1)
-    denominator = float(row @ row)
-    if not np.isfinite(denominator) or denominator <= np.finfo(float).eps:
+    """Solve least squares while enforcing one or more exact linear equalities."""
+    constraints = np.atleast_2d(np.asarray(constraint_row, dtype=float))
+    targets = np.atleast_1d(np.asarray(constraint_value, dtype=float))
+    if constraints.shape[0] != len(targets) or not np.all(np.isfinite(constraints)):
         raise ValueError("The required point cannot constrain this fit")
-    particular = row * (float(constraint_value) / denominator)
-    _, _, vh = np.linalg.svd(row.reshape(1, -1), full_matrices=True)
-    null_basis = vh[1:].T
+    particular, *_ = np.linalg.lstsq(constraints, targets, rcond=None)
+    _, singular_values, vh = np.linalg.svd(constraints, full_matrices=True)
+    tolerance = np.finfo(float).eps * max(constraints.shape) * singular_values[0]
+    rank = int(np.sum(singular_values > tolerance))
+    if rank < constraints.shape[0]:
+        raise ValueError("The required point and slope constraints are not independent")
+    null_basis = vh[rank:].T
     if null_basis.shape[1]:
         reduced, *_ = np.linalg.lstsq(
             np.asarray(design, dtype=float) @ null_basis,
@@ -142,8 +146,8 @@ def _constrained_lstsq(
         result = particular + null_basis @ reduced
     else:
         result = particular
-    # Remove the final floating-point equality error without changing the null-space solution.
-    return result + row * ((float(constraint_value) - float(row @ result)) / denominator)
+    correction, *_ = np.linalg.lstsq(constraints, targets - constraints @ result, rcond=None)
+    return result + correction
 
 
 def _constraint_text(x_value: float, y_value: float) -> str:
@@ -331,11 +335,33 @@ def _default_spline_boundaries(x: np.ndarray) -> list[float]:
     return list(dict.fromkeys(boundaries))
 
 
+def _adaptive_spline_knots(x: np.ndarray, boundaries: list[float]) -> np.ndarray:
+    """Add local support without letting long user regions dominate short ones."""
+    interior = list(boundaries[1:-1])
+    for index, (left, right) in enumerate(zip(boundaries, boundaries[1:])):
+        include_right = index == len(boundaries) - 2
+        region_x = x[(x >= left) & ((x <= right) if include_right else (x < right))]
+        support_count = min(4, max(0, (len(region_x) - 2) // 2))
+        if support_count:
+            positions = np.linspace(0, len(region_x) - 1, support_count + 2)[1:-1]
+            interior.extend(float(region_x[int(round(position))]) for position in positions)
+    unique_interior = sorted({value for value in interior if boundaries[0] < value < boundaries[-1]})
+    return np.asarray([boundaries[0]] * 4 + unique_interior + [boundaries[-1]] * 4, dtype=float)
+
+
+def _balanced_spline_weights(x: np.ndarray, boundaries: list[float]) -> np.ndarray:
+    region_indices = np.searchsorted(np.asarray(boundaries[1:-1]), x, side="right")
+    region_counts = np.bincount(region_indices, minlength=len(boundaries) - 1)
+    weights = 1.0 / np.sqrt(region_counts[region_indices])
+    return weights / np.sqrt(float(np.mean(weights**2)))
+
+
 def _fit_cubic_spline(
     x: np.ndarray,
     y: np.ndarray,
     boundary_text: str,
     required_point: tuple[float, float] | None = None,
+    required_slope: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, BSpline, list[float]]:
     unique_x, inverse = np.unique(x, return_inverse=True)
     if len(unique_x) < 4:
@@ -351,27 +377,38 @@ def _fit_cubic_spline(
     selected = (unique_x >= start) & (unique_x <= end)
     fit_x = unique_x[selected]
     fit_y = unique_y[selected]
-    interior = [value for value in boundaries[1:-1] if start < value < end]
-    if len(fit_x) < len(interior) + 4:
+    knots = _adaptive_spline_knots(fit_x, boundaries)
+    coefficient_count = len(knots) - 4
+    if len(fit_x) < coefficient_count:
         raise ValueError("Too many spline segments for the available data points")
-    knots = np.asarray([start] * 4 + interior + [end] * 4, dtype=float)
-    if required_point is None:
-        spline = make_lsq_spline(fit_x, fit_y, knots, k=3)
-    else:
+    basis_coefficients = np.eye(coefficient_count)
+    design = np.column_stack(
+        [BSpline(knots, basis_coefficients[index], 3)(fit_x) for index in range(coefficient_count)]
+    )
+    weights = _balanced_spline_weights(fit_x, boundaries)
+    weighted_design = design * weights[:, np.newaxis]
+    weighted_y = fit_y * weights
+    if required_point is not None:
         required_x, required_y = required_point
         if required_x < start or required_x > end:
             raise ValueError("The required point must be inside the cubic spline span")
-        coefficient_count = len(knots) - 4
-        basis_coefficients = np.eye(coefficient_count)
-        design = np.column_stack(
-            [BSpline(knots, basis_coefficients[index], 3)(fit_x) for index in range(coefficient_count)]
-        )
-        constraint_row = np.asarray(
+        constraint_rows = [np.asarray(
             [BSpline(knots, basis_coefficients[index], 3)(required_x) for index in range(coefficient_count)],
             dtype=float,
+        )]
+        constraint_values = [required_y]
+        if required_slope is not None:
+            constraint_rows.append(np.asarray([
+                BSpline(knots, basis_coefficients[index], 3)(required_x, nu=1)
+                for index in range(coefficient_count)
+            ], dtype=float))
+            constraint_values.append(required_slope)
+        coefficients = _constrained_lstsq(
+            weighted_design, weighted_y, np.vstack(constraint_rows), np.asarray(constraint_values)
         )
-        coefficients = _constrained_lstsq(design, fit_y, constraint_row, required_y)
-        spline = BSpline(knots, coefficients, 3)
+    else:
+        coefficients, *_ = np.linalg.lstsq(weighted_design, weighted_y, rcond=None)
+    spline = BSpline(knots, coefficients, 3)
     return fit_x, fit_y, spline, boundaries
 
 
@@ -385,6 +422,8 @@ def fit_curve(
     force_point: bool = False,
     fit_point_x: float = 0.0,
     fit_point_y: float = 0.0,
+    force_slope: bool = False,
+    fit_slope: float = 0.0,
 ) -> FitResult | None:
     """Fit the selected model and return sorted fitted values and residuals."""
     if model == "None":
@@ -406,10 +445,15 @@ def fit_curve(
     curve_y: np.ndarray
     copy_text = ""
     required_point = None
+    required_slope = None
     if force_point:
         if not np.isfinite(fit_point_x) or not np.isfinite(fit_point_y):
             return None
         required_point = (float(fit_point_x), float(fit_point_y))
+        if force_slope:
+            if model not in {"Linear", "Polynomial", "Fourier", "Cubic spline"} or not np.isfinite(fit_slope):
+                return None
+            required_slope = float(fit_slope)
         curve_x = np.linspace(
             min(float(x[0]), required_point[0]),
             max(float(x[-1]), required_point[0]),
@@ -424,9 +468,12 @@ def fit_curve(
         else:
             required_x, required_y = required_point
             design = np.column_stack((x, np.ones_like(x)))
-            m, b = _constrained_lstsq(
-                design, y, np.asarray([required_x, 1.0]), required_y
-            )
+            rows = [np.asarray([required_x, 1.0])]
+            targets = [required_y]
+            if required_slope is not None:
+                rows.append(np.asarray([1.0, 0.0]))
+                targets.append(required_slope)
+            m, b = _constrained_lstsq(design, y, np.vstack(rows), np.asarray(targets))
         y_fit = m * x + b
         curve_y = m * curve_x + b
         equation = f"y = {m:.4g}x + {b:.4g}"
@@ -442,11 +489,17 @@ def fit_curve(
             x_scale = float((np.max(x) - np.min(x)) / 2) or 1.0
             normalized_x = (x - center) / x_scale
             normalized_required_x = (required_x - center) / x_scale
+            constraint_rows = [np.vander(np.asarray([normalized_required_x]), degree + 1)[0]]
+            constraint_values = [required_y]
+            if required_slope is not None:
+                powers = np.arange(degree, -1, -1)
+                constraint_rows.append(
+                    np.where(powers > 0, powers * normalized_required_x ** np.maximum(powers - 1, 0) / x_scale, 0.0)
+                )
+                constraint_values.append(required_slope)
             normalized_coeffs = _constrained_lstsq(
-                np.vander(normalized_x, degree + 1),
-                y,
-                np.vander(np.asarray([normalized_required_x]), degree + 1)[0],
-                required_y,
+                np.vander(normalized_x, degree + 1), y,
+                np.vstack(constraint_rows), np.asarray(constraint_values)
             )
             normalized_polynomial = np.polynomial.Polynomial(normalized_coeffs[::-1])
             x_transform = np.polynomial.Polynomial([-center / x_scale, 1.0 / x_scale])
@@ -613,10 +666,24 @@ def fit_curve(
                 params_arr, *_ = np.linalg.lstsq(design, y, rcond=None)
             else:
                 required_x, required_y = required_point
-                constraint_row = _fourier_design_matrix(
+                constraint_rows = [_fourier_design_matrix(
                     np.asarray([required_x]), terms, x_origin, x_span
-                )[0]
-                params_arr = _constrained_lstsq(design, y, constraint_row, required_y)
+                )[0]]
+                constraint_values = [required_y]
+                if required_slope is not None:
+                    omega = 2.0 * np.pi / x_span
+                    phase = omega * (required_x - x_origin)
+                    derivative_row = [0.0]
+                    for term in range(1, terms + 1):
+                        derivative_row.extend([
+                            term * omega * np.cos(term * phase),
+                            -term * omega * np.sin(term * phase),
+                        ])
+                    constraint_rows.append(np.asarray(derivative_row))
+                    constraint_values.append(required_slope)
+                params_arr = _constrained_lstsq(
+                    design, y, np.vstack(constraint_rows), np.asarray(constraint_values)
+                )
         except np.linalg.LinAlgError:
             return None
         y_fit = design @ params_arr
@@ -627,22 +694,25 @@ def fit_curve(
     elif model == "Cubic spline":
         try:
             x, y, spline, boundaries = _fit_cubic_spline(
-                x, y, spline_boundaries, required_point
+                x, y, spline_boundaries, required_point, required_slope
             )
         except (ValueError, np.linalg.LinAlgError):
             return None
         y_fit = np.asarray(spline(x), dtype=float)
         curve_x = np.linspace(boundaries[0], boundaries[-1], max(400, min(1200, len(x) * 40)))
         curve_y = np.asarray(spline(curve_x), dtype=float)
-        segment_count = len(boundaries) - 1
+        region_count = len(boundaries) - 1
+        support_breaks = sorted({float(value) for value in spline.t if boundaries[0] <= value <= boundaries[-1]})
+        piece_count = len(support_breaks) - 1
         equation = (
-            f"y = cubic spline ({segment_count} segment{'s' if segment_count != 1 else ''}; "
+            f"y = cubic B-spline ({region_count} region{'s' if region_count != 1 else ''}, "
+            f"{piece_count} polynomial piece{'s' if piece_count != 1 else ''}; "
             f"x = {boundaries[0]:.4g} to {boundaries[-1]:.4g})"
         )
         params = tuple(float(value) for value in spline.c)
         piecewise = PPoly.from_spline(spline)
         pieces: list[str] = []
-        for left, right in zip(boundaries, boundaries[1:]):
+        for left, right in zip(support_breaks, support_breaks[1:]):
             interval_index = int(np.searchsorted(piecewise.x, left, side="right") - 1)
             interval_index = max(0, min(interval_index, piecewise.c.shape[1] - 1))
             local_variable = f"(x − {_format_number(left)})"
@@ -675,6 +745,8 @@ def fit_curve(
 
     if required_point is not None:
         equation = f"{equation}; {_constraint_text(*required_point)}"
+        if required_slope is not None:
+            equation = f"{equation}; slope = {required_slope:.4g} there"
 
     if not copy_text:
         if model == "Linear":

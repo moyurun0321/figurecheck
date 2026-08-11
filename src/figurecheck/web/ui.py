@@ -2182,6 +2182,9 @@ APP_JS = r"""
         const pointToggle = form.querySelector("[data-fit-point-toggle]");
         const pointCheckbox = form.querySelector("input[name='force_fit_point']");
         const pointOptions = form.querySelector("[data-fit-point-options]");
+        const slopeToggle = form.querySelector("[data-fit-slope-toggle]");
+        const slopeCheckbox = form.querySelector("input[name='force_fit_slope']");
+        const slopeOptions = form.querySelector("[data-fit-slope-options]");
         const label = complexity?.querySelector("[data-fit-complexity-label]");
         if (!fitModel || !complexity) return;
         const applicable = fitModel.value === "Polynomial" || fitModel.value === "Fourier";
@@ -2191,6 +2194,9 @@ APP_JS = r"""
         const constraintAvailable = fitModel.value !== "None";
         if (pointToggle) pointToggle.hidden = !constraintAvailable;
         if (pointOptions) pointOptions.hidden = !constraintAvailable || !pointCheckbox?.checked;
+        const slopeAvailable = pointCheckbox?.checked && ["Linear", "Polynomial", "Fourier", "Cubic spline"].includes(fitModel.value);
+        if (slopeToggle) slopeToggle.hidden = !slopeAvailable;
+        if (slopeOptions) slopeOptions.hidden = !slopeAvailable || !slopeCheckbox?.checked;
         if (label) {
             label.textContent = fitModel.value === "Fourier"
                 ? complexity.dataset.fourierLabel
@@ -2309,6 +2315,7 @@ APP_JS = r"""
             if (target.matches("input[name='ui_scale']")) setScale(target.value);
             if (target.matches("select[name='fit_model']")) syncFitComplexityControl();
             if (target.matches("input[name='force_fit_point']")) syncFitComplexityControl();
+            if (target.matches("input[name='force_fit_slope']")) syncFitComplexityControl();
             if (target.matches("select[name='yerr_col']") && target.value) {
                 const graphType = form.querySelector("select[name='graph_type']");
                 if (graphType) graphType.value = "Error bar";
