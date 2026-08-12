@@ -159,10 +159,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.1.3">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.1.3">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.1.3">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.1.3" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.2.0">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.2.0">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.2.0">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.2.0" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -242,6 +242,10 @@ def test_named_tutorial_pages_explain_the_main_workflows():
         "interpreting-r-squared-and-correlation",
         "how-to-read-residual-plot",
         "t-test-vs-mann-whitney",
+        "cubic-spline-curve-fitting",
+        "polynomial-regression-degree",
+        "fourier-curve-fitting-periodic-data",
+        "exponential-vs-power-law-fit",
     )
     getting_started = render_tutorial_page("getting-started").decode("utf-8")
     data_tutorial = render_tutorial_page("data-and-series").decode("utf-8")
@@ -264,6 +268,10 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     fit_scores_tutorial = render_tutorial_page("interpreting-r-squared-and-correlation").decode("utf-8")
     residual_tutorial = render_tutorial_page("how-to-read-residual-plot").decode("utf-8")
     test_choice_tutorial = render_tutorial_page("t-test-vs-mann-whitney").decode("utf-8")
+    spline_tutorial = render_tutorial_page("cubic-spline-curve-fitting").decode("utf-8")
+    polynomial_tutorial = render_tutorial_page("polynomial-regression-degree").decode("utf-8")
+    fourier_tutorial = render_tutorial_page("fourier-curve-fitting-periodic-data").decode("utf-8")
+    growth_tutorial = render_tutorial_page("exponential-vs-power-law-fit").decode("utf-8")
 
     assert "Create your first scientific figure" in getting_started
     assert "Start with blank table" in data_tutorial
@@ -290,6 +298,12 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     assert "What Pearson r summarizes" in fit_scores_tutorial
     assert "Patterns that deserve attention" in residual_tutorial
     assert "Mann-Whitney compares ranks" in test_choice_tutorial
+    assert "What is a cubic spline fit?" in spline_tutorial
+    assert "continuous first and second derivatives" in spline_tutorial
+    assert '"keywords":"cubic spline fitting smoothing spline B-spline' in spline_tutorial
+    assert "Signs of underfitting and overfitting" in polynomial_tutorial
+    assert "How many Fourier terms should you use?" in fourier_tutorial
+    assert "Exponential and power laws are different models" in growth_tutorial
     assert render_tutorial_page("not-a-tutorial") is None
 
 
@@ -400,6 +414,9 @@ def test_tutorials_are_grouped_once_into_clear_sections():
     )
     assert len(assigned_slugs) == len(set(assigned_slugs))
     assert set(assigned_slugs) == set(tutorial_slugs())
+    fit_section = next(section for section in sections if section.slug == "fits-data-quality")
+    assert "cubic-spline-curve-fitting" in fit_section.tutorial_slugs
+    assert "fourier-curve-fitting-periodic-data" in fit_section.tutorial_slugs
 
 
 def test_tutorial_hub_has_search_and_separate_topic_bands():
@@ -413,6 +430,8 @@ def test_tutorial_hub_has_search_and_separate_topic_bands():
     assert 'id="section-graph-design-uncertainty"' in html
     assert "filterTutorials" in html
     assert "No tutorials match that search." in html
+    assert "smoothing spline" in html
+    assert "power law" in html
 
 
 def test_tutorial_page_only_expands_its_current_topic_section():
@@ -714,8 +733,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.1.3-figure.png" in app_html
-    assert "figurecheck-v1.1.3-plot.py" in app_html
+    assert "figurecheck-v1.2.0-figure.png" in app_html
+    assert "figurecheck-v1.2.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1049,4 +1068,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.1.3-plot.py"' in python_link
+    assert 'download="figurecheck-v1.2.0-plot.py"' in python_link

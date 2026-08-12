@@ -1,17 +1,17 @@
-# FigureCheck v1.1.3 Release Notes
+# FigureCheck v1.2.0 Release Notes
 
-Build timestamp: `20260811-085008`
+Build timestamp: `20260812-121008`
 
-FigureCheck v1.1.3 corrects cubic B-spline fits in short user-defined regions.
+FigureCheck v1.2.0 expands the public learning centre with focused, hands-on curve-fitting guides.
 
 ## Release highlights
 
-- Balances every user-defined spline region so short intervals are not overwhelmed by longer intervals.
-- Adds data-density-aware internal support knots while preserving one twice-differentiable cubic B-spline.
-- Copies the exact polynomial pieces created by the fitted B-spline.
-- Makes exported Python reproduce the same region-balanced spline as the application.
-- Renames spline segment boundaries to spline region boundaries for clearer controls.
-- Adds an optional exact slope constraint at a required point for linear, polynomial, Fourier, and cubic B-spline fits.
+- Adds dedicated guides for cubic B-spline fitting, polynomial degree selection, Fourier fitting, and exponential-versus-power-law fitting.
+- Answers common fit-selection questions with limitations, residual checks, reporting guidance, and internal links.
+- Gives every new guide a tailored editable dataset and step-by-step FigureCheck tour.
+- Adds descriptive spline and Fourier example images for tutorial and image-search discovery.
+- Extends Article metadata and tutorial search terms with page-specific scientific topics.
+- Adds every new public guide and its images to the generated sitemap automatically.
 
 ## Data safety
 
@@ -19,4 +19,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.1.3. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.1.3 as an executable.
+The public web application and local source use v1.2.0. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.2.0 as an executable.

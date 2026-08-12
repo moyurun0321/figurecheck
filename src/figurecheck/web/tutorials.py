@@ -18,6 +18,7 @@ class Tutorial:
     image_filename: str = ""
     image_alt: str = ""
     image_caption: str = ""
+    search_terms: str = ""
 
 
 @dataclass(frozen=True)
@@ -916,6 +917,172 @@ TUTORIALS = (
         </section>
         """,
     ),
+    Tutorial(
+        slug="cubic-spline-curve-fitting",
+        title="Cubic spline curve fitting: knots, smoothness, and when to use it",
+        eyebrow="Cubic spline fitting",
+        lead=(
+            "Learn how a cubic B-spline fits curved scientific data with connected local "
+            "polynomials, how region boundaries affect the result, and when a spline is safer "
+            "than one high-degree polynomial."
+        ),
+        image_filename="cubic-spline-fit-knots-and-residuals.png",
+        image_alt="Cubic B-spline curve fitted to scientific data with region boundaries and a residual plot",
+        image_caption="A cubic B-spline uses connected local polynomial pieces, so one region can adapt without forcing the same change across the full X range.",
+        search_terms="cubic spline fitting smoothing spline B-spline knots interpolation regression smooth curve piecewise polynomial",
+        content="""
+        <section class="tutorial-section">
+          <h2>What is a cubic spline fit?</h2>
+          <p>A cubic spline represents one smooth curve using several local cubic polynomial pieces. The locations where the pieces meet are called <strong>knots</strong>. A cubic B-spline is a numerically stable basis for calculating that curve; it is not a sequence of unrelated trend lines.</p>
+          <p>FigureCheck keeps the fitted spline continuous through its internal knots, including continuous first and second derivatives. This avoids visible corners while allowing different parts of the X range to have different curvature.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>When should you use a cubic spline?</h2>
+          <ul>
+            <li>Use one when the relationship is smooth but no simple physical equation describes the full shape.</li>
+            <li>Use one for interpolation or descriptive trend display inside the measured X range.</li>
+            <li>Consider one when a global polynomial bends badly at the ends or needs an unjustifiably high degree.</li>
+            <li>Do not treat the spline as a physical law merely because it follows the observations closely.</li>
+          </ul>
+          <p>A spline is usually weak for extrapolation. Outside the measured range, its shape is driven by mathematical continuation rather than new evidence.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>How to choose spline region boundaries</h2>
+          <p>FigureCheck accepts ordered X values as <strong>region boundaries</strong>. The first and last values define the fitted span. Interior values tell the fitter where short and long sections should receive balanced attention; FigureCheck then adds internal B-spline support where the data density requires it.</p>
+          <ol>
+            <li>Begin with automatic regions or a small number of scientifically meaningful boundaries.</li>
+            <li>Add a boundary near a real change in curvature or sampling density, not beside every noisy point.</li>
+            <li>Inspect the residual plot and the curve near every boundary.</li>
+            <li>Compare with a simpler fit and ask whether the extra flexibility improves validation behavior.</li>
+          </ol>
+          <p class="tutorial-note tutorial-warning">More knots can reduce training residuals while increasing sensitivity to noise. A close visual fit is not automatically a reliable predictive model.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Spline fitting versus polynomial regression</h2>
+          <p>A polynomial fit is global: changing one coefficient affects the curve across the entire domain. A spline is local: an additional knot mainly changes nearby behavior. This often makes splines more stable for complicated shapes, but the coefficients are less convenient as one compact scientific equation.</p>
+          <p>Use the <a href="/tutorial/polynomial-regression-degree">polynomial degree guide</a> to compare both approaches, then read <a href="/tutorial/how-to-read-residual-plot">how to interpret residuals</a>.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>How to report a spline responsibly</h2>
+          <p>State the spline degree, fitting span, how boundaries or knots were chosen, whether uncertainty weights were used, and whether the purpose was interpolation, smoothing, or prediction. Preserve the generated Python code so another person can reproduce the curve.</p>
+          <p>For the underlying implementation, see the official <a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.BSpline.html" rel="noopener noreferrer">SciPy B-spline documentation</a>.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="polynomial-regression-degree",
+        title="How to choose a polynomial regression degree",
+        eyebrow="Polynomial regression",
+        lead=(
+            "Compare linear, quadratic, cubic, and higher-degree polynomial fits using scientific "
+            "reasoning, residual patterns, and validation evidence instead of R-squared alone."
+        ),
+        image_filename="polynomial-overfitting-and-residuals.png",
+        image_alt="Polynomial regression fits of different degrees compared with scientific data and residuals",
+        image_caption="Increasing polynomial degree can improve the training fit while making the curve less stable between or beyond observations.",
+        search_terms="polynomial regression degree quadratic cubic quartic best fit trendline overfitting underfitting R squared",
+        content="""
+        <section class="tutorial-section">
+          <h2>What polynomial degree means</h2>
+          <p>A degree-one polynomial is linear. Degree two is quadratic and can form one broad turning point. Degree three is cubic and can represent an S-shaped pattern. Higher degrees permit more changes in curvature, but every added term increases model flexibility.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Start with the simplest defensible model</h2>
+          <ol>
+            <li>Fit a line first and inspect the residuals.</li>
+            <li>Move to a quadratic only when the data or scientific mechanism supports curvature.</li>
+            <li>Compare validation error, not only training R-squared.</li>
+            <li>Stop increasing degree when additional terms do not provide stable, interpretable improvement.</li>
+          </ol>
+          <p>A high-degree polynomial can pass close to every observed point and still oscillate sharply between them. Its extrapolation can become extreme even just outside the measured X range.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Signs of underfitting and overfitting</h2>
+          <ul>
+            <li><strong>Underfitting:</strong> residuals show a broad curve or repeated structure that the model misses.</li>
+            <li><strong>Useful added complexity:</strong> residual structure decreases and validation performance improves consistently.</li>
+            <li><strong>Overfitting:</strong> training error becomes very small while validation error rises or the curve develops unsupported wiggles.</li>
+          </ul>
+          <p>FigureCheck's fit check is supporting evidence rather than an automatic verdict. Read the probability with the visible curve, residuals, sample size, and scientific context.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Polynomial fit or cubic spline?</h2>
+          <p>Use a low-degree polynomial when one compact global equation is meaningful. Consider a <a href="/tutorial/cubic-spline-curve-fitting">cubic spline</a> when the shape changes locally and a high global degree would be unstable. Neither choice establishes causation or proves a mechanism.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="fourier-curve-fitting-periodic-data",
+        title="Fourier curve fitting for periodic and repeating data",
+        eyebrow="Fourier fitting",
+        lead=(
+            "Use Fourier series to model repeating scientific signals, choose the number of "
+            "terms carefully, and distinguish a genuine period from a flexible fit to noise."
+        ),
+        image_filename="fourier-periodic-fit-and-residuals.png",
+        image_alt="Fourier series curve fitted to repeating periodic measurements with residuals below",
+        image_caption="Fourier terms describe repeating components; extra terms should improve unseen-data performance rather than merely chase noise.",
+        search_terms="Fourier series fit periodic data sine cosine harmonics frequency repeating signal curve fitting",
+        content="""
+        <section class="tutorial-section">
+          <h2>What does a Fourier fit do?</h2>
+          <p>A Fourier series combines sine and cosine waves. The first term captures a broad repeating cycle, while later harmonics can represent sharper or more complicated periodic shapes. FigureCheck fits the coefficients to the selected data over the observed X span.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>When is Fourier fitting appropriate?</h2>
+          <ul>
+            <li>Use it when the process genuinely repeats, such as rotation, vibration, seasonal behavior, or a periodic signal.</li>
+            <li>Cover enough cycles to distinguish repetition from one isolated rise and fall.</li>
+            <li>Check whether sampling times and missing observations could distort the apparent frequency.</li>
+            <li>Avoid it for a one-time trend merely because a many-term Fourier curve can follow the points.</li>
+          </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>How many Fourier terms should you use?</h2>
+          <p>Start with one term. Add terms only when they remove stable residual structure and improve validation performance. If training RMSE keeps falling while validation RMSE rises, the extra harmonics are fitting noise rather than repeatable signal.</p>
+          <p>High-frequency wiggles between measurements, sensitivity to one observation, and unstable predictions are warning signs. Compare the result with the <a href="/tutorial/how-to-read-residual-plot">residual plot guide</a> and FigureCheck's fit-check history.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Report the periodic model clearly</h2>
+          <p>Report the fitted span, number of terms, implied fundamental period, sampling interval, and validation method. Use <strong>Copy fitted function</strong> to obtain the high-precision sine and cosine expression, including the actual pi symbols used in the model.</p>
+        </section>
+        """,
+    ),
+    Tutorial(
+        slug="exponential-vs-power-law-fit",
+        title="Exponential fit vs power-law fit: how to choose",
+        eyebrow="Exponential and power fits",
+        lead=(
+            "Distinguish exponential growth or decay from a power-law relationship using the "
+            "scientific mechanism, transformed plots, residuals, and valid data domains."
+        ),
+        search_terms="exponential fit power law regression growth decay log log graph nonlinear curve fitting",
+        content="""
+        <section class="tutorial-section">
+          <h2>Exponential and power laws are different models</h2>
+          <p>An exponential model has the form <strong>y = ae<sup>bx</sup> + c</strong>: equal increases in X multiply the response by a similar factor after accounting for the offset. A power model has the form <strong>y = ax<sup>b</sup> + c</strong>: scaling X by a factor produces a related scaling of Y.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Use transformations as diagnostics</h2>
+          <ul>
+            <li>An exponential relationship without an offset appears approximately linear when log(Y) is plotted against X.</li>
+            <li>A power law without an offset appears approximately linear on a log-log plot.</li>
+            <li>An unknown additive offset can break both simple transformation checks.</li>
+            <li>Zero and negative values require special care because logarithms are undefined there.</li>
+          </ul>
+          <p>Do not choose a model solely because a transformed graph looks straight. Transformations change the residual scale and implied error assumptions.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Choose using mechanism and residuals</h2>
+          <p>Exponential models often describe constant proportional growth or decay over a suitable interval. Power laws commonly describe scale relationships. Fit both only when both are scientifically plausible, then compare residual structure and validation behavior on the original measurement scale.</p>
+          <p>Use <a href="/tutorial/logarithmic-axes">logarithmic axes correctly</a> and avoid extrapolating far beyond the observed range.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>What to report</h2>
+          <p>State the equation, parameter estimates, fitted X range, data transformations, offset treatment, residual behavior, and uncertainty. A high R-squared cannot by itself distinguish exponential from power-law behavior.</p>
+        </section>
+        """,
+    ),
 )
 
 
@@ -971,6 +1138,39 @@ GROUP_PRACTICE_ROWS = (
     (6, 12.2, "Treatment"),
 )
 
+PERIODIC_PRACTICE_COLUMNS = ("Time (s)", "Signal", "Uncertainty")
+PERIODIC_PRACTICE_ROWS = (
+    (0.0, 2.10, 0.18),
+    (0.5, 2.86, 0.18),
+    (1.0, 3.18, 0.20),
+    (1.5, 2.72, 0.18),
+    (2.0, 1.92, 0.20),
+    (2.5, 1.26, 0.18),
+    (3.0, 1.04, 0.20),
+    (3.5, 1.44, 0.18),
+    (4.0, 2.16, 0.20),
+    (4.5, 2.92, 0.18),
+    (5.0, 3.12, 0.20),
+    (5.5, 2.66, 0.18),
+    (6.0, 1.88, 0.20),
+    (6.5, 1.20, 0.18),
+    (7.0, 1.08, 0.20),
+    (7.5, 1.50, 0.18),
+    (8.0, 2.12, 0.20),
+)
+
+GROWTH_PRACTICE_COLUMNS = ("Input", "Exponential response", "Power response")
+GROWTH_PRACTICE_ROWS = (
+    (1, 1.35, 1.50),
+    (2, 1.82, 3.95),
+    (3, 2.46, 7.25),
+    (4, 3.32, 11.30),
+    (5, 4.48, 16.00),
+    (6, 6.05, 21.30),
+    (7, 8.17, 27.15),
+    (8, 11.02, 33.55),
+)
+
 
 def _practice(
     description: str,
@@ -987,6 +1187,8 @@ def _practice(
         "curve": (CURVE_PRACTICE_COLUMNS, CURVE_PRACTICE_ROWS, "Input", "Response"),
         "log": (LOG_PRACTICE_COLUMNS, LOG_PRACTICE_ROWS, "Step", "Signal"),
         "groups": (GROUP_PRACTICE_COLUMNS, GROUP_PRACTICE_ROWS, "Observation", "Measurement"),
+        "periodic": (PERIODIC_PRACTICE_COLUMNS, PERIODIC_PRACTICE_ROWS, "Time (s)", "Signal"),
+        "growth": (GROWTH_PRACTICE_COLUMNS, GROWTH_PRACTICE_ROWS, "Input", "Exponential response"),
     }
     columns, rows, x_col, y_col = datasets[dataset]
     query = (
@@ -1163,6 +1365,42 @@ TUTORIAL_PRACTICES = {
             ("study_series_a", '["Measurement","Control"]'),
             ("study_series_b", '["Measurement","Treatment"]'),
         ),
+    ),
+    "cubic-spline-curve-fitting": _practice(
+        "Fit one smooth cubic B-spline, adjust its X-region boundaries, and inspect the residuals before accepting the extra flexibility.",
+        "Try cubic spline fitting",
+        tab="fit",
+        mode="Pro",
+        dataset="curve",
+        extra_query=(
+            ("fit_model", "Cubic spline"),
+            ("spline_boundaries", "0, 2, 5, 8"),
+            ("show_residuals", "1"),
+        ),
+    ),
+    "polynomial-regression-degree": _practice(
+        "Compare quadratic, cubic, and higher-degree polynomials on the same data while watching residuals and the fit check.",
+        "Compare polynomial degrees",
+        tab="fit",
+        mode="Pro",
+        dataset="curve",
+        extra_query=(("fit_model", "Polynomial"), ("degree", "2"), ("show_residuals", "1")),
+    ),
+    "fourier-curve-fitting-periodic-data": _practice(
+        "Fit a repeating signal with one Fourier term, then add terms only when residual and validation evidence support them.",
+        "Fit periodic example data",
+        tab="fit",
+        mode="Pro",
+        dataset="periodic",
+        extra_query=(("fit_model", "Fourier"), ("degree", "1"), ("show_residuals", "1")),
+    ),
+    "exponential-vs-power-law-fit": _practice(
+        "Fit the exponential response, then switch Y to the power response and compare Exponential and Power models on the original scale.",
+        "Compare exponential and power fits",
+        tab="fit",
+        mode="Pro",
+        dataset="growth",
+        extra_query=(("fit_model", "Exponential"), ("show_residuals", "1")),
     ),
 }
 
@@ -1345,6 +1583,30 @@ _TUTORIAL_FOCUS_STEPS = {
         control_tab="stats",
         stats_tab="compare",
     ),
+    "cubic-spline-curve-fitting": TutorialTourStep(
+        "Set the fitting regions",
+        "The boundaries balance short and long X regions. Start with a few meaningful values, then inspect the curve and residuals near each boundary.",
+        "input[name='spline_boundaries']",
+        control_tab="fit",
+    ),
+    "polynomial-regression-degree": TutorialTourStep(
+        "Increase degree cautiously",
+        "Move from degree 2 upward one step at a time. Keep extra terms only when residual structure and validation evidence improve.",
+        "input[name='degree']",
+        control_tab="fit",
+    ),
+    "fourier-curve-fitting-periodic-data": TutorialTourStep(
+        "Choose the number of Fourier terms",
+        "Begin with one repeating component. Extra harmonics should improve validation, not merely reduce error on these points.",
+        "input[name='degree']",
+        control_tab="fit",
+    ),
+    "exponential-vs-power-law-fit": TutorialTourStep(
+        "Compare model forms",
+        "Switch between Exponential and Power while keeping the same response selected, then compare the original-scale residual patterns.",
+        "select[name='fit_model']",
+        control_tab="fit",
+    ),
 }
 
 
@@ -1424,6 +1686,10 @@ TUTORIAL_SECTIONS = (
             "interpreting-r-squared-and-correlation",
             "how-to-read-residual-plot",
             "outliers-and-data-cleaning",
+            "cubic-spline-curve-fitting",
+            "polynomial-regression-degree",
+            "fourier-curve-fitting-periodic-data",
+            "exponential-vs-power-law-fit",
         ),
     ),
     TutorialSection(
@@ -1547,7 +1813,7 @@ def render_tutorial_index() -> bytes:
     for section in TUTORIAL_SECTIONS:
         cards = "".join(
             f'<a class="tutorial-card" data-tutorial-card '
-            f'data-search="{escape(f"{section.title} {item.eyebrow} {item.title} {item.lead}".lower(), quote=True)}" '
+            f'data-search="{escape(f"{section.title} {item.eyebrow} {item.title} {item.lead} {item.search_terms}".lower(), quote=True)}" '
             f'href="/tutorial/{escape(item.slug, quote=True)}">'
             f'<span class="tutorial-card-kicker">{escape(item.eyebrow)}</span>'
             f"<strong>{escape(item.title)}</strong>"
@@ -1690,6 +1956,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
         "headline": tutorial.title,
         "description": tutorial.lead,
         "url": canonical_url,
+        "keywords": tutorial.search_terms or tutorial.eyebrow,
         "dateModified": (
             f"{__build_timestamp__[0:4]}-{__build_timestamp__[4:6]}-"
             f"{__build_timestamp__[6:8]}"
