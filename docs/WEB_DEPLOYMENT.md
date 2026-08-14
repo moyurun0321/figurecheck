@@ -1,4 +1,4 @@
-# Deploy FigureCheck v1.2.0 to figurecheck.app
+# Deploy FigureCheck v1.2.1 to figurecheck.app
 
 FigureCheck is a dynamic Python application. It cannot be published as a folder of static
 HTML files. The repository includes a production WSGI entry point, Gunicorn configuration,
@@ -6,7 +6,7 @@ Docker image, Render Blueprint, and a `/healthz` endpoint for deployment.
 
 ## What the public service contains
 
-- The FigureCheck v1.2.0 web interface and calculations
+- The FigureCheck v1.2.1 web interface and calculations
 - File-free project creation through the editable built-in data table
 - The Simple/Pro startup screen at `/`
 - A Windows download action at `/windows`
@@ -44,7 +44,7 @@ not needed by the website.
 3. Select the repository's `render.yaml` file and apply the Blueprint.
 4. Wait for the Docker build and deployment to finish.
 5. Open the assigned `onrender.com` address.
-6. Confirm that `/healthz` shows `"status": "ok"` and `"version": "1.2.0"`.
+6. Confirm that `/healthz` shows `"status": "ok"` and `"version": "1.2.1"`.
 
 The included Blueprint starts on Render's free plan so deployment cannot create an unexpected
 hosting charge. For a public release, move to an instance that remains awake and has enough
@@ -84,12 +84,21 @@ the upload/plot workflow has been tested.
 ## 4. Connect the Windows download
 
 The large Windows build should be stored as a GitHub Release asset or another HTTPS download,
-not inside the web container. Once the v1.2.0 Windows package is published, add this environment
+not inside the web container. Once the v1.2.1 Windows package is published, add this environment
 variable in **Render > Environment**:
 
 ```text
-FIGURECHECK_WINDOWS_DOWNLOAD_URL=https://your-download-host/FigureCheck-v1.2.0-windows.zip
+FIGURECHECK_WINDOWS_DOWNLOAD_URL=https://your-download-host/FigureCheck-v1.2.1-windows.zip
 ```
+
+For Google Search Console ownership verification, add only the token from Google's meta tag:
+
+```text
+FIGURECHECK_GOOGLE_SITE_VERIFICATION=your-verification-token
+```
+
+The web page inserts the matching verification meta tag automatically. Submit
+`https://figurecheck.app/sitemap.xml` in Search Console after verification.
 
 The startup-screen button says **Download for Windows (.exe)**. The recommended release asset is
 a ZIP containing `FigureCheck.exe` and its required support files because the current reliable

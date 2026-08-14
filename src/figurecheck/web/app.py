@@ -60,6 +60,7 @@ from figurecheck.web.tutorials import (
     tutorial_practice,
     tutorial_tour_steps,
 )
+from figurecheck.web.tools import render_tool_page, render_tools_index
 from figurecheck.web.ui import brand_row, build_label, load_favicon_png, page
 from figurecheck.web.projects import restore_web_project, serialize_web_project
 
@@ -1610,7 +1611,10 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
         <div class="startup-card">
           <h1>{escape(t('Choose your workspace'))}</h1>
           <p class="startup-intro">{escape(t('Start with the essentials or open the complete FigureCheck toolset. You can change this later in Settings.'))}</p>
-          <a class="button tutorial-start-button" href="/tutorial">View tutorials</a>
+          <div class="startup-save-actions">
+            <a class="button tutorial-start-button" href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
+            <a class="button tutorial-start-button" href="/tools" data-analytics-event="homepage_tools">Explore free tools</a>
+          </div>
           <div class="startup-save-actions"><button class="button" id="startup-saves-button" type="button">Open saved work</button><span class="startup-autosave-note">Browser autosave is on</span></div>
           {error_html}
           <form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
@@ -1624,9 +1628,9 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
               <div class="stack-field"><label>{escape(t('Theme'))}</label><select name="theme" id="startup-theme">{_options(list(THEMES), theme)}</select></div>
             </div>
             <div class="stack-field"><label>{escape(t('Open data file'))}</label><input type="file" name="datafile" accept=".csv,.tsv,.tab,.xlsx" required></div>
-            <button class="button primary" type="submit">{escape(t('Open data file'))}</button>
+            <button class="button primary" type="submit" data-analytics-event="homepage_upload">{escape(t('Open data file'))}</button>
             <div class="startup-divider"><span>{escape(t('or'))}</span></div>
-            <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true">{escape(t('Start with blank table'))}</button>
+            <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-analytics-event="homepage_blank_table">{escape(t('Start with blank table'))}</button>
           </form>
           <div class="startup-divider"><span>{escape(t('or'))}</span></div>
           <div class="download-panel">
@@ -1639,7 +1643,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
     </main>
     """
     return page(
-        f"FigureCheck Web v{WEB_VERSION}",
+        "Free Scientific Graph Maker and Curve Fitting Tool | FigureCheck",
         body,
         theme=theme,
         mode=mode,
@@ -1661,6 +1665,13 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
                 "No-code scientific plotting with fitting, statistics, figure review, and "
                 "reproducible export tools."
             ),
+            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+            "featureList": [
+                "Scientific graph maker",
+                "Curve fitting and residual analysis",
+                "Error bars and uncertainty calculations",
+                "Reproducible figure and Python exports",
+            ],
         },
     ).encode("utf-8")
 
@@ -2163,13 +2174,21 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                         cache_control="public, max-age=31536000, immutable",
                     )
             elif parsed.path == "/tutorial":
-                self._send_html(render_tutorial_index())
+                self._send_html(render_tutorial_index(), cache_control="public, max-age=300, stale-while-revalidate=86400")
             elif parsed.path.startswith("/tutorial/"):
                 payload = render_tutorial_page(parsed.path.removeprefix("/tutorial/"))
                 if payload is None:
                     self.send_error(HTTPStatus.NOT_FOUND)
                 else:
-                    self._send_html(payload)
+                    self._send_html(payload, cache_control="public, max-age=300, stale-while-revalidate=86400")
+            elif parsed.path == "/tools":
+                self._send_html(render_tools_index(), cache_control="public, max-age=300, stale-while-revalidate=86400")
+            elif parsed.path.startswith("/tools/"):
+                payload = render_tool_page(parsed.path.removeprefix("/tools/"))
+                if payload is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                else:
+                    self._send_html(payload, cache_control="public, max-age=300, stale-while-revalidate=86400")
             elif parsed.path == "/healthz":
                 self._send_bytes(
                     json.dumps(
@@ -2435,8 +2454,13 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         self.send_header("Location", location)
         self.end_headers()
 
-    def _send_html(self, payload: bytes, status: HTTPStatus = HTTPStatus.OK) -> None:
-        self._send_bytes(payload, "text/html; charset=utf-8", status=status)
+    def _send_html(
+        self,
+        payload: bytes,
+        status: HTTPStatus = HTTPStatus.OK,
+        cache_control: str = "no-store",
+    ) -> None:
+        self._send_bytes(payload, "text/html; charset=utf-8", status=status, cache_control=cache_control)
 
     def _send_bytes(
         self,

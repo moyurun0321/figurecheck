@@ -9,6 +9,7 @@ import pandas as pd
 
 from figurecheck.web.app import SESSIONS
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_practice, tutorial_slugs
+from figurecheck.web.tools import tool_slugs
 from figurecheck.web.wsgi import application
 
 
@@ -45,8 +46,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.2.0",
-        "build": "20260812-121008",
+        "version": "1.2.1",
+        "build": "20260814-104351",
     }
 
 
@@ -87,6 +88,8 @@ def test_production_named_tutorial_routes_and_entry_button():
     assert status == "200 OK"
     assert 'href="/tutorial"' in root_html
     assert "View tutorials" in root_html
+    assert 'href="/tools"' in root_html
+    assert "Free Scientific Graph Maker and Curve Fitting Tool" in root_html
 
     status, _, payload = _request("/tutorial")
     index_html = payload.decode("utf-8")
@@ -100,10 +103,56 @@ def test_production_named_tutorial_routes_and_entry_button():
         assert status == "200 OK"
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
         assert f'href="/tutorial/{slug}" class="active"' in html
+        assert len(payload) < 60000
 
     status, _, payload = _request("/tutorial/missing")
     assert status == "404 Not Found"
     assert payload == b"Tutorial not found."
+
+
+def test_public_learning_pages_are_lightweight_and_cacheable():
+    for path in ["/tutorial", "/tutorial/getting-started", "/tools", *(f"/tools/{slug}" for slug in tool_slugs())]:
+        status, headers, payload = _request(path)
+        html = payload.decode("utf-8")
+
+        assert status == "200 OK"
+        assert headers["Cache-Control"] == "public, max-age=300, stale-while-revalidate=86400"
+        assert len(payload) < 60000
+        assert "figurecheck-save-manager" not in html
+        assert "PUBLIC_JS" not in html
+
+
+def test_free_tools_have_canonical_metadata_and_workflows():
+    status, _, payload = _request("/tools/scientific-graph-maker")
+    html = payload.decode("utf-8")
+    assert status == "200 OK"
+    assert '<link rel="canonical" href="https://figurecheck.app/tools/scientific-graph-maker">' in html
+    assert 'action="/new"' in html
+
+    status, _, payload = _request("/tools/curve-fitting")
+    html = payload.decode("utf-8")
+    assert status == "200 OK"
+    assert 'value="choosing-a-curve-fit"' in html
+
+    status, _, payload = _request("/tools/uncertainty-calculator")
+    html = payload.decode("utf-8")
+    assert status == "200 OK"
+    assert 'id="unc-calculate"' in html
+    assert 'id="gradient-calculate"' in html
+
+    status, _, payload = _request("/tools/missing")
+    assert status == "404 Not Found"
+    assert payload == b"Tool not found."
+
+
+def test_google_site_verification_meta_is_optional_and_escaped(monkeypatch):
+    monkeypatch.delenv("FIGURECHECK_GOOGLE_SITE_VERIFICATION", raising=False)
+    _, _, payload = _request("/tools")
+    assert "google-site-verification" not in payload.decode("utf-8")
+
+    monkeypatch.setenv("FIGURECHECK_GOOGLE_SITE_VERIFICATION", 'token<&"')
+    _, _, payload = _request("/tools")
+    assert '<meta name="google-site-verification" content="token&lt;&amp;&quot;">' in payload.decode("utf-8")
 
 
 def test_tutorial_practice_actions_open_configured_editable_sessions():
@@ -145,10 +194,12 @@ def test_production_sitemap_lists_only_stable_public_pages():
     assert locations == [
         "https://figurecheck.app/",
         "https://figurecheck.app/tutorial",
+        "https://figurecheck.app/tools",
         "https://figurecheck.app/windows",
         *(f"https://figurecheck.app/tutorial/{slug}" for slug in tutorial_slugs()),
+        *(f"https://figurecheck.app/tools/{slug}" for slug in tool_slugs()),
     ]
-    assert modified == ["2026-08-12"] * len(locations)
+    assert modified == ["2026-08-14"] * len(locations)
     image_locations = [node.text for node in root.findall("sm:url/image:image/image:loc", namespace)]
     assert image_locations == [
         "https://figurecheck.app/static/examples/scientific-scatter-plot-with-error-bars.png",
@@ -191,7 +242,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.2.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.2.1-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -387,7 +438,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.2.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.2.1-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 import json
+import os
 from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
@@ -22,6 +23,19 @@ GOOGLE_TAG = """<!-- Google tag (gtag.js) -->
 
   gtag('config', 'G-G0658477EP');
 </script>"""
+
+PUBLIC_CSS = r"""
+:root{color-scheme:light dark;--bg:#f6f8fb;--surface:#fff;--text:#172033;--muted:#5b677a;--line:#d8e0ea;--blue:#1677c8;--blue-soft:#e9f4ff;--green:#16855b;--shadow:0 8px 24px rgba(23,32,51,.08)}
+@media (prefers-color-scheme: dark){html[data-theme="system"]{--bg:#101720;--surface:#18222e;--text:#edf4fb;--muted:#a9b9ca;--line:#304153;--blue:#58aef0;--blue-soft:#172d40;--green:#63d2a4;--shadow:0 8px 24px rgba(0,0,0,.24)}}
+html[data-theme="dark"]{--bg:#101720;--surface:#18222e;--text:#edf4fb;--muted:#a9b9ca;--line:#304153;--blue:#58aef0;--blue-soft:#172d40;--green:#63d2a4;--shadow:0 8px 24px rgba(0,0,0,.24)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:calc(16px * var(--ui-scale))/1.6 Inter,Segoe UI,sans-serif}a{color:var(--blue)}img{max-width:100%;height:auto}.tutorial-page,.tutorial-shell,.public-shell{max-width:1180px;margin:auto;padding:20px}.tutorial-header,.public-header{padding:12px 0 20px;border-bottom:1px solid var(--line)}.tutorial-header-inner{display:flex;align-items:center;gap:10px}.brand-title,.tutorial-brand,.public-brand{display:flex;align-items:center;gap:9px;color:var(--text);font-size:1.15rem;font-weight:750;text-decoration:none}.brand-mark,.tutorial-brand img,.public-brand img{width:30px;height:30px;object-fit:contain}.version-badge{padding:2px 7px;border-radius:5px;background:var(--blue-soft);color:var(--blue);font-size:.78rem;font-weight:700}.tutorial-header-actions,.public-actions{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}.button,button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 14px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;text-decoration:none;cursor:pointer}.button.primary,button.primary{border-color:var(--blue);background:var(--blue);color:#fff}.compact{min-height:34px;padding:5px 11px}.tutorial-layout{display:grid;grid-template-columns:245px minmax(0,1fr);gap:26px;padding-top:24px}.tutorial-nav{position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow:auto}.tutorial-nav-home,.tutorial-index-nav a,.tutorial-nav-group a{display:block;padding:7px 9px;border-radius:5px;color:var(--muted);text-decoration:none}.tutorial-nav-home.active,.tutorial-nav-group a.active{background:var(--blue-soft);color:var(--blue);font-weight:700}.tutorial-nav-group{margin-top:10px;border:0}.tutorial-nav-group summary{cursor:pointer;font-weight:700;color:var(--text)}.tutorial-nav-group strong{display:block;margin:0 9px 4px;font-size:.82rem;text-transform:uppercase;color:var(--muted)}.tutorial-main,.public-main{min-width:0}.tutorial-content>h1{margin:.1em 0;font-size:clamp(2rem,5vw,3.25rem);line-height:1.08}.tutorial-lead{color:var(--muted);font-size:1.08rem}.tutorial-hero,.public-hero{padding:34px 0 22px}.tutorial-hero h1,.public-hero h1{max-width:850px;margin:0 0 10px;font-size:clamp(2rem,5vw,3.5rem);line-height:1.08}.tutorial-hero p,.public-hero p{max-width:760px;color:var(--muted);font-size:1.08rem}.tutorial-search{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text)}.tutorial-search input{width:100%;margin-top:6px;padding:10px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--text)}.tutorial-hub-section,.tutorial-section{margin:30px 0}.tutorial-hub-section-heading{display:flex;align-items:end;justify-content:space-between;gap:12px}.tutorial-hub-grid,.tutorial-grid,.tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.tutorial-card,.tool-card,.tutorial-content section,.practice-card,.public-card{display:block;padding:18px;border:1px solid var(--line);border-radius:7px;background:var(--surface);box-shadow:var(--shadow);text-decoration:none}.tutorial-card strong,.tool-card a{display:block;color:var(--text);font-weight:750;text-decoration:none}.tutorial-card-kicker,.tutorial-eyebrow,.tutorial-practice-kicker{color:var(--blue);font-weight:700}.tutorial-card-description{display:block;margin-top:8px;color:var(--muted)}.tutorial-card p,.tool-card p,.note{color:var(--muted)}.tutorial-content{min-width:0}.tutorial-content h2,.tutorial-content h3{margin-top:0}.tutorial-figure{margin:18px 0}.tutorial-figure img{display:block;border:1px solid var(--line);border-radius:7px}.tutorial-practice,.tutorial-next,.tutorial-cta{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:24px 0;padding:16px;border:1px solid var(--line);border-radius:7px;background:var(--surface)}.tutorial-related{margin-top:24px}.tutorial-related li{margin-bottom:12px}.tutorial-related p{margin:2px 0;color:var(--muted)}.public-grid{display:grid;grid-template-columns:1.35fr .65fr;gap:24px}.field{display:grid;gap:5px;margin:12px 0}.field input,.field textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--text);font:inherit}.result{min-height:52px;padding:12px;border-left:4px solid var(--green);background:var(--blue-soft)}.eyebrow{color:var(--blue);font-weight:700}.breadcrumbs{padding-top:18px;color:var(--muted);font-size:.9rem}.public-footer{margin-top:42px;padding:24px 0;border-top:1px solid var(--line);color:var(--muted)}
+.tutorial-nav-group summary{display:flex;align-items:center;justify-content:space-between;gap:8px}.tutorial-nav-count,.tutorial-section-count{display:inline-flex;align-items:center;justify-content:center;min-width:24px;padding:1px 6px;border-radius:4px;background:var(--blue-soft);color:var(--blue);font-size:.78rem}
+@media(max-width:760px){.tutorial-layout,.public-grid{grid-template-columns:1fr}.tutorial-nav{position:static;max-height:none}.tutorial-header-inner,.public-header{align-items:flex-start;flex-wrap:wrap}.tutorial-header-actions,.public-actions{margin-left:0}.tutorial-practice,.tutorial-next,.tutorial-cta{align-items:flex-start;flex-direction:column}}
+"""
+
+PUBLIC_JS = r"""
+document.addEventListener("click",function(event){var target=event.target.closest("[data-analytics-event]");if(!target||typeof window.gtag!=="function")return;window.gtag("event",target.dataset.analyticsEvent,{event_category:"engagement",event_label:target.dataset.analyticsLabel||location.pathname});});
+"""
 
 
 def load_favicon_png() -> bytes:
@@ -2501,6 +2515,14 @@ APP_JS = r"""
         const blank = event.submitter instanceof HTMLElement && event.submitter.dataset.startBlank === "true";
         showBusy(blank ? "Creating blank table..." : "Opening data file...");
     });
+    document.addEventListener("click", function (event) {
+        const target = event.target.closest("[data-analytics-event]");
+        if (!target || typeof window.gtag !== "function") return;
+        window.gtag("event", target.dataset.analyticsEvent, {
+            event_category: "engagement",
+            event_label: target.dataset.analyticsLabel || window.location.pathname
+        });
+    });
 
     window.addEventListener("pageshow", hideBusy);
 })();
@@ -2520,6 +2542,7 @@ def page(
     og_type: str = "article",
     robots: str = "index,follow,max-image-preview:large",
     structured_data: dict[str, object] | list[dict[str, object]] | None = None,
+    lightweight: bool = False,
 ) -> str:
     safe_theme = theme.strip().lower() if theme.strip().lower() in {"system", "light", "dark"} else "system"
     safe_scale = max(50, min(200, int(ui_scale)))
@@ -2536,6 +2559,11 @@ def page(
         f'  <meta property="og:type" content="{escape(og_type, quote=True)}">',
         '  <meta name="twitter:card" content="summary_large_image">',
     ]
+    verification = os.environ.get("FIGURECHECK_GOOGLE_SITE_VERIFICATION", "").strip()
+    if verification:
+        metadata.append(
+            f'  <meta name="google-site-verification" content="{escape(verification, quote=True)}">'
+        )
     if canonical_url:
         metadata.extend(
             [
@@ -2555,6 +2583,17 @@ def page(
         encoded = encoded.replace("</", "<\\/")
         metadata.append(f'  <script type="application/ld+json">{encoded}</script>')
     metadata_html = "\n".join(metadata)
+    styles = PUBLIC_CSS if lightweight else APP_CSS + PERSISTENCE_CSS
+    persistence_head = "" if lightweight else persistence_head_html()
+    if lightweight:
+        footer = f"<script>{PUBLIC_JS}</script>"
+    else:
+        footer = f"""{save_manager_html()}
+<div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
+  <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
+</div>
+<script>{APP_JS}</script>
+<script>{PERSISTENCE_JS}</script>"""
     return f"""<!doctype html>
 <html lang="en" data-theme="{safe_theme}" style="--ui-scale:{safe_scale / 100:.2f}">
 <head>
@@ -2568,17 +2607,12 @@ def page(
   <link rel="apple-touch-icon" href="/favicon.png?v={escape(__version__, quote=True)}">
 {metadata_html}
   <title>{escape(title)}</title>
-  <style>{APP_CSS}{PERSISTENCE_CSS}</style>
-  {persistence_head_html()}
+  <style>{styles}</style>
+  {persistence_head}
 </head>
 <body class="{safe_mode}">
 {body}
-{save_manager_html()}
-<div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
-  <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
-</div>
-<script>{APP_JS}</script>
-<script>{PERSISTENCE_JS}</script>
+{footer}
 </body>
 </html>"""
 

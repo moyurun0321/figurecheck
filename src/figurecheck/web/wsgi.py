@@ -46,6 +46,7 @@ from figurecheck.web.tutorials import (
     render_tutorial_index,
     render_tutorial_page,
 )
+from figurecheck.web.tools import render_tool_page, render_tools_index
 from figurecheck.web.ui import load_favicon_png
 
 StartResponse = Callable[[str, list[tuple[str, str]]], Any]
@@ -145,6 +146,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             start_response,
             sitemap_xml(),
             "application/xml; charset=utf-8",
+            cache_control="public, max-age=300",
         )
 
     if path == "/robots.txt":
@@ -152,6 +154,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             start_response,
             robots_txt(),
             "text/plain; charset=utf-8",
+            cache_control="public, max-age=3600",
         )
 
     if path == "/healthz":
@@ -215,7 +218,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
         )
 
     if path == "/tutorial":
-        return _response(start_response, render_tutorial_index(), "text/html; charset=utf-8")
+        return _response(start_response, render_tutorial_index(), "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
 
     if path.startswith("/tutorial/"):
         payload = render_tutorial_page(path.removeprefix("/tutorial/"))
@@ -226,7 +229,16 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
                 "text/plain; charset=utf-8",
                 status=HTTPStatus.NOT_FOUND,
             )
-        return _response(start_response, payload, "text/html; charset=utf-8")
+        return _response(start_response, payload, "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
+
+    if path == "/tools":
+        return _response(start_response, render_tools_index(), "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
+
+    if path.startswith("/tools/"):
+        payload = render_tool_page(path.removeprefix("/tools/"))
+        if payload is None:
+            return _response(start_response, b"Tool not found.", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND)
+        return _response(start_response, payload, "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
 
     if path in {"/", "/auth/callback"}:
         sid = _first(query, "sid")

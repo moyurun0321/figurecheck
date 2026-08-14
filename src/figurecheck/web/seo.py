@@ -4,6 +4,7 @@ from xml.sax.saxutils import escape
 
 from figurecheck import __build_timestamp__
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_slugs
+from figurecheck.web.tools import tool_slugs
 
 
 PUBLIC_ORIGIN = "https://figurecheck.app"
@@ -26,12 +27,14 @@ def sitemap_xml() -> bytes:
             ["/static/examples/scientific-scatter-plot-with-error-bars.png"],
         ),
         ("/tutorial", "0.9", "monthly", []),
+        ("/tools", "0.9", "monthly", []),
         ("/windows", "0.7", "monthly", []),
     ]
     pages.extend(
         (f"/tutorial/{slug}", "0.8", "monthly", [image_paths[slug]] if slug in image_paths else [])
         for slug in tutorial_slugs()
     )
+    pages.extend((f"/tools/{slug}", "0.9", "monthly", []) for slug in tool_slugs())
     last_modified = _last_modified_date()
     entries = "".join(
         "  <url>\n"

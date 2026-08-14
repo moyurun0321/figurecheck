@@ -23,3 +23,5 @@ services:
         value: "https://hlmtvesvjaxnjeqartos.supabase.co"
       - key: FIGURECHECK_SUPABASE_PUBLISHABLE_KEY
         value: "sb_publishable_zIlrmkkxipH4xKF-dVUZow_eXGo4dTn"
+      - key: FIGURECHECK_GOOGLE_SITE_VERIFICATION
+        sync: false

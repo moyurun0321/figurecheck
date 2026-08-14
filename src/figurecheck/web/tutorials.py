@@ -1887,6 +1887,7 @@ def render_tutorial_index() -> bytes:
                 for section in TUTORIAL_SECTIONS
             ],
         },
+        lightweight=True,
     ).encode("utf-8")
 
 
@@ -2037,4 +2038,5 @@ def render_tutorial_page(slug: str) -> bytes | None:
         canonical_path=canonical_path,
         image_path=image_path,
         structured_data=structured_data,
+        lightweight=True,
     ).encode("utf-8")
