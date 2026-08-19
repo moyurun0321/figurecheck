@@ -3,6 +3,7 @@ from __future__ import annotations
 from xml.sax.saxutils import escape
 
 from figurecheck import __build_timestamp__
+from figurecheck.web.science_guides import science_guide_slugs, science_image_paths
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_slugs
 from figurecheck.web.tools import tool_slugs
 
@@ -19,6 +20,7 @@ def _last_modified_date() -> str:
 
 def sitemap_xml() -> bytes:
     image_paths = tutorial_image_paths()
+    science_images = science_image_paths()
     pages = [
         (
             "/",
@@ -28,6 +30,8 @@ def sitemap_xml() -> bytes:
         ),
         ("/tutorial", "0.9", "monthly", []),
         ("/tools", "0.9", "monthly", []),
+        ("/science", "0.9", "monthly", []),
+        ("/about", "0.6", "monthly", []),
         ("/windows", "0.7", "monthly", []),
     ]
     pages.extend(
@@ -35,6 +39,10 @@ def sitemap_xml() -> bytes:
         for slug in tutorial_slugs()
     )
     pages.extend((f"/tools/{slug}", "0.9", "monthly", []) for slug in tool_slugs())
+    pages.extend(
+        (f"/science/{slug}", "0.8", "monthly", [science_images[slug]])
+        for slug in science_guide_slugs()
+    )
     last_modified = _last_modified_date()
     entries = "".join(
         "  <url>\n"

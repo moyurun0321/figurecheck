@@ -1,23 +1,23 @@
-# FigureCheck v1.2.1 Release Notes
+# FigureCheck v1.3.0 Release Notes
 
-Build timestamp: `20260814-104351`
+Build timestamp: `20260818-224658`
 
-FigureCheck v1.2.1 improves discovery and first-use performance for the public website.
+FigureCheck v1.3.0 adds a sourced science learning centre alongside the application tutorials.
 
-- Added focused scientific graph maker, curve-fitting, and uncertainty calculator pages.
-- Made tutorials lightweight and cacheable without loading workspace or account code.
-- Added the new tool pages to the sitemap and homepage navigation.
-- Added conversion analytics hooks and optional Google Search Console verification.
-- Improved homepage search metadata and free-software structured data.
+- Added ten focused guides covering measurement, uncertainty, experimental design, data analysis, and scientific writing.
+- Added direct answers, worked examples, common mistakes, authoritative sources, and editable FigureCheck activities.
+- Added a searchable, categorized science hub and a transparent editorial-standards page.
+- Added Article and breadcrumb structured data, canonical metadata, descriptive images, and automatic sitemap entries.
+- Linked the science hub from the homepage, tutorials, and free tools without duplicating existing plotting tutorials.
 
 ## Release highlights
 
-- Adds dedicated guides for cubic B-spline fitting, polynomial degree selection, Fourier fitting, and exponential-versus-power-law fitting.
-- Answers common fit-selection questions with limitations, residual checks, reporting guidance, and internal links.
-- Gives every new guide a tailored editable dataset and step-by-step FigureCheck tour.
-- Adds descriptive spline and Fourier example images for tutorial and image-search discovery.
-- Extends Article metadata and tutorial search terms with page-specific scientific topics.
-- Adds every new public guide and its images to the generated sitemap automatically.
+- Keeps science concepts separate from product tutorials so visitors can find either an explanation or a workflow quickly.
+- Covers accuracy and precision, percentage uncertainty, uncertainty propagation, significant figures, repeated measurements, error-bar choices, linearization, variables, results writing, and figure captions.
+- Connects every science guide to an existing editable FigureCheck lesson instead of creating duplicate thin pages.
+- Reuses relevant scientific example figures with descriptive alternative text and image-search metadata.
+- Documents the editorial method, source policy, scope, and limitations on a dedicated About page.
+- Keeps all public learning pages lightweight, responsive, cacheable, and system-theme aware.
 
 ## Data safety
 
@@ -25,4 +25,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.2.1. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.2.1 as an executable.
+The public web application and local source use v1.3.0. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.3.0 as an executable.

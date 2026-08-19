@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 import pandas as pd
 
 from figurecheck.web.app import SESSIONS
+from figurecheck.web.science_guides import science_guide_slugs, science_image_paths
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_practice, tutorial_slugs
 from figurecheck.web.tools import tool_slugs
 from figurecheck.web.wsgi import application
@@ -46,8 +47,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.2.1",
-        "build": "20260814-104351",
+        "version": "1.3.0",
+        "build": "20260818-224658",
     }
 
 
@@ -89,6 +90,8 @@ def test_production_named_tutorial_routes_and_entry_button():
     assert 'href="/tutorial"' in root_html
     assert "View tutorials" in root_html
     assert 'href="/tools"' in root_html
+    assert 'href="/science"' in root_html
+    assert "Read science guides" in root_html
     assert "Free Scientific Graph Maker and Curve Fitting Tool" in root_html
 
     status, _, payload = _request("/tutorial")
@@ -111,7 +114,7 @@ def test_production_named_tutorial_routes_and_entry_button():
 
 
 def test_public_learning_pages_are_lightweight_and_cacheable():
-    for path in ["/tutorial", "/tutorial/getting-started", "/tools", *(f"/tools/{slug}" for slug in tool_slugs())]:
+    for path in ["/tutorial", "/tutorial/getting-started", "/tools", *(f"/tools/{slug}" for slug in tool_slugs()), "/science", *(f"/science/{slug}" for slug in science_guide_slugs()), "/about"]:
         status, headers, payload = _request(path)
         html = payload.decode("utf-8")
 
@@ -120,6 +123,44 @@ def test_public_learning_pages_are_lightweight_and_cacheable():
         assert len(payload) < 60000
         assert "figurecheck-save-manager" not in html
         assert "PUBLIC_JS" not in html
+
+
+def test_science_guides_have_useful_content_sources_and_structured_data():
+    assert len(science_guide_slugs()) == len(set(science_guide_slugs()))
+    assert set(science_guide_slugs()).isdisjoint(tutorial_slugs())
+
+    status, _, payload = _request("/science")
+    index_html = payload.decode("utf-8")
+    assert status == "200 OK"
+    assert "Scientific data analysis, measurement and lab-report guides" in index_html
+    assert 'id="science-search"' in index_html
+    assert "About and editorial standards" in index_html
+
+    for slug in science_guide_slugs():
+        status, _, payload = _request(f"/science/{slug}")
+        html = payload.decode("utf-8")
+        assert status == "200 OK"
+        assert f'<link rel="canonical" href="https://figurecheck.app/science/{slug}">' in html
+        assert '"@type":"Article"' in html
+        assert '"@type":"BreadcrumbList"' in html
+        assert "Short answer" in html
+        assert "Worked example" in html
+        assert "Common mistakes to avoid" in html
+        assert "Sources and further reading" in html
+        assert "Try this in FigureCheck" in html
+        assert 'action="/tutorial/start"' in html
+        assert html.count("https://www.googletagmanager.com/gtag/js") == 1
+        assert len(payload) < 70000
+
+    status, _, payload = _request("/science/missing")
+    assert status == "404 Not Found"
+    assert payload == b"Science guide not found."
+
+    status, _, payload = _request("/about")
+    about = payload.decode("utf-8")
+    assert status == "200 OK"
+    assert "Editorial standards" in about
+    assert "We do not claim credentials or endorsements" in about
 
 
 def test_free_tools_have_canonical_metadata_and_workflows():
@@ -195,15 +236,19 @@ def test_production_sitemap_lists_only_stable_public_pages():
         "https://figurecheck.app/",
         "https://figurecheck.app/tutorial",
         "https://figurecheck.app/tools",
+        "https://figurecheck.app/science",
+        "https://figurecheck.app/about",
         "https://figurecheck.app/windows",
         *(f"https://figurecheck.app/tutorial/{slug}" for slug in tutorial_slugs()),
         *(f"https://figurecheck.app/tools/{slug}" for slug in tool_slugs()),
+        *(f"https://figurecheck.app/science/{slug}" for slug in science_guide_slugs()),
     ]
-    assert modified == ["2026-08-14"] * len(locations)
+    assert modified == ["2026-08-18"] * len(locations)
     image_locations = [node.text for node in root.findall("sm:url/image:image/image:loc", namespace)]
     assert image_locations == [
         "https://figurecheck.app/static/examples/scientific-scatter-plot-with-error-bars.png",
         *(f"https://figurecheck.app{path}" for path in tutorial_image_paths().values()),
+        *(f"https://figurecheck.app{path}" for path in science_image_paths().values()),
     ]
     assert b"sid=" not in payload
     assert b"/download" not in payload
@@ -242,7 +287,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.2.1-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.3.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -438,7 +483,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.2.1-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.3.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

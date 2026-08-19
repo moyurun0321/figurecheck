@@ -1,0 +1,373 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from html import escape
+
+from figurecheck import __build_timestamp__, __version__
+from figurecheck.web.ui import build_label, page
+
+
+@dataclass(frozen=True)
+class ScienceGuide:
+    slug: str
+    title: str
+    category: str
+    description: str
+    answer: str
+    sections: tuple[tuple[str, str], ...]
+    example_title: str
+    example: str
+    mistakes: tuple[str, ...]
+    practice_slug: str
+    practice_label: str
+    image: str
+    image_alt: str
+    sources: tuple[tuple[str, str], ...]
+    related: tuple[str, ...]
+
+
+GUIDES = (
+    ScienceGuide(
+        slug="accuracy-vs-precision-random-systematic-error",
+        title="Accuracy vs precision: random and systematic error explained",
+        category="Measurement fundamentals",
+        description="Learn the difference between accuracy and precision, identify random and systematic error, and decide how each affects a scientific graph.",
+        answer="Accuracy describes closeness to an accepted value; precision describes how closely repeated measurements agree. Random error mainly increases spread, while systematic error shifts measurements in a consistent direction.",
+        sections=(
+            ("Four ideas that should not be mixed up", "A measurement can be precise but inaccurate when repeated values cluster tightly around the wrong value. It can be accurate on average but imprecise when repeated values are widely scattered. Random variation is visible in repeated measurements; a calibration offset, zero error, or consistently flawed method can create systematic error."),
+            ("What a graph can and cannot reveal", "Scatter and error bars can show variability and precision. They cannot prove accuracy unless the measurements are compared with a reliable reference. Repeating a measurement helps characterize random variation, but repetition alone does not remove a systematic bias."),
+        ),
+        example_title="Worked example: a miscalibrated balance",
+        example="A balance reports 10.42 g, 10.41 g, and 10.42 g for a 10.00 g reference mass. The readings are precise because they agree closely, but inaccurate because they are all high by about 0.42 g. The narrow spread is random uncertainty; the offset suggests systematic error.",
+        mistakes=("Calling every difference a human error", "Using more repeats as a cure for calibration bias", "Treating a small standard deviation as proof of accuracy"),
+        practice_slug="scatter-plots-and-error-bars",
+        practice_label="Plot repeated measurements and error bars",
+        image="scientific-scatter-plot-with-error-bars.png",
+        image_alt="Scientific scatter plot with vertical uncertainty bars",
+        sources=(("OpenStax Chemistry 2e: measurement uncertainty, accuracy and precision", "https://openstax.org/books/chemistry-2e/pages/1-5-measurement-uncertainty-accuracy-and-precision"), ("University of Maryland: random and systematic error", "https://physics.umd.edu/courses/Phys276/Hill/Information/Notes/ErrorAnalysis.html")),
+        related=("absolute-relative-percentage-uncertainty", "repeated-measurements-mean-standard-deviation"),
+    ),
+    ScienceGuide(
+        slug="absolute-relative-percentage-uncertainty",
+        title="Absolute, relative and percentage uncertainty",
+        category="Measurement fundamentals",
+        description="Calculate absolute, relative, and percentage uncertainty with formulas, units, and a worked scientific example.",
+        answer="Absolute uncertainty has the same unit as the measurement. Relative uncertainty is absolute uncertainty divided by the magnitude of the measured value, and percentage uncertainty is that ratio multiplied by 100%.",
+        sections=(
+            ("The three forms", "Write a result as value plus or minus absolute uncertainty. Divide the absolute uncertainty by the absolute value of the measurement to obtain relative uncertainty. Multiply by 100 to express the same ratio as a percentage. Relative and percentage uncertainty have no physical unit."),
+            ("When each form is useful", "Absolute uncertainty belongs beside a reported measurement and on an error bar. Percentage uncertainty makes measurements with different scales or units easier to compare. A percentage is undefined when the measured value is zero, so report the absolute uncertainty and explain the situation instead."),
+        ),
+        example_title="Worked example: timing an oscillation",
+        example="For T = 2.40 plus or minus 0.06 s, the relative uncertainty is 0.06 / 2.40 = 0.025. The percentage uncertainty is 2.5%. A clear report is T = (2.40 plus or minus 0.06) s, or 2.5% uncertainty.",
+        mistakes=("Giving absolute uncertainty without its unit", "Dividing by the uncertainty instead of the measured value", "Reporting many unsupported decimal places"),
+        practice_slug="uncertainty-calculations",
+        practice_label="Calculate and graph uncertainty",
+        image="uncertainty-max-min-gradient.png",
+        image_alt="Graph showing best, maximum and minimum acceptable gradients",
+        sources=(("OpenStax Chemistry 2e: measurement uncertainty", "https://openstax.org/books/chemistry-2e/pages/1-5-measurement-uncertainty-accuracy-and-precision"), ("NIST Technical Note 1297: evaluating and expressing uncertainty", "https://www.nist.gov/pml/nist-technical-note-1297")),
+        related=("uncertainty-propagation", "significant-figures-and-uncertainty"),
+    ),
+    ScienceGuide(
+        slug="uncertainty-propagation",
+        title="How to propagate uncertainty through calculations",
+        category="Measurement fundamentals",
+        description="A practical guide to uncertainty propagation for sums, products, powers, and functions, with worked examples and assumptions.",
+        answer="For independent uncertainties, combine absolute uncertainties in quadrature for addition or subtraction, and combine relative uncertainties in quadrature for multiplication or division. Derivative-based propagation provides the general rule.",
+        sections=(
+            ("A defensible general rule", "If a result f depends on measured inputs, approximate its variance by summing each input variance multiplied by the square of the corresponding partial derivative. This first-order method assumes uncertainties are reasonably small. Correlated inputs require covariance terms and should not be treated as independent."),
+            ("Common classroom rules", "For z = x plus or minus y, combine independent absolute uncertainties as the square root of ux squared plus uy squared. For z = xy or x/y, apply the same quadrature rule to relative uncertainties. For z = x to the power n, the relative uncertainty is approximately the magnitude of n times the relative uncertainty in x."),
+        ),
+        example_title="Worked example: area from two lengths",
+        example="Let L = 5.00 plus or minus 0.05 cm and W = 2.00 plus or minus 0.02 cm. A = 10.00 cm squared. The relative uncertainty is sqrt((0.05/5.00)^2 + (0.02/2.00)^2) = 0.0141, so uA is about 0.14 cm squared. Report A = (10.00 plus or minus 0.14) cm squared.",
+        mistakes=("Adding percentage uncertainties for independent measurements without stating that a worst-case rule is intended", "Ignoring correlations between derived quantities", "Applying a linear approximation across very large uncertainties"),
+        practice_slug="uncertainty-calculations",
+        practice_label="Try uncertainty calculations",
+        image="uncertainty-max-min-gradient.png",
+        image_alt="Maximum and minimum gradient uncertainty visual",
+        sources=(("NIST Technical Note 1297", "https://www.nist.gov/pml/nist-technical-note-1297"), ("JCGM 100:2008 Guide to the Expression of Uncertainty in Measurement", "https://www.bipm.org/en/committees/jc/jcgm/publications")),
+        related=("absolute-relative-percentage-uncertainty", "choosing-error-bars-sd-sem-confidence-interval"),
+    ),
+    ScienceGuide(
+        slug="significant-figures-and-uncertainty",
+        title="Significant figures and uncertainty: how to report results",
+        category="Measurement fundamentals",
+        description="Report scientific measurements with sensible significant figures, decimal places, units, and uncertainty.",
+        answer="Round the uncertainty to one or two significant figures, then round the measured value to the same decimal place as the uncertainty. Preserve extra digits during calculations and round only the final result.",
+        sections=(
+            ("Match the value to its uncertainty", "The uncertainty determines the meaningful final decimal place. If an uncertainty is 0.3 cm, reporting a value as 12.34781 cm implies unsupported precision. A consistent result is 12.3 plus or minus 0.3 cm. Two significant figures in the uncertainty can be useful when its leading digit is small or when a stated convention requires it."),
+            ("Keep guard digits while calculating", "Premature rounding can change a fitted gradient, propagated uncertainty, or final comparison. Store and calculate with additional digits, then format the reported result at the end. Significant figures communicate measurement resolution; they do not make uncertain data more accurate."),
+        ),
+        example_title="Worked example: rounding a fitted result",
+        example="A calculation gives 9.82641 plus or minus 0.14682 m/s squared. Rounding the uncertainty to two significant figures gives 0.15 m/s squared, so round the value to the hundredths place: 9.83 plus or minus 0.15 m/s squared.",
+        mistakes=("Rounding every intermediate calculation", "Matching significant figures but not decimal places", "Using extra displayed digits to imply higher-quality measurements"),
+        practice_slug="scientific-axis-labels-and-units",
+        practice_label="Format labels and units in a graph",
+        image="scientific-scatter-plot-with-error-bars.png",
+        image_alt="Scientific graph with clearly labelled axes and uncertainty bars",
+        sources=(("OpenStax Chemistry 2e: significant figures in measurement", "https://openstax.org/books/chemistry-2e/pages/1-5-measurement-uncertainty-accuracy-and-precision"), ("OpenStax College Physics 2e: accuracy, precision and significant figures", "https://openstax.org/books/college-physics-2e/pages/1-3-accuracy-precision-and-significant-figures")),
+        related=("absolute-relative-percentage-uncertainty", "scientific-figure-caption-examples"),
+    ),
+    ScienceGuide(
+        slug="repeated-measurements-mean-standard-deviation",
+        title="Repeated measurements: mean, range and standard deviation",
+        category="Data analysis",
+        description="Summarize repeated measurements using the mean and sample standard deviation, and understand what each statistic says.",
+        answer="Use the mean to estimate the centre of repeated measurements and sample standard deviation to describe their spread. Report the number of repeats and inspect the distribution rather than relying on one summary number.",
+        sections=(
+            ("What the mean and standard deviation answer", "The arithmetic mean estimates a central value. Sample standard deviation measures typical spread around that mean and uses n minus 1 in its denominator. Neither statistic automatically identifies instrument bias, and both can be affected by outliers or a skewed distribution."),
+            ("Show the measurements as well as the summary", "For small datasets, plot every point. For larger datasets, a distribution plot or transparent scatter can reveal clustering, gaps, and unusual observations hidden by a mean and error bar. Never delete an observation only because it changes the mean; investigate and document a scientific reason."),
+        ),
+        example_title="Worked example: five repeat times",
+        example="For 2.1, 2.2, 2.0, 2.1, and 2.6 s, the mean is 2.20 s and the sample standard deviation is about 0.235 s. The 2.6 s value deserves inspection, but it should not be removed automatically. Record any procedural evidence before deciding how to treat it.",
+        mistakes=("Reporting a mean without the number of repeats", "Confusing sample standard deviation with standard error", "Removing the highest and lowest values by default"),
+        practice_slug="standard-deviation-vs-standard-error",
+        practice_label="Compare SD and SEM on a graph",
+        image="two-independent-group-distributions.png",
+        image_alt="Two groups shown as individual observations and distributions",
+        sources=(("NIST/SEMATECH e-Handbook: measures of scale", "https://www.itl.nist.gov/div898/handbook/eda/section3/eda356.htm"), ("OpenStax Introductory Statistics: measures of variation", "https://openstax.org/books/introductory-statistics-2e/pages/2-7-measures-of-the-spread-of-the-data")),
+        related=("choosing-error-bars-sd-sem-confidence-interval", "accuracy-vs-precision-random-systematic-error"),
+    ),
+    ScienceGuide(
+        slug="choosing-error-bars-sd-sem-confidence-interval",
+        title="Choosing error bars: SD, SEM or confidence interval?",
+        category="Data analysis",
+        description="Choose and label standard deviation, standard error, or confidence-interval error bars according to the scientific question.",
+        answer="Use SD to describe variability among observations, SEM to describe uncertainty in an estimated mean, and a confidence interval to show a range from a stated estimation procedure. Always label which quantity the bars represent.",
+        sections=(
+            ("The choice follows the claim", "If the graph is meant to show how variable individual measurements are, standard deviation is usually the relevant summary. If it is about precision of an estimated mean, SEM may be relevant, although a confidence interval is often easier to interpret. A confidence interval is not a fixed probability that the true value lies inside one computed interval."),
+            ("Error bars are not a significance test", "Overlap or non-overlap of plotted bars is not a universal hypothesis test. The interpretation depends on what the bars represent, sample size, study design, and dependence between measurements. Use a suitable statistical comparison and report its effect size when the question is about group differences."),
+        ),
+        example_title="Worked example: repeated plant heights",
+        example="A class measures 20 plants in each treatment. Plot mean plus or minus SD to show plant-to-plant variability. Plot a 95% confidence interval when emphasizing uncertainty in each treatment mean. State the sample size and interval method in the caption.",
+        mistakes=("Leaving the error-bar type unstated", "Using SEM to make variable data look more consistent", "Declaring significance from visual overlap alone"),
+        practice_slug="scatter-plots-and-error-bars",
+        practice_label="Build and label an error-bar graph",
+        image="scientific-scatter-plot-with-error-bars.png",
+        image_alt="Scientific observations with vertical error bars",
+        sources=(("NIST/SEMATECH e-Handbook: confidence limits", "https://www.itl.nist.gov/div898/handbook/eda/section3/eda352.htm"), ("OpenStax Introductory Statistics: confidence intervals", "https://openstax.org/books/introductory-statistics-2e/pages/8-introduction")),
+        related=("repeated-measurements-mean-standard-deviation", "writing-scientific-results-section"),
+    ),
+    ScienceGuide(
+        slug="linearizing-experimental-data",
+        title="How to linearize experimental data without misleading yourself",
+        category="Data analysis",
+        description="Use logarithms and reciprocal transformations to test physical relationships while checking assumptions and residuals.",
+        answer="Linearization transforms a proposed model into a straight-line form. Choose the transformation from scientific theory, fit and inspect the transformed relationship, and remember that transformed residuals and uncertainties do not behave like those on the original scale.",
+        sections=(
+            ("Start from a model, not a desired straight line", "For y = A exp(kx), plotting ln(y) against x gives slope k and intercept ln(A). For y = A x to the power n, plotting ln(y) against ln(x) gives slope n. Reciprocal forms can linearize some inverse relationships. Values outside a transform's domain must be handled scientifically, not silently discarded."),
+            ("Check the original scale too", "A line that looks convincing after transformation can still fit poorly where the original response matters most. Compare residuals, uncertainty, and predictions on the original scale. If measurement errors are additive on the original scale, a log transform changes their structure and may require a different fitting method."),
+        ),
+        example_title="Worked example: testing a power law",
+        example="Suppose theory proposes y = A x^n and all values are positive. Plot log(y) against log(x). A linear gradient of 1.8 estimates n = 1.8, while the intercept estimates A after reversing the logarithm. Then graph the resulting power-law curve against the untransformed data and inspect residuals.",
+        mistakes=("Taking logarithms of zero or negative values", "Choosing a transform only because it raises R-squared", "Reporting transformed coefficients without converting them back"),
+        practice_slug="logarithmic-axes",
+        practice_label="Try logarithmic axes and transformations",
+        image="linear-versus-logarithmic-scale.png",
+        image_alt="Comparison of linear and logarithmic axes for the same data",
+        sources=(("NIST/SEMATECH e-Handbook: transformations", "https://www.itl.nist.gov/div898/handbook/eda/section3/eda35f.htm"), ("NIST/SEMATECH e-Handbook: residual analysis", "https://www.itl.nist.gov/div898/handbook/pri/section2/pri24.htm")),
+        related=("choosing-error-bars-sd-sem-confidence-interval", "writing-scientific-results-section"),
+    ),
+    ScienceGuide(
+        slug="independent-dependent-control-variables",
+        title="Independent, dependent and control variables",
+        category="Experimental design",
+        description="Identify independent, dependent, controlled, and confounding variables, then map them correctly onto a scientific graph.",
+        answer="The independent variable is deliberately changed or used as the predictor; the dependent variable is measured as the response. Control variables are held consistent, while confounders vary with the predictor and can create an alternative explanation.",
+        sections=(
+            ("Map the experiment before plotting", "In a controlled experiment, place the independent variable on the x-axis and the dependent variable on the y-axis. Record controls and conditions in the method, even when they do not appear on the graph. In observational work, predictor and response are often more honest terms because the study may not establish causation."),
+            ("Groups, repeats and confounders", "A categorical treatment can define separate series or x-axis groups. Biological or technical repeats should remain identifiable. A variable is not controlled merely because it was measured; design or analysis must prevent it from explaining the apparent relationship."),
+        ),
+        example_title="Worked example: light and photosynthesis",
+        example="If light intensity is changed and oxygen production is measured, intensity is the independent variable and oxygen production is the dependent variable. Temperature, plant species, exposure time, and carbon dioxide availability may need control. A temperature drift correlated with lamp intensity is a possible confounder.",
+        mistakes=("Calling every x-axis variable independent in an observational study", "Treating a control group as the same thing as a controlled variable", "Changing several conditions together and attributing the result to one"),
+        practice_slug="data-and-series",
+        practice_label="Organize variables and series",
+        image="scientific-scatter-plot-with-error-bars.png",
+        image_alt="Scientific graph with predictor on the horizontal axis and response on the vertical axis",
+        sources=(("OpenStax Biology 2e: the process of science", "https://openstax.org/books/biology-2e/pages/1-1-the-science-of-biology"), ("OpenStax Psychology 2e: analyzing findings", "https://openstax.org/books/psychology-2e/pages/2-3-analyzing-findings")),
+        related=("repeated-measurements-mean-standard-deviation", "scientific-figure-caption-examples"),
+    ),
+    ScienceGuide(
+        slug="writing-scientific-results-section",
+        title="How to write a scientific results section",
+        category="Scientific communication",
+        description="Write a clear scientific results section that reports patterns, estimates, uncertainty, tests, and figures without overclaiming.",
+        answer="A results section states what was observed, quantifies the important pattern, points readers to the relevant figure or table, and reports uncertainty or statistical evidence. Interpretation belongs in the discussion unless the required format combines them.",
+        sections=(
+            ("Lead with the result, then support it", "Begin a paragraph with the main observed pattern. Add the estimate, units, uncertainty or interval, sample size, and statistical comparison that support it. Refer to a figure by number and describe the finding rather than narrating every point. Report null and unexpected results as carefully as positive ones."),
+            ("Keep the claim proportional to the design", "A correlation does not by itself establish causation. A small p-value is not the size or importance of an effect. Name the test, estimate the effect, report uncertainty, and state any multiple-comparison correction or model assumptions that materially affect the reading."),
+        ),
+        example_title="Example result sentence",
+        example="Mean growth was 2.4 cm greater in the treatment group than in the control group (95% CI 1.1 to 3.7 cm; n = 24 per group; Figure 2). This sentence states the direction, magnitude, uncertainty, sample size, and figure location without claiming a mechanism.",
+        mistakes=("Repeating every value already visible in a table", "Using significant as a synonym for large or important", "Introducing new methods or unsupported causal explanations"),
+        practice_slug="publication-ready-figures",
+        practice_label="Create a figure for a results section",
+        image="two-independent-group-distributions.png",
+        image_alt="Two scientific groups displayed for comparison",
+        sources=(("Monash University: science lab report guide", "https://www.monash.edu/student-academic-success/excel-at-writing/annotated-assessment-samples/science/science-lab-report"), ("MIT OpenCourseWare: guide to writing a laboratory report", "https://ocw.mit.edu/courses/20-109-laboratory-fundamentals-in-biological-engineering-fall-2007/pages/assignments/guide_lab_report-htm/")),
+        related=("scientific-figure-caption-examples", "choosing-error-bars-sd-sem-confidence-interval"),
+    ),
+    ScienceGuide(
+        slug="scientific-figure-caption-examples",
+        title="How to write a scientific figure caption",
+        category="Scientific communication",
+        description="Write a self-contained scientific figure caption that identifies the result, variables, sample, uncertainty, and analysis.",
+        answer="A useful caption lets the figure stand on its own: state what is shown, identify groups and variables, define symbols and error bars, give sample size, and briefly name the analysis. Do not use the caption as a second discussion section.",
+        sections=(
+            ("A practical caption structure", "Start with a short finding-oriented title or opening sentence. Describe what each panel, marker, line, or color represents. Define abbreviations and state exactly what error bars or shaded bands mean. Add sample size and essential statistical details that are not already clear from the axes or legend."),
+            ("Make the graphic and caption work together", "Axes carry variable names and units; the legend distinguishes series; the caption supplies experimental and analytical context. Avoid duplicating all axis text in prose. Check that a reader can understand the figure without searching the main text for basic definitions."),
+        ),
+        example_title="Example caption",
+        example="Figure 2. Temperature increased linearly with heating time. Points show three independent trials; bars show mean plus or minus one standard deviation (n = 3). The solid line is an ordinary least-squares fit over 0 to 300 s; the shaded band shows the fitted 95% confidence interval.",
+        mistakes=("Writing only a title such as Results", "Failing to define error bars or shaded bands", "Claiming that a fitted line proves the proposed mechanism"),
+        practice_slug="publication-ready-figures",
+        practice_label="Build a publication-ready figure",
+        image="scientific-scatter-plot-with-error-bars.png",
+        image_alt="Publication-style scientific graph with labels, legend and error bars",
+        sources=(("Purdue Engineering: using visuals and figure captions", "https://engineering.purdue.edu/ERG/guide/Visuals"), ("University of Wisconsin: guide to scientific reports", "https://lakeslab.ep.wisc.edu/RptGuide.html")),
+        related=("writing-scientific-results-section", "significant-figures-and-uncertainty"),
+    ),
+)
+
+
+_BY_SLUG = {guide.slug: guide for guide in GUIDES}
+
+
+def science_guide_slugs() -> tuple[str, ...]:
+    return tuple(guide.slug for guide in GUIDES)
+
+
+def science_image_paths() -> dict[str, str]:
+    return {guide.slug: f"/static/examples/{guide.image}" for guide in GUIDES}
+
+
+def _header() -> str:
+    return f"""
+    <header class="public-header">
+      <a class="public-brand" href="/"><img src="/favicon.png?v={escape(__version__, quote=True)}" alt="">FigureCheck</a>
+      <nav class="public-actions" aria-label="Main navigation">
+        <a class="button compact" href="/science">Science guides</a>
+        <a class="button compact" href="/tutorial">Tutorials</a>
+        <a class="button compact" href="/tools">Free tools</a>
+        <a class="button primary compact" href="/" data-analytics-event="open_app">Open app</a>
+      </nav>
+    </header>"""
+
+
+def _footer() -> str:
+    return f'<footer class="public-footer"><a href="/about">About and editorial standards</a> &middot; FigureCheck Web {escape(build_label())}</footer>'
+
+
+def _modified_date() -> str:
+    return f"{__build_timestamp__[0:4]}-{__build_timestamp__[4:6]}-{__build_timestamp__[6:8]}"
+
+
+def render_science_index() -> bytes:
+    categories: dict[str, list[ScienceGuide]] = {}
+    for guide in GUIDES:
+        categories.setdefault(guide.category, []).append(guide)
+    sections = "".join(
+        f'<section class="science-category"><div class="section-heading"><span class="eyebrow">{escape(category)}</span><span>{len(guides)} guides</span></div>'
+        f'<div class="guide-grid">{"".join(_guide_card(guide) for guide in guides)}</div></section>'
+        for category, guides in categories.items()
+    )
+    body = f"""
+    <main class="public-shell">{_header()}
+      <section class="public-hero"><span class="eyebrow">Evidence-aware learning centre</span>
+        <h1>Scientific data analysis, measurement and lab-report guides</h1>
+        <p>Clear explanations, worked examples, common mistakes, and hands-on FigureCheck activities for students and early-career researchers.</p>
+      </section>
+      <label class="guide-search">Find a science guide<input id="science-search" type="search" placeholder="Try uncertainty, error bars, variables, or captions" autocomplete="off"></label>
+      <p class="search-status" id="science-search-status" aria-live="polite"></p>
+      <div id="science-guide-list">{sections}</div>
+      <section class="editorial-note"><strong>How these guides are prepared</strong><p>FigureCheck explains established methods in plain language and links each guide to authoritative teaching or standards sources. Course and institutional conventions may differ.</p><a href="/about">Read our editorial standards</a></section>
+      {_footer()}
+    </main>"""
+    return page(
+        "Scientific Data Analysis and Measurement Guides | FigureCheck",
+        body,
+        description="Free science guides for uncertainty, error analysis, significant figures, experimental variables, statistics, graphs, and lab reports.",
+        canonical_path="/science",
+        image_path="/static/examples/scientific-scatter-plot-with-error-bars.png",
+        og_type="website",
+        structured_data={"@context": "https://schema.org", "@type": "CollectionPage", "name": "FigureCheck science guides", "url": "https://figurecheck.app/science", "description": "Evidence-aware guides to scientific measurement, data analysis, and communication."},
+        lightweight=True,
+    ).encode("utf-8")
+
+
+def _guide_card(guide: ScienceGuide) -> str:
+    terms = f"{guide.title} {guide.description} {guide.category}".casefold()
+    return f"""<article class="guide-card" data-guide-card data-search="{escape(terms, quote=True)}">
+      <span class="guide-category">{escape(guide.category)}</span><h2><a href="/science/{escape(guide.slug, quote=True)}">{escape(guide.title)}</a></h2>
+      <p>{escape(guide.description)}</p><a class="text-link" href="/science/{escape(guide.slug, quote=True)}">Read guide</a>
+    </article>"""
+
+
+def _schema(guide: ScienceGuide) -> dict[str, object]:
+    url = f"https://figurecheck.app/science/{guide.slug}"
+    return {
+        "@context": "https://schema.org",
+        "@graph": [
+            {"@type": "Article", "headline": guide.title, "description": guide.description, "url": url, "dateModified": _modified_date(), "author": {"@type": "Organization", "name": "FigureCheck Editorial Team", "url": "https://figurecheck.app/about"}, "publisher": {"@type": "Organization", "name": "FigureCheck", "url": "https://figurecheck.app/"}, "image": f"https://figurecheck.app/static/examples/{guide.image}", "isPartOf": {"@type": "CollectionPage", "name": "FigureCheck science guides", "url": "https://figurecheck.app/science"}},
+            {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "FigureCheck", "item": "https://figurecheck.app/"}, {"@type": "ListItem", "position": 2, "name": "Science guides", "item": "https://figurecheck.app/science"}, {"@type": "ListItem", "position": 3, "name": guide.title, "item": url}]},
+        ],
+    }
+
+
+def render_science_guide(slug: str) -> bytes | None:
+    guide = _BY_SLUG.get(slug)
+    if guide is None:
+        return None
+    sections = "".join(f"<section><h2>{escape(title)}</h2><p>{escape(text)}</p></section>" for title, text in guide.sections)
+    mistakes = "".join(f"<li>{escape(item)}</li>" for item in guide.mistakes)
+    sources = "".join(f'<li><a href="{escape(url, quote=True)}" rel="noopener noreferrer">{escape(label)}</a></li>' for label, url in guide.sources)
+    related = "".join(_guide_card(_BY_SLUG[item]) for item in guide.related)
+    body = f"""
+    <main class="public-shell">{_header()}
+      <div class="breadcrumbs"><a href="/science">Science guides</a> / {escape(guide.category)}</div>
+      <article class="science-article">
+        <header class="article-hero"><span class="eyebrow">{escape(guide.category)}</span><h1>{escape(guide.title)}</h1><p>{escape(guide.description)}</p>
+          <div class="article-byline">By FigureCheck Editorial Team &middot; Updated <time datetime="{_modified_date()}">{_modified_date()}</time> &middot; Reviewed against the sources below</div>
+        </header>
+        <div class="answer-box"><strong>Short answer</strong><p>{escape(guide.answer)}</p></div>
+        <figure class="science-figure"><img src="/static/examples/{escape(guide.image, quote=True)}" alt="{escape(guide.image_alt, quote=True)}" loading="eager"><figcaption>{escape(guide.image_alt)}. Example created with FigureCheck.</figcaption></figure>
+        <div class="article-copy">{sections}
+          <section class="worked-example"><span class="eyebrow">Worked example</span><h2>{escape(guide.example_title)}</h2><p>{escape(guide.example)}</p></section>
+          <section><h2>Common mistakes to avoid</h2><ul>{mistakes}</ul></section>
+        </div>
+        <section class="tutorial-cta"><div><strong>Try this in FigureCheck</strong><p class="note">Open an editable example and apply the idea to a real graph.</p></div><form method="post" action="/tutorial/start"><input type="hidden" name="slug" value="{escape(guide.practice_slug, quote=True)}"><button class="button primary" type="submit" data-analytics-event="science_try_example" data-analytics-label="{escape(guide.slug, quote=True)}">{escape(guide.practice_label)}</button></form></section>
+        <section class="source-panel"><h2>Sources and further reading</h2><p>These links support the scientific principles summarized above. Always follow the reporting rules required by your course, laboratory, journal, or field.</p><ul>{sources}</ul></section>
+        <section class="related-guides"><h2>Related science guides</h2><div class="guide-grid">{related}</div></section>
+      </article>{_footer()}
+    </main>"""
+    return page(
+        f"{guide.title} | FigureCheck",
+        body,
+        description=guide.description,
+        canonical_path=f"/science/{guide.slug}",
+        image_path=f"/static/examples/{guide.image}",
+        structured_data=_schema(guide),
+        lightweight=True,
+    ).encode("utf-8")
+
+
+def render_about_page() -> bytes:
+    body = f"""
+    <main class="public-shell">{_header()}
+      <section class="public-hero"><span class="eyebrow">About FigureCheck</span><h1>Clearer scientific graphs and more honest analysis</h1><p>FigureCheck is a no-code plotting and analysis application designed to help people inspect data, communicate uncertainty, and make defensible figures.</p></section>
+      <div class="public-grid">
+        <section class="public-card"><h2>Editorial standards</h2><ul><li>Explain established methods in plain language without inventing certainty.</li><li>Use authoritative educational, institutional, and standards sources.</li><li>Separate what a method calculates from what a result scientifically proves.</li><li>Show assumptions, limitations, and common misuse alongside formulas.</li><li>Update the sitemap and page metadata when public guides are added.</li></ul></section>
+        <aside class="public-card"><h2>Scope and limitations</h2><p>FigureCheck is an educational and analytical aid, not a substitute for expert review, laboratory protocols, course requirements, or journal guidance. Statistical output depends on data quality, study design, and model assumptions.</p></aside>
+      </div>
+      <section class="editorial-note"><h2>How content is produced</h2><p>Guides are written and maintained by the FigureCheck Editorial Team, checked against the sources linked on each page, and paired with hands-on examples where FigureCheck can help. We do not claim credentials or endorsements that have not been independently established.</p></section>
+      {_footer()}
+    </main>"""
+    return page(
+        "About FigureCheck and Our Editorial Standards",
+        body,
+        description="Learn how FigureCheck develops science guides, checks sources, communicates limitations, and supports clear scientific data analysis.",
+        canonical_path="/about",
+        og_type="website",
+        structured_data={"@context": "https://schema.org", "@type": "AboutPage", "name": "About FigureCheck", "url": "https://figurecheck.app/about", "mainEntity": {"@type": "Organization", "name": "FigureCheck", "url": "https://figurecheck.app/"}},
+        lightweight=True,
+    ).encode("utf-8")

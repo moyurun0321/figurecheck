@@ -53,6 +53,11 @@ from figurecheck.core.statistics import (
 )
 from figurecheck.desktop.translations import LANGUAGES, translate
 from figurecheck.web.seo import robots_txt, sitemap_xml
+from figurecheck.web.science_guides import (
+    render_about_page,
+    render_science_guide,
+    render_science_index,
+)
 from figurecheck.web.tutorials import (
     load_example_image,
     render_tutorial_index,
@@ -1614,6 +1619,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
           <div class="startup-save-actions">
             <a class="button tutorial-start-button" href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
             <a class="button tutorial-start-button" href="/tools" data-analytics-event="homepage_tools">Explore free tools</a>
+            <a class="button tutorial-start-button" href="/science" data-analytics-event="homepage_science">Read science guides</a>
           </div>
           <div class="startup-save-actions"><button class="button" id="startup-saves-button" type="button">Open saved work</button><span class="startup-autosave-note">Browser autosave is on</span></div>
           {error_html}
@@ -2189,6 +2195,16 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     self.send_error(HTTPStatus.NOT_FOUND)
                 else:
                     self._send_html(payload, cache_control="public, max-age=300, stale-while-revalidate=86400")
+            elif parsed.path == "/science":
+                self._send_html(render_science_index(), cache_control="public, max-age=300, stale-while-revalidate=86400")
+            elif parsed.path.startswith("/science/"):
+                payload = render_science_guide(parsed.path.removeprefix("/science/"))
+                if payload is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                else:
+                    self._send_html(payload, cache_control="public, max-age=300, stale-while-revalidate=86400")
+            elif parsed.path == "/about":
+                self._send_html(render_about_page(), cache_control="public, max-age=300, stale-while-revalidate=86400")
             elif parsed.path == "/healthz":
                 self._send_bytes(
                     json.dumps(

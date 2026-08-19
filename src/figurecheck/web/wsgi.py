@@ -40,6 +40,11 @@ from figurecheck.web.app import (
     blank_data_table,
 )
 from figurecheck.web.projects import serialize_web_project
+from figurecheck.web.science_guides import (
+    render_about_page,
+    render_science_guide,
+    render_science_index,
+)
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.tutorials import (
     load_example_image,
@@ -239,6 +244,18 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
         if payload is None:
             return _response(start_response, b"Tool not found.", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND)
         return _response(start_response, payload, "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
+
+    if path == "/science":
+        return _response(start_response, render_science_index(), "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
+
+    if path.startswith("/science/"):
+        payload = render_science_guide(path.removeprefix("/science/"))
+        if payload is None:
+            return _response(start_response, b"Science guide not found.", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND)
+        return _response(start_response, payload, "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
+
+    if path == "/about":
+        return _response(start_response, render_about_page(), "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
 
     if path in {"/", "/auth/callback"}:
         sid = _first(query, "sid")

@@ -32,6 +32,7 @@ def _header() -> str:
       <a class="public-brand" href="/"><img src="/favicon.png?v={escape(__version__, quote=True)}" alt="">FigureCheck</a>
       <nav class="public-actions" aria-label="Main navigation">
         <a class="button compact" href="/tools">Free tools</a>
+        <a class="button compact" href="/science">Science guides</a>
         <a class="button compact" href="/tutorial">Tutorials</a>
         <a class="button primary compact" href="/" data-analytics-event="open_app">Open app</a>
       </nav>

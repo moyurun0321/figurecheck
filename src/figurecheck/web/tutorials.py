@@ -1834,7 +1834,7 @@ def render_tutorial_index() -> bytes:
         <div class="tutorial-header-inner">
           <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
           <span class="version-badge">v{escape(__version__)}</span>
-          <div class="tutorial-header-actions"><a class="button compact" href="/">Open app</a></div>
+          <div class="tutorial-header-actions"><a class="button compact" href="/science">Science guides</a><a class="button compact" href="/tools">Free tools</a><a class="button compact" href="/">Open app</a></div>
         </div>
       </header>
       <div class="tutorial-layout">
@@ -2006,6 +2006,8 @@ def render_tutorial_page(slug: str) -> bytes | None:
           <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
           <span class="version-badge">v{escape(__version__)}</span>
           <div class="tutorial-header-actions">
+            <a class="button compact" href="/science">Science guides</a>
+            <a class="button compact" href="/tools">Free tools</a>
             <a class="button compact" href="/">Open app</a>
           </div>
         </div>

@@ -1,4 +1,4 @@
-# FigureCheck v1.2.1
+# FigureCheck v1.3.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -37,6 +37,8 @@ This starter repo is structured as a real project, not a single prototype file.
 - Search-friendly web learning centre with guides for data, graph design, uncertainty,
   IB Physics gradient work, logarithmic axes, fitting, outliers, comparisons, and exporting
 - Searchable, categorized tutorial navigation with compact topic groups
+- Sourced science guides for measurement, uncertainty, experimental design, data analysis,
+  and lab-report writing, with worked examples and transparent editorial standards
 - One-click tutorial practice sessions with editable examples, automatic guided popups, and lesson-specific tabs
 - Crawlable scientific example images with descriptive captions and image-sitemap entries
 - Production-ready web entry point and Render deployment configuration
@@ -96,9 +98,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.2.1-windows\FigureCheck.exe
-output\FigureCheck-v1.2.1-windows.zip
-output\FigureCheck-v1.2.1-windows.zip.sha256.txt
+output\FigureCheck-v1.3.0-windows\FigureCheck.exe
+output\FigureCheck-v1.3.0-windows.zip
+output\FigureCheck-v1.3.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -136,7 +138,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v1.2.1 interface and runs behind
+The public web build keeps the FigureCheck v1.3.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
@@ -153,6 +155,10 @@ The learning centre begins at `https://figurecheck.app/tutorial` and links to fo
 spreadsheet editing, formulas, graph design, error-bar, logarithmic-axis, fitting, outlier,
 statistics, export, publication, and saving guides. Public guide images use stable descriptive URLs and are listed
 in the image-aware sitemap.
+
+The science learning centre at `https://figurecheck.app/science` adds sourced, worked guides
+for measurement uncertainty, experimental design, data analysis, and scientific writing. Its
+public pages and example images are included automatically in the sitemap.
 
 The production sitemap is available at `https://figurecheck.app/sitemap.xml`, and
 `https://figurecheck.app/robots.txt` advertises it to search engines.
