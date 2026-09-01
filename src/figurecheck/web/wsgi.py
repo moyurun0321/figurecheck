@@ -442,10 +442,9 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
             raise ValueError("The data session has expired. Open the data file again.")
         action = _first(query, "outlier_action", "remove_selected")
         rows = set(
-            query.get(
-                "suggested_outlier_rows" if action == "remove_all" else "selected_outlier_rows",
-                [],
-            )
+            session.get("suggested_outlier_rows", ())
+            if action == "remove_all"
+            else query.get("selected_outlier_rows", [])
         )
         _remove_outlier_rows(session, rows)
         return _redirect(start_response, _outlier_action_location(query))

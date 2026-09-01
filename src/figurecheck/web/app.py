@@ -1723,6 +1723,8 @@ def _render_app_page(
     fit_summary, fit = _fit_summary(df, spec)
     fit_check, fit_state = _fit_check_text(df, spec)
     stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(df, spec, fit)
+    if session is not None:
+        session["suggested_outlier_rows"] = tuple(suggested_outlier_rows)
     suggested_row_set = set(suggested_outlier_rows)
     if any(row not in suggested_row_set for row in spec.selected_outlier_rows):
         spec = replace(
@@ -1732,10 +1734,6 @@ def _render_app_page(
             ),
         )
     query_string = _query_from_spec(sid, spec, settings)
-    suggested_outlier_fields = "".join(
-        f"<input type='hidden' name='suggested_outlier_rows' value='{escape(row, quote=True)}'>"
-        for row in suggested_outlier_rows
-    )
     removed_outliers = _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
     findings_html = _review_html(df, spec)
@@ -1967,7 +1965,7 @@ def _render_app_page(
                 <label class="check-row"><input type="checkbox" name="show_95" value="1"{_checked_attr(spec.show_standard_error_band)}><span>{escape(t('Show visual 95% residual band'))}</span></label>
               </fieldset>
               <fieldset class="control-section"><legend>{escape(t('Suggested points'))}</legend>
-                <div class="checks">{outlier_candidates}</div>{suggested_outlier_fields}
+                <div class="checks">{outlier_candidates}</div>
                 <div class="button-row"><button class="button danger" id="remove-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="remove_selected" data-show-busy="Removing selected rows...">{escape(t('Remove checked outliers'))}</button>
                 <button class="button danger secondary-danger" id="remove-all-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="remove_all" data-show-busy="Removing all suggested rows..."{' disabled' if not suggested_outlier_rows else ''}>Remove all suggested</button></div>
               </fieldset>
@@ -2341,10 +2339,9 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             raise ValueError("The data session has expired. Open the data file again.")
         action = _first(query, "outlier_action", "remove_selected")
         rows = set(
-            query.get(
-                "suggested_outlier_rows" if action == "remove_all" else "selected_outlier_rows",
-                [],
-            )
+            session.get("suggested_outlier_rows", ())
+            if action == "remove_all"
+            else query.get("selected_outlier_rows", [])
         )
         _remove_outlier_rows(session, rows)
         self._redirect(_outlier_action_location(query))

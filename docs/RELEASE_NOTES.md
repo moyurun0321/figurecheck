@@ -1,8 +1,12 @@
-# FigureCheck v1.3.0 Release Notes
+# FigureCheck v1.3.1 Release Notes
 
-Build timestamp: `20260818-224658`
+Build timestamp: `20260901-093608`
 
-FigureCheck v1.3.0 adds a sourced science learning centre alongside the application tutorials.
+FigureCheck v1.3.1 fixes oversized range-update requests while retaining the v1.3 science learning centre.
+
+- Keeps suggested outlier row IDs in the active server session instead of repeating them in every graph URL.
+- Prevents range sliders from exceeding the production server's request-line limit on outlier-heavy views.
+- Preserves remove-selected and remove-all-suggested outlier behavior.
 
 - Added ten focused guides covering measurement, uncertainty, experimental design, data analysis, and scientific writing.
 - Added direct answers, worked examples, common mistakes, authoritative sources, and editable FigureCheck activities.
@@ -25,4 +29,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.3.0. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.3.0 as an executable.
+The public web application and local source use v1.3.1. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.3.1 as an executable.

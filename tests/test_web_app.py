@@ -159,10 +159,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.3.0">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.3.0">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.3.0">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.3.0" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.3.1">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.3.1">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.3.1">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.3.1" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -733,8 +733,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.3.0-figure.png" in app_html
-    assert "figurecheck-v1.3.0-plot.py" in app_html
+    assert "figurecheck-v1.3.1-figure.png" in app_html
+    assert "figurecheck-v1.3.1-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -746,6 +746,7 @@ def test_web_suggested_points_show_coordinates_and_share_the_fit_baseline():
     y[15] += 400
     df = pd.DataFrame({"x": x, "y": y}, index=range(100, 130))
 
+    session = {"table_formulas": {}}
     html = _render_app_page(
         "coordinate-outliers",
         df,
@@ -759,11 +760,14 @@ def test_web_suggested_points_show_coordinates_and_share_the_fit_baseline():
             "active_tab": ["stats"],
         },
         "data.csv",
+        session,
     ).decode("utf-8")
 
     assert "Row 115" in html
     assert "x = 15" in html
     assert "y = 625" in html
+    assert session["suggested_outlier_rows"]
+    assert "name='suggested_outlier_rows'" not in html
 
 
 def test_web_simple_mode_has_dual_log_aware_x_and_y_ranges_and_legend_position():
@@ -1068,4 +1072,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.3.0-plot.py"' in python_link
+    assert 'download="figurecheck-v1.3.1-plot.py"' in python_link

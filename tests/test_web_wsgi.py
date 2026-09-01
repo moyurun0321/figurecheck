@@ -47,8 +47,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.3.0",
-        "build": "20260818-224658",
+        "version": "1.3.1",
+        "build": "20260901-093608",
     }
 
 
@@ -243,7 +243,7 @@ def test_production_sitemap_lists_only_stable_public_pages():
         *(f"https://figurecheck.app/tools/{slug}" for slug in tool_slugs()),
         *(f"https://figurecheck.app/science/{slug}" for slug in science_guide_slugs()),
     ]
-    assert modified == ["2026-08-18"] * len(locations)
+    assert modified == ["2026-09-01"] * len(locations)
     image_locations = [node.text for node in root.findall("sm:url/image:image/image:loc", namespace)]
     assert image_locations == [
         "https://figurecheck.app/static/examples/scientific-scatter-plot-with-error-bars.png",
@@ -287,7 +287,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.3.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.3.1-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -443,6 +443,21 @@ def test_production_outlier_removal_matches_string_and_numeric_row_labels():
     assert list(SESSIONS[sid]["df"].index) == [10, 11, 12]
     assert SESSIONS[sid]["removed_outliers"].empty
 
+    SESSIONS[sid]["suggested_outlier_rows"] = ("11",)
+    remove_all_body = urlencode(
+        [
+            ("sid", sid),
+            ("x_col", "x"),
+            ("y_col", "y"),
+            ("outlier_action", "remove_all"),
+        ]
+    ).encode("utf-8")
+    status, _, _ = _request("/remove", method="POST", body=remove_all_body)
+
+    assert status == "303 See Other"
+    assert list(SESSIONS[sid]["df"].index) == [10, 12]
+    assert list(SESSIONS[sid]["removed_outliers"].index) == [11]
+
 
 def test_production_table_error_stays_in_the_active_project():
     sid = "table-error-test"
@@ -483,7 +498,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.3.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.3.1-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
