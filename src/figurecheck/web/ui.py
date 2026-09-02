@@ -971,8 +971,10 @@ APP_JS = r"""
         let savedRevision = 0;
         let saveTimer = null;
         let savePromise = null;
+        let saveController = null;
         let saveQueued = false;
         const tableSaveDelay = 2000;
+        let lastTableEditAt = 0;
         let graphLocation = "";
         let selectedColumns = [];
         let columnSelectionAnchor = null;
@@ -1190,14 +1192,29 @@ APP_JS = r"""
 
         function scheduleTableSave(delay) {
             window.clearTimeout(saveTimer);
-            saveTimer = window.setTimeout(function () { saveTableNow(); }, delay ?? tableSaveDelay);
+            const elapsed = Date.now() - lastTableEditAt;
+            const idleRemaining = Math.max(0, tableSaveDelay - elapsed);
+            const remaining = delay === undefined ? idleRemaining : Math.max(delay, idleRemaining);
+            saveTimer = window.setTimeout(function () {
+                const idleFor = Date.now() - lastTableEditAt;
+                if (idleFor < tableSaveDelay) {
+                    scheduleTableSave(tableSaveDelay - idleFor);
+                    return;
+                }
+                saveTableNow();
+            }, remaining);
         }
 
         function markDirty() {
             editRevision += 1;
+            lastTableEditAt = Date.now();
+            if (saveController) {
+                saveQueued = true;
+                saveController.abort();
+            }
             editor.classList.add("dirty");
             editor.classList.remove("saving");
-            if (saveState) saveState.textContent = "Unsaved edits";
+            if (saveState) saveState.textContent = "Waiting for pause...";
             clearInlineError();
             scheduleTableSave();
         }
@@ -1468,6 +1485,8 @@ APP_JS = r"""
                 });
             }
             const revision = editRevision;
+            const controller = new AbortController();
+            saveController = controller;
             editor.classList.add("saving");
             if (saveState) saveState.textContent = "Saving...";
             clearInlineError();
@@ -1477,6 +1496,7 @@ APP_JS = r"""
                 headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
                 body: tablePayload().toString(),
                 keepalive: keepalive,
+                signal: keepalive ? undefined : controller.signal,
             }).then(async function (response) {
                 const result = await response.json().catch(function () { return {}; });
                 if (!response.ok || !result.ok) {
@@ -1494,15 +1514,17 @@ APP_JS = r"""
                 return true;
             }).catch(function (error) {
                 editor.classList.add("dirty");
+                if (error instanceof DOMException && error.name === "AbortError") return false;
                 if (saveState) saveState.textContent = "Save paused";
                 showInlineError(error instanceof Error ? error.message : String(error));
                 return false;
             }).finally(function () {
                 editor.classList.remove("saving");
+                if (saveController === controller) saveController = null;
                 savePromise = null;
                 if (saveQueued || savedRevision < editRevision) {
                     saveQueued = false;
-                    scheduleTableSave();
+                    scheduleTableSave(tableSaveDelay);
                 }
             });
             return savePromise;
