@@ -735,6 +735,9 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         group_values=group_values,
         group_label=group_label,
         group_merge_rules=group_merge_rules,
+        facet_by_group=(
+            default_spec.facet_by_group if initial_request else _checked(query, "facet_by_group")
+        ),
         x_calc_op=x_calc_op,  # type: ignore[arg-type]
         x_calc_col=x_calc_col or None,
         y_calc_op=y_calc_op,  # type: ignore[arg-type]
@@ -897,6 +900,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("log_x", spec.log_x),
         ("log_y", spec.log_y),
         ("invert_y_axis", spec.invert_y_axis),
+        ("facet_by_group", spec.facet_by_group),
         ("show_sd", spec.show_standard_deviation_band),
         ("show_95", spec.show_standard_error_band),
         ("show_gradient_bounds", spec.show_gradient_bounds),
@@ -1907,6 +1911,8 @@ def _render_app_page(
               <label class="check-row"><input type="checkbox" name="log_x" value="1"{_checked_attr(spec.log_x)}><span>{escape(t('Log x'))}</span></label>
               <label class="check-row"><input type="checkbox" name="log_y" value="1"{_checked_attr(spec.log_y)}><span>{escape(t('Log y'))}</span></label>
               <label class="check-row"><input type="checkbox" name="invert_y_axis" value="1"{_checked_attr(spec.invert_y_axis)}><span>{escape(t('Invert y-axis'))}</span></label>
+              <label class="check-row pro-only"><input type="checkbox" name="facet_by_group" value="1"{_checked_attr(spec.facet_by_group)}{' disabled' if not spec.group_col else ''}><span>Separate groups into panels</span></label>
+              <p class="note pro-only">Uses the Split by column and fits every visible panel independently.</p>
               <div class="field-row"><label>Legend position</label><select name="legend_location">{_legend_options(spec.legend_location)}</select></div>
               <div class="pro-only"><h3>{escape(t('Visible series'))}</h3><div class="checks">{series_visibility}</div></div>
             </fieldset>

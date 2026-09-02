@@ -99,10 +99,196 @@ def _attach_point_metadata(artist: object, group_data: pd.DataFrame, display_lab
         artist.set_pickradius(7)
 
 
+def _create_group_panel_figure(
+    df: pd.DataFrame,
+    spec: FigureSpec,
+) -> tuple[Figure, FitResult | None] | None:
+    """Create one independently fitted axes per visible category."""
+    if not spec.group_col or spec.group_col not in df.columns:
+        return None
+
+    series_col = spec.analysis_y_col or spec.y_col
+    if series_col not in df.columns:
+        return None
+    clean = clean_combined_xy(
+        df,
+        spec.x_col,
+        series_col,
+        x_cols=spec.x_cols,
+        yerr_col=spec.yerr_col if series_col == spec.y_col else None,
+        group_col=spec.group_col,
+        group_values=spec.group_values,
+        group_label=spec.group_label,
+        group_merge_rules=spec.group_merge_rules,
+        x_calc_op=spec.x_calc_op,
+        x_calc_col=spec.x_calc_col,
+        y_calc_op=spec.y_calc_op,
+        y_calc_col=spec.y_calc_col,
+        x_transform=spec.x_transform,
+        y_transform=spec.y_transform,
+    )
+    clean = _filter_visible_range(clean, spec)
+    if clean.empty or COMBINED_GROUP_COL not in clean.columns:
+        return None
+
+    hidden = set(spec.hidden_series)
+    grouped: list[tuple[str, pd.DataFrame]] = []
+    for group, group_data in clean.groupby(COMBINED_GROUP_COL, sort=True, dropna=False):
+        label = str(group)
+        display_label = label if series_col == spec.y_col else f"{series_col}: {label}"
+        if label in hidden or display_label in hidden or series_col in hidden:
+            continue
+        grouped.append((label, group_data))
+    if not grouped:
+        return None
+
+    panel_count = len(grouped)
+    columns = 1 if panel_count == 1 else 2 if panel_count <= 4 else 3
+    rows = int(np.ceil(panel_count / columns))
+    fig = Figure(
+        figsize=(spec.width_px / spec.dpi, spec.height_px / spec.dpi),
+        dpi=spec.dpi,
+        constrained_layout=True,
+    )
+    axes = np.asarray(fig.subplots(rows, columns, squeeze=False)).ravel()
+    scale = max(spec.scale, 0.1)
+    font_size = _px_to_points(spec.font_size)
+    marker_size = 4 * scale
+    scatter_size = 28 * scale * scale
+    line_width = 1.3 * scale
+    selected_fit: FitResult | None = None
+    first_fit: FitResult | None = None
+
+    for panel_index, ((label, group_data), ax) in enumerate(zip(grouped, axes, strict=False)):
+        x = group_data[COMBINED_X_COL].to_numpy(dtype=float)
+        y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
+        yerr = (
+            group_data[COMBINED_YERR_COL].to_numpy(dtype=float)
+            if spec.yerr_col and COMBINED_YERR_COL in group_data.columns
+            else None
+        )
+        color = _series_color(spec, label, panel_index)
+        if spec.graph_type == "Line":
+            artist = ax.plot(
+                x, y, marker="o", color=color, linewidth=line_width,
+                markersize=marker_size, label=spec.data_label.strip() or "Data",
+            )[0]
+        elif spec.graph_type == "Error bar" and yerr is not None:
+            errorbar = ax.errorbar(
+                x, y, yerr=yerr, fmt="o", color=color, ecolor=color,
+                capsize=3 * scale, markersize=marker_size,
+                label=spec.data_label.strip() or "Data",
+            )
+            artist = errorbar.lines[0]
+        else:
+            artist = ax.scatter(
+                x, y, color=color, s=scatter_size,
+                label=spec.data_label.strip() or "Data",
+            )
+        _attach_point_metadata(artist, group_data, label, series_col)
+
+        panel_fit = fit_curve(
+            x,
+            y,
+            spec.fit_model,
+            spec.polynomial_degree,
+            spec.spline_boundaries,
+            spec.manual_function,
+            spec.force_fit_point,
+            spec.fit_point_x,
+            spec.fit_point_y,
+            spec.force_fit_slope,
+            spec.fit_slope,
+        )
+        if panel_fit is not None:
+            first_fit = first_fit or panel_fit
+            if (spec.analysis_group is None and selected_fit is None) or label == spec.analysis_group:
+                selected_fit = panel_fit
+            fit_color = spec.fit_color or color
+            ax.plot(
+                panel_fit.curve_x,
+                panel_fit.curve_y,
+                color=fit_color,
+                linewidth=1.8 * scale,
+                label=spec.fit_label.strip() or "Best fit",
+            )
+            if panel_fit.r_squared is not None:
+                ax.text(
+                    0.03,
+                    0.05,
+                    f"R² = {panel_fit.r_squared:.4f}",
+                    transform=ax.transAxes,
+                    fontsize=max(font_size - 2, 6),
+                    bbox={"facecolor": "white", "edgecolor": "#cbd5e1", "alpha": 0.85},
+                )
+
+        can_show_gradients = (
+            spec.show_gradient_bounds
+            and yerr is not None
+            and spec.y_transform == "None"
+            and spec.y_calc_op == "None"
+        )
+        if can_show_gradients:
+            gradient = gradient_uncertainty(x, y, yerr)
+            endpoint_x = np.asarray([gradient.x_min, gradient.x_max], dtype=float)
+            minimum_y = np.asarray(
+                [gradient.minimum_y_at_x_min, gradient.minimum_y_at_x_max], dtype=float
+            )
+            maximum_y = np.asarray(
+                [gradient.maximum_y_at_x_min, gradient.maximum_y_at_x_max], dtype=float
+            )
+            valid = (
+                gradient.minimum_gradient is not None
+                and gradient.maximum_gradient is not None
+                and np.all(np.isfinite(endpoint_x))
+                and np.all(np.isfinite(minimum_y))
+                and np.all(np.isfinite(maximum_y))
+                and not (spec.log_x and np.any(endpoint_x <= 0))
+                and not (spec.log_y and (np.any(minimum_y <= 0) or np.any(maximum_y <= 0)))
+            )
+            if valid:
+                ax.plot(
+                    endpoint_x, minimum_y, color="#16a34a", linestyle="--",
+                    linewidth=max(line_width, 1.3), label="Minimum gradient",
+                )
+                ax.plot(
+                    endpoint_x, maximum_y, color="#dc2626", linestyle="--",
+                    linewidth=max(line_width, 1.3), label="Maximum gradient",
+                )
+
+        ax.set_title(f"{spec.group_col} = {label}", fontsize=font_size + 1)
+        ax.set_xlabel(spec.x_label, fontsize=font_size)
+        ax.set_ylabel(spec.y_label, fontsize=font_size)
+        ax.tick_params(labelsize=max(font_size - 1, 6))
+        ax.grid(True, alpha=0.25)
+        if spec.log_x:
+            ax.set_xscale("log")
+        if spec.log_y:
+            ax.set_yscale("log")
+        if spec.x_range_min is not None or spec.x_range_max is not None:
+            ax.set_xlim(left=spec.x_range_min, right=spec.x_range_max)
+        if spec.y_range_min is not None or spec.y_range_max is not None:
+            ax.set_ylim(bottom=spec.y_range_min, top=spec.y_range_max)
+        if spec.invert_y_axis:
+            ax.invert_yaxis()
+        ax.legend(loc=spec.legend_location, fontsize=max(font_size - 3, 6))
+
+    for unused_ax in axes[panel_count:]:
+        unused_ax.set_visible(False)
+    if spec.title:
+        fig.suptitle(spec.title, fontsize=font_size + 3)
+    return fig, selected_fit or first_fit
+
+
 def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult | None]:
     """Create a Matplotlib figure from a FigureSpec."""
     if spec.yerr_col == "":
         spec = replace(spec, yerr_col=None)
+
+    if spec.facet_by_group:
+        panel_figure = _create_group_panel_figure(df, spec)
+        if panel_figure is not None:
+            return panel_figure
 
     analysis_y_col = spec.analysis_y_col or spec.y_col
     analysis_group = spec.analysis_group

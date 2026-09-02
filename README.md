@@ -1,4 +1,4 @@
-# FigureCheck v1.3.3
+# FigureCheck v1.4.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -29,6 +29,7 @@ This starter repo is structured as a real project, not a single prototype file.
 - Maximum/minimum-gradient uncertainty from selected symmetric Y error bars, with optional limiting lines on the graph
 - Rule-based figure reviewer with plain-language findings
 - PNG, JPEG, SVG, and PDF export
+- Grouped small-multiple figures with independently fitted panels
 - Statistical CSV export with source and build provenance
 - Reproducible Python code export
 - Light, dark, and system themes with adjustable UI size
@@ -98,9 +99,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.3.3-windows\FigureCheck.exe
-output\FigureCheck-v1.3.3-windows.zip
-output\FigureCheck-v1.3.3-windows.zip.sha256.txt
+output\FigureCheck-v1.4.0-windows\FigureCheck.exe
+output\FigureCheck-v1.4.0-windows.zip
+output\FigureCheck-v1.4.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -138,7 +139,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v1.3.3 interface and runs behind
+The public web build keeps the FigureCheck v1.4.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

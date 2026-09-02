@@ -275,6 +275,50 @@ def test_selected_group_fit_summary_uses_only_that_group():
     assert "Planet fit" in labels
 
 
+def test_grouped_data_can_render_as_independently_fitted_panels():
+    df = pd.DataFrame(
+        {
+            "pH": ["0.20"] * 4 + ["2.13"] * 4 + ["2.37"] * 4,
+            "inverse_temperature": [1, 2, 3, 4] * 3,
+            "log_rate": [1, 3, 5, 7, 4, 5, 6, 7, 8, 6, 4, 2],
+            "uncertainty": [0.2] * 12,
+        }
+    )
+    spec = FigureSpec(
+        x_col="inverse_temperature",
+        y_col="log_rate",
+        yerr_col="uncertainty",
+        graph_type="Error bar",
+        group_col="pH",
+        facet_by_group=True,
+        fit_model="Linear",
+        show_gradient_bounds=True,
+        title="Arrhenius plots with maximum and minimum gradients",
+        x_label="1/T (K⁻¹)",
+        y_label="log₁₀ k_app",
+    )
+
+    fig, fit = create_figure(df, spec)
+
+    visible_axes = [axis for axis in fig.axes if axis.get_visible()]
+    assert fit is not None
+    assert len(visible_axes) == 3
+    assert [axis.get_title() for axis in visible_axes] == [
+        "pH = 0.20",
+        "pH = 2.13",
+        "pH = 2.37",
+    ]
+    assert fig._suptitle is not None
+    assert fig._suptitle.get_text() == "Arrhenius plots with maximum and minimum gradients"
+    for axis in visible_axes:
+        labels = [text.get_text() for text in axis.get_legend().get_texts()]
+        assert "Data" in labels
+        assert "Best fit" in labels
+        assert "Minimum gradient" in labels
+        assert "Maximum gradient" in labels
+        assert any(text.get_text().startswith("R² =") for text in axis.texts)
+
+
 def test_hidden_grouped_series_are_not_plotted_or_fitted():
     df = pd.DataFrame(
         {

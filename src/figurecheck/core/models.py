@@ -53,6 +53,7 @@ class FigureSpec:
     group_values: tuple[str, ...] = ()
     group_label: str = ""
     group_merge_rules: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    facet_by_group: bool = False
     x_calc_op: AxisOperation = "None"
     x_calc_col: str | None = None
     y_calc_op: AxisOperation = "None"

@@ -2305,6 +2305,11 @@ class MainWindow(QMainWindow):
         self.log_x_check = QCheckBox("Log x")
         self.log_y_check = QCheckBox("Log y")
         self.invert_y_check = QCheckBox("Invert y-axis")
+        self.facet_by_group_check = QCheckBox("Separate groups into panels")
+        self.facet_by_group_check.setToolTip(
+            "Creates one independently fitted chart panel for each visible value in the Split by column."
+        )
+        self.facet_by_group_check.setEnabled(False)
         self.show_sd_band_check = QCheckBox("Show fit/trend +/- 1 residual SD")
         self.show_sem_band_check = QCheckBox("Show visual 95% residual band")
         self.show_gradient_bounds_check = QCheckBox(
@@ -3270,6 +3275,7 @@ class MainWindow(QMainWindow):
         axes_layout.addWidget(self.log_x_check)
         axes_layout.addWidget(self.log_y_check)
         axes_layout.addWidget(self.invert_y_check)
+        axes_layout.addWidget(self.facet_by_group_check)
         self.visible_series_label = QLabel("Visible series")
         axes_layout.addWidget(self.visible_series_label)
         axes_layout.addWidget(self.visible_series_list)
@@ -3634,6 +3640,7 @@ class MainWindow(QMainWindow):
             self.log_x_check,
             self.log_y_check,
             self.invert_y_check,
+            self.facet_by_group_check,
             self.show_sd_band_check,
             self.show_sem_band_check,
             self.show_gradient_bounds_check,
@@ -5271,6 +5278,7 @@ class MainWindow(QMainWindow):
         self.group_values_list.blockSignals(False)
         self.group_values_list.setEnabled(bool(group_col))
         self.group_label_edit.setEnabled(bool(group_col))
+        self.facet_by_group_check.setEnabled(bool(group_col))
         if update:
             self.refresh_grouping_options()
 
@@ -5955,6 +5963,7 @@ class MainWindow(QMainWindow):
         self.log_x_check.setChecked(spec.log_x)
         self.log_y_check.setChecked(spec.log_y)
         self.invert_y_check.setChecked(spec.invert_y_axis)
+        self.facet_by_group_check.setChecked(spec.facet_by_group)
         self.show_sd_band_check.setChecked(spec.show_standard_deviation_band)
         self.show_sem_band_check.setChecked(spec.show_standard_error_band)
         self.show_gradient_bounds_check.setChecked(spec.show_gradient_bounds)
@@ -6071,6 +6080,7 @@ class MainWindow(QMainWindow):
             group_values=tuple(self._checked_group_values()),
             group_label=self.group_label_edit.text(),
             group_merge_rules=self._group_merge_rules(),
+            facet_by_group=self.facet_by_group_check.isChecked(),
             x_calc_op=self.x_calc_op_combo.currentText() if self.x_calc_check.isChecked() else "None",
             x_calc_col=(self.x_calc_col_combo.currentText() or None) if self.x_calc_check.isChecked() else None,
             y_calc_op=self.y_calc_op_combo.currentText() if self.y_calc_check.isChecked() else "None",

@@ -62,6 +62,7 @@ def test_web_query_round_trips_basic_spec():
         "group_values": ["A", "B"],
         "group_label": ["Merged"],
         "group_merge_rules": ["Animals::A||B"],
+        "facet_by_group": ["1"],
         "fit_model": ["Linear"],
         "degree": ["3"],
         "spline_boundaries": ["0, 1, 2"],
@@ -94,6 +95,7 @@ def test_web_query_round_trips_basic_spec():
     assert spec.group_values == ("A", "B")
     assert spec.group_label == "Merged"
     assert spec.group_merge_rules == (("Animals", ("A", "B")),)
+    assert spec.facet_by_group is True
     assert spec.fit_model == "Linear"
     assert spec.polynomial_degree == 3
     assert spec.spline_boundaries == "0, 1, 2"
@@ -129,6 +131,7 @@ def test_web_query_round_trips_basic_spec():
     assert "data_label=Measurements" in _query_from_spec("abc", spec)
     assert "show_fit_point=1" not in _query_from_spec("abc", spec)
     assert "group_merge_rules=Animals%3A%3AA%7C%7CB" in _query_from_spec("abc", spec)
+    assert "facet_by_group=1" in _query_from_spec("abc", spec)
     assert "x_calc_op=%2F" in _query_from_spec("abc", spec)
     assert "x_transform=log10%28x%29" in _query_from_spec("abc", spec)
     assert "hidden_series=A" in _query_from_spec("abc", spec)
@@ -146,6 +149,24 @@ def test_web_app_page_renders_plot_link():
     assert "Export figure" in html
 
 
+def test_web_graph_tab_offers_group_panels_and_pdf_export():
+    df = pd.DataFrame({"x": [1, 2], "y": [3, 4], "pH": ["A", "B"]})
+    query = {
+        "x_col": ["x"],
+        "y_col": ["y"],
+        "group_col": ["pH"],
+        "facet_by_group": ["1"],
+        "workspace_mode": ["Pro"],
+        "export_format": ["PDF"],
+    }
+
+    html = _render_app_page("abc", df, query, "arrhenius.csv").decode("utf-8")
+
+    assert 'name="facet_by_group" value="1" checked' in html
+    assert "Separate groups into panels" in html
+    assert "Export figure PDF" in html
+
+
 def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
     df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 2, 3]})
     pages = [
@@ -159,10 +180,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.3.3">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.3.3">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.3.3">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.3.3" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.4.0">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.4.0">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.4.0">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.4.0" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -737,8 +758,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.3.3-figure.png" in app_html
-    assert "figurecheck-v1.3.3-plot.py" in app_html
+    assert "figurecheck-v1.4.0-figure.png" in app_html
+    assert "figurecheck-v1.4.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1076,4 +1097,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.3.3-plot.py"' in python_link
+    assert 'download="figurecheck-v1.4.0-plot.py"' in python_link
