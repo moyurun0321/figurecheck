@@ -105,6 +105,43 @@ def test_load_table_reads_xlsx_workbook(tmp_path):
     pd.testing.assert_frame_equal(loaded, expected)
 
 
+def test_load_table_reads_every_xlsx_worksheet_without_dropping_different_columns(tmp_path):
+    path = tmp_path / "multi-sheet.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame({"x": [1, 2], "rate": [3, 4]}).to_excel(
+            writer, sheet_name="pH 2", index=False
+        )
+        pd.DataFrame({"x": [5], "uncertainty": [0.2]}).to_excel(
+            writer, sheet_name="pH 7", index=False
+        )
+
+    loaded = load_table(path)
+
+    assert list(loaded.columns) == ["Worksheet", "x", "rate", "uncertainty"]
+    assert loaded["Worksheet"].tolist() == ["pH 2", "pH 2", "pH 7"]
+    assert loaded["x"].tolist() == [1, 2, 5]
+    assert loaded["rate"].iloc[:2].tolist() == [3.0, 4.0]
+    assert pd.isna(loaded.loc[2, "rate"])
+    assert loaded.loc[2, "uncertainty"] == 0.2
+
+
+def test_xlsx_worksheet_provenance_avoids_existing_column_name(tmp_path):
+    path = tmp_path / "worksheet-column.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame({"Worksheet": ["original"], "x": [1]}).to_excel(
+            writer, sheet_name="One", index=False
+        )
+        pd.DataFrame({"Worksheet": ["original"], "x": [2]}).to_excel(
+            writer, sheet_name="Two", index=False
+        )
+
+    loaded = load_table(path)
+
+    assert list(loaded.columns[:2]) == ["Worksheet 2", "Worksheet"]
+    assert loaded["Worksheet 2"].tolist() == ["One", "Two"]
+    assert loaded["Worksheet"].tolist() == ["original", "original"]
+
+
 def test_load_table_rejects_legacy_xls_with_conversion_guidance(tmp_path):
     path = tmp_path / "legacy.xls"
     path.write_bytes(b"not-an-excel-workbook")

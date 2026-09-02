@@ -2331,6 +2331,11 @@ APP_JS = r"""
         form.addEventListener("change", function (event) {
             const target = event.target;
             if (!(target instanceof HTMLElement) || target.dataset.noAuto === "true") return;
+            if (target.matches("select[name='x_col'], select[name='y_col'], select[name='group_col'], select[name='analysis_series'], input[name='x_cols'], input[name='y_cols'], input[name='visible_series']")) {
+                form.querySelectorAll("input[name='x_range_min'], input[name='x_range_max'], input[name='y_range_min'], input[name='y_range_max']").forEach(function (input) {
+                    input.value = "";
+                });
+            }
             if (target.matches("input[name='workspace_mode']")) setMode(target.value);
             if (target.matches("select[name='theme']")) setTheme(target.value);
             if (target.matches("input[name='ui_scale']")) setScale(target.value);

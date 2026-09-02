@@ -7,7 +7,8 @@ def test_codegen_uses_excel_loader_and_preserves_table_selection() -> None:
 
     script = generate_matplotlib_script("measurements.xlsx", spec)
 
-    assert "pd.read_excel(table_path)" in script
+    assert "pd.read_excel(table_path, sheet_name=None)" in script
+    assert "worksheet_col = 'Worksheet'" in script
     assert "table_highlight_rows = set(['2', '4'])" in script
     assert 'label=table_highlight_label if not table_highlight_label_used else "_nolegend_"' in script
     compile(script, "generated_figure.py", "exec")

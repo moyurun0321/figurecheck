@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import IO
 
 import numpy as np
 import pandas as pd
@@ -13,6 +14,42 @@ COMBINED_ROW_LABEL_COL = "__figurecheck_row_label__"
 COMBINED_GROUP_COL = "__figurecheck_group__"
 AXIS_OPERATIONS = ("None", "+", "-", "*", "/")
 AXIS_TRANSFORMS = ("None", "sin(x)", "cos(x)", "tan(x)", "ln(x)", "log10(x)", "e^x", "sqrt(x)", "x^2", "1/x", "abs(x)")
+
+
+def _worksheet_column_name(columns: set[str]) -> str:
+    preferred = "Worksheet"
+    if preferred not in columns:
+        return preferred
+    counter = 2
+    while f"{preferred} {counter}" in columns:
+        counter += 1
+    return f"{preferred} {counter}"
+
+
+def read_excel_workbook(source: str | Path | IO[bytes]) -> pd.DataFrame:
+    """Read every non-empty XLSX worksheet into one lossless table."""
+    sheets = pd.read_excel(source, sheet_name=None)
+    usable = [
+        (str(name), frame.dropna(how="all").dropna(axis=1, how="all"))
+        for name, frame in sheets.items()
+    ]
+    usable = [(name, frame) for name, frame in usable if not frame.empty]
+    if not usable:
+        return pd.DataFrame()
+    if len(usable) == 1:
+        return usable[0][1].reset_index(drop=True)
+
+    all_columns = {str(column) for _name, frame in usable for column in frame.columns}
+    worksheet_col = _worksheet_column_name(all_columns)
+    combined: list[pd.DataFrame] = []
+    for sheet_name, frame in usable:
+        sheet_frame = frame.copy()
+        sheet_frame.insert(0, worksheet_col, sheet_name)
+        combined.append(sheet_frame)
+    result = pd.concat(combined, ignore_index=True, sort=False)
+    result.attrs["figurecheck_worksheet_column"] = worksheet_col
+    result.attrs["figurecheck_worksheets"] = tuple(name for name, _frame in usable)
+    return result
 
 
 def axis_validation_messages(
@@ -88,7 +125,7 @@ def load_table(path: str | Path) -> pd.DataFrame:
     if suffix in {".tsv", ".tab"}:
         df = read_delimited("\t")
     elif suffix == ".xlsx":
-        df = pd.read_excel(table_path)
+        df = read_excel_workbook(table_path)
     elif suffix == ".xls":
         raise ValueError("Legacy .xls files are not supported. Save the workbook as .xlsx and open it again.")
     else:

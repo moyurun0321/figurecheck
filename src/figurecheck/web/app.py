@@ -36,6 +36,7 @@ from figurecheck.core.data import (
     guess_label,
     normalize_edited_table,
     numeric_columns,
+    read_excel_workbook,
     y_series_columns,
 )
 from figurecheck.core.fitting import fit_curve
@@ -173,7 +174,7 @@ class AxisRangeLimits:
 def _read_table_bytes(filename: str, payload: bytes) -> pd.DataFrame:
     suffix = Path(filename).suffix.lower()
     if suffix == ".xlsx":
-        df = pd.read_excel(BytesIO(payload))
+        df = read_excel_workbook(BytesIO(payload))
     elif suffix == ".xls":
         raise ValueError("Legacy .xls files are not supported. Save the workbook as .xlsx and upload it again.")
     elif suffix in {".tsv", ".tab"}:

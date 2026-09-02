@@ -3565,6 +3565,8 @@ class MainWindow(QMainWindow):
         self.study_series_b_combo.currentIndexChanged.connect(self.update_study_mode)
         self.advanced_classification_check.stateChanged.connect(self.update_study_mode)
         self.data_range_control.rangeChanged.connect(self._data_range_changed)
+        self.x_combo.currentIndexChanged.connect(self.refresh_data_range)
+        self.y_combo.currentIndexChanged.connect(self.refresh_data_range)
         self.open_point_row_button.clicked.connect(self.open_selected_point_row)
         self.remove_point_button.clicked.connect(self.remove_selected_point)
         self.clear_point_button.clicked.connect(self.clear_point_selection)
@@ -5284,6 +5286,7 @@ class MainWindow(QMainWindow):
 
     def refresh_grouping_options(self) -> None:
         self.populate_analysis_series_combos()
+        self.refresh_data_range()
         self.update_figure()
 
     def refresh_analysis_series_options(self) -> None:
@@ -5312,10 +5315,12 @@ class MainWindow(QMainWindow):
             if index >= 0:
                 target_combo.setCurrentIndex(index)
             target_combo.blockSignals(False)
+        self.refresh_data_range()
         self.update_figure()
 
     def refresh_visible_series_options(self) -> None:
         self.populate_analysis_series_combos()
+        self.refresh_data_range()
         self.update_figure()
 
     def _checked_x_series(self) -> list[str]:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from io import BytesIO
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -43,6 +45,32 @@ def test_web_reads_windows_cp932_csv_bytes():
     df = _read_table_bytes("data.csv", payload)
 
     assert df.to_dict(orient="records") == [{"name": "\u6e2c\u5b9a", "value": 1}]
+
+
+def test_web_reads_every_xlsx_worksheet():
+    payload = BytesIO()
+    with pd.ExcelWriter(payload) as writer:
+        pd.DataFrame({"x": [1], "y": [2]}).to_excel(writer, sheet_name="Trial A", index=False)
+        pd.DataFrame({"x": [3], "y": [4]}).to_excel(writer, sheet_name="Trial B", index=False)
+
+    df = _read_table_bytes("experiments.xlsx", payload.getvalue())
+
+    assert df.to_dict(orient="records") == [
+        {"Worksheet": "Trial A", "x": 1, "y": 2},
+        {"Worksheet": "Trial B", "x": 3, "y": 4},
+    ]
+
+
+def test_axis_or_series_change_clears_manual_range_before_web_refresh():
+    html = _render_app_page(
+        "abc",
+        pd.DataFrame({"x": [1, 2], "y": [3, 4]}),
+        {"x_col": ["x"], "y_col": ["y"]},
+        "data.csv",
+    ).decode("utf-8")
+
+    assert "select[name='x_col'], select[name='y_col']" in html
+    assert "input[name='x_range_min'], input[name='x_range_max']" in html
 
 
 def test_web_rejects_legacy_xls_with_conversion_guidance():
@@ -180,10 +208,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.4.0">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.4.0">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.4.0">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.4.0" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.4.1">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.4.1">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.4.1">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.4.1" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -758,8 +786,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.4.0-figure.png" in app_html
-    assert "figurecheck-v1.4.0-plot.py" in app_html
+    assert "figurecheck-v1.4.1-figure.png" in app_html
+    assert "figurecheck-v1.4.1-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1097,4 +1125,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.4.0-plot.py"' in python_link
+    assert 'download="figurecheck-v1.4.1-plot.py"' in python_link

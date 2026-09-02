@@ -23,7 +23,25 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
     else:
         suffix = Path(csv_path or "").suffix.lower()
         if suffix == ".xlsx":
-            data_loader = f"table_path = {csv_path!r}\n        df = pd.read_excel(table_path)"
+            data_loader = f"""table_path = {csv_path!r}
+        workbook = pd.read_excel(table_path, sheet_name=None)
+        workbook = {{name: frame.dropna(how='all').dropna(axis=1, how='all') for name, frame in workbook.items()}}
+        workbook = {{name: frame for name, frame in workbook.items() if not frame.empty}}
+        if len(workbook) == 1:
+            df = next(iter(workbook.values())).reset_index(drop=True)
+        else:
+            worksheet_col = 'Worksheet'
+            existing_columns = {{str(column) for frame in workbook.values() for column in frame.columns}}
+            suffix_number = 2
+            while worksheet_col in existing_columns:
+                worksheet_col = f'Worksheet {{suffix_number}}'
+                suffix_number += 1
+            df = pd.concat(
+                [frame.assign(**{{worksheet_col: name}}) for name, frame in workbook.items()],
+                ignore_index=True,
+                sort=False,
+            )
+            df.insert(0, worksheet_col, df.pop(worksheet_col))"""
         elif suffix in {".tsv", ".tab"}:
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path, sep='\\t')"
         else:
