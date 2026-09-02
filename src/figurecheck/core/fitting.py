@@ -563,6 +563,38 @@ def fit_curve(
         equation = f"y = {a:.4g} ln(x) + {b:.4g}"
         params = tuple(float(v) for v in params_arr)
 
+    elif model == "Log-log linear":
+        if (
+            len(x) < 3
+            or np.any(x <= 0)
+            or np.any(y <= 0)
+            or (
+                required_point is not None
+                and (required_point[0] <= 0 or required_point[1] <= 0)
+            )
+        ):
+            return None
+        log_x = np.log10(x)
+        log_y = np.log10(y)
+        design = np.column_stack((log_x, np.ones_like(log_x)))
+        try:
+            if required_point is None:
+                m, c = np.linalg.lstsq(design, log_y, rcond=None)[0]
+            else:
+                required_x, required_y = required_point
+                m, c = _constrained_lstsq(
+                    design,
+                    log_y,
+                    np.asarray([np.log10(required_x), 1.0]),
+                    np.log10(required_y),
+                )
+        except np.linalg.LinAlgError:
+            return None
+        y_fit = np.power(10.0, c) * np.power(x, m)
+        curve_y = np.power(10.0, c) * np.power(curve_x, m)
+        equation = f"log₁₀(y) = {m:.4g} log₁₀(x) + {c:.4g}"
+        params = (float(m), float(c))
+
     elif model == "Power":
         if len(x) < 4 or np.any(x <= 0) or (required_point is not None and required_point[0] <= 0):
             return None
@@ -765,6 +797,13 @@ def fit_curve(
                 f"y = {_format_number(a)}ln(x) "
                 f"{'−' if b < 0 else '+'} {_format_number(abs(b))}"
             )
+        elif model == "Log-log linear":
+            m, c = params
+            copy_text = (
+                f"log₁₀(y) = {_format_number(m)}log₁₀(x) "
+                f"{'−' if c < 0 else '+'} {_format_number(abs(c))}\n"
+                f"y = {_format_number(10.0**c)}x^({_format_number(m)})"
+            )
         elif model == "Power":
             a, b, c = params
             copy_text = (
@@ -808,8 +847,14 @@ def fit_curve(
         x_sorted=[float(v) for v in x],
         y_fit=[float(v) for v in y_fit],
         residuals=[float(v) for v in (y - y_fit)],
-        r_squared=_r_squared(y, y_fit),
-        pearson_r=_pearson_r(y, y_fit),
+        r_squared=_r_squared(
+            np.log10(y) if model == "Log-log linear" else y,
+            np.log10(y_fit) if model == "Log-log linear" else y_fit,
+        ),
+        pearson_r=_pearson_r(
+            np.log10(y) if model == "Log-log linear" else y,
+            np.log10(y_fit) if model == "Log-log linear" else y_fit,
+        ),
         equation=equation,
         curve_x=[float(v) for v in curve_x],
         curve_y=[float(v) for v in curve_y],

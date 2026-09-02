@@ -116,3 +116,15 @@ def test_codegen_supports_spline_and_safe_manual_functions() -> None:
     assert "return np.sin(x) + 0.5 * x" in manual_script
     compile(spline_script, "generated_spline.py", "exec")
     compile(manual_script, "generated_manual.py", "exec")
+
+
+def test_codegen_supports_log_log_linear_fit() -> None:
+    script = generate_matplotlib_script(
+        "measurements.csv",
+        FigureSpec(x_col="x", y_col="y", fit_model="Log-log linear"),
+    )
+
+    assert 'fit_model == "Log-log linear"' in script
+    assert "log_x = np.log10(x)" in script
+    assert "np.power(10.0, c) * np.power(curve_x, m)" in script
+    compile(script, "generated_log_log_fit.py", "exec")

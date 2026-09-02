@@ -231,5 +231,26 @@ def test_added_fit_models_return_results_for_valid_data():
     x = np.linspace(1, 8, 30)
 
     assert fit_curve(x, 2 * np.log(x) + 1, "Logarithmic") is not None
+    assert fit_curve(x, 4 * x**1.75, "Log-log linear") is not None
     assert fit_curve(x, 3 * x**1.5 + 2, "Power") is not None
     assert fit_curve(x, 5 * np.exp(-0.5 * ((x - 4) / 1.2) ** 2) + 1, "Gaussian") is not None
+
+
+def test_log_log_linear_fit_recovers_power_relation_and_copy_text():
+    x = np.geomspace(0.1, 100.0, 40)
+    y = 2.5 * x**1.75
+
+    fit = fit_curve(x, y, "Log-log linear")
+
+    assert fit is not None
+    assert fit.params[0] == pytest.approx(1.75, abs=1e-12)
+    assert fit.params[1] == pytest.approx(np.log10(2.5), abs=1e-12)
+    assert fit.r_squared == pytest.approx(1.0, abs=1e-12)
+    assert "log₁₀(y)" in fit.equation
+    assert "log₁₀(y)" in fit.copy_text
+    assert "y = 2.5x^(1.75)" in fit.copy_text
+
+
+def test_log_log_linear_fit_requires_positive_values():
+    assert fit_curve([0, 1, 2], [1, 2, 3], "Log-log linear") is None
+    assert fit_curve([1, 2, 3], [-1, 2, 3], "Log-log linear") is None

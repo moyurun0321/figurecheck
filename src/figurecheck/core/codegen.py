@@ -457,6 +457,30 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             baseline_y = logarithmic(x, *params)
             residual_label = "Fit"
             ax.plot(curve_x, logarithmic(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Logarithmic fit")
+        elif fit_model == "Log-log linear" and np.all(x > 0) and np.all(y > 0):
+            log_x = np.log10(x)
+            log_y = np.log10(y)
+            design = np.column_stack((log_x, np.ones_like(log_x)))
+            if force_fit_point:
+                if fit_point_x <= 0 or fit_point_y <= 0:
+                    raise ValueError("A log-log linear fit requires positive required X and Y values")
+                m, c = constrained_lstsq(
+                    design,
+                    log_y,
+                    [np.log10(fit_point_x), 1.0],
+                    np.log10(fit_point_y),
+                )
+            else:
+                m, c = np.linalg.lstsq(design, log_y, rcond=None)[0]
+            baseline_y = np.power(10.0, c) * np.power(x, m)
+            residual_label = "Fit"
+            ax.plot(
+                curve_x,
+                np.power(10.0, c) * np.power(curve_x, m),
+                color=fit_color,
+                linewidth=fit_line_width,
+                label=fit_label or f"log₁₀(y) = {{m:.4g}} log₁₀(x) + {{c:.4g}}",
+            )
         elif fit_model == "Power" and np.all(x > 0):
             def power(x, a, b, c):
                 return a * np.power(x, b) + c

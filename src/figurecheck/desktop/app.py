@@ -2098,6 +2098,7 @@ class MainWindow(QMainWindow):
                 "Polynomial",
                 "Exponential",
                 "Logarithmic",
+                "Log-log linear",
                 "Power",
                 "Gaussian",
                 "Sine",
