@@ -972,6 +972,7 @@ APP_JS = r"""
         let saveTimer = null;
         let savePromise = null;
         let saveQueued = false;
+        const tableSaveDelay = 2000;
         let graphLocation = "";
         let selectedColumns = [];
         let columnSelectionAnchor = null;
@@ -1189,7 +1190,7 @@ APP_JS = r"""
 
         function scheduleTableSave(delay) {
             window.clearTimeout(saveTimer);
-            saveTimer = window.setTimeout(function () { saveTableNow(); }, delay ?? 850);
+            saveTimer = window.setTimeout(function () { saveTableNow(); }, delay ?? tableSaveDelay);
         }
 
         function markDirty() {
@@ -1460,7 +1461,11 @@ APP_JS = r"""
             if (savedRevision >= editRevision) return true;
             if (savePromise) {
                 saveQueued = true;
-                return savePromise;
+                const activeSave = savePromise;
+                return activeSave.then(function (saved) {
+                    if (!saved) return false;
+                    return savedRevision < editRevision ? saveTableNow(options) : true;
+                });
             }
             const revision = editRevision;
             editor.classList.add("saving");
@@ -1497,7 +1502,7 @@ APP_JS = r"""
                 savePromise = null;
                 if (saveQueued || savedRevision < editRevision) {
                     saveQueued = false;
-                    scheduleTableSave(180);
+                    scheduleTableSave();
                 }
             });
             return savePromise;
