@@ -2328,9 +2328,18 @@ class MainWindow(QMainWindow):
             "Show maximum and minimum gradient lines on graph"
         )
         self.show_gradient_bounds_check.setToolTip(
-            "Uses the endpoint Y-error method reported in the statistical summary; X uncertainty is not included."
+            "Checks every included Y error bar; X uncertainty is not included."
         )
         self.show_gradient_bounds_check.setEnabled(False)
+        self.gradient_mode_combo = ButtonComboBox()
+        self.gradient_mode_combo.addItems(["Automatic", "Manual"])
+        self.gradient_manual_fields = {}
+        for key in ("gradient_min_slope", "gradient_min_intercept", "gradient_max_slope", "gradient_max_intercept"):
+            spin = ButtonDoubleSpinBox()
+            spin.setRange(-1e100, 1e100)
+            spin.setDecimals(12)
+            spin.setKeyboardTracking(False)
+            self.gradient_manual_fields[key] = spin
         self.highlight_outliers_check = QCheckBox("Highlight suggested x-y outliers relative to baseline")
         self.paired_data_check = QCheckBox("Data are intentionally matched")
 
@@ -3381,6 +3390,24 @@ class MainWindow(QMainWindow):
         gradient_display_layout.setContentsMargins(10, 10, 10, 10)
         gradient_display_layout.setSpacing(6)
         gradient_display_layout.addWidget(self.show_gradient_bounds_check)
+        mode_form = QFormLayout()
+        mode_form.addRow("Gradient limits", self.gradient_mode_combo)
+        gradient_display_layout.addLayout(mode_form)
+        self.gradient_manual_widget = QWidget()
+        manual_form = QFormLayout(self.gradient_manual_widget)
+        manual_form.setContentsMargins(0, 0, 0, 0)
+        for key, label in zip(self.gradient_manual_fields, (
+            "Minimum slope (m)", "Minimum intercept (c)", "Maximum slope (m)", "Maximum intercept (c)",
+        )):
+            manual_form.addRow(label, self.gradient_manual_fields[key])
+        manual_hint = QLabel("y = mx + c. Squares/diamonds mark bars missed by the minimum/maximum line. Check manual limits by eye.")
+        manual_hint.setWordWrap(True)
+        manual_form.addRow(manual_hint)
+        gradient_display_layout.addWidget(self.gradient_manual_widget)
+        self.gradient_manual_widget.hide()
+        self.gradient_mode_combo.currentTextChanged.connect(
+            lambda mode: self.gradient_manual_widget.setVisible(mode == "Manual")
+        )
         gradient_display_hint = QLabel(
             "Available when the selected primary Y series has a valid Y-error column."
         )
@@ -3683,6 +3710,8 @@ class MainWindow(QMainWindow):
             self.show_sd_band_check,
             self.show_sem_band_check,
             self.show_gradient_bounds_check,
+            self.gradient_mode_combo,
+            *self.gradient_manual_fields.values(),
             self.highlight_outliers_check,
             self.paired_data_check,
             self.stats_trend_baseline_combo,
@@ -5945,6 +5974,8 @@ class MainWindow(QMainWindow):
             self.show_sd_band_check,
             self.show_sem_band_check,
             self.show_gradient_bounds_check,
+            self.gradient_mode_combo,
+            *self.gradient_manual_fields.values(),
             self.highlight_outliers_check,
             self.paired_data_check,
             self.title_edit,
@@ -6017,6 +6048,10 @@ class MainWindow(QMainWindow):
         self.show_sd_band_check.setChecked(spec.show_standard_deviation_band)
         self.show_sem_band_check.setChecked(spec.show_standard_error_band)
         self.show_gradient_bounds_check.setChecked(spec.show_gradient_bounds)
+        self.gradient_mode_combo.setCurrentText(spec.gradient_mode)
+        self.gradient_manual_widget.setVisible(spec.gradient_mode == "Manual")
+        for key, spin in self.gradient_manual_fields.items():
+            spin.setValue(getattr(spec, key) or 0.0)
         self.highlight_outliers_check.setChecked(spec.highlight_outliers)
         self.paired_data_check.setChecked(False)
 
@@ -6175,6 +6210,8 @@ class MainWindow(QMainWindow):
             show_standard_deviation_band=self.show_sd_band_check.isChecked(),
             show_standard_error_band=self.show_sem_band_check.isChecked(),
             show_gradient_bounds=self.show_gradient_bounds_check.isChecked(),
+            gradient_mode=self.gradient_mode_combo.currentText(),
+            **{key: spin.value() for key, spin in self.gradient_manual_fields.items()},
             highlight_outliers=self.highlight_outliers_check.isChecked(),
             outlier_method=self.outlier_method_combo.currentText(),
             selected_outlier_rows=tuple(self._selected_outlier_row_labels()),
@@ -6571,13 +6608,11 @@ class MainWindow(QMainWindow):
             selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
             selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),
             pd.to_numeric(selected_xy[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float),
+            **spec.gradient_options(),
         )
         if result.best_gradient is None:
             return None, "At least two uncertain points with different X values are required."
-        return result, (
-            "Endpoint method using symmetric Y error bars at the minimum and maximum X values; "
-            "X uncertainty is not included."
-        )
+        return result, result.message + " Symmetric Y uncertainty only; X uncertainty is not included."
 
     def update_statistics_result(self, spec: FigureSpec | None) -> None:
         if self.df is None or spec is None:
@@ -6650,6 +6685,19 @@ class MainWindow(QMainWindow):
         if gradient is None:
             gradient_rows = [("status", gradient_note)]
         else:
+            if spec.gradient_mode == "Automatic":
+                for key, seed in (
+                    ("gradient_min_slope", gradient.minimum_gradient),
+                    ("gradient_min_intercept", gradient.minimum_intercept),
+                    ("gradient_max_slope", gradient.maximum_gradient),
+                    ("gradient_max_intercept", gradient.maximum_intercept),
+                ):
+                    if seed is None:
+                        seed = gradient.best_intercept if "intercept" in key else gradient.best_gradient
+                    spin = self.gradient_manual_fields[key]
+                    was_blocked = spin.blockSignals(True)
+                    spin.setValue(seed)
+                    spin.blockSignals(was_blocked)
             percentage = (
                 "n/a"
                 if gradient.percentage_uncertainty is None

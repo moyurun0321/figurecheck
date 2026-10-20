@@ -96,6 +96,11 @@ class FigureSpec:
     show_standard_deviation_band: bool = False
     show_standard_error_band: bool = False
     show_gradient_bounds: bool = False
+    gradient_mode: Literal["Automatic", "Manual"] = "Automatic"
+    gradient_min_slope: float | None = None
+    gradient_min_intercept: float | None = None
+    gradient_max_slope: float | None = None
+    gradient_max_intercept: float | None = None
     highlight_outliers: bool = False
     outlier_method: OutlierMethod = "Residual 1.5 IQR"
     outlier_baseline: OutlierBaseline = "Selected fit model"
@@ -112,6 +117,15 @@ class FigureSpec:
     hidden_series: tuple[str, ...] = ()
     outlier_color: str = "#d62728"
     selected_outlier_color: str = "#ff9f1c"
+
+    def gradient_options(self) -> dict:
+        return {
+            "manual": self.gradient_mode == "Manual",
+            "minimum_slope": self.gradient_min_slope,
+            "minimum_intercept": self.gradient_min_intercept,
+            "maximum_slope": self.gradient_max_slope,
+            "maximum_intercept": self.gradient_max_intercept,
+        }
 
 
 @dataclass(frozen=True)

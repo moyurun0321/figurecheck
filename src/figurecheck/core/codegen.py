@@ -57,7 +57,7 @@ def generate_matplotlib_script(
         import pandas as pd
         import matplotlib.pyplot as plt
         from scipy.interpolate import BSpline
-        from scipy.optimize import curve_fit
+        from scipy.optimize import curve_fit, linprog
 
         {data_loader}
         {f"df.index = {row_labels!r}" if row_labels is not None else ""}
@@ -260,23 +260,44 @@ def generate_matplotlib_script(
             x_min = float(np.min(x_valid))
             x_max = float(np.max(x_valid))
             x_span = x_max - x_min
-            if np.isclose(x_span, 0.0, atol=1e-12):
+            if x_span <= 0:
                 return None
-            tolerance = max(abs(x_min), abs(x_max), 1.0) * 1e-12
-            left = np.isclose(x_valid, x_min, rtol=0.0, atol=tolerance)
-            right = np.isclose(x_valid, x_max, rtol=0.0, atol=tolerance)
-            left_lower = float(np.min(y_valid[left] - uncertainty_valid[left]))
-            left_upper = float(np.max(y_valid[left] + uncertainty_valid[left]))
-            right_lower = float(np.min(y_valid[right] - uncertainty_valid[right]))
-            right_upper = float(np.max(y_valid[right] + uncertainty_valid[right]))
-            minimum_gradient = (right_lower - left_upper) / x_span
-            maximum_gradient = (right_upper - left_lower) / x_span
+            xn = (x_valid - x_min) / x_span
+            center = float(np.mean(y_valid))
+            scale = max(float(np.ptp(y_valid)), float(np.max(uncertainty_valid)), np.finfo(float).tiny)
+            yn = (y_valid - center) / scale
+            un = uncertainty_valid / scale
+            design = np.column_stack([xn, np.ones_like(xn)])
+            solutions = [linprog([direction, 0], A_ub=np.vstack([design, -design]),
+                                b_ub=np.concatenate([yn + un, -yn + un]),
+                                bounds=[(None, None), (None, None)], method="highs",
+                                options={{"primal_feasibility_tolerance": 1e-9}})
+                         for direction in (1, -1)]
+            automatic_ok = all(result.success for result in solutions)
+            best_m, best_c = np.linalg.lstsq(design, yn, rcond=None)[0]
+            manual = {spec.gradient_mode == "Manual"!r}
+            if not manual and not automatic_ok:
+                return None
+            slopes, intercepts, predictions = [], [], []
+            for index, (manual_m, manual_c) in enumerate({[(spec.gradient_min_slope, spec.gradient_min_intercept), (spec.gradient_max_slope, spec.gradient_max_intercept)]!r}):
+                mn, cn = solutions[index].x if automatic_ok else (best_m, best_c)
+                slope = float(mn) * scale / x_span
+                intercept = center + float(cn) * scale - slope * x_min
+                if manual:
+                    slope = slope if manual_m is None else manual_m
+                    intercept = intercept if manual_c is None else manual_c
+                values = slope * x_valid + intercept if manual else center + (design @ solutions[index].x) * scale
+                slopes.append(slope)
+                intercepts.append(intercept)
+                predictions.append(values)
+            tolerance = max(scale * 2e-9, np.max(np.abs(y_valid)) * np.finfo(float).eps * 32)
+            missed = [np.flatnonzero(finite)[np.abs(values - y_valid) > uncertainty_valid + tolerance]
+                      for values in predictions]
+            acceptable = slopes[0] <= slopes[1] and not any(len(indices) for indices in missed)
+            endpoints = np.asarray([x_min, x_max])
             return (
-                np.asarray([x_min, x_max]),
-                np.asarray([left_upper, right_lower]),
-                np.asarray([left_lower, right_upper]),
-                minimum_gradient,
-                maximum_gradient,
+                endpoints, slopes[0] * endpoints + intercepts[0],
+                slopes[1] * endpoints + intercepts[1], *slopes, missed, acceptable,
             )
 
         def xy_outlier_mask(x_values, y_values, method, baseline=None):
@@ -736,7 +757,7 @@ def generate_matplotlib_script(
         )!r} and yerr is not None:
             gradient_lines = gradient_bound_lines(x, y, yerr)
             if gradient_lines is not None:
-                gradient_x, minimum_y, maximum_y, minimum_gradient, maximum_gradient = gradient_lines
+                gradient_x, minimum_y, maximum_y, minimum_gradient, maximum_gradient, missed, acceptable = gradient_lines
                 endpoints_are_valid = (
                     not ({spec.log_x!r} and np.any(gradient_x <= 0))
                     and not ({spec.log_y!r} and (np.any(minimum_y <= 0) or np.any(maximum_y <= 0)))
@@ -761,6 +782,20 @@ def generate_matplotlib_script(
                         label=f"Maximum gradient (m_max = {{maximum_gradient:.4g}})",
                         zorder=4,
                     )
+                    for indices, color, marker, name in zip(missed, ["#7c3aed", "#d97706"], ["s", "D"], ["minimum", "maximum"]):
+                        if len(indices):
+                            ax.scatter(x[indices], y[indices], facecolors="none", edgecolors=color,
+                                       marker=marker, s=95, linewidths=1.5, zorder=6,
+                                       label=f"Bars missed by {{name}} line ({{len(indices)}})")
+                    if not acceptable:
+                        ax.text(0.02, 0.02, "Manual limits are not acceptable; uncertainty unavailable.",
+                                transform=ax.transAxes, fontsize=9, color="#9a3412")
+                else:
+                    ax.text(0.02, 0.02, "Gradient limits cross zero; use linear axes to view them.",
+                            transform=ax.transAxes, fontsize=9, color="#9a3412")
+            else:
+                ax.text(0.02, 0.02, "No acceptable automatic gradient limits. Check all included error bars.",
+                        transform=ax.transAxes, fontsize=9, color="#9a3412")
 
         if {spec.highlight_outliers!r}:
             outlier_method = {spec.outlier_method!r}

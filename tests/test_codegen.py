@@ -53,6 +53,38 @@ def test_codegen_preserves_gradient_bound_overlay() -> None:
     compile(script, "generated_figure.py", "exec")
 
 
+def test_generated_gradient_algorithm_matches_core_and_manual_checks(monkeypatch):
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import pytest
+    from dataclasses import replace
+    from figurecheck.core.statistics import gradient_uncertainty
+
+    monkeypatch.setattr(plt, "show", lambda: None)
+    spec = FigureSpec(x_col="x", y_col="y", yerr_col="dy", show_gradient_bounds=True)
+    for current in (spec, replace(spec, gradient_mode="Manual", gradient_min_slope=1,
+                                  gradient_max_slope=1.1, gradient_min_intercept=0, gradient_max_intercept=0)):
+        namespace = {}
+        source = generate_matplotlib_script(None, current, embedded_csv="x,y,dy\n0,0,1\n1,2,.05\n2,2,1\n")
+        try:
+            exec(compile(source, "exported.py", "exec"), namespace)
+            for y in ([0, 2, 2], [0, 3, 2]):
+                x = np.array([0., 1., 2.])
+                errors = np.array([1., .05, 1.]) if y[1] == 2 else np.array([.1] * 3)
+                core = gradient_uncertainty(x, y, errors, **current.gradient_options())
+                exported = namespace["gradient_bound_lines"](x, np.array(y), errors)
+                if core.minimum_gradient is None:
+                    assert exported is None
+                else:
+                    assert exported[3] == pytest.approx(core.minimum_gradient)
+                    assert exported[4] == pytest.approx(core.maximum_gradient)
+                    assert tuple(exported[5][0]) == core.minimum_missed_indices
+                    assert bool(exported[6]) == core.acceptable
+        finally:
+            if "fig" in namespace:
+                plt.close(namespace["fig"])
+
+
 def test_codegen_preserves_y_range_legend_and_outlier_baseline() -> None:
     spec = FigureSpec(
         x_col="x",

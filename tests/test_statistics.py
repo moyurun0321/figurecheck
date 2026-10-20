@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from figurecheck.core.classification_study import (
     benjamini_hochberg,
@@ -77,25 +78,80 @@ def test_gradient_uncertainty_uses_endpoint_error_bar_extremes():
     assert abs(result.absolute_uncertainty - (0.4 / 3.0)) < 1e-12
     assert result.percentage_uncertainty is not None
     assert abs(result.percentage_uncertainty - (20.0 / 3.0)) < 1e-12
-    assert result.minimum_y_at_x_min == 1.2
-    assert result.minimum_y_at_x_max == 6.8
-    assert result.maximum_y_at_x_min == 0.8
-    assert result.maximum_y_at_x_max == 7.2
+    assert result.minimum_y_at_x_min == pytest.approx(1.2)
+    assert result.minimum_y_at_x_max == pytest.approx(6.8)
+    assert result.maximum_y_at_x_min == pytest.approx(0.8)
+    assert result.maximum_y_at_x_max == pytest.approx(7.2)
+    assert result.acceptable
 
 
-def test_gradient_uncertainty_uses_outer_envelope_for_repeated_endpoints():
+def test_gradient_uncertainty_uses_intersection_for_repeated_endpoints():
     result = gradient_uncertainty(
         [0, 0, 2, 2],
         [1.0, 1.2, 5.0, 4.8],
         [0.1, 0.2, 0.3, 0.1],
     )
 
-    assert result.maximum_gradient == (5.3 - 0.9) / 2
-    assert result.minimum_gradient == (4.7 - 1.4) / 2
-    assert result.minimum_y_at_x_min == 1.4
-    assert result.minimum_y_at_x_max == 4.7
-    assert result.maximum_y_at_x_min == 0.9
-    assert result.maximum_y_at_x_max == 5.3
+    assert result.maximum_gradient == pytest.approx(1.95)
+    assert result.minimum_gradient == pytest.approx(1.8)
+    assert result.minimum_y_at_x_min == pytest.approx(1.1)
+    assert result.minimum_y_at_x_max == pytest.approx(4.7)
+    assert result.maximum_y_at_x_min == pytest.approx(1.0)
+    assert result.maximum_y_at_x_max == pytest.approx(4.9)
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_gradient_bounds_obey_interior_bars_and_negative_slopes(sign):
+    x = np.array([0, 1, 2])
+    y = sign * np.array([0, 2, 2])
+    error = np.array([1, .05, 1])
+    result = gradient_uncertainty(x, y, error)
+    assert result.acceptable
+    assert result.minimum_gradient == pytest.approx(.95 if sign == 1 else -1.05)
+    assert result.maximum_gradient == pytest.approx(1.05 if sign == 1 else -.95)
+    for m, c in [(result.minimum_gradient, result.minimum_intercept),
+                 (result.maximum_gradient, result.maximum_intercept)]:
+        assert np.all(np.abs(m * x + c - y) <= error + 1e-9)
+
+
+def test_gradient_infeasible_bars_are_not_silently_ignored():
+    result = gradient_uncertainty([0, 1, 2], [0, 3, 2], [.1, .1, .1])
+    assert not result.acceptable
+    assert result.count == 3
+    assert result.minimum_gradient is None
+    assert result.absolute_uncertainty is None
+    assert "No straight line" in result.message
+
+
+def test_manual_gradient_reports_missed_original_indices_and_no_uncertainty():
+    result = gradient_uncertainty([0, np.nan, 1, 2], [0, 5, 3, 2], [.1] * 4,
+                                 manual=True, minimum_slope=1, minimum_intercept=0,
+                                 maximum_slope=1.1, maximum_intercept=0)
+    assert result.minimum_missed_indices == (2,)
+    assert result.maximum_missed_indices == (2, 3)
+    assert not result.acceptable
+    assert result.absolute_uncertainty is None
+    reversed_lines = gradient_uncertainty([0, 1], [0, 1], [2, 2], manual=True,
+                                         minimum_slope=2, maximum_slope=0,
+                                         minimum_intercept=0, maximum_intercept=0)
+    assert "must not exceed" in reversed_lines.message
+    assert reversed_lines.absolute_uncertainty is None
+
+
+def test_manual_gradient_defaults_to_automatic_limits_and_handles_tiny_x_span():
+    result = gradient_uncertainty([0, 1e-14, 2e-14], [1, 3, 5], [.2] * 3, manual=True)
+    assert result.acceptable
+    assert result.minimum_gradient == pytest.approx(1.8e14)
+    assert result.absolute_uncertainty == pytest.approx(.2e14)
+
+
+def test_gradient_zero_width_bars_and_zero_best_slope():
+    exact = gradient_uncertainty([0, 1, 2], [1, 3, 5], [0, 0, 0])
+    assert exact.acceptable
+    assert exact.absolute_uncertainty == pytest.approx(0)
+    flat = gradient_uncertainty([0, 1, 2], [3, 3, 3], [.1] * 3)
+    assert flat.acceptable
+    assert flat.percentage_uncertainty is None
 
 
 def test_gradient_uncertainty_is_unavailable_without_x_span():

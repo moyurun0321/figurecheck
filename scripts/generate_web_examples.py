@@ -5,6 +5,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
+from figurecheck.core.statistics import gradient_uncertainty
+
 
 OUTPUT_DIR = Path(__file__).parents[1] / "src" / "figurecheck" / "web" / "static" / "examples"
 BLUE = "#1267b3"
@@ -93,10 +95,12 @@ def gradient_uncertainty_bounds() -> None:
     x_line = np.linspace(x.min(), x.max(), 200)
 
     best_slope, best_intercept = np.polyfit(x, y, 1)
-    max_slope = ((y[-1] + uncertainty[-1]) - (y[0] - uncertainty[0])) / (x[-1] - x[0])
-    min_slope = ((y[-1] - uncertainty[-1]) - (y[0] + uncertainty[0])) / (x[-1] - x[0])
-    max_line = (y[0] - uncertainty[0]) + max_slope * (x_line - x[0])
-    min_line = (y[0] + uncertainty[0]) + min_slope * (x_line - x[0])
+    limits = gradient_uncertainty(x, y, uncertainty)
+    assert limits.acceptable
+    max_slope = limits.maximum_gradient
+    min_slope = limits.minimum_gradient
+    max_line = max_slope * x_line + limits.maximum_intercept
+    min_line = min_slope * x_line + limits.minimum_intercept
 
     fig, ax = plt.subplots(layout="constrained")
     ax.errorbar(
@@ -135,7 +139,7 @@ def gradient_uncertainty_bounds() -> None:
         label=f"Minimum gradient = {min_slope:.2f}",
     )
     ax.set(
-        title="Estimate gradient uncertainty from endpoint error bars",
+        title="Limiting gradients consider every included error bar",
         xlabel="Independent variable, x (unit)",
         ylabel="Dependent variable, y (unit)",
     )

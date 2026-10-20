@@ -230,10 +230,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.4.3">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.4.3">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.4.3">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.4.3" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.4.4">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.4.4">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.4.4">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.4.4" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -577,6 +577,31 @@ def test_web_gradient_uncertainty_requires_propagation_for_transformed_y():
     assert 'name="show_gradient_bounds" value="1" disabled' in html
 
 
+def test_web_manual_gradient_controls_roundtrip_and_infeasibility():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [0, 3, 2], "dy": [.1] * 3})
+    query = {"x_col": ["x"], "y_col": ["y"], "yerr_col": ["dy"],
+             "active_tab": ["stats"], "workspace_mode": ["Simple"], "show_gradient_bounds": ["1"]}
+    auto = _render_app_page("gradient-manual", df, query, "data.csv").decode()
+    assert "No straight line intersects every included" in auto
+    assert 'name="gradient_mode"' in auto
+    query.update({"gradient_mode": ["Manual"], "gradient_min_slope": ["1"],
+                  "gradient_min_intercept": ["0"], "gradient_max_slope": ["1.1"],
+                  "gradient_max_intercept": ["0"]})
+    html = _render_app_page("gradient-manual", df, query, "data.csv").decode()
+    spec = _spec_from_query(df, query, "data.csv")
+    assert 'name="gradient_min_slope" step="any" value="1"' in html
+    assert "minimum 1, maximum 2" in html
+    from urllib.parse import parse_qs
+    restored = _spec_from_query(df, parse_qs(_query_from_spec("gradient-manual", spec)), "data.csv")
+    assert restored.gradient_options() == spec.gradient_options()
+    exported = _stats_csv(df, "data.csv", spec, _settings_from_query(query)).decode("utf-8-sig")
+    assert "gradient_acceptable,False" in exported
+    import csv
+    from io import StringIO
+    rows = list(csv.reader(StringIO(exported)))
+    assert ["gradient_minimum_missed_indices", "(1,)"] in rows
+
+
 def test_web_matches_desktop_shell_and_updates_automatically():
     df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 2, 3]})
 
@@ -811,8 +836,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.4.3-figure.png" in app_html
-    assert "figurecheck-v1.4.3-plot.py" in app_html
+    assert "figurecheck-v1.4.4-figure.png" in app_html
+    assert "figurecheck-v1.4.4-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1150,4 +1175,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.4.3-plot.py"' in python_link
+    assert 'download="figurecheck-v1.4.4-plot.py"' in python_link

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
@@ -63,6 +63,13 @@ class GradientUncertainty:
     minimum_y_at_x_max: float | None
     maximum_y_at_x_min: float | None
     maximum_y_at_x_max: float | None
+    minimum_intercept: float | None = None
+    maximum_intercept: float | None = None
+    best_intercept: float | None = None
+    acceptable: bool = False
+    message: str = "At least two uncertain points with different X values are required."
+    minimum_missed_indices: tuple[int, ...] = ()
+    maximum_missed_indices: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -207,17 +214,25 @@ def gradient_uncertainty(
     x_values: np.ndarray | list[float],
     y_values: np.ndarray | list[float],
     y_uncertainties: np.ndarray | list[float],
+    *,
+    manual: bool = False,
+    minimum_slope: float | None = None,
+    minimum_intercept: float | None = None,
+    maximum_slope: float | None = None,
+    maximum_intercept: float | None = None,
 ) -> GradientUncertainty:
-    """Estimate endpoint gradient bounds from symmetric Y uncertainties.
+    """Find extreme straight lines intersecting every included symmetric Y bar.
 
-    The steepest and shallowest gradients join the outer edges of the error bars
-    at the minimum and maximum X values. This is the common graphical endpoint
-    method; it does not include X uncertainty or replace regression uncertainty.
+    Manual limits are checked against the same bars, but are not certified as
+    extreme. Missed indices refer to the original input, before finite filtering.
+    This graphical method does not include X uncertainty or a confidence level.
     """
+    from scipy.optimize import linprog
+
     x = np.asarray(x_values, dtype=float)
     y = np.asarray(y_values, dtype=float)
     uncertainty = np.asarray(y_uncertainties, dtype=float)
-    if x.shape != y.shape or x.shape != uncertainty.shape:
+    if x.ndim != 1 or x.shape != y.shape or x.shape != uncertainty.shape:
         raise ValueError("X, Y, and Y uncertainty must contain the same number of values.")
 
     finite = np.isfinite(x) & np.isfinite(y) & np.isfinite(uncertainty) & (uncertainty >= 0)
@@ -244,40 +259,89 @@ def gradient_uncertainty(
     x_min = float(np.min(x))
     x_max = float(np.max(x))
     x_span = x_max - x_min
-    if np.isclose(x_span, 0.0, atol=1e-12):
+    if x_span <= 0:
         return unavailable
 
-    endpoint_tolerance = max(abs(x_min), abs(x_max), 1.0) * 1e-12
-    left = np.isclose(x, x_min, rtol=0.0, atol=endpoint_tolerance)
-    right = np.isclose(x, x_max, rtol=0.0, atol=endpoint_tolerance)
-    left_lower = float(np.min(y[left] - uncertainty[left]))
-    left_upper = float(np.max(y[left] + uncertainty[left]))
-    right_lower = float(np.min(y[right] - uncertainty[right]))
-    right_upper = float(np.max(y[right] + uncertainty[right]))
+    # Solve in normalized coordinates so tiny X ranges and large offsets work.
+    xn = (x - x_min) / x_span
+    y_center = float(np.mean(y))
+    y_scale = max(float(np.ptp(y)), float(np.max(uncertainty)), np.finfo(float).tiny)
+    yn = (y - y_center) / y_scale
+    un = uncertainty / y_scale
+    slope_n, intercept_n, _ = _linear_fit(xn, yn)
+    best_gradient = slope_n * y_scale / x_span
+    best_intercept = y_center + intercept_n * y_scale - best_gradient * x_min
+    base = replace(
+        unavailable, x_min=x_min, x_max=x_max,
+        best_gradient=best_gradient, best_intercept=best_intercept,
+    )
+    if manual:
+        automatic = (gradient_uncertainty(x, y, uncertainty)
+                     if any(value is None for value in (
+                         minimum_slope, maximum_slope, minimum_intercept, maximum_intercept,
+                     )) else base)
+        slopes = [minimum_slope, maximum_slope]
+        intercepts = [minimum_intercept, maximum_intercept]
+        slopes = [value if value is not None else (seed if seed is not None else best_gradient)
+                  for value, seed in zip(slopes, [automatic.minimum_gradient, automatic.maximum_gradient])]
+        intercepts = [value if value is not None else (seed if seed is not None else best_intercept)
+                      for value, seed in zip(intercepts, [automatic.minimum_intercept, automatic.maximum_intercept])]
+        if not np.all(np.isfinite(slopes + intercepts)):
+            return replace(base, message="Manual slopes and intercepts must be finite numbers.")
+        predictions = [slope * x + intercept for slope, intercept in zip(slopes, intercepts)]
+    else:
+        design = np.column_stack([xn, np.ones_like(xn)])
+        constraints = np.vstack([design, -design])
+        limits = np.concatenate([yn + un, -yn + un])
+        solutions = [
+            linprog([direction, 0], A_ub=constraints, b_ub=limits,
+                    bounds=[(None, None), (None, None)], method="highs",
+                    options={"primal_feasibility_tolerance": 1e-9})
+            for direction in (1, -1)
+        ]
+        if any(not result.success for result in solutions):
+            infeasible = any(result.status == 2 for result in solutions)
+            return replace(base, message=(
+                "No straight line intersects every included Y error bar. Check uncertainties, "
+                "the linear model, or explicitly excluded points; no automatic limits are available."
+                if infeasible else "Automatic gradient limits could not be resolved numerically."
+            ))
+        slopes = [float(result.x[0]) * y_scale / x_span for result in solutions]
+        intercepts = [
+            y_center + float(result.x[1]) * y_scale - slope * x_min
+            for result, slope in zip(solutions, slopes)
+        ]
+        predictions = [y_center + (design @ result.x) * y_scale for result in solutions]
 
-    best_gradient, _, _ = _linear_fit(x, y)
-    maximum_gradient = (right_upper - left_lower) / x_span
-    minimum_gradient = (right_lower - left_upper) / x_span
-    absolute_uncertainty = abs(maximum_gradient - minimum_gradient) / 2.0
-    percentage_uncertainty = None
-    if not np.isclose(best_gradient, 0.0, atol=1e-12):
-        percentage_uncertainty = absolute_uncertainty / abs(best_gradient) * 100.0
-
-    return GradientUncertainty(
-        count=int(len(x)),
-        x_min=x_min,
-        x_max=x_max,
-        best_gradient=float(best_gradient),
-        minimum_gradient=float(minimum_gradient),
-        maximum_gradient=float(maximum_gradient),
-        absolute_uncertainty=float(absolute_uncertainty),
-        percentage_uncertainty=(
-            None if percentage_uncertainty is None else float(percentage_uncertainty)
-        ),
-        minimum_y_at_x_min=left_upper,
-        minimum_y_at_x_max=right_lower,
-        maximum_y_at_x_min=left_lower,
-        maximum_y_at_x_max=right_upper,
+    tolerance = max(y_scale * 2e-9, np.max(np.abs(y)) * np.finfo(float).eps * 32)
+    original_indices = np.flatnonzero(finite)
+    missed = [tuple(int(i) for i in original_indices[np.abs(values - y) > uncertainty + tolerance])
+              for values in predictions]
+    ordered = slopes[0] <= slopes[1]
+    acceptable = ordered and not any(missed)
+    delta = (slopes[1] - slopes[0]) / 2 if acceptable else None
+    if not ordered:
+        message = "Minimum gradient must not exceed maximum gradient; uncertainty is unavailable."
+    elif any(missed):
+        message = (f"Manual limits miss included error bars: minimum {len(missed[0])}, "
+                   f"maximum {len(missed[1])}. Uncertainty is unavailable until both lines are acceptable."
+                   if manual else "Numerical limits miss error bars; uncertainty is unavailable.")
+    else:
+        message = ("Manual lines intersect every included Y error bar; check by eye that these are "
+                   "the limiting acceptable lines." if manual else
+                   "Automatic limiting straight lines intersect every included Y error bar.")
+    return replace(
+        base, minimum_gradient=slopes[0], maximum_gradient=slopes[1],
+        minimum_intercept=intercepts[0], maximum_intercept=intercepts[1],
+        minimum_y_at_x_min=slopes[0] * x_min + intercepts[0],
+        minimum_y_at_x_max=slopes[0] * x_max + intercepts[0],
+        maximum_y_at_x_min=slopes[1] * x_min + intercepts[1],
+        maximum_y_at_x_max=slopes[1] * x_max + intercepts[1],
+        absolute_uncertainty=delta,
+        percentage_uncertainty=(delta / abs(best_gradient) * 100
+                                if delta is not None and abs(slope_n) > np.finfo(float).eps * 64 else None),
+        acceptable=acceptable, message=message,
+        minimum_missed_indices=missed[0], maximum_missed_indices=missed[1],
     )
 
 

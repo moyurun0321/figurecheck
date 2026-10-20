@@ -31,6 +31,47 @@ DEFAULT_SERIES_COLORS = (
 )
 
 
+def _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=False):
+    result = gradient_uncertainty(x, y, yerr, **spec.gradient_options())
+    if result.minimum_gradient is None:
+        ax.text(0.02, 0.02, "No acceptable automatic gradient limits.\nSee Stats for details.",
+                transform=ax.transAxes, fontsize=9, color="#9a3412",
+                bbox={"facecolor": "white", "edgecolor": "#d97706", "alpha": 0.95})
+        return
+    xx = np.asarray([result.x_min, result.x_max])
+    endpoints = [
+        [result.minimum_y_at_x_min, result.minimum_y_at_x_max],
+        [result.maximum_y_at_x_min, result.maximum_y_at_x_max],
+    ]
+    if not np.all(np.isfinite(endpoints)):
+        ax.text(0.02, 0.02, "Gradient limits exceed the numeric plotting range.",
+                transform=ax.transAxes, fontsize=9, color="#9a3412")
+        return
+    if ((spec.log_x and np.any(xx <= 0))
+            or (spec.log_y and np.any(np.asarray(endpoints) <= 0))):
+        ax.text(0.02, 0.02, "Gradient limits cross zero; use linear axes to view them.",
+                transform=ax.transAxes, fontsize=9, color="#9a3412")
+        return
+    for name, key, slope, yy, color, style, missed in zip(
+        ("Minimum", "Maximum"), ("min", "max"),
+        (result.minimum_gradient, result.maximum_gradient), endpoints,
+        ("#7c3aed", "#d97706"), ("-.", "--"),
+        (result.minimum_missed_indices, result.maximum_missed_indices),
+    ):
+        label = f"{name} gradient" if short_labels else f"{name} gradient (m_{key} = {slope:.4g})"
+        ax.plot(xx, yy, color=color, linestyle=style,
+                linewidth=max(line_width * 1.35, 1.5), label=label, zorder=4)
+        if missed:
+            indices = np.asarray(missed, dtype=int)
+            ax.scatter(np.asarray(x)[indices], np.asarray(y)[indices], facecolors="none",
+                       edgecolors=color, marker="s" if key == "min" else "D", s=95,
+                       linewidths=1.5, zorder=6, label=f"Bars missed by {name.lower()} line ({len(missed)})")
+    if not result.acceptable:
+        ax.text(0.02, 0.02, "Manual limits are not acceptable; uncertainty unavailable.",
+                transform=ax.transAxes, fontsize=9, color="#9a3412",
+                bbox={"facecolor": "white", "edgecolor": "#d97706", "alpha": 0.95})
+
+
 def _px_to_points(px: int) -> float:
     return px * 72 / 96
 
@@ -246,32 +287,7 @@ def _create_group_panel_figure(
             and spec.y_calc_op == "None"
         )
         if can_show_gradients:
-            gradient = gradient_uncertainty(x, y, yerr)
-            endpoint_x = np.asarray([gradient.x_min, gradient.x_max], dtype=float)
-            minimum_y = np.asarray(
-                [gradient.minimum_y_at_x_min, gradient.minimum_y_at_x_max], dtype=float
-            )
-            maximum_y = np.asarray(
-                [gradient.maximum_y_at_x_min, gradient.maximum_y_at_x_max], dtype=float
-            )
-            valid = (
-                gradient.minimum_gradient is not None
-                and gradient.maximum_gradient is not None
-                and np.all(np.isfinite(endpoint_x))
-                and np.all(np.isfinite(minimum_y))
-                and np.all(np.isfinite(maximum_y))
-                and not (spec.log_x and np.any(endpoint_x <= 0))
-                and not (spec.log_y and (np.any(minimum_y <= 0) or np.any(maximum_y <= 0)))
-            )
-            if valid:
-                ax.plot(
-                    endpoint_x, minimum_y, color="#16a34a", linestyle="--",
-                    linewidth=max(line_width, 1.3), label="Minimum gradient",
-                )
-                ax.plot(
-                    endpoint_x, maximum_y, color="#dc2626", linestyle="--",
-                    linewidth=max(line_width, 1.3), label="Maximum gradient",
-                )
+            _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=True)
 
         ax.set_title(f"{spec.group_col} = {label}", fontsize=font_size + 1)
         ax.set_xlabel(spec.x_label, fontsize=font_size)
@@ -480,49 +496,11 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
         and COMBINED_YERR_COL in clean.columns
     )
     if can_show_gradient_bounds:
-        gradient = gradient_uncertainty(
-            x,
-            y,
+        _draw_gradient_bounds(
+            main_ax, x, y,
             pd.to_numeric(clean[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float),
+            spec, line_width,
         )
-        endpoint_x = np.asarray([gradient.x_min, gradient.x_max], dtype=float)
-        minimum_y = np.asarray(
-            [gradient.minimum_y_at_x_min, gradient.minimum_y_at_x_max],
-            dtype=float,
-        )
-        maximum_y = np.asarray(
-            [gradient.maximum_y_at_x_min, gradient.maximum_y_at_x_max],
-            dtype=float,
-        )
-        endpoints_are_valid = (
-            gradient.minimum_gradient is not None
-            and gradient.maximum_gradient is not None
-            and np.all(np.isfinite(endpoint_x))
-            and np.all(np.isfinite(minimum_y))
-            and np.all(np.isfinite(maximum_y))
-            and not (spec.log_x and np.any(endpoint_x <= 0))
-            and not (spec.log_y and (np.any(minimum_y <= 0) or np.any(maximum_y <= 0)))
-        )
-        if endpoints_are_valid:
-            gradient_width = max(line_width * 1.35, 1.5)
-            main_ax.plot(
-                endpoint_x,
-                minimum_y,
-                color="#7c3aed",
-                linestyle="-.",
-                linewidth=gradient_width,
-                label=f"Minimum gradient (m_min = {gradient.minimum_gradient:.4g})",
-                zorder=4,
-            )
-            main_ax.plot(
-                endpoint_x,
-                maximum_y,
-                color="#d97706",
-                linestyle="--",
-                linewidth=gradient_width,
-                label=f"Maximum gradient (m_max = {gradient.maximum_gradient:.4g})",
-                zorder=4,
-            )
 
     if spec.highlight_outliers:
         outlier_baseline = (

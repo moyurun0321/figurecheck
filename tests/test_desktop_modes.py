@@ -304,6 +304,14 @@ def test_desktop_stats_reports_and_exports_gradient_uncertainty() -> None:
     window.show_gradient_bounds_check.setChecked(True)
     assert window.make_spec().show_gradient_bounds
 
+    window.gradient_mode_combo.setCurrentText("Manual")
+    assert not window.gradient_manual_widget.isHidden()
+    assert abs(window.gradient_manual_fields["gradient_min_slope"].value() - (5.6 / 3)) < 1e-10
+    window.gradient_manual_fields["gradient_min_intercept"].setValue(10)
+    window.update_statistics_result(window.make_spec())
+    assert "miss included error bars" in window.stats_box.toPlainText()
+    assert window.make_spec().gradient_min_intercept == 10
+
     window.close()
     app.processEvents()
 

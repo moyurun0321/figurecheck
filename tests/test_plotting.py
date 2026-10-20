@@ -196,6 +196,31 @@ def test_gradient_bounds_skip_nonpositive_endpoints_on_log_y_axis():
     assert not any(label.startswith(("Minimum gradient", "Maximum gradient")) for label in labels)
 
 
+def test_infeasible_gradients_show_warning_until_explicitly_excluded():
+    from dataclasses import replace
+
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [0, 3, 2], "dy": [.1] * 3})
+    spec = FigureSpec(x_col="x", y_col="y", yerr_col="dy", show_gradient_bounds=True)
+    fig, _ = create_figure(df, spec)
+    assert any("No acceptable automatic" in text.get_text() for text in fig.axes[0].texts)
+    assert not any(line.get_label().startswith("Minimum gradient") for line in fig.axes[0].lines)
+    revised, _ = create_figure(df, replace(spec, excluded_fit_rows=("1",)))
+    assert any(line.get_label().startswith("Minimum gradient") for line in revised.axes[0].lines)
+    assert len(df) == 3
+
+
+def test_manual_gradient_highlights_each_lines_missed_bars():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [0, 3, 2], "dy": [.1] * 3})
+    spec = FigureSpec(x_col="x", y_col="y", yerr_col="dy", show_gradient_bounds=True,
+                      gradient_mode="Manual", gradient_min_slope=1, gradient_min_intercept=0,
+                      gradient_max_slope=1.1, gradient_max_intercept=0)
+    fig, _ = create_figure(df, spec)
+    collections = {item.get_label(): item for item in fig.axes[0].collections}
+    np.testing.assert_allclose(collections["Bars missed by minimum line (1)"].get_offsets(), [[1, 3]])
+    np.testing.assert_allclose(collections["Bars missed by maximum line (2)"].get_offsets(), [[1, 3], [2, 2]])
+    assert any("uncertainty unavailable" in text.get_text() for text in fig.axes[0].texts)
+
+
 def test_statistics_overlays_follow_curved_fit():
     df = pd.DataFrame({"x": [0, 1, 2, 3, 4, 5, 6], "y": [1, 2, 5, 10, 17, 26, 37]})
     spec = FigureSpec(

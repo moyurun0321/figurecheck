@@ -823,6 +823,11 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
             if initial_request
             else _checked(query, "show_gradient_bounds")
         ),
+        gradient_mode=_choice(_first(query, "gradient_mode", "Automatic"), ("Automatic", "Manual"), "Automatic"),
+        gradient_min_slope=_optional_float(query, "gradient_min_slope"),
+        gradient_min_intercept=_optional_float(query, "gradient_min_intercept"),
+        gradient_max_slope=_optional_float(query, "gradient_max_slope"),
+        gradient_max_intercept=_optional_float(query, "gradient_max_intercept"),
         highlight_outliers=default_spec.highlight_outliers if initial_request else _checked(query, "highlight_outliers"),
         outlier_method=_choice(
             _first(query, "outlier_method", "Residual 1.5 IQR"), OUTLIER_METHODS, "Residual 1.5 IQR"
@@ -906,6 +911,10 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("y_range_min", "" if spec.y_range_min is None else str(spec.y_range_min)),
         ("y_range_max", "" if spec.y_range_max is None else str(spec.y_range_max)),
         ("legend_location", spec.legend_location),
+        ("gradient_mode", spec.gradient_mode),
+        *((key, "" if getattr(spec, key) is None else str(getattr(spec, key))) for key in (
+            "gradient_min_slope", "gradient_min_intercept", "gradient_max_slope", "gradient_max_intercept",
+        )),
         ("outlier_method", spec.outlier_method),
         ("outlier_iqr_multiplier", str(spec.outlier_iqr_multiplier)),
         ("data_color", spec.data_color),
@@ -1129,13 +1138,11 @@ def _gradient_uncertainty_result(
         clean[COMBINED_X_COL].to_numpy(dtype=float),
         clean[COMBINED_Y_COL].to_numpy(dtype=float),
         pd.to_numeric(clean[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float),
+        **spec.gradient_options(),
     )
     if result.best_gradient is None:
         return None, "At least two uncertain points with different X values are required."
-    return result, (
-        "Endpoint method using symmetric Y error bars at the minimum and maximum X values; "
-        "X uncertainty is not included."
-    )
+    return result, result.message + " Symmetric Y uncertainty only; X uncertainty is not included."
 
 
 def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
@@ -1205,8 +1212,13 @@ def _statistics_html(
         baseline = np.interp(x, fit.curve_x, fit.curve_y)
     analysis_y_col = spec.analysis_y_col or spec.y_col
     gradient, gradient_note = _gradient_uncertainty_result(training, spec, analysis_y_col)
+    gradient_manual_controls = ""
     if gradient is None:
         gradient_metrics = ""
+        gradient_manual_controls = f'<input type="hidden" name="gradient_mode" value="{spec.gradient_mode}">'
+        for key in ("gradient_min_slope", "gradient_min_intercept", "gradient_max_slope", "gradient_max_intercept"):
+            if getattr(spec, key) is not None:
+                gradient_manual_controls += f'<input type="hidden" name="{key}" value="{getattr(spec, key):.12g}">'
         gradient_control = f"""
         <label class="check-row disabled-control" title="{escape(gradient_note, quote=True)}">
           <input type="checkbox" name="show_gradient_bounds" value="1" disabled>
@@ -1214,6 +1226,24 @@ def _statistics_html(
         </label>
         """
     else:
+        gradient_manual_controls = f'''<div class="field-row"><label for="gradient-mode">Gradient limits</label>
+          <select id="gradient-mode" name="gradient_mode">{_options(("Automatic", "Manual"), spec.gradient_mode)}</select></div>'''
+        if spec.gradient_mode == "Manual":
+            for key, label, default in (
+                ("gradient_min_slope", "Minimum slope (m)", gradient.minimum_gradient),
+                ("gradient_min_intercept", "Minimum intercept (c)", gradient.minimum_intercept),
+                ("gradient_max_slope", "Maximum slope (m)", gradient.maximum_gradient),
+                ("gradient_max_intercept", "Maximum intercept (c)", gradient.maximum_intercept),
+            ):
+                value = getattr(spec, key)
+                value = default if value is None else value
+                gradient_manual_controls += f'''<div class="field-row"><label for="{key}">{label}</label>
+                  <input id="{key}" type="number" name="{key}" step="any" value="{value:.12g}"></div>'''
+            gradient_manual_controls += '<p class="note">Lines use y = mx + c. Squares mark bars missed by the minimum line; diamonds mark bars missed by the maximum line. Manual limits require your judgement by eye.</p>'
+        else:
+            for key in ("gradient_min_slope", "gradient_min_intercept", "gradient_max_slope", "gradient_max_intercept"):
+                if getattr(spec, key) is not None:
+                    gradient_manual_controls += f'<input type="hidden" name="{key}" value="{getattr(spec, key):.12g}">'
         gradient_percentage = (
             "n/a"
             if gradient.percentage_uncertainty is None
@@ -1246,7 +1276,8 @@ def _statistics_html(
       <p><b>Gradient uncertainty</b></p>
       <div class="metric-grid">{gradient_metrics}</div>
       {gradient_control}
-      <p class="note">{escape(gradient_note)}</p>
+      {gradient_manual_controls}
+      <p class="note" role="status"><strong>{escape(gradient_note)}</strong></p>
       <p class="note"><a href="/tutorial/uncertainty-calculations">Uncertainty calculation guide</a> &middot; <a href="/tutorial/ib-gradient-uncertainty">IB gradient uncertainty guide</a></p>
     </div>
     """

@@ -319,10 +319,10 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Calculate maximum and minimum gradients</h2>
-          <p>For symmetric Y error bars, FigureCheck uses the points at the smallest and largest X values. The steepest line joins the lower edge of the left error bar to the upper edge of the right error bar. The shallowest line uses the opposite edges.</p>
+          <p>FigureCheck finds the smallest and largest slopes of straight lines that intersect every included symmetric Y error bar, not just the two endpoint bars. For a negative relationship, the minimum gradient is the more negative slope.</p>
           <p><strong>Gradient uncertainty:</strong> &Delta;m = (m<sub>max</sub> - m<sub>min</sub>) / 2</p>
           <p><strong>Percentage uncertainty:</strong> 100 &times; &Delta;m / |m<sub>best</sub>|</p>
-          <p class="tutorial-note tutorial-warning">This endpoint method includes symmetric Y uncertainty only. If X has uncertainty, or Y has been transformed or calculated, propagate those uncertainties first or use a method designed for errors in both axes.</p>
+          <p class="tutorial-note tutorial-warning">This graphical method includes symmetric Y uncertainty only, not a 95% confidence interval. If no line intersects all included bars, FigureCheck reports that no automatic limits exist. Review your uncertainty estimates and model; do not remove points merely to obtain a result. Propagate uncertainties for transformed data; X uncertainty is not included.</p>
         </section>
         <section class="tutorial-section">
           <h2>Use the result in FigureCheck</h2>
@@ -341,8 +341,8 @@ TUTORIALS = (
             "lines used to estimate slope uncertainty"
         ),
         image_caption=(
-            "The endpoint method estimates a range of gradients consistent with the outer edges "
-            "of the first and last Y error bars."
+            "Illustration of limiting gradients. FigureCheck checks every included Y error bar "
+            "before reporting an automatic uncertainty."
         ),
     ),
     Tutorial(
@@ -372,12 +372,13 @@ TUTORIALS = (
           <h2>IB-style max-min gradient working</h2>
           <ol>
             <li>Calculate the best gradient using two well-separated points on the fitted line, not necessarily two raw data points.</li>
-            <li>For the maximum gradient, use a line from the lower end of the left endpoint error bar to the upper end of the right endpoint error bar.</li>
-            <li>For the minimum gradient, reverse those error-bar extremes.</li>
+            <li>Find the largest acceptable gradient while considering all uncertainty bars, not just the first and last. For negative slopes, the maximum is the less negative value.</li>
+            <li>Find the smallest acceptable gradient the same way. Inspect the whole graph rather than requiring both limits to pass through a selected endpoint.</li>
             <li>Calculate &Delta;m = (m<sub>max</sub> - m<sub>min</sub>) / 2.</li>
             <li>Report the result as m = m<sub>best</sub> &plusmn; &Delta;m, including units.</li>
           </ol>
-          <p class="tutorial-note">FigureCheck performs these endpoint calculations from the selected symmetric Y-error column. Keep one worked substitution in your report so the method is auditable.</p>
+          <p class="tutorial-note">Automatic mode checks every included symmetric Y error bar. Manual mode lets you edit each slope and intercept (y = mx + c); squares and diamonds identify missed bars. Manual lines require your judgement about the limiting acceptable slopes. If any included bar is missed, no valid gradient uncertainty is reported. Explicitly excluded points stay visible but are not used.</p>
+          <p><a href="https://www.ibo.org/globalassets/new-structure/university-admission/pdfs/subject-guides/physics-guide.pdf">Official IB Physics guide</a>: the graphical construction considers all uncertainty bars. If no automatic pair exists, check model suitability and uncertainty estimates; there is no arbitrary percentage of points to discard.</p>
         </section>
         <section class="tutorial-section">
           <h2>Write the interpretation, not only the arithmetic</h2>
@@ -1478,7 +1479,7 @@ _TUTORIAL_FOCUS_STEPS = {
     ),
     "uncertainty-calculations": TutorialTourStep(
         "Read the gradient bounds",
-        "Compare the best, minimum, and maximum gradients here. The colored limiting lines on the figure use the same endpoint calculation.",
+        "Compare the best, minimum, and maximum gradients here. Automatic limits check every included Y error bar. Manual mode lets you adjust each line and highlights bars it misses.",
         "#gradient-uncertainty-card",
         control_tab="stats",
         stats_tab="overview",
