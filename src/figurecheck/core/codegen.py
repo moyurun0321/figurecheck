@@ -782,11 +782,11 @@ def generate_matplotlib_script(
                         label=f"Maximum gradient (m_max = {{maximum_gradient:.4g}})",
                         zorder=4,
                     )
-                    for indices, color, marker, name in zip(missed, ["#7c3aed", "#d97706"], ["s", "D"], ["minimum", "maximum"]):
+                    for indices, color, marker in zip(missed, ["#7c3aed", "#d97706"], ["s", "D"]):
                         if len(indices):
                             ax.scatter(x[indices], y[indices], facecolors="none", edgecolors=color,
                                        marker=marker, s=95, linewidths=1.5, zorder=6,
-                                       label=f"Bars missed by {{name}} line ({{len(indices)}})")
+                                       label="_nolegend_")
                     if not acceptable:
                         ax.text(0.02, 0.02, "Manual limits are not acceptable; uncertainty unavailable.",
                                 transform=ax.transAxes, fontsize=9, color="#9a3412")

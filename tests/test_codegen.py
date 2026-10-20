@@ -68,6 +68,8 @@ def test_generated_gradient_algorithm_matches_core_and_manual_checks(monkeypatch
         source = generate_matplotlib_script(None, current, embedded_csv="x,y,dy\n0,0,1\n1,2,.05\n2,2,1\n")
         try:
             exec(compile(source, "exported.py", "exec"), namespace)
+            legend = namespace["ax"].get_legend()
+            assert not any("Bars missed" in text.get_text() for text in legend.get_texts())
             for y in ([0, 2, 2], [0, 3, 2]):
                 x = np.array([0., 1., 2.])
                 errors = np.array([1., .05, 1.]) if y[1] == 2 else np.array([.1] * 3)

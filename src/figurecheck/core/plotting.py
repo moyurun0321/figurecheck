@@ -65,7 +65,7 @@ def _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=False):
             indices = np.asarray(missed, dtype=int)
             ax.scatter(np.asarray(x)[indices], np.asarray(y)[indices], facecolors="none",
                        edgecolors=color, marker="s" if key == "min" else "D", s=95,
-                       linewidths=1.5, zorder=6, label=f"Bars missed by {name.lower()} line ({len(missed)})")
+                       linewidths=1.5, zorder=6, label="_nolegend_")
     if not result.acceptable:
         ax.text(0.02, 0.02, "Manual limits are not acceptable; uncertainty unavailable.",
                 transform=ax.transAxes, fontsize=9, color="#9a3412",

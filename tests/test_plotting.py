@@ -210,14 +210,21 @@ def test_infeasible_gradients_show_warning_until_explicitly_excluded():
 
 
 def test_manual_gradient_highlights_each_lines_missed_bars():
+    from matplotlib.collections import PathCollection
+
     df = pd.DataFrame({"x": [0, 1, 2], "y": [0, 3, 2], "dy": [.1] * 3})
     spec = FigureSpec(x_col="x", y_col="y", yerr_col="dy", show_gradient_bounds=True,
                       gradient_mode="Manual", gradient_min_slope=1, gradient_min_intercept=0,
                       gradient_max_slope=1.1, gradient_max_intercept=0)
     fig, _ = create_figure(df, spec)
-    collections = {item.get_label(): item for item in fig.axes[0].collections}
-    np.testing.assert_allclose(collections["Bars missed by minimum line (1)"].get_offsets(), [[1, 3]])
-    np.testing.assert_allclose(collections["Bars missed by maximum line (2)"].get_offsets(), [[1, 3], [2, 2]])
+    markers = [item for item in fig.axes[0].collections
+               if isinstance(item, PathCollection) and item.get_label() == "_nolegend_"]
+    np.testing.assert_allclose(markers[0].get_offsets(), [[1, 3]])
+    np.testing.assert_allclose(markers[1].get_offsets(), [[1, 3], [2, 2]])
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert not any("Bars missed" in label for label in labels)
+    assert any(label.startswith("Minimum gradient") for label in labels)
+    assert any(label.startswith("Maximum gradient") for label in labels)
     assert any("uncertainty unavailable" in text.get_text() for text in fig.axes[0].texts)
 
 
