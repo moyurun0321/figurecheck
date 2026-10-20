@@ -7,6 +7,7 @@ from figurecheck.core.data import (
     COMBINED_X_COL,
     COMBINED_Y_COL,
     clean_combined_xy,
+    included_fit_rows,
     label_has_unit,
     likely_uncertainty_columns,
 )
@@ -111,6 +112,7 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
         )
         if spec.analysis_group is not None and COMBINED_GROUP_COL in selected_xy.columns:
             selected_xy = selected_xy[selected_xy[COMBINED_GROUP_COL].astype(str) == spec.analysis_group]
+        selected_xy = included_fit_rows(selected_xy, spec.excluded_fit_rows)
         fit = fit_curve(
             selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
             selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),
@@ -178,6 +180,7 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
         if spec.analysis_group is not None and COMBINED_GROUP_COL in selected_xy.columns:
             selected_xy = selected_xy[selected_xy[COMBINED_GROUP_COL].astype(str) == spec.analysis_group]
 
+        selected_xy = included_fit_rows(selected_xy, spec.excluded_fit_rows)
         assessment = assess_fit_overfitting(
             selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
             selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),

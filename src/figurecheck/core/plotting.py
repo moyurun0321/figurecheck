@@ -14,6 +14,7 @@ from figurecheck.core.data import (
     COMBINED_Y_COL,
     COMBINED_YERR_COL,
     clean_combined_xy,
+    included_fit_rows,
     y_series_columns,
 )
 from figurecheck.core.fitting import fit_curve
@@ -99,6 +100,36 @@ def _attach_point_metadata(artist: object, group_data: pd.DataFrame, display_lab
         artist.set_pickradius(7)
 
 
+def _plot_data_points(ax, data: pd.DataFrame, spec: FigureSpec, color: str, label: str, series_col: str,
+                      display_label: str | None = None) -> None:
+    scale = max(spec.scale, 0.1)
+    excluded_mask = data[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)
+    for excluded, points in ((False, data.loc[~excluded_mask]), (True, data.loc[excluded_mask])):
+        if points.empty:
+            continue
+        point_color = spec.excluded_fit_color if excluded else color
+        legend_label = label if spec.show_data_legend else "_nolegend_"
+        if excluded:
+            legend_label = "Excluded from fit" if "Excluded from fit" not in ax.get_legend_handles_labels()[1] else "_nolegend_"
+        x = points[COMBINED_X_COL].to_numpy(dtype=float)
+        y = points[COMBINED_Y_COL].to_numpy(dtype=float)
+        if spec.graph_type == "Error bar" and spec.yerr_col and series_col == spec.y_col and COMBINED_YERR_COL in points.columns:
+            artist = ax.errorbar(
+                x, y, yerr=points[COMBINED_YERR_COL].to_numpy(dtype=float),
+                fmt="x" if excluded else "o", color=point_color, ecolor=point_color,
+                capsize=3 * scale, markersize=5 * scale if excluded else 4 * scale,
+                label=legend_label, zorder=5 if excluded else 2,
+            ).lines[0]
+        elif spec.graph_type == "Line" and not excluded:
+            artist = ax.plot(x, y, marker="o", color=point_color, linewidth=1.3 * scale,
+                             markersize=4 * scale, label=legend_label)[0]
+        else:
+            artist = ax.scatter(x, y, color=point_color, s=40 * scale**2 if excluded else 28 * scale**2,
+                                marker="x" if excluded else "o", label=legend_label,
+                                zorder=5 if excluded else 2)
+        _attach_point_metadata(artist, points, display_label or label, series_col)
+
+
 def _create_group_panel_figure(
     df: pd.DataFrame,
     spec: FigureSpec,
@@ -153,8 +184,6 @@ def _create_group_panel_figure(
     axes = np.asarray(fig.subplots(rows, columns, squeeze=False)).ravel()
     scale = max(spec.scale, 0.1)
     font_size = _px_to_points(spec.font_size)
-    marker_size = 4 * scale
-    scatter_size = 28 * scale * scale
     line_width = 1.3 * scale
     selected_fit: FitResult | None = None
     first_fit: FitResult | None = None
@@ -168,24 +197,12 @@ def _create_group_panel_figure(
             else None
         )
         color = _series_color(spec, label, panel_index)
-        if spec.graph_type == "Line":
-            artist = ax.plot(
-                x, y, marker="o", color=color, linewidth=line_width,
-                markersize=marker_size, label=spec.data_label.strip() or "Data",
-            )[0]
-        elif spec.graph_type == "Error bar" and yerr is not None:
-            errorbar = ax.errorbar(
-                x, y, yerr=yerr, fmt="o", color=color, ecolor=color,
-                capsize=3 * scale, markersize=marker_size,
-                label=spec.data_label.strip() or "Data",
-            )
-            artist = errorbar.lines[0]
-        else:
-            artist = ax.scatter(
-                x, y, color=color, s=scatter_size,
-                label=spec.data_label.strip() or "Data",
-            )
-        _attach_point_metadata(artist, group_data, label, series_col)
+        _plot_data_points(ax, group_data, spec, color, spec.data_label.strip() or "Data", series_col, label)
+        training = included_fit_rows(group_data, spec.excluded_fit_rows)
+        x = training[COMBINED_X_COL].to_numpy(dtype=float)
+        y = training[COMBINED_Y_COL].to_numpy(dtype=float)
+        if yerr is not None:
+            yerr = training[COMBINED_YERR_COL].to_numpy(dtype=float)
 
         panel_fit = fit_curve(
             x,
@@ -271,7 +288,8 @@ def _create_group_panel_figure(
             ax.set_ylim(bottom=spec.y_range_min, top=spec.y_range_max)
         if spec.invert_y_axis:
             ax.invert_yaxis()
-        ax.legend(loc=spec.legend_location, fontsize=max(font_size - 3, 6))
+        if spec.show_legend and ax.get_legend_handles_labels()[0]:
+            ax.legend(loc=spec.legend_location, fontsize=max(font_size - 3, 6))
 
     for unused_ax in axes[panel_count:]:
         unused_ax.set_visible(False)
@@ -313,6 +331,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
     if analysis_group is not None and COMBINED_GROUP_COL in clean.columns:
         clean = clean[clean[COMBINED_GROUP_COL].astype(str) == analysis_group]
     clean = _filter_visible_range(clean, spec)
+    clean = included_fit_rows(clean, spec.excluded_fit_rows)
     x = clean[COMBINED_X_COL].to_numpy(dtype=float)
     y = clean[COMBINED_Y_COL].to_numpy(dtype=float)
     row_labels = clean[COMBINED_ROW_LABEL_COL].astype(str).to_numpy()
@@ -334,12 +353,10 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
     )
     scale = max(spec.scale, 0.1)
     font_size = _px_to_points(spec.font_size)
-    marker_size = 4 * scale
     scatter_size = 28 * scale * scale
     line_width = 1.3 * scale
     fit_line_width = 1.8 * scale
     residual_size = 20 * scale * scale
-    cap_size = 3 * scale
 
     has_residuals = bool(spec.show_residuals and fit is not None)
     figsize = (spec.width_px / spec.dpi, spec.height_px / spec.dpi)
@@ -387,45 +404,13 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
             grouped_series = [(label, series_clean)]
 
         for label, group_data in grouped_series:
-            series_x = group_data[COMBINED_X_COL].to_numpy(dtype=float)
-            series_y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
-            series_yerr = (
-                group_data[COMBINED_YERR_COL].to_numpy(dtype=float)
-                if series_col == spec.y_col and spec.yerr_col
-                else None
-            )
             display_label = f"{series_col}: {label}" if grouped_by_category and len(y_series) > 1 else label
             if display_label in hidden_series or series_col in hidden_series:
                 continue
             color = _series_color(spec, display_label, plot_index)
             plot_index += 1
             plotted_series.append((series_col, display_label, group_data, color, grouped_by_category))
-            if spec.graph_type == "Line":
-                point_artist = main_ax.plot(
-                    series_x,
-                    series_y,
-                    marker="o",
-                    color=color,
-                    linewidth=line_width,
-                    markersize=marker_size,
-                    label=display_label,
-                )[0]
-            elif spec.graph_type == "Error bar" and series_yerr is not None:
-                errorbar = main_ax.errorbar(
-                    series_x,
-                    series_y,
-                    yerr=series_yerr,
-                    fmt="o",
-                    color=color,
-                    ecolor=color,
-                    capsize=cap_size,
-                    markersize=marker_size,
-                    label=display_label,
-                )
-                point_artist = errorbar.lines[0]
-            else:
-                point_artist = main_ax.scatter(series_x, series_y, color=color, s=scatter_size, label=display_label)
-            _attach_point_metadata(point_artist, group_data, display_label, series_col)
+            _plot_data_points(main_ax, group_data, spec, color, display_label, series_col)
 
     if spec.table_highlight_rows:
         highlighted_rows = set(spec.table_highlight_rows)
@@ -584,6 +569,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
 
     if spec.fit_model != "None":
         for series_col, display_label, group_data, color, grouped_by_category in plotted_series:
+            group_data = included_fit_rows(group_data, spec.excluded_fit_rows)
             series_x = group_data[COMBINED_X_COL].to_numpy(dtype=float)
             series_y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
             series_fit = fit_curve(
@@ -634,7 +620,8 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
     main_ax.set_ylabel(spec.y_label, fontsize=font_size)
     main_ax.tick_params(labelsize=max(font_size - 1, 6))
     main_ax.grid(True, alpha=0.25)
-    main_ax.legend(loc=spec.legend_location, fontsize=max(font_size - 2, 6))
+    if spec.show_legend and main_ax.get_legend_handles_labels()[0]:
+        main_ax.legend(loc=spec.legend_location, fontsize=max(font_size - 2, 6))
 
     if spec.log_x:
         main_ax.set_xscale("log")

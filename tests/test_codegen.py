@@ -2,6 +2,29 @@ from figurecheck.core.codegen import generate_matplotlib_script
 from figurecheck.core.models import FigureSpec
 
 
+def test_generated_script_preserves_exclusions_and_legend_choices(monkeypatch):
+    import matplotlib.pyplot as plt
+    import pytest
+
+    monkeypatch.setattr(plt, "show", lambda: None)
+    spec = FigureSpec(x_col="x", y_col="y", fit_model="Linear", data_label="Stars",
+                      excluded_fit_rows=("12",), show_data_legend=False, show_legend=True)
+    source = generate_matplotlib_script(None, spec, embedded_csv="x,y\n0,1\n1,3\n2,50\n3,7\n4,9\n",
+                                        row_labels=["10", "11", "12", "13", "14"])
+    namespace = {}
+    try:
+        exec(compile(source, "exported.py", "exec"), namespace)
+        assert namespace["m"] == pytest.approx(2)
+        assert namespace["b"] == pytest.approx(1)
+        labels = [text.get_text() for text in namespace["ax"].get_legend().get_texts()]
+        assert "Stars" not in labels
+        assert "Excluded from fit" in labels
+        assert namespace["df"].loc["12", "y"] == 50
+    finally:
+        if "fig" in namespace:
+            plt.close(namespace["fig"])
+
+
 def test_codegen_uses_excel_loader_and_preserves_table_selection() -> None:
     spec = FigureSpec(x_col="x", y_col="y", table_highlight_rows=("2", "4"))
 

@@ -32,6 +32,64 @@ def test_primary_data_legend_label_is_customizable():
     assert "Data" not in labels
 
 
+@pytest.mark.parametrize("graph_type", ["Scatter", "Line", "Error bar"])
+def test_data_legend_entry_can_be_hidden_without_hiding_data_or_fit(graph_type):
+    df = pd.DataFrame({"x": [0, 1, 2, 3], "y": [1, 3, 5, 7], "dy": [0.1] * 4})
+    fig, fit = create_figure(df, FigureSpec(
+        x_col="x", y_col="y", yerr_col="dy", graph_type=graph_type,
+        fit_model="Linear", show_data_legend=False,
+    ))
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "Data" not in labels
+    assert fit.equation in labels
+    points = [artist for artist in fig.axes[0].get_children() if hasattr(artist, "_figurecheck_rows")]
+    assert len(points) == 1
+    assert len(points[0]._figurecheck_rows) == 4
+    assert points[0]._figurecheck_series == "Data"
+
+
+def test_hiding_the_whole_legend_preserves_points_and_fit():
+    df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 3, 5]})
+    fig, fit = create_figure(df, FigureSpec(x_col="x", y_col="y", fit_model="Linear", show_legend=False))
+    assert fig.axes[0].get_legend() is None
+    assert fit is not None
+    assert len(fig.axes[0].collections[0].get_offsets()) == 3
+    assert fig.axes[0].lines
+
+
+@pytest.mark.parametrize("graph_type", ["Scatter", "Line", "Error bar"])
+def test_excluded_points_remain_visible_but_do_not_change_fit(graph_type):
+    df = pd.DataFrame({"x": [0, 1, 2, 3, 4], "y": [1, 3, 50, 7, 9], "dy": [0.1] * 5}, index=[10, 11, 12, 13, 14])
+    original = df.copy(deep=True)
+    fig, fit = create_figure(df, FigureSpec(
+        x_col="x", y_col="y", yerr_col="dy", graph_type=graph_type,
+        fit_model="Linear", excluded_fit_rows=("12",), show_residuals=True,
+    ))
+    assert fit.params == pytest.approx((2, 1))
+    assert fit.r_squared == pytest.approx(1)
+    assert len(fit.residuals) == 4
+    artists = [artist for artist in fig.axes[0].get_children() if hasattr(artist, "_figurecheck_rows")]
+    assert sum(len(artist._figurecheck_rows) for artist in artists) == 5
+    excluded = next(artist for artist in artists if artist._figurecheck_rows == (12,))
+    assert excluded._figurecheck_x_values == (2.0,)
+    assert excluded._figurecheck_y_values == (50.0,)
+    assert excluded.get_label() == "Excluded from fit" or graph_type == "Error bar"
+    labels = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+    assert "Excluded from fit" in labels
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_group_panel_fit_respects_exclusions_and_legend_settings():
+    df = pd.DataFrame({"x": [0, 1, 2, 3] * 2, "y": [1, 3, 5, 40, 2, 5, 8, 11], "group": ["A"] * 4 + ["B"] * 4})
+    spec = FigureSpec(x_col="x", y_col="y", group_col="group", facet_by_group=True,
+                      analysis_group="A", fit_model="Linear", excluded_fit_rows=("3",), show_legend=False)
+    fig, fit = create_figure(df, spec)
+    assert fit.params == pytest.approx((2, 1))
+    assert all(axis.get_legend() is None for axis in fig.axes)
+    excluded = next(artist for artist in fig.axes[0].get_children() if getattr(artist, "_figurecheck_rows", None) == (3,))
+    assert excluded._figurecheck_series == "A"
+
+
 def test_required_fit_point_is_visible_and_extends_curve_to_origin():
     df = pd.DataFrame({"x": [2, 3, 4, 5], "y": [5.1, 7.0, 9.2, 10.8]})
     spec = FigureSpec(

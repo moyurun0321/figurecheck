@@ -47,9 +47,30 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.4.2",
-        "build": "20260902-211836",
+        "version": "1.4.3",
+        "build": "20261020-102631",
     }
+
+
+def test_fit_exclusion_actions_keep_source_data_and_can_be_restored():
+    sid = "exclude-fit-only"
+    df = pd.DataFrame({"x": [0, 1, 2, 3], "y": [1, 3, 50, 7]}, index=[10, 11, 12, 13])
+    SESSIONS[sid] = {"df": df.copy(), "filename": "stars.csv"}
+    try:
+        body = urlencode({"sid": sid, "x_col": "x", "y_col": "y", "fit_model": "Linear",
+                          "selected_outlier_rows": "12", "outlier_action": "exclude_fit"}).encode()
+        status, headers, _ = _request("/remove", method="POST", body=body)
+        assert status.startswith("303")
+        query = parse_qs(urlparse(headers["Location"]).query)
+        assert query["excluded_fit_rows"] == ["12"]
+        pd.testing.assert_frame_equal(SESSIONS[sid]["df"], df)
+        query["outlier_action"] = ["restore_fit_all"]
+        status, headers, _ = _request("/remove", method="POST", body=urlencode(query, doseq=True).encode())
+        assert status.startswith("303")
+        assert "excluded_fit_rows" not in parse_qs(urlparse(headers["Location"]).query)
+        pd.testing.assert_frame_equal(SESSIONS[sid]["df"], df)
+    finally:
+        SESSIONS.pop(sid, None)
 
 
 def test_production_auth_callback_can_complete_supabase_sign_in(monkeypatch):
@@ -243,7 +264,7 @@ def test_production_sitemap_lists_only_stable_public_pages():
         *(f"https://figurecheck.app/tools/{slug}" for slug in tool_slugs()),
         *(f"https://figurecheck.app/science/{slug}" for slug in science_guide_slugs()),
     ]
-    assert modified == ["2026-09-02"] * len(locations)
+    assert modified == ["2026-10-20"] * len(locations)
     image_locations = [node.text for node in root.findall("sm:url/image:image/image:loc", namespace)]
     assert image_locations == [
         "https://figurecheck.app/static/examples/scientific-scatter-plot-with-error-bars.png",
@@ -287,7 +308,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.4.2-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.4.3-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -498,7 +519,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.4.2-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.4.3-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

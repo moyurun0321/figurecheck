@@ -25,6 +25,7 @@ from figurecheck.web.app import (
     _max_upload_bytes,
     _max_project_bytes,
     _outlier_action_location,
+    _update_fit_exclusions,
     _parse_multipart,
     _read_table_bytes,
     _remove_outlier_rows,
@@ -330,6 +331,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             None,
             spec,
             embedded_csv=session["df"].to_csv(index=False),
+            row_labels=session["df"].index.map(str).tolist(),
         ).encode("utf-8")
         return _response(
             start_response,
@@ -441,6 +443,8 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         if session is None:
             raise ValueError("The data session has expired. Open the data file again.")
         action = _first(query, "outlier_action", "remove_selected")
+        if _update_fit_exclusions(query, session):
+            return _redirect(start_response, _outlier_action_location(query))
         rows = set(
             session.get("suggested_outlier_rows", ())
             if action == "remove_all"

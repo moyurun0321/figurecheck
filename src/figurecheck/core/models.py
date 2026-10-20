@@ -74,6 +74,8 @@ class FigureSpec:
     show_fit_point: bool = True
     fit_label: str = ""
     data_label: str = "Data"
+    show_data_legend: bool = True
+    show_legend: bool = True
     show_residuals: bool = False
     title: str = ""
     x_label: str = ""
@@ -99,6 +101,8 @@ class FigureSpec:
     outlier_baseline: OutlierBaseline = "Selected fit model"
     outlier_iqr_multiplier: float = 1.5
     selected_outlier_rows: tuple[str, ...] = ()
+    excluded_fit_rows: tuple[str, ...] = ()
+    excluded_fit_color: str = "#d62728"
     table_highlight_rows: tuple[str, ...] = ()
     table_highlight_label: str = "Table selection"
     table_highlight_color: str = "#7c3aed"

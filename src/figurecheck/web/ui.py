@@ -1773,6 +1773,8 @@ APP_JS = r"""
         const count = document.querySelectorAll("input[data-outlier-choice]:checked").length;
         button.disabled = count === 0;
         button.textContent = count ? "Remove checked outliers (" + count + ")" : "Remove checked outliers";
+        const excludeButton = document.getElementById("exclude-fit-button");
+        if (excludeButton) excludeButton.disabled = count === 0;
     }
 
     function updateOutlierRestoreButton() {

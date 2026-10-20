@@ -26,6 +26,13 @@ def _worksheet_column_name(columns: set[str]) -> str:
     return f"{preferred} {counter}"
 
 
+def included_fit_rows(clean: pd.DataFrame, excluded_rows: tuple[str, ...]) -> pd.DataFrame:
+    """Keep source rows chosen for fitting without altering the displayed data."""
+    if not excluded_rows:
+        return clean
+    return clean.loc[~clean[COMBINED_ROW_LABEL_COL].astype(str).isin(excluded_rows)].copy()
+
+
 def read_excel_workbook(source: str | Path | IO[bytes]) -> pd.DataFrame:
     """Read every non-empty XLSX worksheet into one lossless table."""
     sheets = pd.read_excel(source, sheet_name=None)

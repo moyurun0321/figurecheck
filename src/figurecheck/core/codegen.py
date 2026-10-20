@@ -7,7 +7,10 @@ from figurecheck.core.fitting import manual_function_python_expression
 from figurecheck.core.models import FigureSpec
 
 
-def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_csv: str | None = None) -> str:
+def generate_matplotlib_script(
+    csv_path: str | None, spec: FigureSpec, embedded_csv: str | None = None,
+    row_labels: list[str] | None = None,
+) -> str:
     """Generate a reproducible Python script for the current figure."""
     yerr_line = "None" if not spec.yerr_col else repr(spec.yerr_col)
     x_cols = tuple(dict.fromkeys((spec.x_col, *spec.x_cols)))
@@ -57,6 +60,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         from scipy.optimize import curve_fit
 
         {data_loader}
+        {f"df.index = {row_labels!r}" if row_labels is not None else ""}
 
         x_col = {spec.x_col!r}
         y_col = {spec.y_col!r}
@@ -81,6 +85,10 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         table_highlight_label = {spec.table_highlight_label!r}
         table_highlight_color = {spec.table_highlight_color!r}
         data_label = {spec.data_label.strip() or 'Data'!r}
+        show_data_legend = {spec.show_data_legend!r}
+        show_legend = {spec.show_legend!r}
+        excluded_fit_rows = set({list(spec.excluded_fit_rows)!r})
+        excluded_fit_color = {spec.excluded_fit_color!r}
         x_cols = {list(x_cols)!r}
         y_cols = {list(y_cols)!r}
         yerr_col = {yerr_line}
@@ -187,6 +195,7 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         combined_data = clean_combined_data(analysis_y_col, yerr_col if analysis_y_col == y_col else None)
         if analysis_group is not None and "group" in combined_data.columns:
             combined_data = combined_data[combined_data["group"].astype(str) == analysis_group]
+        combined_data = combined_data.loc[~combined_data["row_label"].astype(str).isin(excluded_fit_rows)]
         x = combined_data["x"].to_numpy(dtype=float)
         y = combined_data["y"].to_numpy(dtype=float)
         yerr = combined_data["yerr"].to_numpy(dtype=float) if yerr_col else None
@@ -323,6 +332,8 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
             else:
                 grouped = [(data_label if len(y_cols) == 1 else series_col, series_data)]
             for label, group_data in grouped:
+                excluded_points = group_data.loc[group_data["row_label"].astype(str).isin(excluded_fit_rows)]
+                group_data = group_data.loc[~group_data["row_label"].astype(str).isin(excluded_fit_rows)]
                 series_x = group_data["x"].to_numpy(dtype=float)
                 series_y = group_data["y"].to_numpy(dtype=float)
                 series_yerr = group_data["yerr"].to_numpy(dtype=float) if series_col == y_col and yerr_col else None
@@ -331,12 +342,17 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
                     continue
                 color = series_color(display_label, plot_index)
                 plot_index += 1
+                legend_label = display_label if show_data_legend else "_nolegend_"
+                if not excluded_points.empty:
+                    excluded_label = "Excluded from fit" if "Excluded from fit" not in ax.get_legend_handles_labels()[1] else "_nolegend_"
+                    ax.scatter(excluded_points["x"], excluded_points["y"], color=excluded_fit_color,
+                               marker="x", s=40 * scale**2, label=excluded_label, zorder=5)
                 if graph_type == "Line":
-                    ax.plot(series_x, series_y, marker="o", color=color, linewidth=line_width, markersize=marker_size, label=display_label)
+                    ax.plot(series_x, series_y, marker="o", color=color, linewidth=line_width, markersize=marker_size, label=legend_label)
                 elif graph_type == "Error bar" and series_yerr is not None:
-                    ax.errorbar(series_x, series_y, yerr=series_yerr, fmt="o", color=color, ecolor=color, capsize=cap_size, markersize=marker_size, label=display_label)
+                    ax.errorbar(series_x, series_y, yerr=series_yerr, fmt="o", color=color, ecolor=color, capsize=cap_size, markersize=marker_size, label=legend_label)
                 else:
-                    ax.scatter(series_x, series_y, color=color, s=scatter_size, label=display_label)
+                    ax.scatter(series_x, series_y, color=color, s=scatter_size, label=legend_label)
                 highlighted = group_data[
                     group_data["row_label"].astype(str).isin(table_highlight_rows)
                 ]
@@ -768,7 +784,8 @@ def generate_matplotlib_script(csv_path: str | None, spec: FigureSpec, embedded_
         ax.set_ylabel({spec.y_label!r}, fontsize=font_size)
         ax.tick_params(labelsize=max(font_size - 1, 6))
         ax.grid(True, alpha=0.25)
-        ax.legend(loc={spec.legend_location!r}, fontsize=max(font_size - 2, 6))
+        if show_legend and ax.get_legend_handles_labels()[0]:
+            ax.legend(loc={spec.legend_location!r}, fontsize=max(font_size - 2, 6))
         {"ax.set_xscale('log')" if spec.log_x else ""}
         {"ax.set_yscale('log')" if spec.log_y else ""}
         if x_range_min is not None or x_range_max is not None:

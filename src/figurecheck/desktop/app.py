@@ -1599,7 +1599,7 @@ class FigureExportWorker(QObject):
                 fig.clear()
 
 
-def _clean_series_xy(df: object, spec: object, y_col: str, group: str | None) -> object:
+def _clean_series_xy(df: object, spec: object, y_col: str, group: str | None, *, for_fit: bool = False) -> object:
     yerr_col = spec.yerr_col if y_col == spec.y_col else None
     series_xy = clean_combined_xy(
         df,
@@ -1624,6 +1624,8 @@ def _clean_series_xy(df: object, spec: object, y_col: str, group: str | None) ->
         series_xy = series_xy[series_xy[COMBINED_X_COL] >= spec.x_range_min]
     if spec.x_range_max is not None:
         series_xy = series_xy[series_xy[COMBINED_X_COL] <= spec.x_range_max]
+    if for_fit:
+        series_xy = series_xy.loc[~series_xy[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
     return series_xy
 
 
@@ -1644,7 +1646,7 @@ class FigureAnalysisWorker(QObject):
             findings = review_figure(self.df, self.spec)
             assessment = None
             if self.spec.fit_model in {"Polynomial", "Fourier"}:
-                selected_xy = _clean_series_xy(self.df, self.spec, self.analysis_y_col, self.analysis_group)
+                selected_xy = _clean_series_xy(self.df, self.spec, self.analysis_y_col, self.analysis_group, for_fit=True)
                 if not selected_xy.empty:
                     assessment = assess_fit_overfitting(
                         selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
@@ -1910,6 +1912,8 @@ class MainWindow(QMainWindow):
         self.csv_path: str | None = None
         self.current_figure = None
         self.current_fit = None
+        self.excluded_fit_rows: set[str] = set()
+        self.excluded_fit_color = "#d62728"
         self.fit_check_history: list[str] = []
         self._last_fit_history_key: tuple[str, int, str, str, int] | None = None
         self._update_timer = QTimer(self)
@@ -2005,6 +2009,14 @@ class MainWindow(QMainWindow):
         self.remove_outliers_button = QPushButton("Remove checked outliers")
         self.remove_outliers_button.setObjectName("DangerButton")
         self.remove_outliers_button.setEnabled(False)
+
+        self.exclude_fit_button = QPushButton("Exclude checked from fit")
+        self.exclude_fit_button.setEnabled(False)
+        self.restore_fit_button = QPushButton("Include selected in fit")
+        self.restore_all_fit_button = QPushButton("Include all in fit")
+        self.excluded_fit_list = QListWidget()
+        self.excluded_fit_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.excluded_fit_list.setMaximumHeight(150)
 
         self.data_range_control = DataRangeControl()
         self.data_range_control.set_reset_icon(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
@@ -2327,6 +2339,11 @@ class MainWindow(QMainWindow):
         self.y_label_edit = QLineEdit()
         self.data_label_edit = QLineEdit("Data")
         self.data_label_edit.setPlaceholderText("Data")
+        self.show_data_legend_check = QCheckBox("Show data in legend")
+        self.show_data_legend_check.setChecked(True)
+        self.show_data_legend_check.setToolTip("Hide the data legend entry while keeping its points on the graph.")
+        self.show_legend_check = QCheckBox("Show legend")
+        self.show_legend_check.setChecked(True)
 
         self.scale_spin = ButtonDoubleSpinBox()
         self.scale_spin.setRange(0.5, 3.0)
@@ -3218,8 +3235,13 @@ class MainWindow(QMainWindow):
         content_form.addRow("Title", self.title_edit)
         content_form.addRow("X-axis label", self.x_label_edit)
         content_form.addRow("Y-axis label", self.y_label_edit)
-        content_form.addRow("Data legend label", self.data_label_edit)
         graph_layout.addWidget(content_group)
+
+        legend_group, legend_form = self._build_control_section("Legend")
+        legend_form.addRow(self.show_legend_check)
+        legend_form.addRow(self.show_data_legend_check)
+        legend_form.addRow("Data legend label", self.data_label_edit)
+        graph_layout.addWidget(legend_group)
 
         range_group = QGroupBox("Visible data range")
         range_layout = QVBoxLayout(range_group)
@@ -3405,8 +3427,18 @@ class MainWindow(QMainWindow):
         candidate_hint.setWordWrap(True)
         candidates_layout.addWidget(candidate_hint)
         candidates_layout.addWidget(self.outlier_list)
+        candidates_layout.addWidget(self.exclude_fit_button)
         candidates_layout.addWidget(self.remove_outliers_button)
         outlier_layout.addWidget(candidates_group)
+        excluded_group = QGroupBox("Excluded from fit")
+        excluded_layout = QVBoxLayout(excluded_group)
+        excluded_note = QLabel("These points remain visible as colored crosses and do not contribute to fitting.")
+        excluded_note.setWordWrap(True)
+        excluded_layout.addWidget(excluded_note)
+        excluded_layout.addWidget(self.excluded_fit_list)
+        excluded_layout.addWidget(self.restore_fit_button)
+        excluded_layout.addWidget(self.restore_all_fit_button)
+        outlier_layout.addWidget(excluded_group)
         outlier_layout.addStretch(1)
 
         study_page = QWidget()
@@ -3540,6 +3572,9 @@ class MainWindow(QMainWindow):
         self.force_fit_point_check.toggled.connect(self._sync_fit_controls)
         self.force_fit_slope_check.toggled.connect(self._sync_fit_controls)
         self.remove_outliers_button.clicked.connect(self.remove_suggested_outliers)
+        self.exclude_fit_button.clicked.connect(self.exclude_checked_from_fit)
+        self.restore_fit_button.clicked.connect(self.restore_selected_to_fit)
+        self.restore_all_fit_button.clicked.connect(self.restore_all_to_fit)
         self.add_table_row_button.clicked.connect(self.add_table_row)
         self.add_table_column_button.clicked.connect(self.add_table_column)
         self.delete_table_rows_button.clicked.connect(self.delete_selected_table_rows)
@@ -3643,6 +3678,8 @@ class MainWindow(QMainWindow):
             self.log_y_check,
             self.invert_y_check,
             self.facet_by_group_check,
+            self.show_legend_check,
+            self.show_data_legend_check,
             self.show_sd_band_check,
             self.show_sem_band_check,
             self.show_gradient_bounds_check,
@@ -4683,6 +4720,8 @@ class MainWindow(QMainWindow):
         self.current_outlier_row_labels = []
         self.remove_outliers_button.setEnabled(False)
         self.table_highlight_row_labels.clear()
+        self.excluded_fit_rows.clear()
+        self.excluded_fit_list.clear()
         self.update_table_selection_actions()
         self.fit_check_history.clear()
         self._last_fit_history_key = None
@@ -4700,6 +4739,7 @@ class MainWindow(QMainWindow):
             "y_cols",
             "group_values",
             "selected_outlier_rows",
+            "excluded_fit_rows",
             "table_highlight_rows",
             "hidden_series",
         ]:
@@ -4722,6 +4762,9 @@ class MainWindow(QMainWindow):
         if self.df is None or spec is None:
             raise ValueError("Open a data file before saving settings.")
         row_positions = {str(index): position for position, index in enumerate(self.df.index)}
+        spec = replace(spec, excluded_fit_rows=tuple(
+            str(row_positions[row]) for row in spec.excluded_fit_rows if row in row_positions
+        ))
         return {
             "file_type": "FigureCheck project",
             "schema_version": 2,
@@ -5908,6 +5951,8 @@ class MainWindow(QMainWindow):
             self.x_label_edit,
             self.y_label_edit,
             self.data_label_edit,
+            self.show_legend_check,
+            self.show_data_legend_check,
             self.scale_spin,
             self.font_size_spin,
             self.width_spin,
@@ -5979,6 +6024,11 @@ class MainWindow(QMainWindow):
         self.x_label_edit.setText(spec.x_label)
         self.y_label_edit.setText(spec.y_label)
         self.data_label_edit.setText(spec.data_label)
+        self.excluded_fit_rows = set(spec.excluded_fit_rows)
+        self.excluded_fit_color = spec.excluded_fit_color
+        self.refresh_excluded_fit_list()
+        self.show_legend_check.setChecked(spec.show_legend)
+        self.show_data_legend_check.setChecked(spec.show_data_legend)
         self.scale_spin.setValue(spec.scale)
         self.font_size_spin.setValue(spec.font_size)
         self.width_spin.setValue(spec.width_px)
@@ -6110,6 +6160,8 @@ class MainWindow(QMainWindow):
             x_label=self.x_label_edit.text(),
             y_label=self.y_label_edit.text(),
             data_label=self.data_label_edit.text().strip() or "Data",
+            show_legend=self.show_legend_check.isChecked(),
+            show_data_legend=self.show_data_legend_check.isChecked(),
             dpi=INTERNAL_DPI,
             scale=self.scale_spin.value(),
             font_size=self.font_size_spin.value(),
@@ -6126,6 +6178,8 @@ class MainWindow(QMainWindow):
             highlight_outliers=self.highlight_outliers_check.isChecked(),
             outlier_method=self.outlier_method_combo.currentText(),
             selected_outlier_rows=tuple(self._selected_outlier_row_labels()),
+            excluded_fit_rows=tuple(sorted(self.excluded_fit_rows)),
+            excluded_fit_color=self.excluded_fit_color,
             table_highlight_rows=tuple(sorted(self.table_highlight_row_labels)),
             data_color=self.data_color,
             fit_color=self.fit_color_overrides.get(self._analysis_display_key(*self._analysis_selection("fit")), ""),
@@ -6444,6 +6498,7 @@ class MainWindow(QMainWindow):
         selected_xy = self._filtered_series_xy(spec, analysis_y_col, analysis_group)
 
         self.status_label.setText("Running fit check...")
+        selected_xy = selected_xy.loc[~selected_xy[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
         QApplication.processEvents()
         assessment = assess_fit_overfitting(
             selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
@@ -6549,8 +6604,9 @@ class MainWindow(QMainWindow):
         y = selected_xy[COMBINED_Y_COL].to_numpy(dtype=float)
         baseline_label = "linear trend"
         baseline_y = None
-        analysis_x = x
-        analysis_y = y
+        training_xy = selected_xy.loc[~selected_xy[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
+        analysis_x = training_xy[COMBINED_X_COL].to_numpy(dtype=float)
+        analysis_y = training_xy[COMBINED_Y_COL].to_numpy(dtype=float)
         use_selected_fit = self.stats_trend_baseline_combo.currentText() == "Selected fit model"
         fit = self.current_fit if use_selected_fit and getattr(self, "current_fit", None) is not None else None
 
@@ -6561,7 +6617,9 @@ class MainWindow(QMainWindow):
             analysis_y = baseline_y + np.asarray(fit.residuals, dtype=float)
 
         stats = describe_xy(analysis_x, analysis_y, baseline_y)
-        outliers = detect_xy_outliers(analysis_x, analysis_y, spec.outlier_method, baseline_y)
+        detection_baseline = np.interp(x, fit.curve_x, fit.curve_y) if fit is not None else None
+        outliers = detect_xy_outliers(x, y, spec.outlier_method, detection_baseline, spec.outlier_iqr_multiplier)
+        self.refresh_excluded_fit_list()
 
         def fmt(value: float | None) -> str:
             return "n/a" if value is None else f"{value:.6g}"
@@ -6583,7 +6641,7 @@ class MainWindow(QMainWindow):
             linear_reference = f"y = {fmt(stats.slope)}x + {fmt(stats.intercept)}"
 
         gradient, gradient_note = self._gradient_uncertainty_for_selection(
-            selected_xy,
+            training_xy,
             spec,
             analysis_y_col,
         )
@@ -6901,11 +6959,14 @@ class MainWindow(QMainWindow):
         add("selection", "group filter", analysis_group or "all", analysis_label)
         add("selection", "outlier method", spec.outlier_method, analysis_label)
         add("selection", "fit model", spec.fit_model, analysis_label)
+        add("selection", "excluded from fit", ", ".join(spec.excluded_fit_rows), analysis_label)
         add("selection", "degree / terms", spec.polynomial_degree, analysis_label)
 
         if selected_xy.empty:
             add("status", "result", "No numeric data are available for the selected series.", analysis_label)
             return rows
+
+        selected_xy = selected_xy.loc[~selected_xy[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
 
         x = selected_xy[COMBINED_X_COL].to_numpy(dtype=float)
         y = selected_xy[COMBINED_Y_COL].to_numpy(dtype=float)
@@ -7258,6 +7319,40 @@ class MainWindow(QMainWindow):
 
     def update_outlier_remove_state(self) -> None:
         self.remove_outliers_button.setEnabled(bool(self._checked_outlier_row_labels()))
+        self.exclude_fit_button.setEnabled(bool(self._checked_outlier_row_labels()))
+
+    def refresh_excluded_fit_list(self) -> None:
+        self.excluded_fit_list.clear()
+        if self.df is not None:
+            for _, row in _clean_series_xy(
+                self.df, self.make_spec(), self._analysis_y_col(), self._analysis_selection("fit")[1]
+            ).iterrows():
+                label = str(row[COMBINED_ROW_LABEL_COL])
+                if label in self.excluded_fit_rows:
+                    item = QListWidgetItem(f"Row {label}: x={row[COMBINED_X_COL]:.6g}, y={row[COMBINED_Y_COL]:.6g}")
+                    item.setData(Qt.ItemDataRole.UserRole, label)
+                    self.excluded_fit_list.addItem(item)
+        self.restore_all_fit_button.setEnabled(bool(self.excluded_fit_rows))
+        self.restore_fit_button.setEnabled(self.excluded_fit_list.count() > 0)
+
+    def exclude_checked_from_fit(self) -> None:
+        self.excluded_fit_rows.update(str(row) for row in self._checked_outlier_row_labels())
+        self.refresh_excluded_fit_list()
+        self.outlier_list.clear()
+        self.update_outlier_remove_state()
+        self.update_figure()
+
+    def restore_selected_to_fit(self) -> None:
+        self.excluded_fit_rows.difference_update(
+            str(item.data(Qt.ItemDataRole.UserRole)) for item in self.excluded_fit_list.selectedItems()
+        )
+        self.refresh_excluded_fit_list()
+        self.update_figure()
+
+    def restore_all_to_fit(self) -> None:
+        self.excluded_fit_rows.clear()
+        self.refresh_excluded_fit_list()
+        self.update_figure()
 
     def remove_suggested_outliers(self) -> None:
         checked_rows = self._checked_outlier_row_labels()
@@ -7450,8 +7545,11 @@ class MainWindow(QMainWindow):
 
         try:
             self.begin_busy("Exporting Python code...")
-            embedded_csv = None if self.csv_path else self.df.to_csv(index=False)
-            code = generate_matplotlib_script(self.csv_path, spec, embedded_csv=embedded_csv)
+            embedded_csv = None if self.csv_path and not spec.excluded_fit_rows else self.df.to_csv(index=False)
+            code = generate_matplotlib_script(
+                self.csv_path, spec, embedded_csv=embedded_csv,
+                row_labels=self.df.index.map(str).tolist() if embedded_csv is not None else None,
+            )
             Path(path).write_text(code, encoding="utf-8")
             self.status_label.setText(f"Saved code to {path}")
 

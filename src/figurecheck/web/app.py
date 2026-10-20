@@ -33,6 +33,7 @@ from figurecheck.core.data import (
     COMBINED_YERR_COL,
     blank_data_table,
     clean_combined_xy,
+    included_fit_rows,
     guess_label,
     normalize_edited_table,
     numeric_columns,
@@ -499,12 +500,29 @@ def _outlier_action_location(query: dict[str, list[str]]) -> str:
         "suggested_outlier_rows",
         "restore_outlier_rows",
         "outlier_action",
+        "restore_fit_rows",
     ):
         cleaned.pop(key, None)
     cleaned["active_tab"] = ["stats"]
     return "/?" + urlencode(
         [(key, value) for key, values in cleaned.items() for value in values]
     )
+
+
+def _update_fit_exclusions(query: dict[str, list[str]], session: dict[str, Any]) -> bool:
+    action = _first(query, "outlier_action")
+    if action not in {"exclude_fit", "restore_fit", "restore_fit_all"}:
+        return False
+    excluded = set(query.get("excluded_fit_rows", []))
+    if action == "exclude_fit":
+        available = set(session["df"].index.map(str))
+        excluded.update(available.intersection(query.get("selected_outlier_rows", [])))
+    elif action == "restore_fit":
+        excluded.difference_update(query.get("restore_fit_rows", []))
+    else:
+        excluded.clear()
+    query["excluded_fit_rows"] = sorted(excluded)
+    return True
 
 
 def _remove_outlier_rows(session: dict[str, Any], row_labels: set[str]) -> int:
@@ -765,6 +783,14 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         ),
         fit_label=_first(query, "fit_label"),
         data_label=_first(query, "data_label", default_spec.data_label).strip() or "Data",
+        show_data_legend=(
+            _checked(query, "show_data_legend")
+            if "legend_settings_present" in query else default_spec.show_data_legend
+        ),
+        show_legend=(
+            _checked(query, "show_legend")
+            if "legend_settings_present" in query else default_spec.show_legend
+        ),
         show_residuals=default_spec.show_residuals if initial_request else _checked(query, "show_residuals"),
         title=_first(query, "title", default_spec.title),
         x_label=_first(query, "x_label", default_spec.x_label),
@@ -808,6 +834,8 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         ),  # type: ignore[arg-type]
         outlier_iqr_multiplier=_float_value(query, "outlier_iqr_multiplier", 1.5, 0.5, 5.0),
         selected_outlier_rows=tuple(query.get("selected_outlier_rows", [])),
+        excluded_fit_rows=tuple(dict.fromkeys(query.get("excluded_fit_rows", []))),
+        excluded_fit_color=_first(query, "excluded_fit_color", default_spec.excluded_fit_color),
         table_highlight_rows=tuple(query.get("table_highlight_rows", [])),
         data_color=_first(query, "data_color", "#1f77b4"),
         fit_color=_first(query, "fit_color"),
@@ -865,6 +893,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("fit_point_display_present", "1"),
         ("fit_label", spec.fit_label),
         ("data_label", spec.data_label),
+        ("legend_settings_present", "1"),
         ("title", spec.title),
         ("x_label", spec.x_label),
         ("y_label", spec.y_label),
@@ -882,6 +911,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("data_color", spec.data_color),
         ("fit_color", spec.fit_color),
         ("outlier_color", spec.outlier_color),
+        ("excluded_fit_color", spec.excluded_fit_color),
     ]
     pairs.extend(("x_cols", col) for col in spec.x_cols)
     pairs.extend(("y_cols", col) for col in spec.y_cols)
@@ -892,11 +922,14 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     )
     pairs.extend(("hidden_series", value) for value in spec.hidden_series)
     pairs.extend(("selected_outlier_rows", value) for value in spec.selected_outlier_rows)
+    pairs.extend(("excluded_fit_rows", value) for value in spec.excluded_fit_rows)
     pairs.extend(("table_highlight_rows", value) for value in spec.table_highlight_rows)
     for key, enabled in [
         ("force_fit_point", spec.force_fit_point),
         ("force_fit_slope", spec.force_fit_slope),
         ("show_fit_point", spec.show_fit_point),
+        ("show_data_legend", spec.show_data_legend),
+        ("show_legend", spec.show_legend),
         ("show_residuals", spec.show_residuals),
         ("log_x", spec.log_x),
         ("log_y", spec.log_y),
@@ -1043,6 +1076,7 @@ def _fit_check_text(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, str]:
     if spec.fit_model not in {"Polynomial", "Fourier"}:
         return "Fit check is available for Polynomial and Fourier models.", "neutral"
     clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    clean = included_fit_rows(clean, spec.excluded_fit_rows)
     if len(clean) < 5:
         return "Fit check needs at least five usable points.", "neutral"
     assessment = assess_fit_overfitting(
@@ -1106,6 +1140,7 @@ def _gradient_uncertainty_result(
 
 def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
     clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    clean = included_fit_rows(clean, spec.excluded_fit_rows)
     fit = fit_curve(
         clean[COMBINED_X_COL].to_numpy(dtype=float),
         clean[COMBINED_Y_COL].to_numpy(dtype=float),
@@ -1160,9 +1195,16 @@ def _statistics_html(
     baseline = None
     if spec.outlier_baseline == "Selected fit model" and fit is not None and len(fit.y_fit) == len(y):
         baseline = np.asarray(fit.y_fit, dtype=float)
-    summary = describe_xy(x, y, baseline)
+    training = included_fit_rows(clean, spec.excluded_fit_rows)
+    summary = describe_xy(
+        training[COMBINED_X_COL].to_numpy(dtype=float),
+        training[COMBINED_Y_COL].to_numpy(dtype=float),
+        np.asarray(fit.y_fit, dtype=float) if fit is not None and len(fit.y_fit) == len(training) else None,
+    )
+    if spec.outlier_baseline == "Selected fit model" and fit is not None and spec.excluded_fit_rows:
+        baseline = np.interp(x, fit.curve_x, fit.curve_y)
     analysis_y_col = spec.analysis_y_col or spec.y_col
-    gradient, gradient_note = _gradient_uncertainty_result(clean, spec, analysis_y_col)
+    gradient, gradient_note = _gradient_uncertainty_result(training, spec, analysis_y_col)
     if gradient is None:
         gradient_metrics = ""
         gradient_control = f"""
@@ -1216,7 +1258,8 @@ def _statistics_html(
         spec.outlier_iqr_multiplier,
     )
     row_labels = clean[COMBINED_ROW_LABEL_COL].astype(str).to_numpy()
-    candidate_indices = tuple(int(index) for index in outliers.indices)
+    excluded = set(spec.excluded_fit_rows)
+    candidate_indices = tuple(int(index) for index in outliers.indices if row_labels[index] not in excluded)
     candidates = tuple(row_labels[list(candidate_indices)]) if candidate_indices else ()
     if candidate_indices:
         candidate_html = "".join(
@@ -1296,6 +1339,23 @@ def _comparison_html(
       <p class="note">These tests describe the loaded data. They do not establish causation, and scientific importance depends on context.</p>
     </div>
     """
+
+
+def _excluded_fit_html(df: pd.DataFrame, spec: FigureSpec) -> str:
+    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    excluded = clean.loc[clean[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
+    fields = "".join(
+        f'<input type="hidden" name="excluded_fit_rows" value="{escape(row, quote=True)}">'
+        for row in spec.excluded_fit_rows
+    )
+    points = "".join(
+        "<label class='check-row'>"
+        f"<input type='checkbox' name='restore_fit_rows' value='{escape(str(row[COMBINED_ROW_LABEL_COL]), quote=True)}' data-no-auto='true'>"
+        f"<span>Row {escape(str(row[COMBINED_ROW_LABEL_COL]))}: "
+        f"x = {_fmt(row[COMBINED_X_COL], 7)}, y = {_fmt(row[COMBINED_Y_COL], 7)}</span></label>"
+        for _, row in excluded.iterrows()
+    ) or "<p class='muted'>No points in this series are excluded from fitting.</p>"
+    return fields + points
 
 
 def _removed_outliers_html(session: dict[str, Any] | None) -> str:
@@ -1891,7 +1951,13 @@ def _render_app_page(
               <div class="field-row"><label>{escape(t('Title'))}</label><input type="text" name="title" value="{escape(spec.title, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>
+            </fieldset>
+            <fieldset class="control-section"><legend>Legend</legend>
+              <input type="hidden" name="legend_settings_present" value="1">
+              <label class="check-row"><input type="checkbox" name="show_legend" value="1"{_checked_attr(spec.show_legend)}><span>Show legend</span></label>
+              <label class="check-row"><input type="checkbox" name="show_data_legend" value="1"{_checked_attr(spec.show_data_legend)}><span>Show data in legend</span></label>
               <div class="field-row"><label>Data legend label</label><input type="text" name="data_label" value="{escape(spec.data_label, quote=True)}" placeholder="Data"></div>
+              <div class="field-row"><label>Legend position</label><select name="legend_location">{_legend_options(spec.legend_location)}</select></div>
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Visible data range'))}</legend>
               {x_range_control}
@@ -1907,6 +1973,7 @@ def _render_app_page(
               <div class="field-row"><label>Data color</label><input type="color" name="data_color" value="{escape(spec.data_color, quote=True)}"></div>
               <div class="field-row"><label>Fit color</label><input type="color" name="fit_color" value="{escape(spec.fit_color or spec.data_color, quote=True)}"></div>
               <div class="field-row pro-only"><label>Outlier color</label><input type="color" name="outlier_color" value="{escape(spec.outlier_color, quote=True)}"></div>
+              <div class="field-row"><label>Excluded point color</label><input type="color" name="excluded_fit_color" value="{escape(spec.excluded_fit_color, quote=True)}"></div>
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Axes and visibility'))}</legend>
               <label class="check-row"><input type="checkbox" name="log_x" value="1"{_checked_attr(spec.log_x)}><span>{escape(t('Log x'))}</span></label>
@@ -1914,7 +1981,6 @@ def _render_app_page(
               <label class="check-row"><input type="checkbox" name="invert_y_axis" value="1"{_checked_attr(spec.invert_y_axis)}><span>{escape(t('Invert y-axis'))}</span></label>
               <label class="check-row pro-only"><input type="checkbox" name="facet_by_group" value="1"{_checked_attr(spec.facet_by_group)}{' disabled' if not spec.group_col else ''}><span>Separate groups into panels</span></label>
               <p class="note pro-only">Uses the Split by column and fits every visible panel independently.</p>
-              <div class="field-row"><label>Legend position</label><select name="legend_location">{_legend_options(spec.legend_location)}</select></div>
               <div class="pro-only"><h3>{escape(t('Visible series'))}</h3><div class="checks">{series_visibility}</div></div>
             </fieldset>
           </section>
@@ -1974,8 +2040,17 @@ def _render_app_page(
               </fieldset>
               <fieldset class="control-section"><legend>{escape(t('Suggested points'))}</legend>
                 <div class="checks">{outlier_candidates}</div>
+                <button class="button" id="exclude-fit-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="exclude_fit">Exclude checked from fit</button>
                 <div class="button-row"><button class="button danger" id="remove-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="remove_selected" data-show-busy="Removing selected rows...">{escape(t('Remove checked outliers'))}</button>
                 <button class="button danger secondary-danger" id="remove-all-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="remove_all" data-show-busy="Removing all suggested rows..."{' disabled' if not suggested_outlier_rows else ''}>Remove all suggested</button></div>
+              </fieldset>
+              <fieldset class="control-section"><legend>Excluded from fit</legend>
+                <p class="note">Excluded points remain visible in their own color and do not contribute to fitting.</p>
+                <div class="checks">{_excluded_fit_html(df, spec)}</div>
+                <div class="button-row">
+                  <button class="button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="restore_fit"{' disabled' if not spec.excluded_fit_rows else ''}>Include checked in fit</button>
+                  <button class="button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="restore_fit_all"{' disabled' if not spec.excluded_fit_rows else ''}>Include all in fit</button>
+                </div>
               </fieldset>
               <fieldset class="control-section"><legend>Removed outliers</legend>{removed_outliers}</fieldset>
             </div>
@@ -2114,6 +2189,7 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
     fit_summary, fit = _fit_summary(df, spec)
     del fit_summary
     clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    clean = included_fit_rows(clean, spec.excluded_fit_rows)
     stats = describe_xy(
         clean[COMBINED_X_COL].to_numpy(dtype=float),
         clean[COMBINED_Y_COL].to_numpy(dtype=float),
@@ -2346,6 +2422,9 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         if session is None:
             raise ValueError("The data session has expired. Open the data file again.")
         action = _first(query, "outlier_action", "remove_selected")
+        if _update_fit_exclusions(query, session):
+            self._redirect(_outlier_action_location(query))
+            return
         rows = set(
             session.get("suggested_outlier_rows", ())
             if action == "remove_all"
@@ -2430,6 +2509,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             None,
             spec,
             embedded_csv=session["df"].to_csv(index=False),
+            row_labels=session["df"].index.map(str).tolist(),
         ).encode("utf-8")
         self._send_bytes(source, "text/x-python; charset=utf-8", f"figurecheck-v{WEB_VERSION}-plot.py")
 

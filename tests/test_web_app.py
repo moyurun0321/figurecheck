@@ -18,6 +18,7 @@ from figurecheck.web.app import (
     _settings_from_query,
     _spec_from_query,
     _stats_csv,
+    _fit_summary,
     _updated_table_from_query,
 )
 from figurecheck.web.tutorials import (
@@ -165,6 +166,27 @@ def test_web_query_round_trips_basic_spec():
     assert "hidden_series=A" in _query_from_spec("abc", spec)
 
 
+def test_legend_choices_and_fit_exclusions_round_trip_with_legacy_defaults():
+    from urllib.parse import parse_qs
+
+    df = pd.DataFrame({"x": [0, 1, 2, 3], "y": [1, 3, 50, 7]})
+    legacy = _spec_from_query(df, {"x_col": ["x"], "y_col": ["y"]})
+    assert legacy.show_legend and legacy.show_data_legend
+    spec = FigureSpec(x_col="x", y_col="y", fit_model="Linear", data_label="Stars",
+                      show_legend=False, show_data_legend=False, excluded_fit_rows=("2",))
+    restored = _spec_from_query(df, parse_qs(_query_from_spec("abc", spec), keep_blank_values=True))
+    assert not restored.show_legend and not restored.show_data_legend
+    assert restored.data_label == "Stars"
+    assert restored.excluded_fit_rows == ("2",)
+    _, fit = _fit_summary(df, restored)
+    assert fit.params == pytest.approx((2, 1))
+    html = _render_app_page("abc", df, parse_qs(_query_from_spec("abc", spec)), "data.csv").decode()
+    assert "Show data in legend" in html
+    assert "Exclude checked from fit" in html
+    assert "Include all in fit" in html
+    assert "Row 2: x = 2, y = 50" in html
+
+
 def test_web_app_page_renders_plot_link():
     df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 2, 3]})
     spec = FigureSpec(x_col="x", y_col="y")
@@ -208,10 +230,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.4.2">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.4.2">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.4.2">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.4.2" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.4.3">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.4.3">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.4.3">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.4.3" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -729,7 +751,7 @@ def test_web_blank_table_page_is_editable_without_a_csv():
     assert "applyColumnRole" in app_html
     assert "Updating graph from selected columns" in app_html
     assert 'window.location.assign(form.action + "?" + query.toString())' in app_html
-    assert app_html.count("formnovalidate") == 3
+    assert app_html.count("formnovalidate") == 6
     assert "value='add_column'" not in app_html
     assert "class='new-column-input'" not in app_html
     assert "data-sheet-new-column" in app_html
@@ -789,8 +811,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.4.2-figure.png" in app_html
-    assert "figurecheck-v1.4.2-plot.py" in app_html
+    assert "figurecheck-v1.4.3-figure.png" in app_html
+    assert "figurecheck-v1.4.3-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1128,4 +1150,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.4.2-plot.py"' in python_link
+    assert 'download="figurecheck-v1.4.3-plot.py"' in python_link

@@ -426,3 +426,35 @@ def test_figure_export_worker_writes_the_requested_image(tmp_path) -> None:
 
     assert not errors
     assert output.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_desktop_legend_and_reversible_fit_exclusions():
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.update_figure = lambda: None
+    window._set_loaded_dataframe(
+        pd.DataFrame({"x": [0, 1, 2, 3], "y": [1, 3, 50, 7]}, index=[10, 11, 12, 13]), None
+    )
+    window.x_combo.setCurrentText("x")
+    window.y_combo.setCurrentText("y")
+    window.data_label_edit.setText("Stars")
+    window.show_data_legend_check.setChecked(False)
+    window.show_legend_check.setChecked(False)
+    point = QListWidgetItem("row 12")
+    point.setData(Qt.ItemDataRole.UserRole, "12")
+    point.setCheckState(Qt.CheckState.Checked)
+    window.outlier_list.addItem(point)
+    window.exclude_checked_from_fit()
+    spec = window.make_spec()
+    assert spec.data_label == "Stars"
+    assert not spec.show_legend and not spec.show_data_legend
+    assert spec.excluded_fit_rows == ("12",)
+    assert len(window.df) == 4
+    assert "x=2, y=50" in window.excluded_fit_list.item(0).text()
+    assert window._project_payload()["spec"]["excluded_fit_rows"] == ("2",)
+    window.restore_all_to_fit()
+    assert not window.make_spec().excluded_fit_rows
+    assert len(window.df) == 4
+    window._update_timer.stop()
+    window.close()
+    app.processEvents()
