@@ -15,7 +15,7 @@ from figurecheck.web.appearance import GLASS_CSS
 from figurecheck.web.tutorials import render_tutorial_page
 
 
-def test_glass_materials_cover_workspace_and_public_pages_without_new_runtime():
+def test_glass_materials_cover_workspace_and_public_pages_with_self_hosted_runtime():
     data = pd.DataFrame({"x": [1, 2, 3], "y": [3, 5, 7]})
     pages = (
         _render_app_page("appearance", data, {"x_col": ["x"], "y_col": ["y"]}, "test.csv"),
@@ -26,11 +26,14 @@ def test_glass_materials_cover_workspace_and_public_pages_without_new_runtime():
         html = page.decode() if isinstance(page, bytes) else page
         assert GLASS_CSS in html
         assert html.count('id=G-G0658477EP') == 1
-        assert "react-dom" not in html
+        assert html.count('/static/glass/glass.js?v=') == 1
+        assert html.count('/static/glass/glass.css?v=') == 1
     for safeguard in ("prefers-reduced-motion", "forced-colors", "@supports not", ":focus-visible"):
         assert safeguard in GLASS_CSS
     assert 'html[data-theme="dark"]' in GLASS_CSS
     assert 'html[data-theme="system"]' in GLASS_CSS
+    assert '--accent: #1267b3' in GLASS_CSS
+    assert '#246e63' not in GLASS_CSS
 
 
 @pytest.mark.parametrize("theme", ["Light", "Dark"])
@@ -63,6 +66,7 @@ def test_native_glass_theme_and_scaled_navigation_remain_usable(theme):
         text = window.palette().color(QPalette.ColorRole.Text)
         base = window.palette().color(QPalette.ColorRole.Base)
         assert (text.lightness() > base.lightness()) == (theme == "Dark")
+        assert window.palette().color(QPalette.ColorRole.Highlight).name() == '#1267b3'
         assert "@canvas@" not in window.styleSheet()
         chooser_style = WorkspaceModeDialog._dialog_stylesheet(theme == "Dark")
         assert "QPushButton#ModeChoiceButton" in chooser_style

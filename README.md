@@ -1,4 +1,4 @@
-# FigureCheck v1.5.0
+# FigureCheck v1.5.1
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -34,8 +34,11 @@ This starter repo is structured as a real project, not a single prototype file.
 - Statistical CSV export with source and build provenance
 - Reproducible Python code export
 - Light, dark, and system themes with adjustable UI size
-- Liquid-glass-inspired workspace, segmented navigation, controls, dialogs, and learning pages;
-  lightweight CSS materials on the web and native Qt styling on desktop, with unchanged plot exports
+- Blue Liquid Glass web interface using the official MIT-licensed WebGL renderer:
+  refractive surfaces, spring-driven buttons, draggable tab lenses, morphing selects,
+  and animated checkbox/slider optics; native Qt desktop styling keeps the blue palette
+- Self-hosted, prebuilt browser assets with reduced-motion and non-WebGL fallbacks;
+  Node is required only to rebuild the frontend, not to run the Python app
 - Local web companion app
 - Automatic browser saves, named projects, and optional private Supabase cloud sync
 - Search-friendly web learning centre with guides for data, graph design, uncertainty,
@@ -102,9 +105,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.5.0-windows\FigureCheck.exe
-output\FigureCheck-v1.5.0-windows.zip
-output\FigureCheck-v1.5.0-windows.zip.sha256.txt
+output\FigureCheck-v1.5.1-windows\FigureCheck.exe
+output\FigureCheck-v1.5.1-windows.zip
+output\FigureCheck-v1.5.1-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -142,7 +145,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v1.5.0 interface and runs behind
+The public web build keeps the FigureCheck v1.5.1 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

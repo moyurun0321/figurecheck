@@ -69,6 +69,7 @@ from figurecheck.web.tutorials import (
 )
 from figurecheck.web.tools import render_tool_page, render_tools_index
 from figurecheck.web.ui import brand_row, build_label, load_favicon_png, page
+from figurecheck.web.appearance import load_glass_asset
 from figurecheck.web.projects import restore_web_project, serialize_web_project
 
 WEB_VERSION = __version__
@@ -2282,6 +2283,12 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_reference_image(query)
             elif parsed.path == "/windows":
                 self._handle_windows_download()
+            elif parsed.path.startswith("/static/glass/"):
+                asset = load_glass_asset(parsed.path.removeprefix("/static/glass/"))
+                if asset is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                else:
+                    self._send_bytes(asset[0], asset[1], cache_control="public, max-age=3600")
             elif parsed.path.startswith("/static/examples/"):
                 payload = load_example_image(parsed.path.removeprefix("/static/examples/"))
                 if payload is None:

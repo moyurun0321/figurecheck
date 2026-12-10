@@ -54,6 +54,7 @@ from figurecheck.web.tutorials import (
 )
 from figurecheck.web.tools import render_tool_page, render_tools_index
 from figurecheck.web.ui import load_favicon_png
+from figurecheck.web.appearance import load_glass_asset
 
 StartResponse = Callable[[str, list[tuple[str, str]]], Any]
 
@@ -146,6 +147,12 @@ def _session_spec(query: dict[str, list[str]]):
 def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     path = environ.get("PATH_INFO", "/")
     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+
+    if path.startswith("/static/glass/"):
+        asset = load_glass_asset(path.removeprefix("/static/glass/"))
+        if asset is None:
+            return _response(start_response, b"Not found.", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND)
+        return _response(start_response, asset[0], asset[1], cache_control="public, max-age=3600")
 
     if path == "/sitemap.xml":
         return _response(

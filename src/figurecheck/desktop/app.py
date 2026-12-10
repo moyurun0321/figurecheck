@@ -1040,14 +1040,14 @@ def _scale_stylesheet(stylesheet: str, scale: float) -> str:
 def _embedded_button_stylesheet(dark: bool, top: bool | None = None) -> str:
     if dark:
         background = "#343e38"
-        hover = "#3b4842"
-        pressed = "#2d4940"
-        border = "#56645c"
+        hover = "#344153"
+        pressed = "#20374c"
+        border = "#56616c"
     else:
         background = "#f1f4f3"
-        hover = "#e0eeea"
-        pressed = "#c6ded5"
-        border = "#c6d1cc"
+        hover = "#e8f3fd"
+        pressed = "#d5e8f8"
+        border = "#c6d1dc"
 
     radius = ""
     separator = ""
@@ -1087,7 +1087,7 @@ def _make_palette(dark: bool) -> QPalette:
         text = QColor("#f0f4f2")
         disabled = QColor("#6f7b89")
         button = QColor("#2b322f")
-        highlight = QColor("#246e63")
+        highlight = QColor("#1267b3")
         highlighted_text = QColor("#ffffff")
     else:
         window = QColor("#edf0f0")
@@ -1096,7 +1096,7 @@ def _make_palette(dark: bool) -> QPalette:
         text = QColor("#202727")
         disabled = QColor("#929aa5")
         button = QColor("#ffffff")
-        highlight = QColor("#246e63")
+        highlight = QColor("#1267b3")
         highlighted_text = QColor("#ffffff")
 
     palette.setColor(QPalette.ColorRole.Window, window)

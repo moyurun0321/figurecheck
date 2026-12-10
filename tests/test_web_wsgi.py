@@ -47,9 +47,20 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.5.0",
-        "build": "20261210-113624",
+        "version": "1.5.1",
+        "build": "20261210-222353",
     }
+
+
+def test_official_glass_assets_are_self_hosted_with_correct_types():
+    for filename, mime in (("glass.js", "text/javascript"), ("glass.css", "text/css"), ("LICENSE.txt", "text/plain")):
+        status, headers, payload = _request('/static/glass/' + filename)
+        assert status == '200 OK'
+        assert headers['Content-Type'].startswith(mime)
+        assert payload
+        assert headers['X-Content-Type-Options'] == 'nosniff'
+    assert _request('/static/glass/../../app.py')[0] == '404 Not Found'
+    assert _request('/static/glass/unknown.js')[0] == '404 Not Found'
 
 
 def test_fit_exclusion_actions_keep_source_data_and_can_be_restored():
@@ -308,7 +319,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.5.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.5.1-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -519,7 +530,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.5.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.5.1-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

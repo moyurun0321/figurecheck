@@ -2645,6 +2645,8 @@ def page(
 {metadata_html}
   <title>{escape(title)}</title>
   <style>{styles}</style>
+  <link rel="stylesheet" href="/static/glass/glass.css?v={escape(__version__, quote=True)}">
+  <script defer src="/static/glass/glass.js?v={escape(__version__, quote=True)}"></script>
   {persistence_head}
 </head>
 <body class="{safe_mode}">

@@ -5,13 +5,13 @@ def glass_stylesheet(dark: bool) -> str:
     colors = ({
         "canvas": "#191c1c", "surface": "#232927", "panel": "#2b322f",
         "shine": "#343e38", "text": "#f0f4f2", "muted": "#b1bdb7",
-        "line": "#3b4841", "edge": "#56645c", "accent": "#8ddbc5",
-        "soft": "#2d4940", "selected": "#3b4842", "input": "#282e2b",
+        "line": "#3b444c", "edge": "#56616c", "accent": "#8cc8f4",
+        "soft": "#20374c", "selected": "#344153", "input": "#282e33",
     } if dark else {
         "canvas": "#edf0f0", "surface": "#f5f7f6", "panel": "#fafcfb",
         "shine": "#ffffff", "text": "#202727", "muted": "#586462",
-        "line": "#dce2df", "edge": "#c6d1cc", "accent": "#246e63",
-        "soft": "#e0eeea", "selected": "#ffffff", "input": "#ffffff",
+        "line": "#dce2e8", "edge": "#c6d1dc", "accent": "#1267b3",
+        "soft": "#e8f3fd", "selected": "#ffffff", "input": "#ffffff",
     })
     stylesheet = """
     QMainWindow, QMainWindow#WorkspaceWindow, QDialog { background: @canvas@; }
@@ -41,10 +41,10 @@ def glass_stylesheet(dark: bool) -> str:
     QPushButton:pressed, QToolButton:pressed { background: @soft@; border-color: @accent@; }
     QPushButton:focus, QToolButton:focus { border: 2px solid @accent@; padding: 7px 11px; }
     QPushButton#PrimaryButton {
-        background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #347e72,stop:1 #246e63);
-        color: #ffffff; border: 1px solid #1c6157; font-weight: 650;
+        background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #3288d0,stop:1 #1267b3);
+        color: #ffffff; border: 1px solid #0e5b9f; font-weight: 650;
     }
-    QPushButton#PrimaryButton:hover { background: #195b51; color: #ffffff; }
+    QPushButton#PrimaryButton:hover { background: #0e5b9f; color: #ffffff; }
     QPushButton:disabled, QToolButton:disabled { color: @muted@; background: @surface@; border-color: @line@; }
     QFrame#ModeSwitch { background: @surface@; border: 1px solid @line@; border-radius: 14px; }
     QPushButton#ModeButton { border: 1px solid transparent; border-radius: 12px; background: transparent; color: @muted@; }
@@ -99,8 +99,8 @@ def glass_stylesheet(dark: bool) -> str:
 
 
 def glass_toolbar_stylesheet(dark: bool) -> str:
-    panel, line, text, soft = (("#2b322f", "#56645c", "#f0f4f2", "#2d4940") if dark
-                              else ("#fafcfb", "#c6d1cc", "#586462", "#e0eeea"))
+    panel, line, text, soft = (("#2b3036", "#56616c", "#f0f4f2", "#20374c") if dark
+                              else ("#fafbfc", "#c6d1dc", "#58626c", "#e8f3fd"))
     return f"""
         QToolButton {{ background: {panel}; color: {text}; border: 1px solid {line};
                       border-radius: 14px; font-size: 14pt; padding-bottom: 2px; }}

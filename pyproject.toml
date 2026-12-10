@@ -35,7 +35,7 @@ where = ["src"]
 version = {attr = "figurecheck.__version__"}
 
 [tool.setuptools.package-data]
-"figurecheck.web" = ["static/favicon.png", "static/examples/*.png"]
+"figurecheck.web" = ["static/favicon.png", "static/examples/*.png", "static/glass/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

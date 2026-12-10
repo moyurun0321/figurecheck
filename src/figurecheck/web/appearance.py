@@ -1,14 +1,28 @@
-"""Liquid-glass materials for the existing HTML interface, without a JS renderer."""
+"""Blue material fallbacks for the official interactive Liquid Glass renderer."""
+
+from pathlib import Path
+
+
+def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
+    types = {
+        "glass.js": "text/javascript; charset=utf-8",
+        "glass.css": "text/css; charset=utf-8",
+        "glass.js.LEGAL.txt": "text/plain; charset=utf-8",
+        "LICENSE.txt": "text/plain; charset=utf-8",
+    }
+    if filename not in types:
+        return None
+    return (Path(__file__).with_name("static") / "glass" / filename).read_bytes(), types[filename]
 
 GLASS_CSS = r"""
 :root {
     color-scheme: light;
-    --bg: #edf0f0; --surface: #f5f7f6; --panel: #ffffff;
-    --panel-soft: #f1f4f3; --text: #202727; --muted: #586462;
-    --line: #dce2df; --line-strong: #c6d1cc;
-    --accent: #246e63; --accent-hover: #195b51; --accent-soft: #e0eeea;
-    --focus: #2778c4; --blue: #246e63; --blue-soft: #e0eeea;
-    --green: #246e63; --danger: #a53834; --danger-bg: #fceeea;
+    --bg: #edf0f5; --surface: #f6f7fa; --panel: #ffffff;
+    --panel-soft: #f1f3f7; --text: #202630; --muted: #58616d;
+    --line: #dce2eb; --line-strong: #c6cfdb;
+    --accent: #1267b3; --accent-hover: #0e5b9f; --accent-soft: #e8f3fd;
+    --focus: #2778c4; --blue: #1267b3; --blue-soft: #e8f3fd;
+    --green: #16855b; --danger: #a53834; --danger-bg: #fceeea;
     --glass: rgba(255,255,255,.8); --glass-edge: rgba(255,255,255,.94);
     --glass-shine: rgba(255,255,255,.8); --glass-low: rgba(255,255,255,.28);
     --canvas-end: #e5eaec; --shadow: 0 12px 36px rgba(28,43,37,.1);
@@ -17,36 +31,37 @@ GLASS_CSS = r"""
 }
 html[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #191c1c; --surface: #202525; --panel: #282e2d;
-    --panel-soft: #222827; --text: #f0f4f2; --muted: #b1bdb7;
-    --line: #3b4440; --line-strong: #56625b;
-    --accent: #8ddbc5; --accent-hover: #a7e9d7; --accent-soft: #2d4940;
-    --focus: #88c4f4; --blue: #8ddbc5; --blue-soft: #2d4940; --green: #8ddbc5;
+    --bg: #191c21; --surface: #22262d; --panel: #282e37;
+    --panel-soft: #232831; --text: #f0f3f8; --muted: #b4bdca;
+    --line: #3c4450; --line-strong: #566170;
+    --accent: #8cc8f4; --accent-hover: #a6d8ff; --accent-soft: #20374c;
+    --focus: #88c4f4; --blue: #8cc8f4; --blue-soft: #20374c; --green: #83d8ae;
     --danger: #ffb9ad; --danger-bg: #452c2a;
-    --glass: rgba(39,46,43,.88); --glass-edge: rgba(255,255,255,.19);
+    --glass: rgba(39,45,55,.88); --glass-edge: rgba(255,255,255,.19);
     --glass-shine: rgba(255,255,255,.08); --glass-low: rgba(255,255,255,.02);
-    --canvas-end: #232828; --shadow: 0 12px 36px rgba(0,0,0,.22);
+    --canvas-end: #232830; --shadow: 0 12px 36px rgba(0,0,0,.22);
     --button-shadow: inset 0 1px 0 var(--glass-edge), 0 2px 5px rgba(0,0,0,.18);
-    --selected: #3b4842;
+    --selected: #344153;
 }
 @media (prefers-color-scheme: dark) {
     html[data-theme="system"] {
         color-scheme: dark;
-        --bg: #191c1c; --surface: #202525; --panel: #282e2d;
-        --panel-soft: #222827; --text: #f0f4f2; --muted: #b1bdb7;
-        --line: #3b4440; --line-strong: #56625b;
-        --accent: #8ddbc5; --accent-hover: #a7e9d7; --accent-soft: #2d4940;
-        --focus: #88c4f4; --blue: #8ddbc5; --blue-soft: #2d4940; --green: #8ddbc5;
+        --bg: #191c21; --surface: #22262d; --panel: #282e37;
+        --panel-soft: #232831; --text: #f0f3f8; --muted: #b4bdca;
+        --line: #3c4450; --line-strong: #566170;
+        --accent: #8cc8f4; --accent-hover: #a6d8ff; --accent-soft: #20374c;
+        --focus: #88c4f4; --blue: #8cc8f4; --blue-soft: #20374c; --green: #83d8ae;
         --danger: #ffb9ad; --danger-bg: #452c2a;
-        --glass: rgba(39,46,43,.88); --glass-edge: rgba(255,255,255,.19);
+        --glass: rgba(39,45,55,.88); --glass-edge: rgba(255,255,255,.19);
         --glass-shine: rgba(255,255,255,.08); --glass-low: rgba(255,255,255,.02);
-        --canvas-end: #232828; --shadow: 0 12px 36px rgba(0,0,0,.22);
+        --canvas-end: #232830; --shadow: 0 12px 36px rgba(0,0,0,.22);
         --button-shadow: inset 0 1px 0 var(--glass-edge), 0 2px 5px rgba(0,0,0,.18);
-        --selected: #3b4842;
+        --selected: #344153;
     }
 }
 body {
     background: linear-gradient(135deg,var(--bg),var(--canvas-end));
+    background-color: var(--bg);
     font-family: "Segoe UI Variable", "Segoe UI", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
 }
@@ -124,10 +139,10 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 }
 .button:active, .icon-button:active, .toolbar-button:active { box-shadow: inset 0 2px 4px rgba(0,0,0,.12); }
 .button.primary, button.primary, .download-button.primary {
-    background: linear-gradient(175deg,rgba(255,255,255,.18),transparent),#246e63;
-    border-color: #1c6157; color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.28),0 3px 8px rgba(24,88,69,.16);
+    background: linear-gradient(175deg,rgba(255,255,255,.18),transparent),#1267b3;
+    border-color: #0e5b9f; color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.28),0 3px 8px rgba(18,103,179,.16);
 }
-.button.primary:hover, button.primary:hover { background-color: #195b51; color: #fff; }
+.button.primary:hover, button.primary:hover { background-color: #0e5b9f; color: #fff; }
 .button.danger { color: var(--danger); border-color: color-mix(in srgb,var(--danger) 35%,var(--line)); background: var(--danger-bg); }
 .button:disabled, button:disabled, .button[aria-disabled="true"] {
     opacity: .5; cursor: not-allowed; box-shadow: none;
