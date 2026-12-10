@@ -230,10 +230,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.4.5">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.4.5">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.4.5">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.4.5" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.5.0">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.5.0">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.5.0">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.5.0" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -836,8 +836,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.4.5-figure.png" in app_html
-    assert "figurecheck-v1.4.5-plot.py" in app_html
+    assert "figurecheck-v1.5.0-figure.png" in app_html
+    assert "figurecheck-v1.5.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1175,4 +1175,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.4.5-plot.py"' in python_link
+    assert 'download="figurecheck-v1.5.0-plot.py"' in python_link

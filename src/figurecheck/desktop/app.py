@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from figurecheck import __build_timestamp__, __version__
+from figurecheck.desktop.appearance import glass_stylesheet, glass_toolbar_stylesheet
 from figurecheck.desktop.translations import LANGUAGES, has_translation, translate
 
 from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QThread, QTimer, Signal, Slot
@@ -1038,15 +1039,15 @@ def _scale_stylesheet(stylesheet: str, scale: float) -> str:
 
 def _embedded_button_stylesheet(dark: bool, top: bool | None = None) -> str:
     if dark:
-        background = "#273241"
-        hover = "#314055"
-        pressed = "#3a4d64"
-        border = "#435267"
+        background = "#343e38"
+        hover = "#3b4842"
+        pressed = "#2d4940"
+        border = "#56645c"
     else:
-        background = "#eef3f7"
-        hover = "#e1ebf5"
-        pressed = "#d5e2ef"
-        border = "#cfd8e3"
+        background = "#f1f4f3"
+        hover = "#e0eeea"
+        pressed = "#c6ded5"
+        border = "#c6d1cc"
 
     radius = ""
     separator = ""
@@ -1080,22 +1081,22 @@ def _make_palette(dark: bool) -> QPalette:
     palette = QPalette()
 
     if dark:
-        window = QColor("#151a21")
-        base = QColor("#1d2530")
-        alternate = QColor("#202832")
-        text = QColor("#d9e1ea")
+        window = QColor("#191c1c")
+        base = QColor("#282e2b")
+        alternate = QColor("#232927")
+        text = QColor("#f0f4f2")
         disabled = QColor("#6f7b89")
-        button = QColor("#202832")
-        highlight = QColor("#2f6fb3")
+        button = QColor("#2b322f")
+        highlight = QColor("#246e63")
         highlighted_text = QColor("#ffffff")
     else:
-        window = QColor("#f7f8fa")
+        window = QColor("#edf0f0")
         base = QColor("#ffffff")
-        alternate = QColor("#f3f5f7")
-        text = QColor("#1f2937")
+        alternate = QColor("#f5f7f6")
+        text = QColor("#202727")
         disabled = QColor("#929aa5")
         button = QColor("#ffffff")
-        highlight = QColor("#2f6fb3")
+        highlight = QColor("#246e63")
         highlighted_text = QColor("#ffffff")
 
     palette.setColor(QPalette.ColorRole.Window, window)
@@ -1844,6 +1845,10 @@ class WorkspaceModeDialog(QDialog):
 
     @staticmethod
     def _dialog_stylesheet(dark: bool) -> str:
+        return WorkspaceModeDialog._base_dialog_stylesheet(dark) + glass_stylesheet(dark)
+
+    @staticmethod
+    def _base_dialog_stylesheet(dark: bool) -> str:
         if dark:
             return """
             QDialog { background: #141c25; color: #e7edf4; }
@@ -2520,7 +2525,8 @@ class MainWindow(QMainWindow):
         QApplication.setPalette(palette)
         self.setPalette(palette)
         ui_scale = self.ui_size_spin.value() / 100 if hasattr(self, "ui_size_spin") else 1.0
-        self.setStyleSheet(_scale_stylesheet(DARK_APP_STYLESHEET if dark else APP_STYLESHEET, ui_scale))
+        base_style = DARK_APP_STYLESHEET if dark else APP_STYLESHEET
+        self.setStyleSheet(_scale_stylesheet(base_style + glass_stylesheet(dark), ui_scale))
         if hasattr(self, "controls_panel"):
             self.controls_panel.setMinimumWidth(max(420, int(430 * ui_scale)))
             self.controls_panel.setMaximumWidth(max(860, int(860 * ui_scale)))
@@ -2590,42 +2596,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _settings_button_stylesheet(dark: bool) -> str:
-        if dark:
-            return """
-            QToolButton {
-                background: #202832;
-                border: 1px solid #344153;
-                border-radius: 4px;
-                color: #d9e1ea;
-                font-size: 14pt;
-                padding-bottom: 2px;
-            }
-            QToolButton:hover {
-                background: #263242;
-                border-color: #57708d;
-            }
-            QToolButton:pressed {
-                background: #314055;
-            }
-            """
-
-        return """
-        QToolButton {
-            background: #ffffff;
-            border: 1px solid #cfd6df;
-            border-radius: 4px;
-            color: #526071;
-            font-size: 14pt;
-            padding-bottom: 2px;
-        }
-        QToolButton:hover {
-            background: #f3f7fb;
-            border-color: #9fb9d6;
-        }
-        QToolButton:pressed {
-            background: #e1ebf5;
-        }
-        """
+        return glass_toolbar_stylesheet(dark)
 
     def _apply_fit_summary_style(self, state: str) -> None:
         light = {

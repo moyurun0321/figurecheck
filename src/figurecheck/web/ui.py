@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
+from figurecheck.web.appearance import GLASS_CSS
 from figurecheck.web.persistence_ui import (
     PERSISTENCE_CSS,
     PERSISTENCE_JS,
@@ -2619,7 +2620,7 @@ def page(
         encoded = encoded.replace("</", "<\\/")
         metadata.append(f'  <script type="application/ld+json">{encoded}</script>')
     metadata_html = "\n".join(metadata)
-    styles = PUBLIC_CSS if lightweight else APP_CSS + PERSISTENCE_CSS
+    styles = (PUBLIC_CSS if lightweight else APP_CSS + PERSISTENCE_CSS) + GLASS_CSS
     persistence_head = "" if lightweight else persistence_head_html()
     if lightweight:
         footer = f"<script>{PUBLIC_JS}</script>"
