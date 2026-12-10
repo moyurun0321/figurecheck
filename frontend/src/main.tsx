@@ -5,6 +5,7 @@ import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
 import { GlassLens } from '../vendor/liquid-glass/glass-lens';
 import { getGlassEngine } from '../vendor/liquid-glass/engine';
 import { GlassSelect } from '../vendor/liquid-glass/glass-select';
+import { GlassInput } from '../vendor/liquid-glass/glass-input';
 import { Checkbox } from '../vendor/liquid-glass/controls/Checkbox';
 
 type Layer = { host: HTMLElement; kind: 'button' | 'surface' | 'field' | 'thumb'; input?: HTMLInputElement };
@@ -64,6 +65,27 @@ function NativeCheckbox({ input, mount }: { input: HTMLInputElement; mount: HTML
     onChange={checked => { input.checked = checked; setValue(checked); input.dispatchEvent(new Event('change', { bubbles: true })); }} />;
 }
 
+function NativeText({ input }: { input: HTMLInputElement }) {
+  const label = labelFor(input);
+  const [value, setValue] = useState(input.value);
+  const [disabled, setDisabled] = useState(input.disabled);
+  useEffect(() => {
+    const sync = () => { setValue(input.value); setDisabled(input.disabled); };
+    const observer = new MutationObserver(sync);
+    observer.observe(input, { attributes: true });
+    input.addEventListener('change', sync); input.addEventListener('input', sync);
+    return () => { observer.disconnect(); input.removeEventListener('change', sync); input.removeEventListener('input', sync); };
+  }, [input]);
+  const commit = () => input.dispatchEvent(new Event('change', { bubbles: true }));
+  return <GlassInput aria-label={label} size="lg" material="tinted" className="w-full fc-text-control"
+    value={value} disabled={disabled} placeholder={input.placeholder} clearLabel={`Clear ${label}`}
+    maxLength={input.maxLength >= 0 ? input.maxLength : undefined}
+    onValueChange={next => { input.value = next; setValue(next); input.dispatchEvent(new Event('input', { bubbles: true })); }}
+    onBlur={commit} onKeyDown={event => {
+      if (event.key === 'Enter') { event.preventDefault(); commit(); }
+    }} />;
+}
+
 function Material({ host, kind, input }: Layer) {
   const [pulse, setPulse] = useState(0);
   const [disabled, setDisabled] = useState(host.matches(':disabled, [aria-disabled="true"]'));
@@ -76,7 +98,7 @@ function Material({ host, kind, input }: Layer) {
     return () => { observer.disconnect(); input?.removeEventListener('pointerdown', press); input?.removeEventListener('input', press); };
   }, [host, input]);
   const button = kind === 'button';
-  return <GlassLayer material={host.matches('.primary, .danger, .mode-choice > span') ? 'tinted' : 'clear'}
+  return <GlassLayer material={kind === 'surface' || kind === 'thumb' ? 'clear' : 'tinted'}
     backdrop={kind !== 'surface' && host.closest('.controls') ? '.controls' : undefined}
     except=".table-wrap"
     disabled={disabled} tint={kind === 'surface' ? .8 : kind === 'field' ? .74 : .35}
@@ -163,10 +185,10 @@ function discover() {
   document.querySelectorAll<HTMLElement>('.control-tabs, .workspace-tabs, .stats-subtabs').forEach(host => {
     if (!entries.has(host)) { remember(host, <Lens host={host} />); changed = true; }
   });
-  document.querySelectorAll<HTMLElement>('.button, .icon-button, .toolbar-button, .workspace-add-pane, .download-button, .workspace-pane-choices > button, .mode-choice > span').forEach(host => {
-    if (!host.closest('.fc-react-owned') && !host.closest('.data-table')) changed = layer(host, host.matches('.mode-choice > span') ? 'surface' : 'button') || changed;
+  document.querySelectorAll<HTMLElement>('.button, .icon-button, .toolbar-button, .workspace-add-pane, .download-button, .workspace-pane-choices > button').forEach(host => {
+    if (!host.closest('.fc-react-owned') && !host.closest('.data-table')) changed = layer(host, 'button') || changed;
   });
-  document.querySelectorAll<HTMLElement>('.controls, .workspace-toolbar, .save-manager, .workspace-pane-dialog, .figure-context-menu, .tutorial-tour-popover').forEach(host => { changed = layer(host, 'surface') || changed; });
+  document.querySelectorAll<HTMLElement>('.save-manager, .workspace-pane-dialog, .figure-context-menu, .tutorial-tour-popover').forEach(host => { changed = layer(host, 'surface') || changed; });
   document.querySelectorAll<HTMLSelectElement>('.field-row select, .stack-field select, .startup-grid select').forEach(input => {
     if (entries.has(input) || input.closest('.fc-react-owned')) return;
     const wrapper = document.createElement('span'); wrapper.className = 'fc-glass-select';
@@ -183,7 +205,15 @@ function discover() {
     input.classList.add('fc-native-control'); input.tabIndex = -1; input.setAttribute('aria-hidden', 'true');
     entries.set(input, { id: ++serial, host: mount, node: <NativeCheckbox input={input} mount={mount} /> }); changed = true;
   });
-  document.querySelectorAll<HTMLInputElement>('.field-row input[type="text"], .field-row input[type="number"], .stack-field input[type="text"]').forEach(input => {
+  document.querySelectorAll<HTMLInputElement>('.field-row input[type="text"], .stack-field input[type="text"]').forEach(input => {
+    if (entries.has(input) || input.closest('.fc-react-owned, .data-table')) return;
+    const wrapper = document.createElement('span'); wrapper.className = 'fc-glass-text';
+    const mount = document.createElement('span'); mount.className = 'fc-react-owned';
+    input.before(wrapper); wrapper.append(input, mount);
+    input.classList.add('fc-native-control'); input.tabIndex = -1; input.setAttribute('aria-hidden', 'true');
+    entries.set(input, { id: ++serial, host: mount, node: <NativeText input={input} /> }); changed = true;
+  });
+  document.querySelectorAll<HTMLInputElement>('.field-row input[type="number"]').forEach(input => {
     if (input.closest('.fc-glass-field, .fc-react-owned, .data-table')) return;
     const wrapper = document.createElement('span'); wrapper.className = 'fc-glass-field';
     input.before(wrapper); wrapper.append(input); changed = layer(wrapper, 'field') || changed;

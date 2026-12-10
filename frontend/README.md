@@ -12,3 +12,10 @@ the deployed server remains Python/Gunicorn, not Next.js.
 The adapter preserves native form fields, names, data values, existing event
 handlers, and spreadsheet elements. React owns only the added optical layers
 and enhanced controls. Missing WebGL2 keeps the readable CSS fallback.
+
+The layout follows the upstream screen guide: large layout panels remain plain,
+flat control backgrounds use tinted material, dropdowns retain their documented
+48 px height, and text fields use the official GlassInput at the same size.
+Custom button hosts and dual-bound range controls still use the upstream
+GlassLayer, while existing tab markup uses its documented GlassLens adapter.
+These are progressive enhancements, not a full React rewrite of the application.

@@ -36,6 +36,14 @@ def test_glass_materials_cover_workspace_and_public_pages_with_self_hosted_runti
     assert '#246e63' not in GLASS_CSS
 
 
+def test_large_layout_panels_are_plain_per_the_liquid_glass_screen_guide():
+    for selector in ('.controls', '.workspace-toolbar'):
+        declarations = GLASS_CSS.split(selector + ' {', 1)[1].split('}', 1)[0]
+        assert 'background: var(--surface)' in declarations
+        assert 'box-shadow: none' in declarations
+        assert 'backdrop-filter' not in declarations
+
+
 @pytest.mark.parametrize("theme", ["Light", "Dark"])
 def test_appearance_does_not_modify_graph_settings(theme):
     data = pd.DataFrame({"x": [1, 2, 3], "y": [3, 5, 7]})
