@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
@@ -11,6 +11,7 @@ import { Checkbox } from '../vendor/liquid-glass/controls/Checkbox';
 type Layer = { host: HTMLElement; kind: 'button' | 'surface' | 'field' | 'thumb'; input?: HTMLInputElement };
 type Entry = { id: number; host: HTMLElement; node: React.ReactNode };
 const entries = new Map<HTMLElement, Entry>();
+const canvases = new WeakMap<HTMLElement, HTMLCanvasElement>();
 let serial = 0;
 const darkMedia = matchMedia('(prefers-color-scheme: dark)');
 const dark = () => document.documentElement.dataset.theme === 'dark'
@@ -69,14 +70,20 @@ function NativeText({ input }: { input: HTMLInputElement }) {
   const label = labelFor(input);
   const [value, setValue] = useState(input.value);
   const [disabled, setDisabled] = useState(input.disabled);
+  const committedValue = useRef(input.value);
   useEffect(() => {
     const sync = () => { setValue(input.value); setDisabled(input.disabled); };
+    const changed = () => { committedValue.current = input.value; sync(); };
     const observer = new MutationObserver(sync);
     observer.observe(input, { attributes: true });
-    input.addEventListener('change', sync); input.addEventListener('input', sync);
-    return () => { observer.disconnect(); input.removeEventListener('change', sync); input.removeEventListener('input', sync); };
+    input.addEventListener('change', changed); input.addEventListener('input', sync);
+    return () => { observer.disconnect(); input.removeEventListener('change', changed); input.removeEventListener('input', sync); };
   }, [input]);
-  const commit = () => input.dispatchEvent(new Event('change', { bubbles: true }));
+  const commit = () => {
+    if (input.value === committedValue.current) return;
+    committedValue.current = input.value;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
   return <GlassInput aria-label={label} size="lg" material="tinted" className="w-full fc-text-control"
     value={value} disabled={disabled} placeholder={input.placeholder} clearLabel={`Clear ${label}`}
     maxLength={input.maxLength >= 0 ? input.maxLength : undefined}
@@ -89,6 +96,7 @@ function NativeText({ input }: { input: HTMLInputElement }) {
 function Material({ host, kind, input }: Layer) {
   const [pulse, setPulse] = useState(0);
   const [disabled, setDisabled] = useState(host.matches(':disabled, [aria-disabled="true"]'));
+  useLayoutEffect(() => placeCanvas(host));
   useEffect(() => {
     const observer = new MutationObserver(() => setDisabled(host.matches(':disabled, [aria-disabled="true"]')));
     observer.observe(host, { attributes: true, attributeFilter: ['disabled', 'aria-disabled'] });
@@ -112,6 +120,7 @@ function Lens({ host }: { host: HTMLElement }) {
   const options = () => Array.from(host.querySelectorAll<HTMLElement>(':scope > button'));
   const current = () => options().findIndex(option => option.classList.contains('active'));
   const [value, setValue] = useState(current());
+  useLayoutEffect(() => placeCanvas(host));
   useLayoutEffect(() => {
     host.dataset.glassTabs = '';
     host.setAttribute('role', 'tablist');
@@ -155,6 +164,7 @@ function layer(host: HTMLElement, kind: Layer['kind'], input?: HTMLInputElement)
   if (entries.has(host)) return false;
   // Cloned panes must initialize their own canvases, never inherit a frozen copy.
   host.querySelectorAll(':scope > canvas').forEach(canvas => canvas.remove());
+  canvases.delete(host);
   delete host.dataset.glassReady;
   host.dataset.fcGlass = kind;
   host.dataset.glassHost = '';
@@ -219,11 +229,14 @@ function discover() {
     input.before(wrapper); wrapper.append(input); changed = layer(wrapper, 'field') || changed;
   });
   document.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach(input => {
-    if (input.dataset.fcRange || !getGlassEngine()) return;
+    if (rangeUpdates.has(input) || !getGlassEngine()) return;
     input.dataset.fcRange = '';
     let host = input.closest<HTMLElement>('.dual-range');
     if (!host) { host = document.createElement('span'); input.before(host); host.append(input); }
     host.classList.add('fc-range-host');
+    if (!Array.from(host.querySelectorAll<HTMLInputElement>('input[type="range"]')).some(range => rangeUpdates.has(range))) {
+      host.querySelectorAll(':scope > .fc-range-thumb').forEach(thumb => thumb.remove());
+    }
     const thumb = document.createElement('span'); thumb.className = 'fc-range-thumb'; thumb.setAttribute('aria-hidden', 'true'); host.append(thumb);
     const sync = () => {
       const min = Number(input.min || 0), max = Number(input.max || 100);
@@ -244,18 +257,35 @@ function discover() {
   if (changed) root.render(<>{Array.from(entries.values(), entry => createPortal(entry.node, entry.host, String(entry.id)))}</>);
 }
 
-const canvases = new WeakMap<HTMLElement, HTMLCanvasElement>();
+function placeCanvas(host: HTMLElement) {
+  const canvas = canvases.get(host) || host.querySelector<HTMLCanvasElement>(':scope > canvas');
+  if (!canvas || !host.isConnected) return;
+  canvases.set(host, canvas);
+  if (host.firstElementChild !== canvas) host.prepend(canvas);
+}
+
+function needsDiscovery(record: MutationRecord) {
+  const target = record.target instanceof Element ? record.target : record.target.parentElement;
+  if (target?.closest('.fc-react-owned, .table-wrap')) return false;
+  return [...record.addedNodes, ...record.removedNodes].some(node => {
+    if (!(node instanceof HTMLElement) || node.tagName === 'CANVAS') return false;
+    if (!node.isConnected) return true;
+    return !node.closest('.fc-react-owned, .fc-glass-select, .fc-glass-check, .fc-glass-text, .fc-glass-field, .fc-range-thumb');
+  });
+}
+
 let queued = false;
-const observer = new MutationObserver(() => {
+const observer = new MutationObserver(records => {
+  // Text/status updates and React's optical DOM do not add application controls.
+  for (const record of records) {
+    if (record.target instanceof HTMLElement && record.target.dataset.fcGlass === 'button') placeCanvas(record.target);
+  }
+  if (!records.some(needsDiscovery)) return;
   if (queued) return;
   queued = true;
   requestAnimationFrame(() => {
     queued = false;
     discover();
-    for (const { host } of entries.values()) {
-      const canvas = host.querySelector<HTMLCanvasElement>(':scope > canvas');
-      if (canvas) { canvases.set(host, canvas); if (host.firstElementChild !== canvas) host.prepend(canvas); }
-    }
   });
 });
 observer.observe(document.body, { childList: true, subtree: true });

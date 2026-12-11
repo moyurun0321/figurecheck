@@ -19,3 +19,8 @@ flat control backgrounds use tinted material, dropdowns retain their documented
 Custom button hosts and dual-bound range controls still use the upstream
 GlassLayer, while existing tab markup uses its documented GlassLens adapter.
 These are progressive enhancements, not a full React rewrite of the application.
+
+Run `pnpm test` for the adapter's DOM regressions and `pnpm check` for TypeScript.
+The DOM tests exercise the real React adapter with GPU-only components stubbed;
+they cover slider lifecycle/idle behavior, structural discovery, and text commits.
+Browser checks are still required for actual rendering and pointer interactions.
