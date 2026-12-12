@@ -11,6 +11,7 @@ import { getGlassEngine } from '../vendor/liquid-glass/engine';
 import { GlassSelect } from '../vendor/liquid-glass/glass-select';
 import { GlassInput } from '../vendor/liquid-glass/glass-input';
 import { Checkbox } from '../vendor/liquid-glass/controls/Checkbox';
+import { installHelpChat } from './HelpChat';
 
 type Layer = { host: HTMLElement; kind: 'button' | 'field' | 'thumb'; input?: HTMLInputElement };
 type Entry = { id: number; host: HTMLElement; node: React.ReactNode };
@@ -329,6 +330,7 @@ darkMedia.addEventListener('change', syncTheme);
 document.documentElement.dataset.glassRuntime = 'official';
 document.documentElement.dataset.glassRenderer = getGlassEngine() ? 'webgl2' : 'fallback';
 discover();
+installHelpChat();
 document.addEventListener('input', event => {
   if (!(event.target instanceof HTMLInputElement) || !event.target.hasAttribute('data-range-bound')) return;
   event.target.closest('.axis-range')?.querySelectorAll<HTMLInputElement>('input[type="range"]')

@@ -2,6 +2,7 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "../vendor/liquid-glass";
+@import "./help.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Native controls remain the form's source of truth. */

@@ -246,6 +246,7 @@ def _header() -> str:
     <header class="public-header">
       <a class="public-brand" href="/"><img src="/favicon.png?v={escape(__version__, quote=True)}" alt="">FigureCheck</a>
       <nav class="public-actions" aria-label="Main navigation">
+        <a class="button compact" href="/tutorial" data-help-chat>Help chat</a>
         <a class="button compact" href="/science">Science guides</a>
         <a class="button compact" href="/tutorial">Tutorials</a>
         <a class="button compact" href="/tools">Free tools</a>

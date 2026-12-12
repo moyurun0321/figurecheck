@@ -62,6 +62,32 @@ async function fixture(markup) {
     pendingFrames: () => frames.size, close: () => window.happyDOM.close() };
 }
 
+test('help opens outside the graph form, preserves questions until cleared and restores focus', async () => {
+  const page = await fixture('<form id="plot"><button type="button" class="tab-button active" data-tab="fit">Fit</button><a data-help-chat href="/tutorial">?</a></form>');
+  try {
+    const { document, flush } = page;
+    const opener = document.querySelector('[data-help-chat]');
+    assert.equal(document.querySelector('dialog'), null);
+    opener.click();
+    await flush();
+    const dialog = document.querySelector('dialog[open]');
+    assert.ok(dialog);
+    assert.ok(!document.getElementById('plot').contains(dialog));
+    dialog.querySelector('.help-welcome button').click();
+    await flush();
+    assert.match(dialog.querySelector('.help-video').href, /choosing-a-curve-fit/);
+    dialog.querySelector('[aria-label="Close help chat"]').click();
+    await flush();
+    assert.equal(document.activeElement === opener, true);
+    opener.click();
+    await flush();
+    assert.equal(document.querySelectorAll('.help-turn').length, 1);
+    dialog.querySelector('[aria-label="Clear chat"]').click();
+    await flush();
+    assert.equal(document.querySelectorAll('.help-turn').length, 0);
+  } finally { await page.close(); }
+});
+
 test('slider initialization stays bounded across rendering and unrelated mutations', async () => {
   const page = await fixture(`<form><div class="controls"><div class="dual-range">
     <input type="range" min="0" max="100" value="20">

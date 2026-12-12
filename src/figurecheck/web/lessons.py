@@ -156,6 +156,10 @@ def video_player(slug: str) -> str:
           }}
           video.addEventListener("timeupdate", markStep);
           video.addEventListener("play", markStep);
+          const stepNumber = Number(new URLSearchParams(location.search).get("step"));
+          if (Number.isInteger(stepNumber) && stepNumber > 1 && stepNumber <= steps.length) {{
+            video.currentTime = Number(steps[stepNumber - 1].dataset.seek);
+          }}
           markStep();
           chapters.hidden = false;
         }})();

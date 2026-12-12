@@ -1844,6 +1844,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             </div>
           </form>
           <nav class="startup-resources" aria-label="Resources">
+            <a href="/tutorial" data-help-chat>Help chat</a>
             <a href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
             <a href="/tools" data-analytics-event="homepage_tools">Explore free tools</a>
             <a href="/science" data-analytics-event="homepage_science">Read science guides</a>
@@ -2280,6 +2281,7 @@ def _render_app_page(
           <button type="button" role="menuitem" data-figure-action="freeze">Freeze current figure</button>
           <button type="button" role="menuitem" data-figure-action="revert">Revert settings to frozen figure</button>
           <button type="button" role="menuitem" data-figure-action="follow">Unfreeze and show current settings</button>
+          <button type="button" role="menuitem" data-help-chat>Help chat</button>
           <span id="figure-context-status" role="status"></span>
         </div>
       </main>

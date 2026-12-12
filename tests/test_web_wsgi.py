@@ -52,10 +52,12 @@ def test_tutorial_media_and_chapters_match_each_guide():
     }
     assert set(LESSONS) == set(tutorial_slugs())
     assert "<video" not in index
+    assert 'data-help-chat' in index
     for slug in tutorial_slugs():
         assert f'href="/tutorial/{slug}#watch"' in index
         html = _request(f"/tutorial/{slug}")[2].decode()
         assert html.count("<video ") == 1 and 'preload="none" playsinline' in html
+        assert 'data-help-chat' in html and 'get("step")' in html
         assert f'poster="{MEDIA_PATH}{slug}.jpg" src="{MEDIA_PATH}{slug}.mp4"' in html
         assert '"@type":"VideoObject"' in html
         assert 'Video transcript' in html
@@ -103,8 +105,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.8.0",
-        "build": "20261212-195010",
+        "version": "1.9.0",
+        "build": "20261212-204055",
     }
 
 
@@ -177,6 +179,7 @@ def test_production_named_tutorial_routes_and_entry_button():
     assert status == "200 OK"
     assert 'href="/tutorial"' in root_html
     assert "View tutorials" in root_html
+    assert 'data-help-chat>Help chat' in root_html
     assert 'href="/tools"' in root_html
     assert 'href="/science"' in root_html
     assert "Read science guides" in root_html
@@ -375,7 +378,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.8.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.9.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -601,7 +604,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.8.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.9.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

@@ -3436,7 +3436,7 @@ def brand_row(
   <span class="autosave-state" id="autosave-state">Saving locally</span>
   <button class="toolbar-button" id="saves-button" type="button" title="Saves">Saves</button>
   {extra_html}
-  <a class="icon-button" href="/tutorial" data-icon="tutorials" title="{escape(tutorial_label)}" aria-label="{escape(tutorial_label)}">?</a>
+  <a class="icon-button" href="/tutorial" data-help-chat data-icon="tutorials" title="Help chat &amp; {escape(tutorial_label)}" aria-label="Help chat &amp; {escape(tutorial_label)}">?</a>
   <button class="icon-button" id="settings-button" type="button" title="{escape(settings_label)}" aria-label="{escape(settings_label)}">&#9881;</button>
 </div>"""
 
