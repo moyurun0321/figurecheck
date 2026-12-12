@@ -28,6 +28,7 @@ from figurecheck.web.app import (
     _update_fit_exclusions,
     _parse_multipart,
     _plot_rows,
+    _preview_spec,
     _read_table_bytes,
     _remove_outlier_rows,
     _render_app_page,
@@ -300,13 +301,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             output_format = settings.export_format.casefold()
             matplotlib_format = "jpeg" if output_format == "jpeg" else output_format
         else:
-            render_spec = replace(
-                spec,
-                width_px=1200,
-                height_px=760,
-                font_size=min(spec.font_size, 15),
-                dpi=100,
-            )
+            render_spec = _preview_spec(spec, query)
             matplotlib_format = "png"
         fig, _ = create_figure(session["df"], render_spec)
         buffer = BytesIO()

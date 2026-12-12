@@ -294,6 +294,127 @@ SHEET_CSS = r"""
 .sheet-column-selector, .sheet-row-header button { border-radius: 0; box-shadow: none; }
 """
 
+PHONE_CSS = """
+.phone-nav, .phone-plot-tools, .phone-range { display: none; }
+@media (max-width: 860px), (max-width: 980px) and (max-height: 540px) and (pointer: coarse) {
+    .app-shell {
+        width: 100%; height: var(--phone-height, 100dvh); min-height: 0; padding: 0;
+        grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); gap: 0;
+        padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    }
+    .app-shell .workspace, .app-shell .controls { grid-area: 1 / 1; min-height: 0; width: 100%; border: 0; border-radius: 0; }
+    .app-shell .workspace { gap: 0; container-type: normal; }
+    .app-shell .controls { overflow: hidden auto; overscroll-behavior: contain; }
+    .app-shell:not([data-tools]) .controls, .app-shell[data-tools] .workspace,
+    .workspace-toolbar, .workspace-pane-grid.multi-pane .workspace-page:not(.pane-focused),
+    .workspace-pane-grid.multi-pane .workspace-pane-header { display: none; }
+    .app-shell .workspace .workspace-pane-grid {
+        grid-template: minmax(0,1fr) / minmax(0,1fr); gap: 0; overflow: hidden;
+        border-radius: 0; border: 0;
+    }
+    .app-shell .workspace-pane-grid .workspace-page.active {
+        min-height: 0; grid-area: 1 / 1; border: 0; border-radius: 0; padding: 0;
+    }
+    .workspace-page.reference-workspace.active, .workspace-page.results-workspace.active { padding: 10px; }
+    .phone-nav, .phone-plot-tools {
+        display: flex; background: var(--surface); align-items: center;
+        gap: 4px; padding: 5px 8px; border-top: 1px solid var(--line);
+    }
+    .phone-nav { grid-area: 2 / 1; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+    .phone-nav button, .phone-plot-tools button {
+        appearance: none; border: 1px solid transparent; background: transparent; color: var(--muted);
+        border-radius: 14px; min-height: 44px; margin: 0; display: flex; align-items: center; justify-content: center;
+        font-weight: 600; touch-action: manipulation;
+    }
+    .phone-nav button {
+        flex: 1 1 0; min-width: 0; padding: 6px 1px; font-size: 12px; line-height: 1.2;
+        overflow-wrap: anywhere; flex-direction: column-reverse; gap: 4px;
+    }
+    .phone-nav button[aria-current="page"] {
+        color: var(--accent); border-color: var(--glass-edge);
+        background: var(--selected); box-shadow: inset 0 1px 0 var(--glass-shine);
+    }
+    .phone-nav button:active, .phone-plot-tools button:active { background: var(--accent-soft); }
+    .phone-plot-tools { display: none; flex: none; border-top: 0; border-bottom: 1px solid var(--line); gap: 0; }
+    .workspace:has(.figure-workspace.pane-focused) .phone-plot-tools { display: flex; }
+    .phone-plot-tools .brand-title { margin-right: auto; font-size: 16px; }
+    .phone-plot-tools button { width: 44px; padding: 0; font-size: 13px; color: var(--text); }
+    .phone-plot-tools [data-zoom="reset"] { width: 54px; font-variant-numeric: tabular-nums; color: var(--accent); }
+    .phone-plot-tools button:disabled { opacity: .42; }
+    .figure-surface { overflow: hidden; touch-action: none; user-select: none; -webkit-touch-callout: none; }
+    .figure-surface img { transform: translate(var(--pan-x, 0), var(--pan-y, 0)) scale(var(--magnification, 1)); }
+    .figure-context-menu button { min-height: 44px; }
+    .app-shell .control-tabs .tab-button, .app-shell .stats-subtab { min-height: 40px; }
+    .app-shell .controls input:not([type=checkbox],[type=radio]), .app-shell .table-editor input { font-size: 16px; }
+    .app-shell .data-table .table-cell-input, .app-shell .data-table .table-header-input,
+    .app-shell .sheet-row-header button { height: 40px; }
+    .app-shell .sheet-column-selector { height: 36px; font-size: 13px; }
+    .app-shell .sheet-row-header, .app-shell .sheet-corner-header { min-width: 40px; width: 40px; }
+    .app-shell .table-wrap { flex: 1; border-radius: 0; scroll-padding: 82px 4px 4px 42px; }
+    .app-shell .table-toolbar { gap: 4px; padding: 5px 6px; border-radius: 0; }
+    .app-shell .table-toolbar .icon-button, .app-shell .table-toolbar .button { min-height: 40px; min-width: 40px; }
+    .app-shell .table-toolbar .button[data-icon=chart] {
+        margin-left: auto; padding-inline: 10px; width: auto; gap: 5px; max-width: 44%;
+    }
+    .app-shell .table-toolbar [data-icon=chart]:has(svg) .fc-glass-label {
+        position: static; width: auto; height: auto; clip-path: none; white-space: normal;
+    }
+    .app-shell .table-save-state { font-weight: 500; font-size: 12px; }
+    .app-shell .sheet-footer { padding-inline: 8px; }
+    .app-shell .sheet-column-actions { flex-wrap: nowrap; overflow-x: auto; }
+    .app-shell .sheet-column-actions .button { min-height: 38px; }
+    .app-shell .formula-bar { grid-template-columns: minmax(56px,auto) 26px minmax(0,1fr) auto; }
+    .app-shell .formula-bar input { height: 40px; min-width: 0; }
+    .phone-range {
+        display: flex; flex-direction: row-reverse; align-items: center; gap: 5px;
+        padding-inline: 9px; font-size: 13px; font-weight: 600; color: var(--accent);
+        background: var(--panel-soft); border: 0; border-left: 1px solid var(--line);
+    }
+    .phone-range[aria-pressed=true] { color: white; background: #1267b3; }
+    .phone-range svg { width: 17px; }
+    .app-shell .sheet-cell.sheet-fill-source { z-index: 2; }
+    .app-shell .sheet-cell .sheet-fill-handle {
+        height: 18px; width: 18px; border-radius: 50%; right: -6px; bottom: -6px;
+        border: 2px solid var(--panel); background: var(--accent); touch-action: none;
+    }
+    .app-shell .sheet-fill-handle::after { content: ""; position: absolute; inset: -11px; }
+    .app-shell .data-table tr:last-child .sheet-fill-handle { bottom: 0; }
+    .app-shell .data-table td:last-child .sheet-fill-handle { right: 0; }
+    .app-shell[data-keyboard] .phone-nav, .app-shell[data-keyboard] .table-toolbar:not(:has([role=alert]:not([hidden]))),
+    .app-shell[data-keyboard] .sheet-footer { display: none; }
+    .app-shell[data-keyboard] { position: fixed; inset: var(--phone-top, 0) 0 auto; }
+    .app-shell[data-keyboard] .controls-header { position: static; }
+    @media (max-width: 560px) {
+        .app-shell .table-save-state { flex-basis: 100%; text-align: right; }
+        .app-shell .table-toolbar:has(.table-inline-error:not([hidden])) .table-save-state { display: none; }
+    }
+    @media (max-width: 359px) {
+        .phone-nav { gap: 1px; padding-inline: 3px; }
+        .phone-nav button { font-size: 11px; }
+        .phone-plot-tools .brand-title { font-size: 0; }
+        .app-shell .table-toolbar { gap: 2px; }
+        .app-shell .table-toolbar [data-icon=chart]:has(svg) .fc-glass-label {
+            position: absolute; clip-path: inset(50%); width: 1px; height: 1px;
+        }
+    }
+    @media (orientation: landscape) and (max-height: 540px) {
+        .app-shell { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 82px; }
+        .phone-nav { grid-area: 1 / 2; flex-direction: column; border: 0; border-left: 1px solid var(--line);
+            padding: 4px; gap: 2px; overflow: auto; }
+        .phone-nav button { flex: 1 0 48px; max-height: 85px; width: 100%; font-size: 11px; }
+        .phone-plot-tools { padding-block: 0; }
+        .app-shell .table-toolbar { padding-block: 3px; }
+        .app-shell .table-save-state { flex-basis: auto; }
+        .app-shell .table-workspace { overscroll-behavior: contain; }
+        .app-shell .table-wrap { min-height: 142px; }
+        .app-shell[data-keyboard] { grid-template-columns: 1fr; }
+        .app-shell[data-keyboard] .data-table thead { visibility: collapse; }
+        .app-shell[data-keyboard] .data-table thead:focus-within { visibility: visible; }
+        .app-shell[data-keyboard] .table-wrap { min-height: 60px; scroll-padding-top: 0; }
+    }
+}
+"""
+
 GLASS_CSS += r"""
 .save-manager, .workspace-pane-dialog, .figure-context-menu, .tutorial-tour-popover, .busy-box {
     border: 1px solid var(--glass-edge); border-radius: 8px; background: color-mix(in srgb, var(--surface) 96%, transparent); box-shadow: var(--shadow);

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
-from figurecheck.web.appearance import GLASS_CSS, SHEET_CSS
+from figurecheck.web.appearance import GLASS_CSS, PHONE_CSS, SHEET_CSS
 from figurecheck.web.persistence_ui import (
     PERSISTENCE_CSS,
     PERSISTENCE_JS,
@@ -811,6 +811,137 @@ APP_JS = r"""
     let openWorkspacePanes = [];
     let focusedWorkspacePane = "figure";
     let contextFigurePane = "figure";
+    const phoneLayout = window.matchMedia("(max-width: 860px), (max-width: 980px) and (max-height: 540px) and (pointer: coarse)");
+    const phoneNav = form?.querySelector(".phone-nav");
+
+    function showTools(open) {
+        if (!phoneNav) return;
+        form.toggleAttribute("data-tools", phoneLayout.matches && open);
+        const view = form.hasAttribute("data-tools") ? "controls" : workspacePaneKind(focusedWorkspacePane);
+        for (const button of phoneNav.querySelectorAll("button")) {
+            if (button.dataset.phoneView === view) button.setAttribute("aria-current", "page");
+            else button.removeAttribute("aria-current");
+        }
+    }
+
+    function setupPhoneLayout() {
+        if (!phoneNav) return;
+        phoneNav.addEventListener("click", async event => {
+            const button = event.target.closest("[data-phone-view]");
+            if (!button) return;
+            const name = button.dataset.phoneView;
+            if (name === "controls") {
+                if (form.hasAttribute("data-tools")) return;
+                showTools(true);
+                // Refresh the statistics and column lists after spreadsheet edits.
+                if (window.figurecheckCommitTable && !await window.figurecheckCommitTable(focusedWorkspacePane, true)) {
+                    showTools(false);
+                    activateWorkspaceTab("data");
+                }
+                return;
+            }
+            document.querySelector('[data-workspace-tab="' + name + '"]')?.click();
+        });
+        const viewport = window.visualViewport;
+        function resize() {
+            const editing = document.activeElement?.matches("input:not([type=range],[type=checkbox],[type=radio]), textarea");
+            const keyboard = phoneLayout.matches && editing && viewport && viewport.scale === 1 &&
+                window.innerHeight - viewport.height > 90;
+            form.toggleAttribute("data-keyboard", Boolean(keyboard));
+            if (!keyboard) {
+                form.style.removeProperty("--phone-height");
+                form.style.removeProperty("--phone-top");
+                return;
+            }
+            form.style.setProperty("--phone-height", viewport.height + "px");
+            form.style.setProperty("--phone-top", viewport.offsetTop + "px");
+            document.activeElement.scrollIntoView?.({block:"nearest", inline:"nearest"});
+        }
+        phoneLayout.addEventListener("change", () => { showTools(false); resize(); refreshPreviews(); });
+        window.matchMedia("(orientation: portrait)").addEventListener("change", refreshPreviews);
+        viewport?.addEventListener("resize", resize);
+        viewport?.addEventListener("scroll", resize);
+        form.addEventListener("focusin", resize);
+        form.addEventListener("focusout", () => {
+            if (form.hasAttribute("data-keyboard")) requestAnimationFrame(resize);
+        });
+        resize();
+        showTools(false);
+        setupPlotZoom();
+    }
+
+    function setupPlotZoom() {
+        const toolbar = form.querySelector(".phone-plot-tools");
+        if (!toolbar) return;
+        const minus = toolbar.querySelector('[data-zoom="out"]');
+        const plus = toolbar.querySelector('[data-zoom="in"]');
+        const reset = toolbar.querySelector('[data-zoom="reset"]');
+        const pointers = new Map();
+        let scale = 1, x = 0, y = 0;
+        const current = () => form.querySelector(".figure-workspace.pane-focused .figure-surface");
+        function draw(surface) {
+            if (!surface) return;
+            const image = surface.querySelector("img");
+            const fit = Math.min(surface.clientWidth / image.naturalWidth, surface.clientHeight / image.naturalHeight);
+            const limit = (dimension, size) => Math.max(0, (dimension * fit * scale - size) / 2) || 0;
+            const maxX = limit(image.naturalWidth, surface.clientWidth);
+            const maxY = limit(image.naturalHeight, surface.clientHeight);
+            x = Math.max(-maxX, Math.min(maxX, x));
+            y = Math.max(-maxY, Math.min(maxY, y));
+            image.style.setProperty("--magnification", scale);
+            image.style.setProperty("--pan-x", x + "px");
+            image.style.setProperty("--pan-y", y + "px");
+            reset.textContent = Math.round(scale * 100) + "%";
+            minus.disabled = scale === 1;
+            plus.disabled = scale === 8;
+        }
+        function zoom(surface, next, before, after) {
+            const previous = scale;
+            scale = Math.min(8, Math.max(1, next));
+            // Keep the same image coordinate under the midpoint of the fingers.
+            x = after.x - (before.x - x) * scale / previous;
+            y = after.y - (before.y - y) * scale / previous;
+            draw(surface);
+        }
+        const center = {x: 0, y: 0};
+        minus.addEventListener("click", () => zoom(current(), scale / 1.5, center, center));
+        plus.addEventListener("click", () => zoom(current(), scale * 1.5, center, center));
+        reset.addEventListener("click", () => zoom(current(), 1, center, center));
+        function gesture() {
+            const [a, b = a] = pointers.values();
+            return {x: (a.x+b.x)/2, y: (a.y+b.y)/2, distance: Math.hypot(a.x-b.x, a.y-b.y)};
+        }
+        function position(event) {
+            const box = event.currentTarget.getBoundingClientRect();
+            return {x:event.clientX-box.left-box.width/2, y:event.clientY-box.top-box.height/2};
+        }
+        form.querySelectorAll(".figure-surface").forEach(surface => {
+            surface.addEventListener("pointerdown", event => {
+                if (!phoneLayout.matches || event.button !== 0 || pointers.size >= 2) return;
+                event.preventDefault();
+                pointers.set(event.pointerId, position(event));
+                surface.setPointerCapture(event.pointerId);
+            });
+            surface.addEventListener("pointermove", event => {
+                if (!pointers.has(event.pointerId)) return;
+                const before = gesture();
+                pointers.set(event.pointerId, position(event));
+                const after = gesture();
+                zoom(surface, before.distance ? scale * after.distance / before.distance : scale, before, after);
+            });
+            for (const type of ["pointercancel", "pointerup", "lostpointercapture"]) {
+                surface.addEventListener(type, event => pointers.delete(event.pointerId));
+            }
+            surface.querySelector("img").addEventListener("load", () => {
+                if (surface === current()) draw(surface);
+            });
+        });
+        window.addEventListener("resize", () => {
+            pointers.clear();
+            if (phoneLayout.matches) draw(current());
+        });
+        phoneNav.addEventListener("click", () => draw(current()));
+    }
 
     function showBusy(message) {
         if (!busy) return;
@@ -894,6 +1025,7 @@ APP_JS = r"""
         }
         const active = document.getElementById("active-workspace");
         if (active) active.value = focusedWorkspacePane;
+        showTools(form?.hasAttribute("data-tools"));
         try { sessionStorage.setItem("figurecheck-workspace-tab", focusedWorkspacePane); } catch (_) {}
         if (persist !== false) writeStoredWorkspacePanes(unique);
     }
@@ -1023,6 +1155,15 @@ APP_JS = r"""
         let rowAnchor = null;
         let rowDrag = null;
         let columnDrag = null;
+        const rangeButton = editor.querySelector(".phone-range");
+        let pickEnd = false;
+        function pickRangeEnd(active) {
+            pickEnd = active;
+            if (!rangeButton) return;
+            rangeButton.setAttribute("aria-pressed", String(active));
+            rangeButton.firstChild.nodeValue = active ? "Tap end" : "Range";
+        }
+        rangeButton?.addEventListener("click", () => pickRangeEnd(!pickEnd));
         const raw = cell => cell.dataset.cellFormula || cell.value;
         const rowOf = row => grid[row]?.[0]?.closest("tr");
         const rowId = row => rowOf(row)?.dataset.rowId;
@@ -1379,6 +1520,7 @@ APP_JS = r"""
             if (role !== "uncertainty") resetAxisRanges();
             const visibilityFlag = form.querySelector("input[name='series_visibility_present']");
             if (visibilityFlag) visibilityFlag.disabled = true;
+            showTools(false);
             const pane = openWorkspacePanes.find(name => workspacePaneKind(name) === "figure" && !readFrozenFigure(name));
             if (pane) renderWorkspacePanes(openWorkspacePanes, pane, true);
             else if (openWorkspacePanes.length <= 1) activateWorkspaceTab("figure");
@@ -1740,6 +1882,9 @@ APP_JS = r"""
                 if (!field || field === document.activeElement) return;
                 field.value = name;
                 lastValue.set(field, name);
+                if (headers[col].dataset.columnName !== name) {
+                    grid.forEach((line, row) => line[col].setAttribute("aria-label", "Row " + (row + 1) + ", " + name));
+                }
                 headers[col].dataset.columnName = name;
                 headers[col].classList.remove("sheet-new-column");
                 headers[col].querySelector("button").setAttribute("aria-label", "Select column " + spreadsheetColumnName(col) + ": " + name);
@@ -1768,7 +1913,7 @@ APP_JS = r"""
             document.querySelectorAll(".figure-workspace .plot-preview").forEach(preview => {
                 preview.dataset.liveSrc = live;
                 const pane = preview.closest(".workspace-page");
-                if (pane?.classList.contains("active") && !readFrozenFigure(pane.dataset.workspacePage)) preview.src = live;
+                if (pane?.classList.contains("active") && !readFrozenFigure(pane.dataset.workspacePage)) preview.src = previewUrl(live);
             });
             document.querySelectorAll("[data-download-link]").forEach(link => { link.search = params; });
         }
@@ -1862,6 +2007,7 @@ APP_JS = r"""
                 }
                 const destination = new URL(graphLocation, window.location.origin);
                 destination.searchParams.set("workspace", workspaceName || "figure");
+                if (form.hasAttribute("data-tools")) rememberScroll();
                 showBusy("Refreshing graph from the spreadsheet...");
                 window.location.assign(destination.pathname + destination.search);
                 return true;
@@ -1898,6 +2044,33 @@ APP_JS = r"""
             selectBlock(cellAt(first, 0), cellAt(last, Math.max(0, right)));
         }
 
+        // Preserve one-finger scrolling. Only the corner handle captures a drag.
+        let handlePointer = null;
+        let touchTap = null;
+        editor.addEventListener("pointermove", event => {
+            if (touchTap && Math.hypot(event.clientX - touchTap.x, event.clientY - touchTap.y) > 9) touchTap = null;
+            if (event.pointerId !== handlePointer) return;
+            const target = sheetCellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
+            if (target && target !== selectionFocus) selectCell(target, true);
+        });
+        editor.addEventListener("pointerup", event => {
+            if (event.pointerId === handlePointer) {
+                handlePointer = null;
+                return;
+            }
+            if (touchTap?.pointer !== event.pointerId) return;
+            const { cell, extend } = touchTap;
+            touchTap = null;
+            selectCell(cell, extend);
+            pickRangeEnd(false);
+        });
+        editor.addEventListener("pointercancel", () => {
+            touchTap = handlePointer = rowDrag = columnDrag = null;
+            if (filling) paintFillPreview(null);
+            filling = selecting = false;
+            fillSource = fillTarget = null;
+        });
+
         editor.addEventListener("focusin", event => {
             const cell = sheetCellFromTarget(event.target);
             if (cell && selectionFocus !== cell) selectCell(cell, false);
@@ -1916,8 +2089,18 @@ APP_JS = r"""
 
         editor.addEventListener("pointerdown", event => {
             if (event.button !== 0) return;
+            const cell = sheetCellFromTarget(event.target);
             if (event.target.closest("[data-fill-handle]")) {
                 event.preventDefault();
+                if (phoneLayout.matches || event.pointerType === "touch") {
+                    document.activeElement?.blur();
+                    pickRangeEnd(false);
+                    const range = selectedRange();
+                    selectionAnchor = cellAt(range.top, range.left);
+                    handlePointer = event.pointerId;
+                    editor.setPointerCapture(event.pointerId);
+                    return;
+                }
                 filling = true;
                 fillSource = snapshotRange(selectedRange());
                 fillTarget = fillSource.range;
@@ -1933,9 +2116,16 @@ APP_JS = r"""
                 rowDrag = event.shiftKey && rowAnchor !== null ? rowAnchor : Number(rowButton.dataset.sheetRowSelect);
                 return;
             }
-            const cell = sheetCellFromTarget(event.target);
-            if (!cell || editing === cell) return;
-            selecting = event.pointerType !== "touch";
+            if (!cell) return;
+            if (pickEnd || (event.pointerType === "touch" && (selectionFocus !== cell || selectionAnchor !== cell))) {
+                event.preventDefault();
+                document.activeElement?.blur();
+                touchTap = { pointer: event.pointerId, cell, extend: pickEnd, x: event.clientX, y: event.clientY };
+                editor.setPointerCapture(event.pointerId);
+                return;
+            }
+            if (editing === cell) return;
+            selecting = true;
             selectCell(cell, event.shiftKey);
         });
         editor.addEventListener("click", event => {
@@ -2095,11 +2285,18 @@ APP_JS = r"""
         editor.addEventListener("click", event => {
             if (event.target.closest("[data-select-all]")) return selectAll();
             const header = event.target.closest("[data-sheet-column-select]");
-            if (header) selectColumn(Number(header.dataset.sheetColumnSelect), event);
+            if (header) {
+                if (pickEnd && columnSelectionAnchor === null) columnSelectionAnchor = coordinates(selectionAnchor).column;
+                selectColumn(Number(header.dataset.sheetColumnSelect), pickEnd ? { shiftKey: true } : event);
+                pickRangeEnd(false);
+            }
             const rowButton = event.target.closest("[data-sheet-row-select]");
             if (rowButton) {
                 const row = Number(rowButton.dataset.sheetRowSelect);
-                selectRows(event.shiftKey && rowAnchor !== null ? rowAnchor : row, row);
+                const first = pickEnd ? rowAnchor ?? coordinates(selectionAnchor).row :
+                    event.shiftKey && rowAnchor !== null ? rowAnchor : row;
+                selectRows(first, row);
+                pickRangeEnd(false);
             }
         });
         undo?.addEventListener("click", () => replay(undoStack, redoStack, "before"));
@@ -2280,6 +2477,7 @@ APP_JS = r"""
             if (step.selector) {
                 currentTarget = document.querySelector(step.selector);
                 if (currentTarget) {
+                    showTools(Boolean(currentTarget.closest(".controls")));
                     currentTarget.scrollIntoView({ block: "center", inline: "nearest" });
                     currentTarget.classList.add("tutorial-tour-target");
                 }
@@ -2434,12 +2632,25 @@ APP_JS = r"""
         return pane?.querySelector(".plot-preview") || null;
     }
 
+    function previewUrl(source) {
+        if (!phoneLayout.matches) return source;
+        const url = new URL(source, window.location.origin);
+        url.searchParams.set("preview", window.innerHeight >= window.innerWidth ? "portrait" : "landscape");
+        return url.href;
+    }
+
+    function refreshPreviews() {
+        for (const image of document.querySelectorAll(".plot-preview[data-live-src]")) {
+            if (!image.closest(".figure-frozen")) image.src = previewUrl(image.dataset.liveSrc);
+        }
+    }
+
     function syncFrozenFigure(paneName) {
         const targetPane = paneName || "figure";
         const frozen = readFrozenFigure(targetPane);
         const preview = figurePreview(targetPane);
         const figureTab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
-        if (preview) preview.src = frozen?.dataUrl || preview.dataset.liveSrc || preview.src;
+        if (preview) preview.src = frozen?.dataUrl || previewUrl(preview.dataset.liveSrc || preview.src);
         document.querySelector("[data-workspace-page='" + targetPane + "']")?.classList.toggle("figure-frozen", Boolean(frozen));
         const anyFrozen = ["figure", "figure-2", "figure-3", "figure-4"].some(function (name) {
             return Boolean(readFrozenFigure(name));
@@ -2547,6 +2758,7 @@ APP_JS = r"""
             sessionStorage.setItem(scrollKey, JSON.stringify({
                 top: controls.scrollTop, tab: document.getElementById("active-tab")?.value,
                 settings: Boolean(document.querySelector(".settings-page.active")),
+                tools: form?.hasAttribute("data-tools"),
             }));
         } catch (_) {}
     }
@@ -2562,7 +2774,10 @@ APP_JS = r"""
             ) && form.contains(document.activeElement);
             if (editing() || body.classList.contains("modal-open")) return;
             if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
-                if (revision === updateRevision) activateWorkspaceTab("data");
+                if (revision === updateRevision) {
+                    showTools(false);
+                    activateWorkspaceTab("data");
+                }
                 return;
             }
             if (revision !== updateRevision || editing() || body.classList.contains("modal-open")) return;
@@ -2687,10 +2902,24 @@ APP_JS = r"""
     });
     document.querySelectorAll(".workspace-tab").forEach(function (button) {
         button.addEventListener("click", function () {
+            showTools(false);
             const name = button.dataset.workspaceTab;
             const matchingPane = openWorkspacePanes.find(function (pane) {
                 return workspacePaneKind(pane) === name;
             });
+            if (phoneLayout.matches && phoneNav) {
+                // Show just the focused pane on phones without discarding other open panes.
+                const target = workspacePaneKind(focusedWorkspacePane) === name ? focusedWorkspacePane : matchingPane || name;
+                const panes = matchingPane ? openWorkspacePanes :
+                    openWorkspacePanes.length > 1 && openWorkspacePanes.length < 4 ? [...openWorkspacePanes, name] : [name];
+                renderWorkspacePanes(panes, target, true);
+                if (name !== "data" && window.figurecheckCommitTable) {
+                    window.figurecheckCommitTable(target, true).then(saved => {
+                        if (!saved) activateWorkspaceTab("data");
+                    });
+                }
+                return;
+            }
             if (openWorkspacePanes.length > 1) {
                 if (matchingPane) {
                     renderWorkspacePanes(openWorkspacePanes, matchingPane, true);
@@ -2734,6 +2963,7 @@ APP_JS = r"""
         button.addEventListener("click", function () { closeWorkspacePane(button.dataset.closeWorkspacePane); });
     });
     const figureTab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
+    document.querySelector("[data-plot-menu]")?.addEventListener("click", openFigureContextMenu);
     figureTab?.addEventListener("contextmenu", openFigureContextMenu);
     figureTab?.addEventListener("keydown", function (event) {
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openFigureContextMenu(event);
@@ -2948,6 +3178,7 @@ APP_JS = r"""
     } else {
         activateWorkspaceTab(requestedWorkspace || savedWorkspace || "figure");
     }
+    setupPhoneLayout();
     const savedStats = (function () { try { return sessionStorage.getItem("figurecheck-stats-tab"); } catch (_) { return null; } })();
     const statsButton = Array.from(document.querySelectorAll(".stats-subtab")).find(button => button.dataset.statsTab === savedStats);
     if (statsButton && !statsButton.closest(".simple-mode .pro-tab")) statsButton.click();
@@ -2964,6 +3195,7 @@ APP_JS = r"""
         const saved = JSON.parse(sessionStorage.getItem(scrollKey) || "null");
         sessionStorage.removeItem(scrollKey);
         if (saved && saved.tab === requestedControl && saved.settings === settingsOpen) {
+            if (saved.tools) showTools(true);
             requestAnimationFrame(function () {
                 document.querySelector(".controls")?.scrollTo(0, saved.top);
             });
@@ -3097,7 +3329,7 @@ def page(
         encoded = encoded.replace("</", "<\\/")
         metadata.append(f'  <script type="application/ld+json">{encoded}</script>')
     metadata_html = "\n".join(metadata)
-    styles = PUBLIC_CSS + GLASS_CSS if lightweight else APP_CSS + PERSISTENCE_CSS + GLASS_CSS + SHEET_CSS
+    styles = PUBLIC_CSS + GLASS_CSS if lightweight else APP_CSS + PERSISTENCE_CSS + GLASS_CSS + SHEET_CSS + PHONE_CSS
     persistence_head = "" if lightweight else persistence_head_html()
     if lightweight:
         footer = f"<script>{PUBLIC_JS}</script>"

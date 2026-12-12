@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ChartScatter, CircleHelp, Columns2, Download, FilePlus2, Files,
   FolderOpen, Highlighter, Redo2, Settings, TableColumnsSplit, TableRowsSplit,
+  ChartNoAxesColumn, Ellipsis, Image, Minus, Plus, SlidersHorizontal, SquareDashedMousePointer, Table2,
   Undo2, X, type LucideIcon } from 'lucide-react';
 import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
 import { GlassLens } from '../vendor/liquid-glass/glass-lens';
@@ -112,6 +113,8 @@ const icons: Record<string, LucideIcon> = {
   'workspace-pane-dialog-close': X, tutorials: CircleHelp, download: Download,
   new: FilePlus2, row: TableRowsSplit, column: TableColumnsSplit,
   chart: ChartScatter, highlight: Highlighter, undo: Undo2, redo: Redo2,
+  minus: Minus, plus: Plus, more: Ellipsis, sheet: Table2, controls: SlidersHorizontal,
+  results: ChartNoAxesColumn, reference: Image, range: SquareDashedMousePointer,
 };
 
 function Material({ host, kind, input }: Layer) {
@@ -215,6 +218,12 @@ function discover() {
     delete input.dataset.fcRange;
     thumb.remove(); rangeUpdates.delete(input);
   }
+  document.querySelectorAll<HTMLElement>('[data-phone-icon]').forEach(host => {
+    const Icon = icons[host.dataset.phoneIcon!];
+    if (!Icon || entries.has(host)) return;
+    remember(host, <Icon aria-hidden="true" size={21} strokeWidth={1.9} />);
+    changed = true;
+  });
   document.querySelectorAll<HTMLElement>('.control-tabs, .workspace-tabs, .stats-subtabs').forEach(host => {
     if (!entries.has(host)) { remember(host, <Lens host={host} />); changed = true; }
   });

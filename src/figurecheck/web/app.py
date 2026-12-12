@@ -957,6 +957,17 @@ def _settings_pairs(settings: WebSettings) -> list[tuple[str, str]]:
     ] + ([("paired_data", "1")] if settings.paired_data else [])
 
 
+def _preview_spec(spec: FigureSpec, query: dict[str, list[str]]) -> FigureSpec:
+    # Size the preview for the available screen, independently of the export.
+    view = _first(query, "preview", "")
+    size = min(spec.font_size, 15)
+    if view == "portrait" and not spec.facet_by_group:
+        return replace(spec, width_px=840, height_px=1080, font_size=size, dpi=180)
+    if view in {"portrait", "landscape"}:
+        return replace(spec, width_px=1200, height_px=760, font_size=size, dpi=150)
+    return replace(spec, width_px=1200, height_px=760, font_size=size, dpi=100)
+
+
 def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = None) -> str:
     pairs: list[tuple[str, str]] = [
         ("sid", sid),
@@ -1789,7 +1800,8 @@ def _data_table_html(
         f"<button class='button compact pro-only' type='button' data-sheet-role='group'>{escape(t('Split by'))}</button>"
         "</div>"
         "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span><i aria-hidden='true'>fx</i>"
-        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Value or formula' aria-label='Selected cell value'></div>"
+        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Value or formula' aria-label='Selected cell value'>"
+        "<button type='button' class='phone-range' data-phone-icon='range' title='Select range' aria-label='Select range' aria-pressed='false'>Range</button></div>"
         "<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr>"
         "<th class='sheet-corner-header'><button type='button' data-select-all title='Select all' aria-label='Select all'></button></th>"
         f"{header}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
@@ -2018,7 +2030,7 @@ def _render_app_page(
         f'<button type="button" data-close-workspace-pane="figure-{number}" '
         f'aria-label="Close Figure {number} pane" title="Close pane">&#215;</button></header>'
         f'<div class="figure-surface"><img class="plot-preview" id="plot-preview-{number}" '
-        f'src="/plot?{query_string}" data-live-src="/plot?{query_string}" '
+        f'data-live-src="/plot?{query_string}" '
         f'alt="Figure preview {number}"></div></section>'
         for number in range(2, 5)
     )
@@ -2237,8 +2249,15 @@ def _render_app_page(
           <span class="workspace-toolbar-spacer"></span>
           <button class="workspace-add-pane" id="workspace-add-pane" type="button" title="{escape(t('Add pane'))}">{escape(t('Add pane'))}</button>
         </nav>
+        <div class="phone-plot-tools" role="toolbar" aria-label="Figure view">
+          <a class="brand-title" href="/" title="FigureCheck home"><img class="brand-mark" src="/favicon.png?v={WEB_VERSION}" alt="">FigureCheck</a>
+          <button type="button" data-phone-icon="minus" data-zoom="out" aria-label="Zoom out" title="Zoom out" disabled></button>
+          <button type="button" data-zoom="reset" aria-label="Fit to screen" title="Fit to screen">100%</button>
+          <button type="button" data-phone-icon="plus" data-zoom="in" aria-label="Zoom in" title="Zoom in"></button>
+          <button type="button" data-phone-icon="more" data-plot-menu aria-label="Figure options" aria-haspopup="menu" title="Figure options"></button>
+        </div>
         <div class="workspace-pane-grid" id="workspace-pane-grid">
-          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" src="/plot?{query_string}" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>
+          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>
           {extra_figure_panes}
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
@@ -2263,6 +2282,13 @@ def _render_app_page(
           <span id="figure-context-status" role="status"></span>
         </div>
       </main>
+      <nav class="phone-nav" aria-label="Workspace">
+        <button type="button" data-phone-view="figure" data-phone-icon="chart">{escape(t('Figure'))}</button>
+        <button type="button" data-phone-view="data" data-phone-icon="sheet">{escape(t('Data table'))}</button>
+        <button type="button" data-phone-view="controls" data-phone-icon="controls">{escape(t('Tools'))}</button>
+        <button type="button" class="pro-only" data-phone-view="reference" data-phone-icon="reference">{escape(t('Reference'))}</button>
+        <button type="button" class="pro-only" data-phone-view="results" data-phone-icon="results">{escape(t('Results'))}</button>
+      </nav>
     </form>
     {tour_html}
     """
@@ -2617,7 +2643,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             output_format = settings.export_format.casefold()
             matplotlib_format = "jpeg" if output_format == "jpeg" else output_format
         else:
-            render_spec = replace(spec, width_px=1200, height_px=760, font_size=min(spec.font_size, 15), dpi=100)
+            render_spec = _preview_spec(spec, query)
             matplotlib_format = "png"
         fig, _ = create_figure(session["df"], render_spec)
         buffer = BytesIO()

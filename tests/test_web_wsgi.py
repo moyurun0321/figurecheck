@@ -47,8 +47,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.6.0",
-        "build": "20261212-175853",
+        "version": "1.7.0",
+        "build": "20261212-183051",
     }
 
 
@@ -319,7 +319,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.6.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.7.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -439,6 +439,21 @@ def test_production_blank_table_can_be_created_and_edited_without_upload():
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
+def test_phone_preview_dimensions_do_not_change_exports():
+    sid = "phone-preview"
+    SESSIONS[sid] = {"df": pd.DataFrame({"X": [1, 2, 3], "Y": [3, 5, 7]}), "filename": "test.csv"}
+    for route, view, expected in [
+        ("plot", "portrait", (840, 1080)),
+        ("plot", "landscape", (1200, 760)),
+        ("download", "portrait", (1400, 900)),
+    ]:
+        status, _, png = _request(
+            f"/{route}?sid={sid}&x_col=X&y_col=Y&preview={view}&width_px=1400&height_px=900&export_dpi=100"
+        )
+        assert status == "200 OK"
+        assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == expected
+
+
 def test_production_outlier_removal_matches_string_and_numeric_row_labels():
     sid = "remove-outlier-test"
     SESSIONS[sid] = {
@@ -530,7 +545,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.6.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.7.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

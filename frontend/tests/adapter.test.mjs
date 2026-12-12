@@ -201,10 +201,66 @@ test('Enter advances a cell and only table POSTs include formulas and values', a
   } finally { await page.close(); }
 });
 
+test('phone navigation, two-finger magnification, zoom bounds and reset', async () => {
+  const page = await fixture(`<form id="figure-form">
+    <div class="workspace-tabs">
+      <button type="button" class="workspace-tab" data-workspace-tab="figure">Figure</button>
+      <button type="button" class="workspace-tab" data-workspace-tab="data">Table</button>
+    </div>
+    <nav class="phone-nav">
+      <button type="button" data-phone-view="figure">Figure</button>
+      <button type="button" data-phone-view="data">Sheet</button>
+      <button type="button" data-phone-view="controls">Tools</button>
+    </nav>
+    <div class="phone-plot-tools">
+      <button type="button" data-zoom="out"></button><button type="button" data-zoom="reset">100%</button>
+      <button type="button" data-zoom="in"></button>
+    </div>
+    <section class="workspace-page figure-workspace" data-workspace-page="figure">
+      <div class="figure-surface"><img class="plot-preview" data-live-src="/plot?sid=test"></div>
+    </section>
+    <section class="workspace-page" data-workspace-page="data"></section>
+  </form>`);
+  const {window,document} = page;
+  try {
+    window.happyDOM.setViewport({width:390,height:844});
+    // Happy DOM treats comma-separated media queries as AND instead of OR.
+    const media = window.matchMedia.bind(window);
+    window.matchMedia = query => media(query.split(',')[0]);
+    window.eval(appJS);
+    const view = name => document.querySelector(`[data-phone-view="${name}"]`);
+    view('controls').click();
+    assert.equal(document.querySelector('form').hasAttribute('data-tools'), true);
+    view('data').click();
+    assert.equal(view('data').getAttribute('aria-current'), 'page');
+    view('figure').click();
+    assert.equal(document.querySelector('form').hasAttribute('data-tools'), false);
+    const surface = document.querySelector('.figure-surface');
+    surface.setPointerCapture = () => {};
+    const point = (type, id, x) => surface.dispatchEvent(new window.PointerEvent(type, {
+      pointerType:'touch', pointerId:id, clientX:x, clientY:80, button:0,
+    }));
+    const reset = document.querySelector('[data-zoom=reset]');
+    point('pointerdown', 1, 20);
+    point('pointerdown', 2, 50);
+    point('pointermove', 2, 80);
+    assert.equal(reset.textContent, '200%');
+    point('pointermove', 2, 380);
+    assert.equal(reset.textContent, '800%');
+    point('pointercancel', 2, 380);
+    point('pointerup', 1, 20);
+    reset.click();
+    assert.equal(reset.textContent, '100%');
+    assert.ok(document.querySelector('[data-zoom=out]').disabled);
+    assert.match(surface.querySelector('img').src, /preview=portrait/);
+  } finally { await page.close(); }
+});
+
 test('spreadsheet growth, block undo and queued saves preserve the latest edit', async () => {
   const page = await fixture(`<form id="figure-form"><div class="table-editor" data-total-rows="1" data-row-limit="30" data-next-row="1">
     <button type="button" data-icon="undo">Undo</button><button type="button" data-icon="redo">Redo</button>
     <span id="table-inline-error" hidden></span><span id="sheet-summary"></span>
+    <button type="button" class="phone-range">Range</button>
     <div class="table-wrap"><table class="data-table"><thead><tr><th></th>
     ${['X', 'Y', ''].map((name, i) => `<th data-sheet-column-header="${i}"><button type="button" data-sheet-column-select="${i}">
       <span class="sheet-column-letter">A</span></button><input class="table-header-input" value="${name}"></th>`).join('')}
@@ -248,6 +304,22 @@ test('spreadsheet growth, block undo and queued saves preserve the latest edit',
     assert.equal(await saving, true);
     assert.equal(await queued, true);
     assert.equal(posts[1].getAll('table_cell').at(-1), '42');
+    const editor = document.querySelector('.table-editor');
+    editor.setPointerCapture = () => {};
+    const pointer = (element, type) => element.dispatchEvent(new window.PointerEvent(type, {
+      pointerId: 10, pointerType: 'touch', button: 0, bubbles: true, cancelable: true,
+    }));
+    pointer(first, 'pointerdown');
+    pointer(editor, 'pointerup');
+    const range = document.querySelector('.phone-range');
+    range.click();
+    pointer(last, 'pointerdown');
+    pointer(editor, 'pointercancel');
+    assert.equal(document.querySelector('#sheet-summary').textContent, '');
+    pointer(last, 'pointerdown');
+    pointer(editor, 'pointerup');
+    assert.match(document.querySelector('#sheet-summary').textContent, /Count 112/);
+    assert.equal(range.getAttribute('aria-pressed'), 'false');
     const rowButton = i => document.querySelector(`[data-sheet-row-select="${i}"]`);
     rowButton(1).dispatchEvent(new window.MouseEvent('pointerdown', {bubbles:true, buttons:1}));
     rowButton(3).dispatchEvent(new window.MouseEvent('pointerover', {bubbles:true, buttons:1}));
