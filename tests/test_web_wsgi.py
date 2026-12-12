@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 import pandas as pd
 
-from figurecheck.web.app import SESSIONS
+from figurecheck.web.app import SESSIONS, _pack_rows, _sheet_rows
 from figurecheck.web.science_guides import science_guide_slugs, science_image_paths
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_practice, tutorial_slugs
 from figurecheck.web.tools import tool_slugs
@@ -47,8 +47,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.5.4",
-        "build": "20261212-170703",
+        "version": "1.6.0",
+        "build": "20261212-175853",
     }
 
 
@@ -319,7 +319,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.5.4-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.6.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -530,7 +530,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.5.4-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.6.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -646,6 +646,72 @@ def test_production_table_autosave_returns_json_and_preserves_last_valid_table()
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert "divides by zero" in json.loads(payload)["error"]
     pd.testing.assert_frame_equal(SESSIONS[sid]["df"], accepted)
+
+
+def test_sheet_growth_preserves_ids_and_returns_formula_values():
+    sid = "sheet-growth"
+    SESSIONS[sid] = {
+        "df": pd.DataFrame({"X": [1], "Y": [2]}, index=[3]),
+        "removed_outliers": pd.DataFrame({"X": [5], "Y": [6]}, index=[4]),
+    }
+    body = urlencode({
+        "sid": sid, "x_col": "X", "y_col": "Y", "title": "Y vs X",
+        "x_label": "Time (s)", "y_label": "Y",
+        "table_column": ["Time", "Height", "", "Signal", ""],
+        "table_row_position": ["0", "1", "2"],
+        "table_cell": ["1", "2", "", "4", "", "2", "4", "", "8", "", "3", "6", "=SUM(B1:B3)", "12", ""],
+    }, doseq=True).encode()
+    status, _, payload = _request("/table/autosave", method="POST", body=body)
+    assert status == "200 OK"
+    result = json.loads(payload)
+    assert result["columns"] == ["Time", "Height", "Column C", "Signal"]
+    assert result["results"] == [[2, 2, "12.0"]]
+    assert result["rows"] == 3
+    query = parse_qs(urlparse(result["location"]).query)
+    assert query["title"] == ["Height vs Time"]
+    assert query["x_label"] == ["Time (s)"]
+    assert query["y_label"] == ["Height"]
+    assert list(SESSIONS[sid]["df"].index) == [3, 5, 6]
+    assert list(SESSIONS[sid]["removed_outliers"].index) == [4]
+    before = SESSIONS[sid]["df"].copy()
+    status, _, _ = _request("/table/autosave", method="POST", body=body.replace(
+        b"table_row_position=2", b"table_row_position=250"
+    ))
+    assert status == "400 Bad Request"
+    pd.testing.assert_frame_equal(SESSIONS[sid]["df"], before)
+
+
+def test_large_row_selections_have_short_urls_and_keep_exact_ids():
+    keys = tuple(str(i) for i in range(250))
+    encoded = _pack_rows(keys)
+    assert encoded == "[[0,249]]"
+    assert _sheet_rows({"plot_rows": [encoded]}, "plot_rows") == keys
+    mixed = ("003", "1", "2", "4", "label", "7", "8", "9")
+    assert _sheet_rows({"marked_rows": [_pack_rows(mixed)]}, "marked_rows") == mixed
+
+
+def test_plot_rows_affects_graph_and_exports_but_not_table_or_saved_project():
+    sid = "selected-plot"
+    df = pd.DataFrame({"X": [1, 2, 3, 4], "Y": [2, 4, 6, 10001]}, index=[5, 10, 20, 30])
+    SESSIONS[sid] = {"df": df, "filename": "selected.csv"}
+    query = urlencode({
+        "sid": sid, "plot_rows": "[5,10,20]", "marked_rows": "[10,20]",
+        "x_col": "X", "y_col": "Y", "fit_model": "Linear",
+    })
+    status, _, html = _request("/?" + query)
+    assert status == "200 OK"
+    assert b"Plotting 3 of 4 rows" in html and b"Row 4, Y" in html
+    assert b"plot_rows=%5B5%2C10%2C20%5D" in html
+    assert b"marked_rows=%5B10%2C20%5D" in html
+    status, _, code = _request("/code?" + query)
+    assert status == "200 OK"
+    assert b"10001" not in code
+    status, _, payload = _request("/project.json?" + query)
+    assert status == "200 OK"
+    project = json.loads(payload)
+    assert "10001" in project["table_json"]
+    assert project["query"]["plot_rows"] == ["[5,10,20]"]
+    pd.testing.assert_frame_equal(SESSIONS[sid]["df"], df)
 
 
 def test_production_project_package_restores_after_original_session_is_gone():

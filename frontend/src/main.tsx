@@ -1,8 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, CircleHelp, Columns2, Download, FilePlus2, Files,
-  FolderOpen, Plus, Settings, X, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ChartScatter, CircleHelp, Columns2, Download, FilePlus2, Files,
+  FolderOpen, Highlighter, Redo2, Settings, TableColumnsSplit, TableRowsSplit,
+  Undo2, X, type LucideIcon } from 'lucide-react';
 import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
 import { GlassLens } from '../vendor/liquid-glass/glass-lens';
 import { getGlassEngine } from '../vendor/liquid-glass/engine';
@@ -109,7 +110,8 @@ const icons: Record<string, LucideIcon> = {
   'saves-button': Files, 'startup-saves-button': FolderOpen, 'settings-button': Settings,
   'settings-back': ArrowLeft, 'workspace-add-pane': Columns2, 'close-saves-button': X,
   'workspace-pane-dialog-close': X, tutorials: CircleHelp, download: Download,
-  new: FilePlus2, row: Plus,
+  new: FilePlus2, row: TableRowsSplit, column: TableColumnsSplit,
+  chart: ChartScatter, highlight: Highlighter, undo: Undo2, redo: Redo2,
 };
 
 function Material({ host, kind, input }: Layer) {

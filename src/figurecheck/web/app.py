@@ -114,6 +114,7 @@ LEGEND_LOCATIONS = (
 )
 DEFAULT_MAX_UPLOAD_MB = 25
 TABLE_PREVIEW_ROWS = 250
+TABLE_GROWTH_CELLS = 12000
 
 
 def _max_upload_bytes() -> int:
@@ -278,12 +279,13 @@ def _restore_web_session(payload: object) -> tuple[str, str]:
     return sid, location
 
 
-def _unique_row_index(df: pd.DataFrame) -> int:
-    existing = {str(index) for index in df.index}
-    candidate = 0
-    while str(candidate) in existing:
-        candidate += 1
-    return candidate
+def _next_row_index(df: pd.DataFrame, removed: pd.DataFrame | None = None) -> int:
+    # A restored outlier must never share a row ID with a freshly entered point.
+    return 1 + max(
+        (int(key) for frame in (df, removed) if frame is not None
+         for key in frame.index if str(key).isdecimal()),
+        default=-1,
+    )
 
 
 def _unique_column_name(df: pd.DataFrame, preferred: str) -> str:
@@ -302,10 +304,11 @@ def _updated_table_from_query(
     existing_formulas: dict[tuple[str, str], str] | None = None,
     *,
     preserve_blank_rows: bool = False,
+    removed: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, str], dict[tuple[str, str], str]]:
     column_names = [name.strip() for name in query.get("table_column", [])]
     original_column_count = len(df.columns)
-    if len(column_names) not in {original_column_count, original_column_count + 1}:
+    if len(column_names) < original_column_count:
         raise ValueError("The table columns changed unexpectedly. Reload the page and try again.")
 
     row_positions = query.get("table_row_position", [])
@@ -314,20 +317,30 @@ def _updated_table_from_query(
     if len(cells) != expected_cells:
         raise ValueError("Some edited table cells were missing. Reload the page and try again.")
 
-    if len(column_names) == original_column_count + 1:
-        new_values = cells[original_column_count:: len(column_names)]
-        new_column_used = bool(column_names[-1]) or any(value.strip() for value in new_values)
-        if new_column_used:
-            if not column_names[-1]:
-                letter = _spreadsheet_column_name(original_column_count)
-                column_names[-1] = _unique_column_name(df, f"Column {letter}")
-        else:
-            cells = [
-                value
-                for position, value in enumerate(cells)
-                if position % len(column_names) != original_column_count
-            ]
-            column_names.pop()
+    width = len(column_names)
+    if width > original_column_count:
+        # Keep interior columns so pasted formula references do not shift.
+        used = original_column_count
+        for column in range(original_column_count, width):
+            if column_names[column] or any(value.strip() for value in cells[column::width]):
+                used = column + 1
+        if (used - original_column_count) * max(1, len(df)) > max(TABLE_GROWTH_CELLS, len(df)):
+            raise ValueError("Too many new cells. Import the complete spreadsheet as a file instead.")
+        if used < width:
+            cells = [value for i, value in enumerate(cells) if i % width < used]
+            column_names = column_names[:used]
+        taken = set(column_names)
+        for column in range(original_column_count, used):
+            if column_names[column]:
+                continue
+            base = f"Column {_spreadsheet_column_name(column)}"
+            name = base
+            suffix = 2
+            while name in taken:
+                name = f"{base} {suffix}"
+                suffix += 1
+            column_names[column] = name
+            taken.add(name)
 
     if any(not name for name in column_names):
         raise ValueError("Every used table column needs a name.")
@@ -340,11 +353,17 @@ def _updated_table_from_query(
             position = int(value)
         except ValueError as exc:
             raise ValueError("A table row could not be identified.") from exc
-        if position < 0 or position >= len(df):
+        if position < 0 or position >= TABLE_PREVIEW_ROWS:
             raise ValueError("A table row is no longer available. Reload the page and try again.")
         positions.append(position)
     if len(set(positions)) != len(positions):
         raise ValueError("The edited table contains duplicate rows.")
+    if not positions or positions != list(range(len(positions))):
+        raise ValueError("The sheet changed. Reopen the table before saving these cells.")
+    if len(positions) > len(df):
+        first = _next_row_index(df, removed)
+        rows = range(first, first + len(positions) - len(df))
+        df = df.reindex([*df.index, *rows])
 
     records = [
         cells[offset : offset + len(column_names)]
@@ -379,7 +398,7 @@ def _updated_table_from_query(
 
     action = _first(query, "table_action", "apply")
     if action == "add_row":
-        new_index = _unique_row_index(updated)
+        new_index = _next_row_index(updated, removed)
         new_row = pd.DataFrame(
             {column: [np.nan] for column in updated.columns},
             index=[new_index],
@@ -451,6 +470,16 @@ def _clean_table_query(
     ):
         if key in cleaned:
             cleaned[key] = [rename_map.get(value, value) for value in cleaned[key]]
+    old_x, old_y = _first(query, "x_col"), _first(query, "y_col")
+    new_x, new_y = _first(cleaned, "x_col"), _first(cleaned, "y_col")
+    if old_x and old_y and (old_x, old_y) != (new_x, new_y):
+        for field, previous, current in (
+            ("x_label", old_x, new_x),
+            ("y_label", old_y, new_y),
+            ("title", f"{old_y} vs {old_x}", f"{new_y} vs {new_x}"),
+        ):
+            if _first(query, field) == previous:
+                cleaned[field] = [current]
     cleaned["workspace"] = ["data"]
     return cleaned
 
@@ -469,6 +498,7 @@ def _apply_table_query(
         query,
         session.get("table_formulas"),
         preserve_blank_rows=preserve_blank_rows,
+        removed=session.get("removed_outliers"),
     )
     session["df"] = updated
     session["table_formulas"] = formulas
@@ -478,6 +508,22 @@ def _apply_table_query(
         [(key, value) for key, values in clean_query.items() for value in values]
     )
     return session, clean_query, location, rename_map
+
+
+def _save_sheet(query: dict[str, list[str]]) -> bytes:
+    session, _, location, renames = _apply_table_query(query, preserve_blank_rows=True)
+    df = session["df"]
+    # Send only computed values, never a replacement for the focused editor.
+    positions = {str(key): i for i, key in enumerate(df.index[:TABLE_PREVIEW_ROWS])}
+    results = [
+        (positions[key], int(df.columns.get_loc(column)), str(df.at[df.index[positions[key]], column]))
+        for key, column in session["table_formulas"]
+        if key in positions and column in df.columns
+    ]
+    return json.dumps({
+        "ok": True, "location": location, "renames": renames, "results": results,
+        "columns": df.columns.map(str).tolist(), "numeric": numeric_columns(df), "rows": len(df),
+    }).encode("utf-8")
 
 
 def _table_error_location(
@@ -694,6 +740,49 @@ def _default_spec(df: pd.DataFrame, filename: str | None) -> FigureSpec:
         )
 
 
+def _pack_rows(keys: tuple[str, ...]) -> str:
+    """Keep contiguous numeric selections short enough for graph and export URLs."""
+    packed: list[str | int | list[int]] = []
+    for key in keys:
+        if not key.isdecimal() or len(key) > 15 or str(int(key)) != key:
+            packed.append(key)
+            continue
+        number = int(key)
+        last = packed[-1] if packed else None
+        if isinstance(last, list) and last[1] + 1 == number:
+            last[1] = number
+        elif isinstance(last, int) and last + 1 == number:
+            packed[-1] = [last, number]
+        else:
+            packed.append(number)
+    return json.dumps(packed, separators=(",", ":"))
+
+
+def _sheet_rows(query: dict[str, list[str]], key: str) -> tuple[str, ...]:
+    try:
+        values = json.loads(_first(query, key, "[]"))
+    except ValueError:
+        return ()
+    if not isinstance(values, list):
+        return ()
+    keys = []
+    for value in values:
+        if isinstance(value, (str, int)):
+            keys.append(str(value))
+        elif isinstance(value, list) and len(value) == 2 and all(isinstance(i, int) for i in value):
+            start, end = value
+            if start <= end and end - start < TABLE_PREVIEW_ROWS:
+                keys.extend(str(i) for i in range(start, end + 1))
+        if len(keys) > TABLE_PREVIEW_ROWS:
+            raise ValueError("Select at most 250 rows.")
+    return tuple(keys)
+
+
+def _plot_rows(df: pd.DataFrame, query: dict[str, list[str]]) -> pd.DataFrame:
+    selected = _sheet_rows(query, "plot_rows")
+    return df.loc[df.index.map(str).isin(selected)] if selected else df
+
+
 def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: str | None = None) -> FigureSpec:
     cols = numeric_columns(df)
     all_cols = [str(column) for column in df.columns]
@@ -839,7 +928,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         selected_outlier_rows=tuple(query.get("selected_outlier_rows", [])),
         excluded_fit_rows=tuple(dict.fromkeys(query.get("excluded_fit_rows", []))),
         excluded_fit_color=_first(query, "excluded_fit_color", default_spec.excluded_fit_color),
-        table_highlight_rows=tuple(query.get("table_highlight_rows", [])),
+        table_highlight_rows=_sheet_rows(query, "marked_rows") or tuple(query.get("table_highlight_rows", [])),
         data_color=_first(query, "data_color", "#1f77b4"),
         fit_color=_first(query, "fit_color"),
         outlier_color=_first(query, "outlier_color", "#d62728"),
@@ -930,7 +1019,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     pairs.extend(("hidden_series", value) for value in spec.hidden_series)
     pairs.extend(("selected_outlier_rows", value) for value in spec.selected_outlier_rows)
     pairs.extend(("excluded_fit_rows", value) for value in spec.excluded_fit_rows)
-    pairs.extend(("table_highlight_rows", value) for value in spec.table_highlight_rows)
+    if spec.table_highlight_rows:
+        pairs.append(("marked_rows", _pack_rows(spec.table_highlight_rows)))
     for key, enabled in [
         ("force_fit_point", spec.force_fit_point),
         ("force_fit_slope", spec.force_fit_slope),
@@ -1592,6 +1682,7 @@ def _data_table_html(
     spec: FigureSpec,
     formulas: dict[tuple[str, str], str] | None = None,
     translate_text: Any | None = None,
+    next_row: int | None = None,
 ) -> str:
     t = translate_text or (lambda text: text)
     preview = df.head(TABLE_PREVIEW_ROWS)
@@ -1633,10 +1724,11 @@ def _data_table_html(
         f"aria-label='{escape(t('Select column'), quote=True)} {new_column_letter}'>"
         f"<span class='sheet-column-letter'>{new_column_letter}</span></button>"
         "<input class='table-header-input' type='text' data-table-name='table_column' data-no-auto='true' "
-        "value='' placeholder='New column' aria-label='New column name'></th>"
+        f"value='' aria-label='Column {new_column_position + 1} name'></th>"
     )
     header = "".join(header_parts)
-    selected = set(spec.table_highlight_rows)
+    if next_row is None:
+        next_row = _next_row_index(df)
     rows = []
     for position, (index, row) in enumerate(preview.iterrows()):
         row_label = str(index)
@@ -1658,16 +1750,12 @@ def _data_table_html(
             "<td class='sheet-cell sheet-new-column'><input class='table-cell-input' type='text' "
             "data-table-name='table_cell' data-no-auto='true' value='' data-sheet-cell "
             f"data-sheet-row='{position}' data-sheet-column='{new_column_position}' "
-            f"aria-label='Row {position + 1}, new column'>"
+            f"aria-label='Row {position + 1}, {new_column_letter}'>"
             "<span class='sheet-fill-handle' data-fill-handle draggable='true' aria-hidden='true'></span></td>"
         )
         cells = "".join(cell_html)
         rows.append(
-            "<tr>"
-            f"<td class='sheet-highlight-cell'><input type='checkbox' name='table_highlight_rows' value='{escape(row_label, quote=True)}'"
-            f"{_checked_attr(row_label in selected)} data-no-auto='true' "
-            f"title='{escape(t('Highlight this row on the figure'), quote=True)}' "
-            f"aria-label='{escape(t('Highlight row'), quote=True)} {position + 1}'></td>"
+            f"<tr data-row-id='{escape(row_label, quote=True)}'>"
             f"<th class='sheet-row-header' scope='row' title='Source row: {escape(row_label, quote=True)}'>"
             f"<button type='button' data-sheet-row-select='{position}' aria-label='Select row {position + 1}'>{position + 1}</button>"
             f"<input type='hidden' data-table-name='table_row_position' "
@@ -1677,26 +1765,35 @@ def _data_table_html(
     if len(df) > len(preview):
         note = f"<p class='note'>Showing the first {len(preview):,} of {len(df):,} rows.</p>"
     return (
-        "<div class='table-editor'>"
+        f"<div class='table-editor' data-row-limit='{TABLE_PREVIEW_ROWS}' data-growth-limit='{TABLE_GROWTH_CELLS}' "
+        f"data-next-row='{next_row}' data-total-rows='{len(df)}'>"
+        f"<input type='hidden' name='marked_rows' value='{escape(_pack_rows(spec.table_highlight_rows), quote=True)}'>"
         "<div class='table-toolbar' role='toolbar' aria-label='Spreadsheet actions'>"
-        "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
-        "name='table_action' value='add_row' data-table-submit data-icon='row' title='Add a row'>Add row</button>"
+        "<button class='icon-button' type='button' data-icon='undo' title='Undo' aria-label='Undo' disabled>Undo</button>"
+        "<button class='icon-button' type='button' data-icon='redo' title='Redo' aria-label='Redo' disabled>Redo</button>"
+        "<button class='icon-button' type='button' data-icon='row' title='Add row' aria-label='Add row'>Add row</button>"
+        "<button class='icon-button' type='button' data-icon='column' title='Add column' aria-label='Add column'>Add column</button>"
+        "<span class='sheet-divider'></span>"
+        "<button class='button compact' type='button' data-icon='highlight' data-mark-rows aria-pressed='false' title='Highlight selected rows on the figure'>Highlight</button>"
+        "<button class='button compact primary' type='button' data-icon='chart' data-sheet-role='chart' title='Plot the selected range'>"
+        f"{escape(t('Make chart'))}</button>"
         "<span class='table-toolbar-spacer'></span><span class='table-inline-error' id='table-inline-error' role='alert' hidden></span>"
         "<span class='table-save-state' id='table-save-state' role='status'>Saved automatically</span>"
         "</div>"
         "<div class='sheet-column-actions' id='sheet-column-actions' role='toolbar' aria-label='Graph column actions' hidden>"
         f"<strong id='sheet-column-selection'>{escape(t('Select column headers to build the graph'))}</strong>"
-        f"<button class='button compact primary' type='button' data-sheet-role='chart'>{escape(t('Make chart'))}</button>"
         f"<button class='button compact' type='button' data-sheet-role='x'>{escape(t('Set as X'))}</button>"
         f"<button class='button compact' type='button' data-sheet-role='y'>{escape(t('Set as Y'))}</button>"
         f"<button class='button compact' type='button' data-sheet-role='series'>{escape(t('Add series'))}</button>"
         f"<button class='button compact' type='button' data-sheet-role='uncertainty'>{escape(t('Use as uncertainty'))}</button>"
         f"<button class='button compact pro-only' type='button' data-sheet-role='group'>{escape(t('Split by'))}</button>"
         "</div>"
-        "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span>"
-        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Enter a value or formula, such as =AVERAGE(A1:A5)' aria-label='Selected cell value'></div>"
-        f"<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr><th class='sheet-highlight-header' title='{escape(t('Highlight rows on the figure'), quote=True)}'>{escape(t('Highlight'))}</th><th class='sheet-corner-header'></th>{header}</tr>"
-        f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
+        "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span><i aria-hidden='true'>fx</i>"
+        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Value or formula' aria-label='Selected cell value'></div>"
+        "<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr>"
+        "<th class='sheet-corner-header'><button type='button' data-select-all title='Select all' aria-label='Select all'></button></th>"
+        f"{header}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        f"<div class='sheet-footer'>{note}<span id='sheet-summary'></span></div></div>"
     )
 
 
@@ -1801,6 +1898,14 @@ def _render_app_page(
     def t(text: str) -> str:
         return translate(text, settings.language)
 
+    sheet = df
+    df = _plot_rows(sheet, query)
+    row_ids = _sheet_rows(query, "plot_rows")
+    row_filter = (
+        f'<div class="sheet-filter"><span>Plotting {len(df):,} of {len(sheet):,} rows</span>'
+        '<button type="button" class="button compact" data-clear-plot>Show all rows</button></div>'
+        if row_ids else ""
+    )
     choices = _series_choices(df, spec)
     current_token = _current_series_token(spec)
     if choices and current_token not in {choice.token for choice in choices}:
@@ -1817,8 +1922,8 @@ def _render_app_page(
     figure_download_name = f"figurecheck-v{WEB_VERSION}-figure.{image_extension}"
     code_download_name = f"figurecheck-v{WEB_VERSION}-plot.py"
     stats_download_name = f"figurecheck-v{WEB_VERSION}-statistics.csv"
-    cols = numeric_columns(df)
-    all_cols = [str(column) for column in df.columns]
+    cols = numeric_columns(sheet)
+    all_cols = [str(column) for column in sheet.columns]
     fit_summary, fit = _fit_summary(df, spec)
     fit_check, fit_state = _fit_check_text(df, spec)
     stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(df, spec, fit)
@@ -1833,6 +1938,8 @@ def _render_app_page(
             ),
         )
     query_string = _query_from_spec(sid, spec, settings)
+    if row_ids:
+        query_string += "&" + urlencode({"plot_rows": _pack_rows(row_ids)})
     removed_outliers = _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
     findings_html = _review_html(df, spec)
@@ -1921,6 +2028,7 @@ def _render_app_page(
       <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
       <input type="hidden" name="settings_present" value="1">
       <input type="hidden" name="series_visibility_present" value="1">
+      <input type="hidden" name="plot_rows" value="{escape(_pack_rows(row_ids), quote=True)}">
       <input type="hidden" name="active_tab" id="active-tab" value="{escape(settings.active_tab, quote=True)}">
       <input type="hidden" name="workspace" id="active-workspace" value="{escape(requested_workspace, quote=True)}">
       <aside class="controls">
@@ -1937,6 +2045,7 @@ def _render_app_page(
           </nav>
           </header>
 
+          {row_filter}
           <section class="control-page" data-page="data">
             <a class="button primary" href="/">{escape(t('Open data file'))}</a>
             <button class="button pro-only" id="reference-button" type="button">{escape(t('Open reference graph PNG'))}</button>
@@ -2113,7 +2222,7 @@ def _render_app_page(
           </section>
 
           <div class="fit-card">{fit_summary}</div>
-          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><span>{len(df):,} rows, {len(df.columns):,} columns</span></div>
+          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><span data-table-size>{len(sheet):,} rows, {len(sheet.columns):,} columns</span></div>
         </div>
       </aside>
 
@@ -2131,7 +2240,7 @@ def _render_app_page(
         <div class="workspace-pane-grid" id="workspace-pane-grid">
           <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" src="/plot?{query_string}" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>
           {extra_figure_panes}
-          <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(df, spec, table_formulas, t)}</section>
+          <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
           <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div style="width:100%">{comparison}</div></section>
         </div>
@@ -2424,13 +2533,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
 
     def _handle_table_autosave(self, body: bytes) -> None:
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        _, _, location, rename_map = _apply_table_query(query, preserve_blank_rows=True)
-        self._send_bytes(
-            json.dumps(
-                {"ok": True, "location": location, "renames": rename_map}
-            ).encode("utf-8"),
-            "application/json; charset=utf-8",
-        )
+        self._send_bytes(_save_sheet(query), "application/json; charset=utf-8")
 
     def _handle_reference_upload(self, query: dict[str, list[str]], body: bytes) -> None:
         sid = _first(query, "sid")
@@ -2505,7 +2608,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         if not session:
             raise ValueError("The data session has expired. Open the data file again.")
         spec = _spec_from_query(session["df"], query, session.get("filename"))
-        return session, spec, _settings_from_query(query, session)
+        return {**session, "df": _plot_rows(session["df"], query)}, spec, _settings_from_query(query, session)
 
     def _handle_plot(self, query: dict[str, list[str]], download: bool) -> None:
         session, spec, settings = self._session_spec(query)

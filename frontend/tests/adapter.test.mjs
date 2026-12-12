@@ -196,13 +196,72 @@ test('Enter advances a cell and only table POSTs include formulas and values', a
     assert.deepEqual(requests, [{ url: '/table/autosave', method: 'POST', cells: ['=1+2', '42'] }]);
     assert.equal(first.value, '3', 'saving must not overwrite the displayed formula result');
     assert.equal(new window.FormData(form).has('table_cell'), false, 'no cells in graph URLs');
-    const addRow = new window.Event('formdata');
-    addRow.formData = new window.FormData();
-    addRow.formData.set('table_action', 'add_row');
-    form.dispatchEvent(addRow);
-    assert.deepEqual([...addRow.formData.getAll('table_cell')], ['=1+2', '42']);
     await delay(500);
     assert.equal(submits, 0);
+  } finally { await page.close(); }
+});
+
+test('spreadsheet growth, block undo and queued saves preserve the latest edit', async () => {
+  const page = await fixture(`<form id="figure-form"><div class="table-editor" data-total-rows="1" data-row-limit="30" data-next-row="1">
+    <button type="button" data-icon="undo">Undo</button><button type="button" data-icon="redo">Redo</button>
+    <span id="table-inline-error" hidden></span><span id="sheet-summary"></span>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th></th>
+    ${['X', 'Y', ''].map((name, i) => `<th data-sheet-column-header="${i}"><button type="button" data-sheet-column-select="${i}">
+      <span class="sheet-column-letter">A</span></button><input class="table-header-input" value="${name}"></th>`).join('')}
+    </tr></thead><tbody><tr data-row-id="0"><th><button type="button">1</button><input type="hidden"></th>
+    ${[0,1,2].map(i => `<td class="sheet-cell"><input data-sheet-cell data-sheet-row="0" data-sheet-column="${i}"></td>`).join('')}
+    </tr></tbody></table></div></div></form>`);
+  const { window, document } = page;
+  try {
+    const posts = [];
+    let finish;
+    window.fetch = async (_, request) => {
+      posts.push(new URLSearchParams(request.body));
+      if (posts.length === 1) await new Promise(resolve => { finish = resolve; });
+      return {ok:true, json:async () => ({ok:true, renames:{}})};
+    };
+    window.eval(appJS);
+    const first = document.querySelector('[data-sheet-cell]');
+    function paste(text) {
+      const event = new window.Event('paste', { bubbles:true, cancelable:true });
+      event.clipboardData = { getData: () => text };
+      first.dispatchEvent(event);
+    }
+    first.focus();
+    paste('Time\tValue\tError\tTrial\n' + Array(28).fill('1\t2\t3\t4').join('\n'));
+    const last = document.querySelector('[data-sheet-row="27"][data-sheet-column="3"]');
+    assert.equal(last.value, '4');
+    assert.match(document.querySelector('#sheet-summary').textContent, /Count 112/);
+    document.querySelector('[data-icon="undo"]').click();
+    assert.equal(last.value, '');
+    assert.equal(first.value, '');
+    document.querySelector('[data-icon="redo"]').click();
+    assert.equal(first.value, '1');
+    const saving = window.figurecheckSaveTableOnly();
+    assert.deepEqual(posts[0].getAll('table_column'), ['Time','Value','Error','Trial']);
+    assert.equal(posts[0].getAll('table_cell').length, 112);
+    last.focus(); last.value = '42';
+    last.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const queued = window.figurecheckSaveTableOnly();
+    assert.equal(posts.length, 1);
+    finish();
+    assert.equal(await saving, true);
+    assert.equal(await queued, true);
+    assert.equal(posts[1].getAll('table_cell').at(-1), '42');
+    const rowButton = i => document.querySelector(`[data-sheet-row-select="${i}"]`);
+    rowButton(1).dispatchEvent(new window.MouseEvent('pointerdown', {bubbles:true, buttons:1}));
+    rowButton(3).dispatchEvent(new window.MouseEvent('pointerover', {bubbles:true, buttons:1}));
+    rowButton(3).dispatchEvent(new window.MouseEvent('pointerup', {bubbles:true}));
+    assert.match(document.querySelector('#sheet-summary').textContent, /Count 12 /);
+    rowButton(1).dispatchEvent(new window.KeyboardEvent('keydown', {key:'Delete', bubbles:true}));
+    assert.equal(document.querySelector('[data-sheet-row="2"][data-sheet-column="0"]').value, '');
+    assert.equal(first.value, '1');
+    rowButton(1).dispatchEvent(new window.KeyboardEvent('keydown', {key:'z', ctrlKey:true, bubbles:true}));
+    assert.equal(document.querySelector('[data-sheet-row="2"][data-sheet-column="0"]').value, '1');
+    first.focus();
+    paste(Array(31).fill('99').join('\n'));
+    assert.equal(first.value, '1');
+    assert.match(document.querySelector('#table-inline-error').textContent, /Nothing was pasted/);
   } finally { await page.close(); }
 });
 

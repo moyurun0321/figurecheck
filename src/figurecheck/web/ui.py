@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
-from figurecheck.web.appearance import GLASS_CSS
+from figurecheck.web.appearance import GLASS_CSS, SHEET_CSS
 from figurecheck.web.persistence_ui import (
     PERSISTENCE_CSS,
     PERSISTENCE_JS,
@@ -409,8 +409,6 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .removed-outlier-list { max-height: 190px; overflow-y: auto; }
 .removed-outlier-row span, .removed-outlier-row small { display: block; min-width: 0; }
 .removed-outlier-row small { margin-top: 2px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.sheet-new-column { background: color-mix(in srgb, var(--panel-soft) 72%, var(--surface)) !important; }
-.sheet-new-column .table-header-input::placeholder { color: var(--muted); font-style: italic; opacity: .9; }
 .sheet-column-actions {
     display: flex;
     min-height: 42px;
@@ -425,20 +423,20 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .sheet-column-actions[hidden] { display: none; }
 .sheet-column-actions strong { min-width: 150px; margin-right: auto; color: var(--text); font-size: 12px; white-space: nowrap; }
 .sheet-column-actions .button { width: auto; min-height: 29px; flex: 0 0 auto; margin: 0; padding: 5px 9px; }
-.formula-bar { display: grid; grid-template-columns: 62px minmax(0, 1fr); min-height: 36px; border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
+.formula-bar { display: grid; grid-template-columns: minmax(70px,auto) 30px minmax(0, 1fr); min-height: 36px; border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
+.formula-bar i { align-self: center; text-align: center; color: var(--muted); font: italic 16px Georgia, serif; }
 .cell-reference { display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--line); background: var(--panel-soft); color: var(--muted); font-size: 12px; font-weight: 700; }
 .formula-bar input { min-height: 34px; padding: 5px 9px; border: 0; border-radius: 0; background: transparent; color: var(--text); }
 .formula-bar input:focus { box-shadow: inset 0 0 0 2px var(--focus); }
 .table-note { margin: 7px 2px 9px; }
-.sheet-highlight-header, .sheet-highlight-cell { position: sticky; left: 0; width: 72px; min-width: 72px; text-align: center !important; }
-.sheet-highlight-header { z-index: 7 !important; }
-.sheet-highlight-cell { z-index: 2; }
-.sheet-corner-header, .sheet-row-header { left: 72px; width: 48px; min-width: 48px; text-align: center !important; }
+.sheet-corner-header, .sheet-row-header { left: 0; width: 46px; min-width: 46px; text-align: center !important; }
 .sheet-corner-header { z-index: 6 !important; }
 .sheet-row-header { position: sticky; z-index: 3; background: var(--panel-soft); }
 .sheet-row-header button { width: 100%; height: 30px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; }
 .sheet-row-header button:hover, .data-table tr.sheet-row-selected .sheet-row-header button { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
-.sheet-highlight-cell { text-align: center !important; background: var(--panel-soft); }
+.sheet-corner-header button { width: 100%; height: 100%; border: 0; background: transparent; display: grid; place-items: center; }
+.sheet-corner-header button::before { content: ""; border: 7px solid transparent; border-right-color: var(--muted); border-bottom-color: var(--muted); }
+.sheet-corner-header button:hover { background: var(--accent-soft); }
 .sheet-column-header { width: 138px; min-width: 138px; }
 .sheet-column-selector {
     display: flex;
@@ -488,7 +486,7 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     border-radius: 0;
     background: transparent;
     color: var(--text);
-    cursor: text;
+    cursor: cell;
 }
 .data-table .table-header-input { min-height: 30px; font-weight: 700; text-align: center; }
 .data-table .table-cell-input[data-cell-formula] { color: var(--accent); font-style: italic; }
@@ -943,11 +941,7 @@ APP_JS = r"""
         renderWorkspacePanes([name], name, true);
     }
 
-    function appendTableFields(payload) {
-        document.querySelectorAll("[data-table-name]").forEach(function (field) {
-            payload.append(field.dataset.tableName, field.dataset.cellFormula || field.value);
-        });
-    }
+
 
     function resetAxisRanges() {
         form.querySelectorAll("[data-axis-range]").forEach(function (control) {
@@ -988,7 +982,7 @@ APP_JS = r"""
         let savedRevision = 0;
         let saveTimer = null;
         let savePromise = null;
-        let saveController = null;
+
         let saveQueued = false;
         const tableSaveDelay = 2000;
         let lastTableEditAt = 0;
@@ -996,13 +990,212 @@ APP_JS = r"""
         let selectedColumns = [];
         let columnSelectionAnchor = null;
 
-        function columnHeader(position) {
-            return document.querySelector("[data-sheet-column-header='" + position + "']");
+        const grid = [];
+        const headers = Array.from(editor.querySelectorAll("[data-sheet-column-header]"));
+        const table = editor.querySelector(".data-table");
+        const rowLimit = Number(editor.dataset.rowLimit || 250);
+        const growthLimit = Number(editor.dataset.growthLimit || 12000);
+        let nextRowId = BigInt(editor.dataset.nextRow || 0);
+        let savedRows = Number(editor.dataset.totalRows || 0);
+        let savedColumns = Math.max(0, headers.length - 1);
+        const markedField = editor.querySelector("[name='marked_rows']");
+        const plottedField = form.querySelector("[name='plot_rows']");
+        function readRows(field) {
+            const keys = new Set();
+            for (const value of JSON.parse(field?.value || "[]")) {
+                if (Array.isArray(value)) {
+                    for (let i = value[0]; i <= value[1]; i++) keys.add(String(i));
+                } else keys.add(String(value));
+            }
+            return keys;
+        }
+        const marked = readRows(markedField);
+        const plotted = readRows(plottedField);
+        const markButton = editor.querySelector("[data-mark-rows]");
+        const chartButton = editor.querySelector("[data-sheet-role='chart']");
+        const summary = editor.querySelector("#sheet-summary");
+        const undo = editor.querySelector("[data-icon='undo']");
+        const redo = editor.querySelector("[data-icon='redo']");
+        const undoStack = [], redoStack = [];
+        const lastValue = new WeakMap();
+        let editing = null;
+        let historyTarget = null;
+        let rowAnchor = null;
+        let rowDrag = null;
+        let columnDrag = null;
+        const raw = cell => cell.dataset.cellFormula || cell.value;
+        const rowOf = row => grid[row]?.[0]?.closest("tr");
+        const rowId = row => rowOf(row)?.dataset.rowId;
+        const columnHeader = position => headers[position];
+        const fieldAt = position => headers[position]?.querySelector(".table-header-input");
+        const columnName = position => fieldAt(position)?.value.trim() || "";
+        const cellAt = (row, column) => grid[row]?.[column];
+
+        editor.querySelectorAll("[data-sheet-cell]").forEach(cell => {
+            const { row, column } = coordinates(cell);
+            (grid[row] ||= [])[column] = cell;
+            lastValue.set(cell, raw(cell));
+        });
+        headers.forEach((header, i) => lastValue.set(fieldAt(i), columnName(i)));
+        if (!savedRows) savedRows = grid.length;
+
+        function updateHistory() {
+            if (undo) undo.disabled = !undoStack.length;
+            if (redo) redo.disabled = !redoStack.length;
         }
 
-        function columnName(position) {
-            return columnHeader(position)?.querySelector(".table-header-input")?.value.trim() || "";
+        function record(fields, typing = false) {
+            const changes = [];
+            for (const field of fields) {
+                const before = lastValue.get(field) ?? "";
+                const after = raw(field);
+                if (before !== after) changes.push({ field, before, after });
+                lastValue.set(field, after);
+            }
+            if (!changes.length) return;
+            const target = typing && changes.length === 1 ? changes[0].field : null;
+            if (target && target === historyTarget && undoStack.length) {
+                undoStack.at(-1)[0].after = changes[0].after;
+            } else {
+                undoStack.push(changes);
+                if (undoStack.length > 60) undoStack.shift();
+            }
+            historyTarget = target;
+            redoStack.length = 0;
+            updateHistory();
+            markDirty();
         }
+
+        function replay(from, to, key) {
+            const changes = from.pop();
+            if (!changes) return;
+            historyTarget = editing = null;
+            changes.forEach(({ field, [key]: value }) => {
+                const header = field.closest("[data-sheet-column-header]");
+                const fallback = header ? "Column " + spreadsheetColumnName(Number(header.dataset.sheetColumnHeader)) : "";
+                const restored = value || (header?.dataset.columnName ? fallback : "");
+                setCellValue(field, restored);
+                lastValue.set(field, restored);
+            });
+            to.push(changes);
+            updateHistory();
+            const cell = changes.find(change => change.field.matches("[data-sheet-cell]"))?.field;
+            if (cell) focusCell(cell, false);
+            markDirty();
+        }
+
+        function newCell(row, column) {
+            const td = cellAt(0, 0).closest("td").cloneNode(true);
+            td.className = "sheet-cell";
+            const cell = td.querySelector("input");
+            cell.value = cell.defaultValue = "";
+            delete cell.dataset.cellFormula;
+            cell.dataset.sheetRow = row;
+            cell.dataset.sheetColumn = column;
+            cell.setAttribute("aria-label", "Row " + (row + 1) + ", " + (columnName(column) || spreadsheetColumnName(column)));
+            grid[row][column] = cell;
+            return td;
+        }
+
+        function grow(rows, columns, quiet = false) {
+            rows = Math.max(rows, grid.length);
+            columns = Math.max(columns, headers.length);
+            if (rows <= grid.length && columns <= headers.length) return true;
+            if (!table || !grid.length || rows > rowLimit ||
+                rows * columns > Math.max(growthLimit, grid.length * headers.length) ||
+                (columns - savedColumns) * savedRows > Math.max(growthLimit, savedRows)) {
+                if (!quiet) showInlineError("This block exceeds the editor limit (" + rowLimit + " rows or " +
+                    growthLimit.toLocaleString() + " cells). Import the full file instead. Nothing was pasted.");
+                return false;
+            }
+            while (headers.length < columns) {
+                const column = headers.length;
+                const header = headers.at(-1).cloneNode(true);
+                const letter = spreadsheetColumnName(column);
+                header.className = "sheet-column-header sheet-new-column";
+                header.dataset.sheetColumnHeader = column;
+                header.dataset.columnName = "";
+                header.querySelector(".sheet-column-letter").textContent = letter;
+                header.querySelector(".sheet-column-role")?.remove();
+                const button = header.querySelector("button");
+                button.dataset.sheetColumnSelect = column;
+                button.setAttribute("aria-label", "Select column " + letter);
+                const field = header.querySelector("input");
+                field.value = field.defaultValue = "";
+                field.removeAttribute("placeholder");
+                field.setAttribute("aria-label", "Column " + (column + 1) + " name");
+                headers[0].parentNode.append(header);
+                headers.push(header);
+                grid.forEach((line, row) => rowOf(row).append(newCell(row, column)));
+            }
+            const fragment = document.createDocumentFragment();
+            while (grid.length < rows) {
+                const row = grid.length;
+                const tr = document.createElement("tr");
+                tr.dataset.rowId = String(nextRowId++);
+                const th = rowOf(0).querySelector("th").cloneNode(true);
+                th.title = "Source row: " + tr.dataset.rowId;
+                const button = th.querySelector("button");
+                button.dataset.sheetRowSelect = row;
+                button.textContent = String(row + 1);
+                button.setAttribute("aria-label", "Select row " + (row + 1));
+                th.querySelector("input").value = row;
+                tr.append(th);
+                grid.push([]);
+                for (let col = 0; col < columns; col++) tr.append(newCell(row, col));
+                fragment.append(tr);
+            }
+            table.tBodies[0].append(fragment);
+            return true;
+        }
+
+        function usedRows() {
+            let count = grid.length;
+            while (count > savedRows && !grid[count - 1].some(cell => raw(cell).trim())) count--;
+            return count;
+        }
+
+        function ensureSpace(cell) {
+            if (!table) return;
+            const { row, column } = coordinates(cell);
+            if (row === grid.length - 1 && grid.length < rowLimit) grow(Math.min(rowLimit, grid.length + 8), headers.length, true);
+            if (column === headers.length - 1) grow(grid.length, column + 2, true);
+        }
+
+        if (table) {
+            grow(Math.max(Math.min(24, rowLimit), grid.length), Math.max(8, headers.length), true);
+        }
+        function rowKeys(range) {
+            const keys = [];
+            for (let row = range.top; row <= range.bottom; row++) {
+                const id = rowId(row);
+                if (id != null && grid[row].some(cell => raw(cell).trim())) keys.push(id);
+            }
+            return keys;
+        }
+
+        function packRows(keys) {
+            const packed = [];
+            for (const key of keys) {
+                const id = Number(key);
+                const last = packed.at(-1);
+                if (String(id) !== key || !Number.isSafeInteger(id)) packed.push(key);
+                else if (Array.isArray(last) && last[1] + 1 === id) last[1] = id;
+                else if (typeof last === "number" && last + 1 === id) packed[packed.length - 1] = [last, id];
+                else packed.push(id);
+            }
+            return JSON.stringify(packed);
+        }
+
+        function paintMarks() {
+            grid.forEach((line, row) => {
+                const tr = rowOf(row);
+                tr?.classList.toggle("sheet-marked", marked.has(tr.dataset.rowId));
+                tr?.classList.toggle("sheet-plotted", plotted.has(tr.dataset.rowId));
+            });
+            if (markedField) markedField.value = packRows(marked);
+        }
+        paintMarks();
 
         function selectedColumnNames() {
             return selectedColumns.map(columnName).filter(Boolean);
@@ -1019,14 +1212,14 @@ APP_JS = r"""
             columnActions.hidden = selectedColumns.length === 0;
             if (!selectedColumns.length) return;
             const references = selectedColumns.map(function (position) {
-                return spreadsheetColumnName(position) + " (" + columnName(position) + ")";
+                const name = columnName(position);
+                return spreadsheetColumnName(position) + (name ? " (" + name + ")" : "");
             });
             columnSelectionLabel.textContent = references.join(", ") + " selected";
-            const makeChart = columnActions.querySelector("[data-sheet-role='chart']");
-            if (makeChart) makeChart.disabled = selectedColumns.length < 2;
         }
 
         function selectColumn(position, event) {
+            rowAnchor = null;
             const multiple = event.ctrlKey || event.metaKey;
             if (event.shiftKey && columnSelectionAnchor !== null) {
                 const first = Math.min(columnSelectionAnchor, position);
@@ -1045,6 +1238,12 @@ APP_JS = r"""
                 columnSelectionAnchor = position;
             }
             paintColumnSelection();
+            if (selectedColumns.length) {
+                selectionAnchor = cellAt(0, selectedColumns[0]);
+                selectionFocus = cellAt(Math.max(0, usedRows() - 1), selectedColumns.at(-1));
+                paintSelection();
+                updateFormulaBar(selectionAnchor);
+            } else if (selectionAnchor) selectCell(selectionAnchor, false);
         }
 
         function selectControl(name) {
@@ -1096,26 +1295,41 @@ APP_JS = r"""
             if (!current || current === previousY + " vs " + previousX) title.value = nextY + " vs " + nextX;
         }
 
+        let numericNames = new Set(Array.from(selectControl("x_col")?.options || [], option => option.value));
+
         async function applyColumnRole(role) {
-            const names = selectedColumnNames();
-            if (!names.length) return;
+            const range = selectedRange();
+            const fromCells = !selectedColumns.length && range && rangeCellCount(range) > 1;
+            const keys = fromCells ? rowKeys(range) : [];
+            if (!await saveTableNow()) return;
             const xSelect = selectControl("x_col");
             const ySelect = selectControl("y_col");
             const previousX = xSelect?.value || "";
             const previousY = ySelect?.value || "";
-
-            if (role === "chart" && names.length < 2) {
-                showInlineError("Select at least two column letters: X first, then one or more Y series.");
-                return;
-            }
-            if (["chart", "x", "y", "series", "uncertainty"].includes(role)) {
-                const numericNames = names.filter(function (name) {
-                    return Array.from(xSelect?.options || []).some(function (option) { return option.value === name; });
-                });
-                if (numericNames.length !== names.length) {
-                    showInlineError("X, Y, series, and uncertainty must use numeric columns. Use Split by for categories.");
+            let names = selectedColumnNames();
+            if (role === "chart") {
+                if (!names.length) {
+                    const positions = headers.map((header, index) => index).filter(col =>
+                        (!fromCells || (col >= range.left && col <= range.right)) &&
+                        numericNames.has(columnName(col)) &&
+                        grid.some((line, row) => (!fromCells || (row >= range.top && row <= range.bottom)) && line[col].value.trim()));
+                    names = positions.map(columnName);
+                }
+                if (names.length === 1 && previousX && previousY) {
+                    names = names[0] === previousX ? [previousX, previousY] : [previousX, names[0]];
+                }
+                if (names.length < 2 || (fromCells && !keys.length)) {
+                    showInlineError("Enter values in at least two columns to make a chart.");
                     return;
                 }
+            }
+            if (!names.length) {
+                showInlineError("Enter data or a name in the selected column first.");
+                return;
+            }
+            if (role !== "group" && !names.every(name => numericNames.has(name))) {
+                showInlineError("Choose numeric columns for the graph. Use Split by for categories.");
+                return;
             }
 
             if (role === "chart") {
@@ -1123,6 +1337,14 @@ APP_JS = r"""
                 setSelectValue("y_col", names[1]);
                 setMultiValues("x_cols", []);
                 setMultiValues("y_cols", names.slice(2));
+                // Spare blank rows should not turn a full paste into a permanent row filter.
+                const subset = fromCells && (savedRows > grid.length ||
+                    grid.some((line, row) => (row < range.top || row > range.bottom) && line.some(cell => raw(cell).trim())));
+                if (plottedField) plottedField.value = subset ? packRows(keys) : "";
+                if (names.includes(selectControl("yerr_col")?.value)) {
+                    setSelectValue("yerr_col", "");
+                    if (selectControl("graph_type")?.value === "Error bar") setSelectValue("graph_type", "Scatter");
+                }
                 updateAxisText("x", previousX, names[0]);
                 updateAxisText("y", previousY, names[1]);
                 updateAutomaticTitle(previousX, previousY, names[0], names[1]);
@@ -1154,11 +1376,16 @@ APP_JS = r"""
                 setSelectValue("group_col", names[0]);
             }
 
-            const saved = await saveTableNow();
-            if (!saved) return;
             if (role !== "uncertainty") resetAxisRanges();
             const visibilityFlag = form.querySelector("input[name='series_visibility_present']");
             if (visibilityFlag) visibilityFlag.disabled = true;
+            const pane = openWorkspacePanes.find(name => workspacePaneKind(name) === "figure" && !readFrozenFigure(name));
+            if (pane) renderWorkspacePanes(openWorkspacePanes, pane, true);
+            else if (openWorkspacePanes.length <= 1) activateWorkspaceTab("figure");
+            else if (openWorkspacePanes.length < 4) {
+                const fresh = ["figure", "figure-2", "figure-3", "figure-4"].find(name => !openWorkspacePanes.includes(name));
+                renderWorkspacePanes([...openWorkspacePanes, fresh], fresh, true);
+            }
             const query = new URLSearchParams();
             new FormData(form).forEach(function (value, key) {
                 if (typeof value === "string") query.append(key, value);
@@ -1223,10 +1450,7 @@ APP_JS = r"""
         function markDirty() {
             editRevision += 1;
             lastTableEditAt = Date.now();
-            if (saveController) {
-                saveQueued = true;
-                saveController.abort();
-            }
+            // Finish in-flight writes in order. Aborting fetch cannot cancel a server-side write.
             editor.classList.add("dirty");
             editor.classList.remove("saving");
             if (saveState) saveState.textContent = "Waiting for pause...";
@@ -1234,16 +1458,11 @@ APP_JS = r"""
             scheduleTableSave();
         }
 
-        function cellAt(row, column) {
-            return document.querySelector(
-                "[data-sheet-cell][data-sheet-row='" + row + "'][data-sheet-column='" + column + "']"
-            );
-        }
-
         function cellsInRange(range) {
             const cells = [];
             for (let row = range.top; row <= range.bottom; row += 1) {
-                for (let column = range.left; column <= range.right; column += 1) {
+                for (const column of selectedColumns.length ? selectedColumns : grid[row].keys()) {
+                    if (!selectedColumns.length && (column < range.left || column > range.right)) continue;
                     const cell = cellAt(row, column);
                     if (cell) cells.push(cell);
                 }
@@ -1252,17 +1471,40 @@ APP_JS = r"""
         }
 
         function paintSelection() {
-            document.querySelectorAll(".sheet-cell-selected, .sheet-cell-in-range, .sheet-fill-source")
-                .forEach(function (item) {
-                    item.classList.remove("sheet-cell-selected", "sheet-cell-in-range", "sheet-fill-source");
-                });
+            editor.querySelectorAll(".sheet-cell-selected, .sheet-cell-in-range, .sheet-fill-source")
+                .forEach(item => item.classList.remove("sheet-cell-selected", "sheet-cell-in-range", "sheet-fill-source"));
             const range = selectedRange();
             if (!range) return;
-            cellsInRange(range).forEach(function (cell) {
+            const cells = cellsInRange(range);
+            let count = 0, numeric = 0, sum = 0;
+            cells.forEach(cell => {
                 cell.closest(".sheet-cell")?.classList.add("sheet-cell-in-range");
+                const value = cell.value.trim();
+                if (!value) return;
+                count++;
+                if (Number.isFinite(Number(value))) {
+                    sum += Number(value);
+                    numeric++;
+                }
             });
             selectionFocus?.closest(".sheet-cell")?.classList.add("sheet-cell-selected");
-            cellAt(range.bottom, range.right)?.closest(".sheet-cell")?.classList.add("sheet-fill-source");
+            if (!selectedColumns.length) cellAt(range.bottom, range.right)?.closest(".sheet-cell")?.classList.add("sheet-fill-source");
+            if (summary) {
+                const format = n => n.toLocaleString(undefined, { maximumSignificantDigits: 8 });
+                summary.textContent = cells.length < 2 ? "" : "Count " + count +
+                    (numeric ? "    Sum " + format(sum) + "    Average " + format(sum / numeric) : "");
+            }
+            if (markButton) {
+                const keys = rowKeys(range);
+                const on = keys.length > 0 && keys.every(key => marked.has(key));
+                markButton.disabled = !keys.length;
+                markButton.setAttribute("aria-pressed", String(on));
+                markButton.title = on ? "Remove highlight from selection" : "Highlight selected rows on the figure";
+            }
+            if (chartButton) {
+                chartButton.title = selectedColumns.length ? "Plot selected columns" :
+                    cells.length > 1 ? "Plot selected cells" : "Plot populated columns";
+            }
         }
 
         function updateFormulaBar(cell) {
@@ -1286,25 +1528,32 @@ APP_JS = r"""
                 columnSelectionAnchor = null;
                 paintColumnSelection();
             }
-            editor.querySelector(".sheet-row-selected")?.classList.remove("sheet-row-selected");
+            if (cell !== activeCell) historyTarget = null;
+            rowAnchor = null;
             if (!extend || !selectionAnchor) selectionAnchor = cell;
             selectionFocus = cell;
             paintSelection();
             updateFormulaBar(cell);
         }
 
-        function moveFrom(cell, rowDelta, columnDelta) {
+        function focusCell(cell, extend) {
+            if (!cell) return;
+            selectCell(cell, extend);
+            cell.focus({ preventScroll: true });
+            cell.select();
+            cell.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        }
+
+        function moveFrom(cell, rowDelta, columnDelta, extend = false) {
             const row = Math.max(0, Number(cell.dataset.sheetRow) + rowDelta);
             const column = Math.max(0, Number(cell.dataset.sheetColumn) + columnDelta);
-            const target = cellAt(row, column);
-            if (target) {
-                target.focus();
-                target.select();
-            }
+            if (cellAt(row, column) || grow(row + 1, column + 1)) focusCell(cellAt(row, column), extend);
         }
 
         function setCellValue(cell, value) {
+            delete cell.dataset.result;
             cell.value = value;
+            if (!cell.matches("[data-sheet-cell]")) return;
             const entered = value.trim();
             if (entered.startsWith("=")) cell.dataset.cellFormula = entered;
             else delete cell.dataset.cellFormula;
@@ -1331,7 +1580,9 @@ APP_JS = r"""
             const values = [];
             for (let row = range.top; row <= range.bottom; row += 1) {
                 const line = [];
-                for (let column = range.left; column <= range.right; column += 1) {
+                const columns = selectedColumns.length ? selectedColumns :
+                    Array.from({ length: range.right - range.left + 1 }, (_, i) => range.left + i);
+                for (const column of columns) {
                     const cell = cellAt(row, column);
                     line.push({
                         row: row,
@@ -1348,21 +1599,6 @@ APP_JS = r"""
                     return line.map(function (item) { return item.value; }).join("\t");
                 }).join("\n"),
             };
-        }
-
-        async function writeClipboard(text) {
-            try {
-                await navigator.clipboard.writeText(text);
-                return;
-            } catch (_) {}
-            const helper = document.createElement("textarea");
-            helper.value = text;
-            helper.style.position = "fixed";
-            helper.style.opacity = "0";
-            document.body.appendChild(helper);
-            helper.select();
-            document.execCommand("copy");
-            helper.remove();
         }
 
         function applyExternalGrid(startRow, startColumn, values, targetRange) {
@@ -1458,32 +1694,86 @@ APP_JS = r"""
             selectionFocus = cellAt(fillTarget.bottom, fillTarget.right);
             if (selectionFocus) updateFormulaBar(selectionFocus);
             paintSelection();
-            markDirty();
+            record(cellsInRange(fillTarget));
         }
 
         function applyRenames(renames) {
-            if (!renames || typeof renames !== "object") return;
-            form.querySelectorAll("select option").forEach(function (option) {
-                const replacement = renames[option.value];
+            if (!renames || !Object.keys(renames).length) return;
+            const x = selectControl("x_col")?.value, y = selectControl("y_col")?.value;
+            const nextX = Object.hasOwn(renames, x) ? renames[x] : x;
+            const nextY = Object.hasOwn(renames, y) ? renames[y] : y;
+            updateAxisText("x", x, nextX);
+            updateAxisText("y", y, nextY);
+            updateAutomaticTitle(x, y, nextX, nextY);
+            form.querySelectorAll("select[name$='_col'] option, input[name='x_cols'], input[name='y_cols']").forEach(function (option) {
+                const replacement = Object.hasOwn(renames, option.value) ? renames[option.value] : null;
                 if (!replacement) return;
                 const old = option.value;
                 option.value = replacement;
-                if (option.textContent.trim() === old) option.textContent = replacement;
+                if (option.tagName === "OPTION" && option.textContent.trim() === old) option.textContent = replacement;
             });
         }
 
-        function nameUsedTrailingColumn() {
-            const header = document.querySelector("[data-sheet-new-column]");
-            const field = header?.querySelector(".table-header-input");
-            if (!header || !field || field.value.trim()) return;
-            const position = Number(header.dataset.sheetColumnHeader);
-            const used = Array.from(document.querySelectorAll("[data-sheet-cell][data-sheet-column='" + position + "']"))
-                .some(function (cell) { return cell.value.trim() !== ""; });
-            if (used) field.value = "Column " + spreadsheetColumnName(position);
+        function appendTableFields(payload) {
+            if (!table) {
+                editor.querySelectorAll("[data-table-name]").forEach(field => payload.append(field.dataset.tableName, raw(field)));
+                return;
+            }
+            const count = usedRows();
+            let width = headers.length;
+            while (width > savedColumns && !columnName(width - 1) && !grid.some(line => raw(line[width - 1]).trim())) width--;
+            for (let col = 0; col < width; col++) payload.append("table_column", columnName(col));
+            for (let row = 0; row < count; row++) {
+                payload.append("table_row_position", row);
+                for (let col = 0; col < width; col++) payload.append("table_cell", raw(grid[row][col]));
+            }
+        }
+
+        function syncSavedSheet(result) {
+            if (!result.columns) return;
+            savedRows = result.rows;
+            savedColumns = result.columns.length;
+            const size = document.querySelector("[data-table-size]");
+            if (size) size.textContent = savedRows.toLocaleString() + " rows, " + savedColumns + " columns";
+            result.columns.forEach((name, col) => {
+                const field = fieldAt(col);
+                if (!field || field === document.activeElement) return;
+                field.value = name;
+                lastValue.set(field, name);
+                headers[col].dataset.columnName = name;
+                headers[col].classList.remove("sheet-new-column");
+                headers[col].querySelector("button").setAttribute("aria-label", "Select column " + spreadsheetColumnName(col) + ": " + name);
+            });
+            for (const [row, col, value] of result.results || []) {
+                const cell = cellAt(row, col);
+                if (!cell?.dataset.cellFormula) continue;
+                cell.dataset.result = value;
+                if (cell !== document.activeElement) cell.value = value;
+            }
+            for (const name of ["x_col", "y_col", "x_calc_col", "y_calc_col", "yerr_col", "group_col"]) {
+                const select = selectControl(name);
+                if (!select) continue;
+                const options = new Set(Array.from(select.options, option => option.value));
+                for (const value of (name === "group_col" ? result.columns : result.numeric)) {
+                    if (!options.has(value)) select.add(new Option(value, value));
+                }
+            }
+            numericNames = new Set(result.numeric);
+            paintSelection();
+        }
+
+        function syncSheetPreview() {
+            const params = new URL(graphLocation, window.location.origin).search;
+            const live = "/plot" + params + "&sheet_revision=" + savedRevision;
+            document.querySelectorAll(".figure-workspace .plot-preview").forEach(preview => {
+                preview.dataset.liveSrc = live;
+                const pane = preview.closest(".workspace-page");
+                if (pane?.classList.contains("active") && !readFrozenFigure(pane.dataset.workspacePage)) preview.src = live;
+            });
+            document.querySelectorAll("[data-download-link]").forEach(link => { link.search = params; });
         }
 
         function tablePayload() {
-            nameUsedTrailingColumn();
             const payload = new URLSearchParams();
             new FormData(form).forEach(function (value, key) {
                 if (typeof value === "string") payload.append(key, value);
@@ -1507,8 +1797,7 @@ APP_JS = r"""
                 });
             }
             const revision = editRevision;
-            const controller = new AbortController();
-            saveController = controller;
+
             editor.classList.add("saving");
             if (saveState) saveState.textContent = "Saving...";
             clearInlineError();
@@ -1518,7 +1807,7 @@ APP_JS = r"""
                 headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
                 body: tablePayload().toString(),
                 keepalive: keepalive,
-                signal: keepalive ? undefined : controller.signal,
+
             }).then(async function (response) {
                 const result = await response.json().catch(function () { return {}; });
                 if (!response.ok || !result.ok) {
@@ -1527,8 +1816,18 @@ APP_JS = r"""
                 savedRevision = Math.max(savedRevision, revision);
                 graphLocation = result.location || window.location.href;
                 applyRenames(result.renames);
-                if (result.location) window.history.replaceState(null, "", result.location);
+                if (result.location) {
+                    const location = new URL(result.location, window.location.origin);
+                    for (const name of ["x_label", "y_label", "title"]) {
+                        const input = form.querySelector("input[name='" + name + "']");
+                        if (input) location.searchParams.set(name, input.value);
+                    }
+                    graphLocation = location.pathname + location.search;
+                    window.history.replaceState(null, "", graphLocation);
+                }
                 if (savedRevision >= editRevision) {
+                    syncSavedSheet(result);
+                    syncSheetPreview();
                     editor.classList.remove("dirty");
                     if (saveState) saveState.textContent = "Saved automatically";
                 }
@@ -1542,9 +1841,8 @@ APP_JS = r"""
                 return false;
             }).finally(function () {
                 editor.classList.remove("saving");
-                if (saveController === controller) saveController = null;
                 savePromise = null;
-                if (saveQueued || savedRevision < editRevision) {
+                if (saveQueued || revision < editRevision) {
                     saveQueued = false;
                     scheduleTableSave(tableSaveDelay);
                 }
@@ -1572,216 +1870,270 @@ APP_JS = r"""
             return true;
         };
 
-        document.querySelectorAll("[data-sheet-cell]").forEach(function (cell) {
-            cell.addEventListener("focus", function () {
-                if (selectionFocus !== cell) selectCell(cell, false);
-            });
-            cell.addEventListener("pointerdown", function (event) {
-                if (event.button !== 0 || event.target.closest("[data-fill-handle]")) return;
-                selecting = true;
-                selectCell(cell, event.shiftKey);
-            });
-            cell.addEventListener("pointerenter", function (event) {
-                if (filling && fillSource) {
-                    extendFillTo(cell);
-                } else if (selecting && event.buttons === 1) {
-                    selectCell(cell, true);
-                }
-            });
-            cell.addEventListener("mouseenter", function (event) {
-                if (filling && fillSource && event.buttons === 1) extendFillTo(cell);
-            });
-            cell.addEventListener("dragover", function (event) {
-                if (!filling || !fillSource) return;
-                event.preventDefault();
-                extendFillTo(cell);
-            });
-            cell.addEventListener("drop", function (event) {
-                if (!filling) return;
-                event.preventDefault();
-                extendFillTo(cell);
-                applyFill();
-                filling = false;
-                fillSource = null;
-                fillTarget = null;
-            });
-            cell.addEventListener("input", function () {
-                const entered = cell.value.trim();
-                if (entered.startsWith("=")) cell.dataset.cellFormula = entered;
-                else delete cell.dataset.cellFormula;
-                if (activeCell === cell && formula) formula.value = entered;
-                markDirty();
-            });
-            cell.addEventListener("keydown", function (event) {
-                const movement = {
-                    ArrowUp: [-1, 0],
-                    ArrowDown: [1, 0],
-                    ArrowLeft: [0, -1],
-                    ArrowRight: [0, 1],
-                    Enter: [event.shiftKey ? -1 : 1, 0],
-                }[event.key];
-                if (!movement) return;
-                if ((event.key === "ArrowLeft" && cell.selectionStart) ||
-                    (event.key === "ArrowRight" && cell.selectionEnd !== cell.value.length)) return;
-                event.preventDefault();
-                moveFrom(cell, movement[0], movement[1]);
-            });
-            cell.addEventListener("paste", function (event) {
-                const text = event.clipboardData?.getData("text/plain") || "";
-                event.preventDefault();
-                const range = selectedRange();
-                const startRow = range?.top ?? Number(cell.dataset.sheetRow);
-                const startColumn = range?.left ?? Number(cell.dataset.sheetColumn);
-                let finalCell = null;
-                if (copiedRange && copiedRange.text === text) {
-                    finalCell = applyCopiedRange(startRow, startColumn, copiedRange, range);
-                } else {
-                    const rows = text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map(function (line) {
-                        return line.split("\t");
-                    });
-                    finalCell = applyExternalGrid(startRow, startColumn, rows, range);
-                }
-                if (finalCell) {
-                    selectionAnchor = cellAt(startRow, startColumn);
-                    selectionFocus = finalCell;
-                    paintSelection();
-                    updateFormulaBar(finalCell);
-                }
-                markDirty();
-            });
-        });
+        function selectBlock(first, last) {
+            if (!first || !last) return;
+            selectedColumns = [];
+            columnSelectionAnchor = null;
+            paintColumnSelection();
+            selectionAnchor = first;
+            selectionFocus = last;
+            paintSelection();
+            updateFormulaBar(first);
+        }
 
-        document.querySelectorAll("[data-fill-handle]").forEach(function (handle) {
-            handle.addEventListener("pointerdown", function (event) {
-                const range = selectedRange();
-                if (!range) return;
-                event.preventDefault();
-                event.stopPropagation();
-                filling = true;
-                fillSource = snapshotRange(range);
-                fillTarget = range;
-            });
-            handle.addEventListener("mousedown", function (event) {
-                const range = selectedRange();
-                if (!range || event.button !== 0) return;
-                event.preventDefault();
-                event.stopPropagation();
-                filling = true;
-                fillSource = snapshotRange(range);
-                fillTarget = range;
-            });
-            handle.addEventListener("dragstart", function (event) {
-                const range = selectedRange();
-                if (!range) {
-                    event.preventDefault();
-                    return;
-                }
-                filling = true;
-                fillSource = snapshotRange(range);
-                fillTarget = range;
-                event.dataTransfer.effectAllowed = "copy";
-                event.dataTransfer.setData("text/plain", fillSource.text);
-            });
-            handle.addEventListener("dragend", function () {
-                paintFillPreview(null);
-                filling = false;
-                fillSource = null;
-                fillTarget = null;
-            });
-        });
-
-        document.addEventListener("pointerup", function () {
-            if (filling) applyFill();
-            filling = false;
-            selecting = false;
-            fillSource = null;
-            fillTarget = null;
-        });
-        document.addEventListener("mouseup", function () {
-            if (filling) applyFill();
-            filling = false;
-            selecting = false;
-            fillSource = null;
-            fillTarget = null;
-        });
-        document.addEventListener("mousemove", function (event) {
-            if (!filling || !fillSource || event.buttons !== 1) return;
-            const cell = sheetCellFromTarget(event.target);
-            if (cell) extendFillTo(cell);
-        });
-        document.addEventListener("dragover", function (event) {
-            if (!filling || !fillSource) return;
-            const cell = sheetCellFromTarget(event.target);
-            if (!cell) return;
-            event.preventDefault();
-            extendFillTo(cell);
-        });
-        document.addEventListener("drop", function (event) {
-            if (!filling || !fillSource) return;
-            const cell = sheetCellFromTarget(event.target);
-            if (!cell) return;
-            event.preventDefault();
-            extendFillTo(cell);
-            applyFill();
-            filling = false;
-            fillSource = null;
-            fillTarget = null;
-        });
-
-        document.addEventListener("keydown", function (event) {
-            if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c") return;
-            if (!document.activeElement?.matches("[data-sheet-cell]")) return;
+        function clearSelection() {
             const range = selectedRange();
             if (!range) return;
-            event.preventDefault();
-            copiedRange = snapshotRange(range);
-            writeClipboard(copiedRange.text);
-            if (saveState) {
-                const count = rangeCellCount(range);
-                saveState.textContent = count + " cell" + (count === 1 ? " copied" : "s copied");
+            const cells = cellsInRange(range);
+            cells.forEach(cell => setCellValue(cell, ""));
+            record(cells);
+            paintSelection();
+            updateFormulaBar(selectionAnchor);
+        }
+
+        function selectRows(first, last) {
+            rowAnchor = first;
+            const right = headers.findLastIndex((header, i) => columnName(i) ||
+                grid.slice(Math.min(first, last), Math.max(first, last) + 1).some(line => raw(line[i]).trim()));
+            selectBlock(cellAt(first, 0), cellAt(last, Math.max(0, right)));
+        }
+
+        editor.addEventListener("focusin", event => {
+            const cell = sheetCellFromTarget(event.target);
+            if (cell && selectionFocus !== cell) selectCell(cell, false);
+        });
+
+        editor.addEventListener("focusout", event => {
+            const field = event.target;
+            if (field.matches("[data-sheet-cell], .table-header-input, #sheet-formula-input")) {
+                historyTarget = null;
+                editing = null;
+                if (field.matches("[data-sheet-cell]") && field.dataset.cellFormula && field.dataset.result != null) {
+                    field.value = field.dataset.result;
+                }
             }
         });
 
-        document.querySelectorAll("[data-sheet-column-select]").forEach(function (button) {
-            button.addEventListener("click", function (event) {
-                selectColumn(Number(button.dataset.sheetColumnSelect), event);
-            });
+        editor.addEventListener("pointerdown", event => {
+            if (event.button !== 0) return;
+            if (event.target.closest("[data-fill-handle]")) {
+                event.preventDefault();
+                filling = true;
+                fillSource = snapshotRange(selectedRange());
+                fillTarget = fillSource.range;
+                return;
+            }
+            const header = event.target.closest("[data-sheet-column-select]");
+            if (header) {
+                columnDrag = Number(header.dataset.sheetColumnSelect);
+                return;
+            }
+            const rowButton = event.target.closest("[data-sheet-row-select]");
+            if (rowButton) {
+                rowDrag = event.shiftKey && rowAnchor !== null ? rowAnchor : Number(rowButton.dataset.sheetRowSelect);
+                return;
+            }
+            const cell = sheetCellFromTarget(event.target);
+            if (!cell || editing === cell) return;
+            selecting = event.pointerType !== "touch";
+            selectCell(cell, event.shiftKey);
         });
-        document.querySelectorAll("[data-sheet-role]").forEach(function (button) {
-            button.addEventListener("click", function () {
-                applyColumnRole(button.dataset.sheetRole || "");
-            });
+        editor.addEventListener("click", event => {
+            const cell = sheetCellFromTarget(event.target);
+            if (cell && !event.target.closest("[data-fill-handle]") && editing !== cell &&
+                rangeCellCount(selectedRange()) === 1 && event.detail < 2) cell.select();
+        });
+        editor.addEventListener("dblclick", event => {
+            const cell = sheetCellFromTarget(event.target);
+            if (!cell || event.target.closest("[data-fill-handle]")) return;
+            editing = cell;
+            if (cell.dataset.cellFormula) cell.value = raw(cell);
+        });
+        editor.addEventListener("pointerover", event => {
+            if (event.buttons !== 1) return;
+            const rowButton = event.target.closest("[data-sheet-row-select]");
+            if (rowButton && rowDrag !== null) selectRows(rowDrag, Number(rowButton.dataset.sheetRowSelect));
+            const header = event.target.closest("[data-sheet-column-select]");
+            if (header && columnDrag !== null && Number(header.dataset.sheetColumnSelect) !== columnDrag) {
+                columnSelectionAnchor = columnDrag;
+                selectColumn(Number(header.dataset.sheetColumnSelect), { shiftKey: true });
+            }
+            const cell = sheetCellFromTarget(event.target);
+            if (!cell) return;
+            if (filling) extendFillTo(cell);
+            else if (selecting && selectionFocus !== cell) selectCell(cell, true);
+        });
+        document.addEventListener("pointerup", () => {
+            if (filling) applyFill();
+            filling = selecting = false;
+            fillSource = fillTarget = columnDrag = rowDrag = null;
+        });
+        editor.addEventListener("dragstart", event => event.preventDefault());
+        editor.addEventListener("input", event => {
+            const cell = event.target;
+            if (cell.matches(".table-header-input")) {
+                const pos = Number(cell.closest("th").dataset.sheetColumnHeader);
+                if (pos === headers.length - 1) grow(grid.length, headers.length + 1, true);
+                record([cell], true);
+                return;
+            }
+            if (!cell.matches("[data-sheet-cell]")) return;
+            if (rangeCellCount(selectedRange()) > 1) selectCell(cell, false);
+            editing = cell;
+            delete cell.dataset.result;
+            setCellValue(cell, cell.value);
+            ensureSpace(cell);
+            if (formula) formula.value = cell.value;
+            record([cell], true);
+            paintSelection();
         });
 
-        document.querySelectorAll("[data-sheet-row-select]").forEach(function (button) {
-            button.addEventListener("click", function () {
-                const row = button.dataset.sheetRowSelect;
-                document.querySelectorAll(".data-table tbody tr").forEach(function (item, position) {
-                    item.classList.toggle("sheet-row-selected", String(position) === String(row));
+        editor.addEventListener("keydown", event => {
+            if (event.isComposing || event.defaultPrevented) return;
+            const field = event.target;
+            const cell = field.matches("[data-sheet-cell]") ? field : null;
+            const command = event.ctrlKey || event.metaKey;
+            const key = event.key.toLowerCase();
+            if (command && (key === "z" || key === "y")) {
+                event.preventDefault();
+                if (key === "y" || event.shiftKey) replay(redoStack, undoStack, "after");
+                else replay(undoStack, redoStack, "before");
+                return;
+            }
+            if (field.matches(".table-header-input") && event.key === "Enter") {
+                event.preventDefault();
+                focusCell(cellAt(0, field.closest("th").dataset.sheetColumnHeader), false);
+                return;
+            }
+            if (!cell && !field.closest("[data-sheet-row-select], [data-sheet-column-select], [data-select-all]")) return;
+            if (command && key === "a") {
+                event.preventDefault();
+                selectAll();
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                if (editing && historyTarget === editing) replay(undoStack, redoStack, "before");
+                editing = null;
+                focusCell(cell || selectionAnchor, false);
+            } else if (cell && event.key === "F2") {
+                event.preventDefault();
+                editing = cell;
+                cell.value = raw(cell);
+                cell.setSelectionRange(cell.value.length, cell.value.length);
+            } else if (["Backspace", "Delete"].includes(event.key) && (!cell || editing !== cell)) {
+                event.preventDefault();
+                clearSelection();
+            } else if (cell && !command && !event.altKey) {
+                const direction = event.shiftKey ? -1 : 1;
+                const movement = {
+                    ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
+                    Enter: [direction, 0], Tab: [0, direction],
+                }[event.key];
+                if (!movement || (editing === cell && ["ArrowLeft", "ArrowRight"].includes(event.key))) return;
+                if (event.key === "Tab" && event.shiftKey && Number(cell.dataset.sheetColumn) === 0) return;
+                event.preventDefault();
+                editing = null;
+                const extend = event.shiftKey && event.key.startsWith("Arrow");
+                moveFrom(extend ? selectionFocus : cell, movement[0], movement[1], extend);
+            }
+        });
+
+        editor.addEventListener("paste", event => {
+            const cell = event.target.closest("[data-sheet-cell]");
+            if (!cell && !event.target.closest("[data-sheet-row-select], [data-sheet-column-select], [data-select-all]")) return;
+            const text = event.clipboardData?.getData("text/plain");
+            if (!text) return;
+            event.preventDefault();
+            const range = selectedRange();
+            const startRow = range.top, startColumn = range.left;
+            const local = copiedRange && copiedRange.text === text;
+            const rows = text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map(line => line.split("\t"));
+            const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
+            if (selectedColumns.length && selectedColumns.some((col, i) => col !== startColumn + i)) {
+                showInlineError("Paste into a continuous selection or a single cell.");
+                return;
+            }
+            // Only infer headers on a fresh X/Y sheet; never consume a measurement in a populated table.
+            const first = rows[0].map(value => value.trim());
+            const hasHeaders = !local && startRow === 0 && startColumn === 0 &&
+                rows.length > 1 && width >= 2 && first.length === width &&
+                first.every(value => value && !value.startsWith("=") && !Number.isFinite(Number(value))) &&
+                new Set(first).size === width && rows[1].filter(value => value.trim() && Number.isFinite(Number(value))).length >= 2 &&
+                savedColumns === 2 && columnName(0) === "X" && columnName(1) === "Y" &&
+                !grid.some(line => line.some(item => item.value.trim()));
+            if (!grow(startRow + rows.length - Number(hasHeaders), startColumn + width)) return;
+            const changedHeaders = [];
+            if (hasHeaders) {
+                rows.shift();
+                first.forEach((value, col) => {
+                    const field = fieldAt(col);
+                    field.value = value;
+                    changedHeaders.push(field);
                 });
-                const first = cellAt(row, 0);
-                const last = cellAt(row, document.querySelectorAll(".table-header-input").length - 1);
-                if (first && last) {
-                    first.focus();
-                    first.closest("tr")?.classList.add("sheet-row-selected");
-                    selectionAnchor = first;
-                    selectionFocus = last;
-                    paintSelection();
-                    updateFormulaBar(last);
-                }
-            });
+            }
+            const finalCell = local ? applyCopiedRange(startRow, startColumn, copiedRange, range)
+                : applyExternalGrid(startRow, startColumn, rows, range);
+            if (!finalCell) return;
+            editing = null;
+            ensureSpace(finalCell);
+            selectBlock(cellAt(startRow, startColumn), finalCell);
+            record([...changedHeaders, ...cellsInRange(selectedRange())]);
         });
 
-        document.querySelectorAll(".table-header-input").forEach(function (field) {
-            field.addEventListener("input", markDirty);
+        editor.addEventListener("copy", event => {
+            if (!event.target.closest("[data-sheet-cell], [data-sheet-row-select], [data-sheet-column-select], [data-select-all]")) return;
+            if (editing || !event.clipboardData) return;
+            event.preventDefault();
+            copiedRange = snapshotRange(selectedRange());
+            event.clipboardData.setData("text/plain", copiedRange.text);
         });
-        editor.querySelectorAll("input[name='table_highlight_rows']").forEach(function (field) {
-            field.addEventListener("change", markDirty);
+
+        function selectAll() {
+            const last = Math.max(0, headers.findLastIndex((header, i) => columnName(i) || grid.some(line => line[i]?.value)));
+            selectBlock(cellAt(0, 0), cellAt(usedRows() - 1, last));
+        }
+
+        editor.addEventListener("click", event => {
+            if (event.target.closest("[data-select-all]")) return selectAll();
+            const header = event.target.closest("[data-sheet-column-select]");
+            if (header) selectColumn(Number(header.dataset.sheetColumnSelect), event);
+            const rowButton = event.target.closest("[data-sheet-row-select]");
+            if (rowButton) {
+                const row = Number(rowButton.dataset.sheetRowSelect);
+                selectRows(event.shiftKey && rowAnchor !== null ? rowAnchor : row, row);
+            }
+        });
+        undo?.addEventListener("click", () => replay(undoStack, redoStack, "before"));
+        redo?.addEventListener("click", () => replay(redoStack, undoStack, "after"));
+        editor.querySelector("[data-icon='row']")?.addEventListener("click", () => {
+            const row = usedRows();
+            if (!grow(row + 1, headers.length)) return;
+            savedRows = row + 1;
+            focusCell(cellAt(row, 0), false);
+            markDirty();
+        });
+        editor.querySelector("[data-icon='column']")?.addEventListener("click", () => {
+            const column = headers.findLastIndex((header, i) => columnName(i) || grid.some(line => line[i].value)) + 1;
+            if (!grow(grid.length, column + 2)) return;
+            fieldAt(column).focus();
+            fieldAt(column).select();
+        });
+        markButton?.addEventListener("click", () => {
+            const keys = rowKeys(selectedRange());
+            const remove = keys.every(key => marked.has(key));
+            keys.forEach(key => remove ? marked.delete(key) : marked.add(key));
+            paintMarks();
+            paintSelection();
+            markDirty();
+            saveTableNow();
+        });
+        editor.querySelectorAll("[data-sheet-role]").forEach(button => {
+            button.addEventListener("click", () => applyColumnRole(button.dataset.sheetRole));
         });
         formula?.addEventListener("input", function () {
             if (!activeCell) return;
             setCellValue(activeCell, formula.value);
-            markDirty();
+            ensureSpace(activeCell);
+            record([activeCell], true);
         });
         formula?.addEventListener("keydown", function (event) {
             if (event.key !== "Enter" || !activeCell) return;
@@ -1790,6 +2142,11 @@ APP_JS = r"""
             moveFrom(activeCell, event.shiftKey ? -1 : 1, 0);
         });
 
+        form.querySelector("[data-clear-plot]")?.addEventListener("click", () => {
+            plottedField.value = "";
+            resetAxisRanges();
+            scheduleSubmit("Updating figure...");
+        });
         const firstCell = document.querySelector("[data-sheet-cell]");
         if (firstCell) selectCell(firstCell, false);
 
@@ -2486,13 +2843,13 @@ APP_JS = r"""
                 }
             }
         });
-        // Only the explicit table POST includes the sheet, not subsequent graph updates.
+        // Spreadsheet values are sent separately by POST, never in graph URLs.
         form.addEventListener("formdata", function (event) {
             // Display auto bounds in the editor without locking them into future plots.
             form.querySelectorAll("[data-range-auto='true'] [data-range-bound]").forEach(function (input) {
                 event.formData.delete(input.name);
             });
-            if (event.formData.get("table_action") === "add_row") appendTableFields(event.formData);
+
         });
         form.addEventListener("submit", function (event) {
             window.clearTimeout(submitTimer);
@@ -2509,7 +2866,7 @@ APP_JS = r"""
 
     document.querySelectorAll("[data-table-name]").forEach(function (field) {
         field.addEventListener("keydown", function (event) {
-            if (event.key === "Enter" && !field.matches("[data-sheet-cell]")) event.preventDefault();
+            if (event.key === "Enter" && !field.matches("[data-sheet-cell], .table-header-input")) event.preventDefault();
         });
     });
     setupSpreadsheet();
@@ -2535,6 +2892,9 @@ APP_JS = r"""
                 status.textContent = "Preparing " + (link.dataset.downloadName || "download") + "...";
             }
             try {
+                if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
+                    throw new Error("Resolve the spreadsheet error before exporting.");
+                }
                 const response = await fetch(link.href, { credentials: "same-origin" });
                 const contentType = response.headers.get("Content-Type") || "";
                 if (!response.ok || contentType.includes("text/html")) {
@@ -2737,7 +3097,7 @@ def page(
         encoded = encoded.replace("</", "<\\/")
         metadata.append(f'  <script type="application/ld+json">{encoded}</script>')
     metadata_html = "\n".join(metadata)
-    styles = (PUBLIC_CSS if lightweight else APP_CSS + PERSISTENCE_CSS) + GLASS_CSS
+    styles = PUBLIC_CSS + GLASS_CSS if lightweight else APP_CSS + PERSISTENCE_CSS + GLASS_CSS + SHEET_CSS
     persistence_head = "" if lightweight else persistence_head_html()
     if lightweight:
         footer = f"<script>{PUBLIC_JS}</script>"

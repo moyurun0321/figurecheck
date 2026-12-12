@@ -109,7 +109,7 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Highlight and remove rows</h2>
-          <p>Check rows in the spreadsheet to highlight their points on the graph. In Stats, suggested outliers can be reviewed individually and removed only after you select them.</p>
+          <p>Drag across cells and choose <strong>Highlight</strong> to mark those rows on the figure without hiding the rest. Choose it again on the same selection to remove the highlights.</p>
           <p class="tutorial-note">Outliers are reported relative to the selected fit or baseline. A point far from one model can be reasonable under another model.</p>
         </section>
         """,
@@ -134,6 +134,8 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Copy and paste like a spreadsheet</h2>
+          <p>Paste a block into one cell. On a blank X/Y sheet, paste at A1 to use a first row of unique text labels as column names. The table expands within the editor limit. Use Undo or Redo to reverse or repeat the paste.</p>
+          <p>Choose <strong>Make chart</strong> to plot populated numeric columns, or drag over just the cells to plot. The first column supplies X. Choose <strong>Show all rows</strong> to remove a row filter without changing your data.</p>
           <ol>
             <li>Select one cell or a range.</li>
             <li>Use <strong>Ctrl+C</strong> on Windows or <strong>Command+C</strong> on macOS.</li>

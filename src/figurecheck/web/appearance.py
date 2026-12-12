@@ -234,8 +234,42 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 .metric b { font-weight: 500; color: var(--muted); }
 .metric span { font-size: 16px; font-variant-numeric: tabular-nums; }
 .status-card { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
-.table-editor { display: flex; flex-direction: column; min-height: 0; }
-.table-toolbar { gap: 8px; border-radius: 8px 8px 0 0; padding: 8px 10px; background: var(--panel-soft); }
+"""
+
+SHEET_CSS = r"""
+.table-editor { display: flex; flex-direction: column; min-height: 0; flex: 1; container-type: inline-size; }
+.table-toolbar { gap: 6px; border-radius: 8px 8px 0 0; padding: 7px 9px; background: var(--panel-soft); }
+.table-toolbar .icon-button { width: 32px; height: 32px; min-height: 32px; min-width: 32px; padding: 0; font-size: 10px; }
+.table-toolbar .button { font-size: 13px; }
+.sheet-divider { height: 20px; border-left: 1px solid var(--line-strong); margin: 0 4px; }
+.table-toolbar [aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.sheet-filter, .sheet-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.sheet-filter { background: var(--accent-soft); justify-content: space-between; padding: 6px 10px; margin: 8px 0; color: var(--accent); }
+.sheet-footer { min-height: 25px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sheet-footer .note { margin: 0; }
+#sheet-summary { margin-left: auto; white-space: pre-wrap; }
+.cell-reference { padding: 0 7px; }
+.table-wrap { scroll-padding: 60px 0 0 48px; overscroll-behavior: contain; }
+.data-table .sheet-marked .sheet-row-header { box-shadow: inset 4px 0 var(--accent); }
+.data-table .sheet-marked td:not(.sheet-cell-in-range) { background: var(--accent-soft); }
+.data-table .sheet-plotted .sheet-row-header button { color: var(--accent); font-weight: 700; }
+.data-table .sheet-cell.sheet-cell-in-range { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
+.data-table .sheet-fill-handle { touch-action: none; bottom: 0; right: 0; width: 8px; height: 8px; }
+.table-editor .data-table .sheet-cell input { font-variant-numeric: tabular-nums; }
+.data-table .table-header-input { cursor: text; }
+@container (max-width: 580px) {
+    .table-toolbar { gap: 4px; padding: 5px; }
+    .table-toolbar .button { padding-inline: 7px; font-size: 12px; }
+    .table-toolbar-spacer, .sheet-divider { display: none; }
+    .table-save-state { margin-left: auto; font-size: 11px; }
+    .sheet-column-actions { flex-wrap: nowrap !important; overflow: auto !important; }
+    .sheet-column-actions strong { display: none; }
+}
+@container (max-width: 375px) {
+    .table-toolbar .button:has(svg) { width: 32px; padding: 0; gap: 0; }
+    .table-toolbar .button:has(svg) .fc-glass-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .sheet-footer:has(#sheet-summary:empty):not(:has(.note)) { display: none; }
+}
 .table-toolbar, .formula-bar, .sheet-column-actions { flex-shrink: 0; }
 .table-editor.dirty .table-save-state { color: var(--warning); }
 .table-inline-error { color: var(--danger); overflow-wrap: anywhere; }
@@ -256,8 +290,11 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 .data-table .table-cell-input, .data-table .table-header-input {
     border: 0; border-radius: 0; min-height: 30px; padding: 5px 8px; box-shadow: none;
 }
-.data-table thead th, .sheet-row-header, .cell-reference, .sheet-highlight-cell { background: var(--panel-soft); }
+.data-table thead th, .sheet-row-header, .cell-reference { background: var(--panel-soft); }
 .sheet-column-selector, .sheet-row-header button { border-radius: 0; box-shadow: none; }
+"""
+
+GLASS_CSS += r"""
 .save-manager, .workspace-pane-dialog, .figure-context-menu, .tutorial-tour-popover, .busy-box {
     border: 1px solid var(--glass-edge); border-radius: 8px; background: color-mix(in srgb, var(--surface) 96%, transparent); box-shadow: var(--shadow);
     backdrop-filter: blur(22px) saturate(125%); -webkit-backdrop-filter: blur(22px) saturate(125%);
@@ -359,8 +396,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
     .controls-header { margin-inline: -9px; padding-inline: 9px; }
     .workspace-tabs { max-width: none; }
     .workspace-tab { font-size: 12px; }
-    .sheet-highlight-header, .sheet-highlight-cell { width: 66px; min-width: 66px; font-size: 11px; }
-    .sheet-row-header, .sheet-corner-header { left: 66px; min-width: 34px; width: 34px; }
+    .sheet-row-header, .sheet-corner-header { min-width: 34px; width: 34px; }
     .sheet-column-header, .sheet-cell, .data-table .table-cell-input, .data-table .table-header-input { width: 108px; min-width: 108px; }
 }
 @media (max-height: 580px) {

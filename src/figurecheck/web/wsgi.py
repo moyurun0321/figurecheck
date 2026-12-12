@@ -27,12 +27,14 @@ from figurecheck.web.app import (
     _outlier_action_location,
     _update_fit_exclusions,
     _parse_multipart,
+    _plot_rows,
     _read_table_bytes,
     _remove_outlier_rows,
     _render_app_page,
     _render_upload_page,
     _restore_web_session,
     _restore_outlier_rows,
+    _save_sheet,
     _settings_from_query,
     _spec_from_query,
     _stats_csv,
@@ -141,7 +143,7 @@ def _session_spec(query: dict[str, list[str]]):
     if not session:
         raise ValueError("The data session has expired. Open the data file again.")
     spec = _spec_from_query(session["df"], query, session.get("filename"))
-    return session, spec, _settings_from_query(query, session)
+    return {**session, "df": _plot_rows(session["df"], query)}, spec, _settings_from_query(query, session)
 
 
 def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
@@ -421,10 +423,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
 
     if path == "/table/autosave":
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        _, _, location, rename_map = _apply_table_query(query, preserve_blank_rows=True)
-        payload = json.dumps(
-            {"ok": True, "location": location, "renames": rename_map}
-        ).encode("utf-8")
+        payload = _save_sheet(query)
         return _response(start_response, payload, "application/json; charset=utf-8")
 
     if path == "/reference":

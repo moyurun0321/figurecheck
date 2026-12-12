@@ -1,4 +1,4 @@
-# FigureCheck v1.5.4
+# FigureCheck v1.6.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -15,8 +15,8 @@ This starter repo is structured as a real project, not a single prototype file.
 - Matplotlib figure canvas embedded inside the app
 - CSV, TSV, and XLSX loading with pandas
 - Blank-table project creation without importing a data file
-- Spreadsheet-style web data table with range selection, copied blocks, drag-to-fill,
-  relative formula copying, background autosave, and automatic graph refresh
+- Spreadsheet-style web data table with automatic growth, block undo/redo, drag-to-fill,
+  range charting, formula results, background autosave, and live split-pane previews
 - Table row/range selection that can be highlighted on the graph
 - Dockable and floating Data table, Reference, and Comparison panels for multi-view work
 - Multiple X/Y series, categorical splitting, merged groups, and calculated axes
@@ -105,9 +105,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.5.4-windows\FigureCheck.exe
-output\FigureCheck-v1.5.4-windows.zip
-output\FigureCheck-v1.5.4-windows.zip.sha256.txt
+output\FigureCheck-v1.6.0-windows\FigureCheck.exe
+output\FigureCheck-v1.6.0-windows.zip
+output\FigureCheck-v1.6.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -145,7 +145,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v1.5.4 interface and runs behind
+The public web build keeps the FigureCheck v1.6.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
@@ -179,7 +179,8 @@ The production sitemap is available at `https://figurecheck.app/sitemap.xml`, an
 - Legacy `.xls` files are not supported; save them as `.xlsx` first.
 - The desktop editor previews the first 300 rows and the web editor previews the first 250 rows
   to keep large datasets responsive; table updates preserve rows outside those previews.
-- Spreadsheet selection, paste, and drag-fill operate on the currently visible editor rows.
+- The web grid grows up to 250 rows and 12,000 editable cells for new blocks.
+  Larger files can be imported; rows beyond the preview are preserved.
   Supported formulas cover common arithmetic and summary functions, not the complete Excel formula language.
 - The web companion supports spreadsheet-style cell and column editing, but direct point picking
   and saved FigureCheck project archives remain desktop-only interactions.
