@@ -22,7 +22,8 @@ import numpy as np
 import pandas as pd
 
 from figurecheck import __build_timestamp__, __version__
-from figurecheck.web import help_chat
+from figurecheck.web import help_chat, help_graph
+from figurecheck.web.calculated import derive
 from figurecheck.core.classification_study import compare_series_distributions
 from figurecheck.core.codegen import generate_matplotlib_script
 from figurecheck.core.data import (
@@ -514,6 +515,20 @@ def _apply_table_query(
 
 
 def _save_sheet(query: dict[str, list[str]]) -> bytes:
+    if "append_calculation" in query:
+        session = SESSIONS.get(_first(query, "sid"))
+        if not session:
+            raise ValueError("Reopen your table to calculate a column.")
+        original = session["df"]
+        request = json.loads(_first(query, "append_calculation"))
+        updated, digest = derive(original, request)
+        if digest != _first(query, "source_stamp") or session["df"] is not original:
+            raise ValueError("The table changed. Run the calculation again.")
+        name = request["name"]
+        preview = ["" if pd.isna(value) else str(value) for value in updated[name].iloc[:TABLE_PREVIEW_ROWS]]
+        session["df"] = updated
+        return json.dumps({"ok": True, "columns": list(updated.columns), "numeric": numeric_columns(updated),
+                           "rows": len(updated), "values": preview}).encode()
     session, _, location, renames = _apply_table_query(query, preserve_blank_rows=True)
     df = session["df"]
     # Send only computed values, never a replacement for the focused editor.
@@ -936,6 +951,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         fit_color=_first(query, "fit_color"),
         outlier_color=_first(query, "outlier_color", "#d62728"),
         hidden_series=tuple(query.get("hidden_series", [])),
+        guides=help_graph.read_guides(_first(query, "guides")),
     )
     if "series_visibility_present" in query:
         visible = set(query.get("visible_series", []))
@@ -1023,6 +1039,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("outlier_color", spec.outlier_color),
         ("excluded_fit_color", spec.excluded_fit_color),
     ]
+    if spec.guides:
+        pairs.append(("guides", help_graph.guide_value(spec.guides)))
     pairs.extend(("x_cols", col) for col in spec.x_cols)
     pairs.extend(("y_cols", col) for col in spec.y_cols)
     pairs.extend(("group_values", value) for value in spec.group_values)
@@ -2090,6 +2108,7 @@ def _render_app_page(
     <form class="app-shell" id="figure-form" method="get" action="/">
       <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
       <input type="hidden" name="settings_present" value="1">
+      <input type="hidden" name="guides" value="{escape(help_graph.guide_value(spec.guides), quote=True)}">
       <input type="hidden" name="series_visibility_present" value="1">
       <input type="hidden" name="plot_rows" value="{escape(_pack_rows(row_ids), quote=True)}">
       <input type="hidden" name="active_tab" id="active-tab" value="{escape(settings.active_tab, quote=True)}">
@@ -2326,6 +2345,7 @@ def _render_app_page(
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
           <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div data-part="comparison" style="width:100%">{comparison}</div></section>
+          <section class="workspace-page chat-workspace" data-workspace-page="chat" aria-label="Chat pane"></section>
         </div>
         <div class="workspace-pane-dialog-layer" id="workspace-pane-dialog" hidden>
           <section class="workspace-pane-dialog" role="dialog" aria-modal="true" aria-labelledby="workspace-pane-dialog-title">
@@ -2333,6 +2353,7 @@ def _render_app_page(
             <div class="workspace-pane-choices">
               <button type="button" data-add-workspace-pane="figure"><strong>{escape(t('Figure'))}</strong><span>Graph preview and point selection</span></button>
               <button type="button" data-add-workspace-pane="data"><strong>{escape(t('Data table'))}</strong><span>Spreadsheet values and formulas</span></button>
+              <button type="button" data-add-workspace-pane="chat"><strong>Chat</strong><span>Keep help or Agent Mode beside your work</span></button>
               <button class="pro-only" type="button" data-add-workspace-pane="reference"><strong>{escape(t('Reference'))}</strong><span>Uploaded reference graph</span></button>
               <button class="pro-only" type="button" data-add-workspace-pane="results"><strong>{escape(t('Results'))}</strong><span>Advanced comparison results</span></button>
             </div>

@@ -1,10 +1,12 @@
 import type { Answer } from './help';
 
-export type Mode = 'local' | 'luna' | 'terra';
+export type Mode = 'local' | 'luna' | 'terra' | 'sol';
 export type CellChange = { address: string; before: string; after: string };
-export type Preset = 'inspect' | 'fit' | 'publish';
+export type Preset = 'inspect' | 'fit' | 'publish' | 'gradients';
+type Calculation = {request: {source:string; name:string; expression:string}; stamp:string};
 export type AgentReport = {
   canExclude?: boolean;
+  column?: Calculation;
   steps: { name: string; detail: string }[];
   scores?: { label: string; rmse: number }[];
   points?: { row: string; position: number; x: string; y: string }[];
@@ -14,6 +16,8 @@ export type AgentReport = {
 };
 export type Reply = Answer & {
   agent?: AgentReport;
+  usedModel?: Mode;
+  addedColumn?: string;
   warning?: string;
   generated?: boolean;
   applied?: boolean;
@@ -45,6 +49,7 @@ declare global {
   interface Window {
     figurecheckPlot?: Plot;
     figurecheckCells?: {
+      append: (column: Calculation) => Promise<void>;
       preview: (changes: Record<string, string>) => CellChange[];
       commit: (changes: CellChange[]) => Promise<void>;
     };
@@ -172,9 +177,18 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     if (signal.aborted || prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Run the analysis again.'};
     const report: AgentReport = data.agent;
     reply.agent = report;
+    if (data.mode === 'sol') reply.usedModel = 'sol';
     const evidence = report.steps.map(s => s.name + ': ' + s.detail);
     if (report.scores) evidence.push(...report.scores.map(s => s.label + ' RMSE ' + s.rmse.toPrecision(5)));
     if (report.points?.length) evidence.push(report.points.map(p => 'Row ' + p.position + ': x=' + p.x + ', y=' + p.y).join('; '));
+    if (report.column) {
+      if (!window.figurecheckCells) return {answer: 'The spreadsheet is not available.'};
+      progress?.('Calculating the full column...');
+      await window.figurecheckCells.append(report.column);
+      reply.addedColumn = report.column.request.name;
+      delete report.column;
+      evidence.push('Added column: ' + reply.addedColumn);
+    }
     if (report.edits && Object.keys(report.edits).length) {
       progress?.('Verifying the updated figure...');
       try {
@@ -182,15 +196,17 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
         reply.applied = true;
         evidence.push('Applied settings: ' + JSON.stringify(report.edits));
       } catch (error) {
-        reply.warning = 'No changes applied. ' + (error instanceof Error ? error.message : 'Please try again.');
+        reply.warning = (reply.addedColumn ? 'Column saved. Graph unchanged. ' : 'No changes applied. ') +
+          (error instanceof Error ? error.message : 'Please try again.');
         report.points = [];
         report.export = '';
         report.steps = [];
         report.scores = [];
       }
     }
-    reply.outcome = reply.warning || evidence.join('\n');
+    reply.outcome = reply.warning ? [reply.addedColumn, reply.warning].filter(Boolean).join(' ') : evidence.join('\n');
   } else if (intent === 'plot' && data.edits && prepared && plot) {
+    if (prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Ask for the edit again.'};
     try {
       await plot.apply(data.edits, prepared.revision, signal);
       reply.applied = true;

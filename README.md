@@ -1,4 +1,4 @@
-# FigureCheck v1.12.0
+# FigureCheck v1.13.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -107,9 +107,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.12.0-windows\FigureCheck.exe
-output\FigureCheck-v1.12.0-windows.zip
-output\FigureCheck-v1.12.0-windows.zip.sha256.txt
+output\FigureCheck-v1.13.0-windows\FigureCheck.exe
+output\FigureCheck-v1.13.0-windows.zip
+output\FigureCheck-v1.13.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -166,15 +166,20 @@ Theoretical curves use FigureCheck's restricted math evaluator, not guessed
 coordinates. Requests use store=false. Plot changes are checked and rendered in
 place with session-only undo/redo. New datasets open in the same tab in a
 separate project. Process-wide caps: 10 attempts per minute,
-200 per rolling day, including at most 30 Terra attempts. These reset at restart,
+200 per rolling day, including at most 30 Terra and Sol attempts combined. These reset at restart,
 so also monitor provider billing. Remove the key and redeploy to disable AI.
 
 **Agent Mode** is opt-in under **? > Agent** in an open web workspace with AI
-and table sharing enabled. The three shortcuts run fixed FigureCheck tasks and
-send their results for explanation. Custom requests use a validated plan and
-at most one follow-up call for an explanation or repair. The agent cannot run
-arbitrary code. It can review the active series, change graph settings, compare
-two visible independent samples, and prepare downloads. Graph edits are reversible.
+and table sharing enabled. Minimize the chat to a floating icon or dock it with
+**Add pane > Chat**. The four shortcuts run fixed FigureCheck tasks and send
+their results for explanation. Custom tasks use at most two model calls. Luna
+can request a second plan from Sol for harder tasks. An invalid plan or repeated
+confirmation request can also trigger that retry instead of an explanation.
+The agent cannot run arbitrary code. It can review the active series, change
+graph settings, compare two visible independent samples, and prepare downloads.
+It can also draw gradient limits from Y uncertainties, add reference lines,
+bands and curves, and calculate a new column from an existing one across all
+rows. The new column is a snapshot: undoing the graph edit leaves it in the table.
 Excluding flagged points from a fit or changing numeric cells requires review.
 Cell changes use spreadsheet Undo, not graph Undo. Downloads require a click.
 
@@ -184,7 +189,7 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The public web build keeps the FigureCheck v1.12.0 interface and runs behind
+The public web build keeps the FigureCheck v1.13.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

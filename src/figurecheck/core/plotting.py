@@ -17,7 +17,7 @@ from figurecheck.core.data import (
     included_fit_rows,
     y_series_columns,
 )
-from figurecheck.core.fitting import fit_curve
+from figurecheck.core.fitting import evaluate_manual_function, fit_curve
 from figurecheck.core.models import FigureSpec, FitResult
 from figurecheck.core.statistics import detect_xy_outliers, gradient_uncertainty, trend_band
 
@@ -29,6 +29,25 @@ DEFAULT_SERIES_COLORS = (
     "#8c564b",
     "#17becf",
 )
+
+
+def _draw_guides(ax, x, spec):
+    if not spec.guides or not len(x):
+        return
+    for kind, value, end, label, color in spec.guides:
+        if kind == "curve":
+            grid = np.linspace(float(x.min()), float(x.max()), 801)
+            try:
+                values = evaluate_manual_function(value, grid)
+            except (ValueError, TypeError, SyntaxError, ArithmeticError, RecursionError) as exc:
+                raise ValueError("The reference curve is undefined in this X range.") from exc
+            ax.plot(grid, values, linestyle="--", color=color, label=label)
+        elif kind in ("x", "y"):
+            line = ax.axvline if kind == "x" else ax.axhline
+            line(float(value), color=color, linestyle="--", label=label)
+        else:
+            span = ax.axvspan if kind == "x_band" else ax.axhspan
+            span(float(value), float(end), color=color, alpha=0.14, label=label)
 
 
 def _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=False):
@@ -289,6 +308,7 @@ def _create_group_panel_figure(
         if can_show_gradients:
             _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=True)
 
+        _draw_guides(ax, x, spec)
         ax.set_title(f"{spec.group_col} = {label}", fontsize=font_size + 1)
         ax.set_xlabel(spec.x_label, fontsize=font_size)
         ax.set_ylabel(spec.y_label, fontsize=font_size)
@@ -593,6 +613,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                 zorder=7,
             )
 
+    _draw_guides(main_ax, x, spec)
     main_ax.set_title(spec.title, fontsize=font_size + 2)
     main_ax.set_xlabel("" if has_residuals else spec.x_label, fontsize=font_size)
     main_ax.set_ylabel(spec.y_label, fontsize=font_size)

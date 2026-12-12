@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from base64 import b64decode
 from io import BytesIO
+import json
 import re
 from math import isfinite
 from urllib.parse import urlencode
@@ -37,7 +38,7 @@ _GRAPH = _object({
 })
 _CURVE = _object({"expression": _TEXT, "lower": {"type": "number"}, "upper": {"type": "number"}})
 _BOOL = {
-    "highlight_outliers", "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
+    "show_gradient_bounds", "highlight_outliers", "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
     "force_fit_point", "show_fit_point", "force_fit_slope", "show_sd", "show_95",
 }
 _NUMERIC = {
@@ -49,6 +50,7 @@ _NUMERIC = {
 }
 _CHOICES = {
     "fit_model": (*FITS, "Gaussian", "Sine", "Fourier", "Cubic spline"),
+    "gradient_mode": ("Automatic", "Manual"),
     "graph_type": KINDS,
     "stats_trend": ("Linear trend", "Selected fit model"),
     "outlier_method": ("Residual 1.5 IQR", "Residual 3 z-score", "Mahalanobis 97.5%", "Cook's distance"),
@@ -135,6 +137,39 @@ def describe(frame: pd.DataFrame) -> str:
     return table
 
 
+GUIDE_KINDS = ("x", "y", "x_band", "y_band", "curve")
+
+
+def read_guides(value: str) -> tuple[tuple[str, str, str, str, str], ...]:
+    if not value:
+        return ()
+    if len(value) > 1200:
+        raise ValueError("Keep reference layers short.")
+    try:
+        raw = json.loads(value)
+    except RecursionError as exc:
+        raise ValueError("Invalid reference layers.") from exc
+    if not isinstance(raw, list) or len(raw) > 4:
+        raise ValueError("Use up to four reference layers.")
+    for item in raw:
+        if (not isinstance(item, list) or len(item) != 5 or
+                not all(isinstance(v, str) and v.isprintable() for v in item)):
+            raise ValueError("Invalid reference layer.")
+        kind, start, end, label, color = item
+        if (kind not in GUIDE_KINDS or not 0 < len(label) <= 48 or not 0 < len(start) <= 96 or
+                not re.fullmatch("#[0-9a-fA-F]{6}", color)):
+            raise ValueError("Use a valid layer type, short label, and hex color.")
+        if kind != "curve":
+            bounds = [float(start), float(end)] if kind.endswith("_band") else [float(start)]
+            if not all(abs(bound) <= 1e100 for bound in bounds) or (len(bounds) > 1 and bounds[1] <= bounds[0]):
+                raise ValueError("Specify finite bounds in increasing order.")
+    return tuple(tuple(item) for item in raw)
+
+
+def guide_value(guides) -> str:
+    return json.dumps(guides, ensure_ascii=False, separators=(",", ":")) if guides else ""
+
+
 def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
     """Validate the whole change, never partially apply a malformed response."""
     if not isinstance(edits, list) or not 1 <= len(edits) <= len(FIELDS):
@@ -168,6 +203,9 @@ def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
         if {axis + "_range_min", axis + "_range_max"} <= patch.keys():
             if float(patch[axis + "_range_min"]) >= float(patch[axis + "_range_max"]):
                 raise ValueError
+    if patch.get("show_gradient_bounds") == "true":
+        patch.setdefault("gradient_mode", "Automatic")
+        patch.setdefault("graph_type", "Error bar")
     return patch
 
 

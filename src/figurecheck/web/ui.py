@@ -1066,6 +1066,7 @@ APP_JS = r"""
     }
 
     function workspacePaneIsAvailable(name, available) {
+        if (name === "chat") return !phoneLayout.matches && Boolean(form?.querySelector(".chat-workspace"));
         return available.includes(workspacePaneKind(name));
     }
 
@@ -1074,6 +1075,7 @@ APP_JS = r"""
         const unique = Array.from(new Set((panes || []).filter(function (name) {
             return workspacePaneIsAvailable(name, available);
         }))).slice(0, 4);
+        if (unique.length === 1 && unique[0] === "chat") unique.unshift("figure");
         if (!unique.length) unique.push(available[0] || "figure");
         openWorkspacePanes = unique;
         focusedWorkspacePane = unique.includes(focused) ? focused : unique[unique.length - 1];
@@ -1100,10 +1102,25 @@ APP_JS = r"""
             }
         }
         const active = document.getElementById("active-workspace");
-        if (active) active.value = focusedWorkspacePane;
+        if (active) active.value = focusedWorkspacePane === "chat" ? unique[0] : focusedWorkspacePane;
         showTools(form?.hasAttribute("data-tools"));
         try { sessionStorage.setItem("figurecheck-workspace-tab", focusedWorkspacePane); } catch (_) {}
         if (persist !== false) writeStoredWorkspacePanes(unique);
+        document.dispatchEvent(new Event("figurecheck-chat-pane"));
+    }
+
+    if (form?.querySelector(".chat-workspace")) {
+        window.figurecheckChatPane = {
+            canDock: () => !phoneLayout.matches && (openWorkspacePanes.includes("chat") || openWorkspacePanes.length < 4),
+            toggle(open) {
+                if (open === openWorkspacePanes.includes("chat")) return;
+                const others = openWorkspacePanes.filter(name => name !== "chat");
+                renderWorkspacePanes(open ? [...others, "chat"] : others, focusedWorkspacePane, true);
+            },
+        };
+        phoneLayout.addEventListener("change", () => {
+            if (phoneLayout.matches) window.figurecheckChatPane.toggle(false);
+        });
     }
 
     function syncWorkspacePanelVisibility() {
@@ -2073,6 +2090,38 @@ APP_JS = r"""
         };
         window.figurecheckCells = {
             revision: () => editRevision,
+            async append({request, stamp}) {
+                if (savedRevision !== editRevision || savePromise || !table || !grid.length) {
+                    throw new Error("Save pending table edits and try again.");
+                }
+                const col = savedColumns;
+                if (!grow(grid.length, col + 1, true) || columnName(col) || grid.some(row => raw(row[col]).trim())) {
+                    throw new Error("An empty column is not available.");
+                }
+                const payload = new URLSearchParams({
+                    sid: workspaceSessionId, append_calculation: JSON.stringify(request), source_stamp: stamp,
+                });
+                // Nothing from the preview grid is posted: the server calculates the full column.
+                editor.inert = true;
+                try {
+                    const response = await fetch("/table/autosave", {method:"POST", body:payload});
+                    const result = await response.json();
+                    if (!response.ok || !result.ok || result.columns?.[col] !== request.name) {
+                        throw new Error(result.error || "Table changed. Reopen the sheet before retrying.");
+                    }
+                    result.values.forEach((value, row) => {
+                        const cell = cellAt(row, col);
+                        setCellValue(cell, value);
+                        lastValue.set(cell, value);
+                    });
+                    syncSavedSheet(result);
+                    grow(grid.length, col + 2, true);
+                    savedRevision = ++editRevision;
+                    document.dispatchEvent(new CustomEvent("figurecheck-project-changed"));
+                } finally {
+                    editor.inert = false;
+                }
+            },
             preview: changes => Object.entries(changes).map(([address, after]) => ({
                 address, before:raw(atAddress(address)), after,
             })),
@@ -2644,6 +2693,11 @@ APP_JS = r"""
     }
 
     async function addWorkspacePane(name) {
+        if (name === "chat" && window.figurecheckChatPane?.canDock()) {
+            closeWorkspacePaneDialog();
+            window.figurecheckChatPane.toggle(true);
+            return;
+        }
         const button = document.querySelector(".workspace-tab[data-workspace-tab='" + name + "']");
         if (!workspacePanelIsAvailable(button)) return;
         let paneName = name;
@@ -3033,7 +3087,7 @@ APP_JS = r"""
 
     function editingFigure() {
         return (document.activeElement?.matches("input:not([type]), input[type='text'], input[type='number'], textarea")
-            && form.contains(document.activeElement)) || body.classList.contains("modal-open");
+            && form.contains(document.activeElement) && !document.activeElement.closest(".help-chat")) || body.classList.contains("modal-open");
     }
 
     function figureValues() {
@@ -3064,7 +3118,8 @@ APP_JS = r"""
             "title", "x_label", "y_label", "data_label", "fit_label", "legend_location",
             "x_col", "y_col", "yerr_col", "group_col", "graph_type", "fit_model", "degree",
             "fit_point_x", "fit_point_y", "fit_slope", "force_fit_point", "force_fit_slope",
-            "highlight_outliers", "stats_trend", "outlier_method",
+            "highlight_outliers", "stats_trend", "outlier_method", "gradient_mode", "show_gradient_bounds",
+            "x_transform", "y_transform", "x_calc_op", "y_calc_op", "guides",
             "show_fit_point", "show_legend", "show_data_legend", "show_residuals", "show_sd", "show_95",
             "log_x", "log_y", "invert_y_axis", "width_px", "height_px", "font_size", "scale",
             "data_color", "fit_color", "outlier_color", "excluded_fit_color",
@@ -3089,6 +3144,7 @@ APP_JS = r"""
                 const values = figureValues();
                 const settings = {};
                 for (const key of graphFields) {
+                    if (key === "guides" || key.endsWith("_transform") || key.endsWith("_calc_op")) continue;
                     if (!share && (key.endsWith("_col") || key.endsWith("_label") || key === "title"
                         || key.includes("_range_") || key.startsWith("fit_point_") || key === "fit_slope")) continue;
                     const control = inputs(key)[0];
@@ -3165,7 +3221,7 @@ APP_JS = r"""
                     for (const control of inputs(key)) {
                         if (control.type === "checkbox") control.checked = values.has(key);
                         else if (values.has(key)) control.value = values.get(key);
-                        else if (key === "group_label") control.value = "";
+                        else if (key === "group_label" || key === "gradient_mode") control.value = "";
                         control.dispatchEvent(new Event("change"));
                     }
                 }
@@ -3180,7 +3236,10 @@ APP_JS = r"""
                 previewStatus("");
                 showTools(false);
                 if (!openWorkspacePanes.some(name => name.startsWith("figure"))) {
-                    renderWorkspacePanes(openWorkspacePanes.length > 1 ? ["figure", ...openWorkspacePanes] : ["figure"], "figure", true);
+                    if (openWorkspacePanes.length < 4) {
+                        const others = openWorkspacePanes.length > 1 ? openWorkspacePanes : [];
+                        renderWorkspacePanes(["figure", ...others], "figure", true);
+                    }
                 }
                 return history();
             },

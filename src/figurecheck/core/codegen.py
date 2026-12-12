@@ -21,6 +21,22 @@ def generate_matplotlib_script(
         if spec.fit_model == "Manual function"
         else "x"
     )
+    guide_lines = []
+    for kind, value, end, label, color in spec.guides:
+        if kind == "curve":
+            expression = manual_function_python_expression(value)
+            guide_lines.extend([
+                "guide_x = np.linspace(float(np.min(x)), float(np.max(x)), 801)",
+                f"guide_y = (lambda x: {expression})(guide_x)",
+                f"ax.plot(guide_x, np.broadcast_to(guide_y, guide_x.shape), linestyle='--', color={color!r}, label={label!r})",
+            ])
+        elif kind in ("x", "y"):
+            method = "axvline" if kind == "x" else "axhline"
+            guide_lines.append(f"ax.{method}({float(value)!r}, color={color!r}, linestyle='--', label={label!r})")
+        else:
+            method = "axvspan" if kind == "x_band" else "axhspan"
+            guide_lines.append(f"ax.{method}({float(value)!r}, {float(end)!r}, color={color!r}, alpha=0.14, label={label!r})")
+    guide_source = "\n        ".join(guide_lines)
     if embedded_csv is not None:
         data_loader = f"embedded_csv = {embedded_csv!r}\n        df = pd.read_csv(StringIO(embedded_csv))"
     else:
@@ -813,6 +829,7 @@ def generate_matplotlib_script(
                     label=f"Suggested x-y outliers vs {{outlier_baseline_label}} ({{outlier_method}})",
                 )
 
+        {guide_source}
         font_size = {spec.font_size} * 72 / 96
         ax.set_title({spec.title!r}, fontsize=font_size + 2)
         ax.set_xlabel({spec.x_label!r}, fontsize=font_size)

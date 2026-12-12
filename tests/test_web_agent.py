@@ -1,12 +1,15 @@
 from io import BytesIO
 import json
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from figurecheck.web import agent, help_chat
+from figurecheck.core.codegen import generate_matplotlib_script
+from figurecheck.core.plotting import create_figure
+from figurecheck.web import agent, app, help_chat
+from figurecheck.web.calculated import derive
 
 
 def plan(*tools, **options):
@@ -111,3 +114,93 @@ def test_agent_endpoint_limits_calls_repairs_and_preserves_session(monkeypatch):
     assert status == 200 and calls[-1][0] == "explain" and len(calls) == 7
     assert not reply["agent"]["edits"] and reply["agent"]["steps"]
     assert post(preset="not-a-tool")[0] == 400
+
+
+def test_calculate_and_plot_whole_column_is_append_only(monkeypatch):
+    x = np.arange(315)
+    data = pd.DataFrame({"x": x, "y": (x-100)/50})
+    data.loc[8, "y"] = np.nan
+    request = {"name": "Brightness", "source": "y", "expression": "10^(-0.4*x)"}
+    result = agent.execute(plan(calculate={**request, "axis": "y"}), data, state(title="y vs x", x_label="x", y_label="y"))
+    assert result["edits"]["y_col"] == "Brightness"
+    assert result["edits"]["title"] == "Brightness vs x"
+    assert result["edits"]["yerr_col"] == ""
+    assert "Brightness" not in data
+    session = {"df": data, "table_formulas": {("1", "x"): "=1"}}
+    monkeypatch.setitem(app.SESSIONS, "brightness", session)
+    query = {"sid": ["brightness"], "append_calculation": [json.dumps(request)],
+             "source_stamp": [result["column"]["stamp"]]}
+    with pytest.raises(ValueError, match="changed"):
+        app._save_sheet({**query, "source_stamp": ["stale"]})
+    preview = json.loads(app._save_sheet(query))
+    assert len(preview["values"]) == app.TABLE_PREVIEW_ROWS and preview["values"][8] == ""
+    assert session["df"].loc[100, "Brightness"] == 1
+    np.testing.assert_allclose(session["df"]["Brightness"], 10**(-.4*data.y), equal_nan=True)
+    pd.testing.assert_frame_equal(session["df"][["x", "y"]], data)
+    assert session["table_formulas"] == {("1", "x"): "=1"}
+    with pytest.raises(ValueError, match="already exists"):
+        app._save_sheet(query)
+    for expression in ("unknown(x)", "1/x", "x.real"):
+        with pytest.raises(ValueError):
+            derive(data, {**request, "expression": expression})
+
+
+def test_agent_gradients_agree_with_figure_and_refuse_impossible_bounds():
+    frame = pd.DataFrame({"x": [0, 1, 2], "y": [1, 3, 5], "Error": [.1, .1, .1]})
+    report = agent.execute(plan("gradients"), frame, state())
+    assert "Minimum 1.9" in report["steps"][-1]["detail"]
+    assert "maximum 2.1" in report["steps"][-1]["detail"]
+    spec = app._spec_from_query(frame, parse_qs(state(**report["edits"])))
+    assert spec.show_gradient_bounds and spec.graph_type == "Error bar" and spec.yerr_col == "Error"
+    fig, _ = create_figure(frame, spec)
+    labels = fig.axes[0].get_legend_handles_labels()[1]
+    assert any("Minimum gradient" in label for label in labels)
+    assert any("Maximum gradient" in label for label in labels)
+    frame.loc[1, "y"] = 10
+    invalid = agent.execute(plan("gradients"), frame, state())
+    assert "show_gradient_bounds" not in invalid["edits"]
+    assert "No straight line" in invalid["steps"][-1]["detail"]
+    missing = agent.execute(plan("gradients"), frame.drop(columns="Error"), state())
+    assert missing["edits"] == {} and "Y-error" in missing["steps"][-1]["detail"]
+
+
+def test_reference_layers_round_trip_to_plot_and_python():
+    frame = pd.DataFrame({"x": range(10), "y": range(10)})
+    guides = [{"kind": k, "value": val, "end": end, "label": k, "color": "#105bb6"}
+              for k, val, end in [("curve", "0.5*x^2", ""), ("x", "3", ""), ("y_band", "4", "5")]]
+    result = agent.execute(plan(guides=guides), frame, state())
+    spec = app._spec_from_query(frame, parse_qs(state(**result["edits"])))
+    saved = app.serialize_web_project({"df": frame}, parse_qs(app._query_from_spec("test", spec)))
+    restored, _, _, _, query, _ = app.restore_web_project(saved)
+    loaded = app._spec_from_query(restored, query)
+    assert loaded.guides == spec.guides and len(spec.guides) == 3
+    fig, _ = create_figure(frame, loaded)
+    assert {"curve", "x", "y_band"}.issubset(fig.axes[0].get_legend_handles_labels()[1])
+    script = generate_matplotlib_script(None, spec, embedded_csv=frame.to_csv(index=False))
+    compile(script, "plot.py", "exec")
+    assert "ax.axhspan" in script and "ax.axvline" in script and "guide_y" in script
+    assert agent.execute(plan("clear_guides"), frame, state(**result["edits"]))["edits"] == {"guides": ""}
+    with pytest.raises(ValueError):
+        agent.execute(plan(guides=[{**guides[0], "value": "unknown(x)"}]), frame, state())
+
+
+@pytest.mark.parametrize("initial", [
+    plan(answer="Please confirm the individual cell values."),
+    plan(needs_sol=True),
+])
+def test_escalate_once_and_never_request_100_cell_confirmations(monkeypatch, initial):
+    frame = pd.DataFrame({"x": range(100), "y": np.arange(100) / 100})
+    calls = []
+    budget = []
+    def fake(question, history, lesson, mode, summary, image, *, stage):
+        calls.append((mode, stage))
+        if mode == "luna":
+            return initial
+        return plan(calculate={"source": "y", "name": "Brightness", "expression": "10^(-0.4*x)", "axis": "y"})
+
+    monkeypatch.setattr(help_chat, "_ask", fake)
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: budget.append(advanced) or True)
+    reply = help_chat._run_agent("yes.", [], "luna", "", "", frame, state())
+    assert calls == [("luna", "plan"), ("sol", "plan")] and budget == [True]
+    assert reply["mode"] == "sol" and reply["agent"]["edits"]["y_col"] == "Brightness"
+    assert "cells" not in reply["agent"]

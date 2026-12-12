@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowUp, BookOpen, ChevronRight, Globe, ListChecks, MessageCircleQuestion, Paperclip, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
+import { ArrowUp, BookOpen, ChevronRight, Globe, ListChecks, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, PictureInPicture2, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
 import { askAssistant, isTable, pastedFile, route, type Intent, type Mode, type Preset, type Reply, type Turn } from './assistant';
@@ -17,6 +18,7 @@ const prompts: Record<string, string[]> = {
 const tasks: [Preset, string, string][] = [
   ['inspect', 'Analyze this series', 'Summarize this series, check outliers and review the plot. Do not change the graph.'],
   ['fit', 'Compare fits and apply the best', 'Compare fits with cross-validation, apply the best one, check for unusual points and review the result.'],
+  ['gradients', 'Draw min and max gradients', 'Calculate and show minimum and maximum gradients using my Y error bars.'],
   ['publish', 'Prepare a publication PDF', 'Prepare a publication figure, review the labels and offer a PDF export.'],
 ];
 const chatKey = 'figurecheck.help.conversation.v1';
@@ -40,7 +42,7 @@ function record(sid: string, turns: Turn[], share: boolean) {
     return false;
   }
 }
-const labels = { local: 'FigureCheck', luna: 'Luna', terra: 'Terra' };
+const labels = { local: 'FigureCheck', luna: 'Luna', terra: 'Terra', sol: 'Sol' };
 
 function AnswerText({ reply }: { reply: Reply }) {
   if (!reply.sources?.length) return <p>{reply.answer}</p>;
@@ -52,7 +54,16 @@ function AnswerText({ reply }: { reply: Reply }) {
   })}</p>;
 }
 
-function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string }) {
+type View = 'floating' | 'docked' | 'minimized' | 'closed';
+declare global {
+  interface Window {
+    figurecheckChatPane?: { canDock: () => boolean; toggle: (open: boolean) => void };
+  }
+}
+
+function Chat({dialog, active, view, show}: {
+  dialog: HTMLDialogElement; active: string; view: View; show: (view: View) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const sid = document.querySelector<HTMLInputElement>('#figure-form input[name=sid]')?.value || '';
@@ -84,6 +95,10 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     if (search && !file) return 'research';
     const intent = route(text, helpAnswer(text, last), file, turns.at(-1));
     if (activeAgent && !['undo', 'redo'].includes(intent)) return 'agent';
+    if (enabledForPlot() && share && table && turns.at(-1)?.intent === 'agent' && !file &&
+        /^(yes|go ahead|please do|do it|go all the way)\b/i.test(text.trim())) return 'agent';
+    if (enabledForPlot() && share && table && intent === 'plot' &&
+        /\b(gradients?|calculated column|derived column|new column|reference (line|curve)|shade[dh]?|threshold)\b/i.test(text)) return 'agent';
     if (intent === 'research' && search === false) return 'ask';
     return intent === 'local' && retry !== 'local' ? 'ask' : intent;
   };
@@ -106,7 +121,11 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       setFile(null);
     }
     window.addEventListener('pageshow', restore);
-    dialog.addEventListener('close', cancel);
+    // Moving the same dialog between a pane and the top layer also fires close.
+    function onClose() {
+      if (!dialog.open && !dialog.hasAttribute('data-minimized')) cancel();
+    }
+    dialog.addEventListener('close', onClose);
     function paste(event: ClipboardEvent) {
       if (!enabled || !event.clipboardData || controller.current) return;
       const pasted = pastedFile(event.clipboardData);
@@ -119,14 +138,22 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     dialog.addEventListener('paste', paste);
     return () => {
       window.removeEventListener('pageshow', restore);
-      dialog.removeEventListener('close', cancel);
+      dialog.removeEventListener('close', onClose);
       dialog.removeEventListener('paste', paste);
     };
   }, [dialog, enabled, sid]);
   useLayoutEffect(() => {
     const lastTurn = log.current?.lastElementChild;
-    if (lastTurn instanceof HTMLElement && log.current) log.current.scrollTop = lastTurn.offsetTop;
-  }, [turns]);
+    if (lastTurn instanceof HTMLElement && log.current && dialog.open) log.current.scrollTop = lastTurn.offsetTop;
+  }, [turns, dialog]);
+  useLayoutEffect(() => {
+    if (view === 'minimized') document.querySelector<HTMLButtonElement>('.help-restore')?.focus({preventScroll:true});
+    if (view !== 'minimized' && log.current && log.current.scrollHeight > log.current.clientHeight &&
+        log.current.dataset.newReply) {
+      log.current.lastElementChild?.scrollIntoView({ block:'start' });
+      delete log.current.dataset.newReply;
+    }
+  }, [view]);
   async function ask(text: string, action: Intent = routing(text), preset?: Preset) {
     const question = text.trim();
     if (!question || busy || controller.current) return;
@@ -157,9 +184,13 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     // Keep measurements and scores in the conversation, never pending write permissions.
     if (reply.agent) delete reply.agent.cells;
     const { graph, ...message } = reply;
-    const turn: Turn = { question, reply: message, mode: reply.generated ? mode : 'local', intent: action };
+    const turn: Turn = { question, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local', intent: action };
     const updated = [...turns, turn];
-    if (graph) {
+    if (graph && !dialog.open) {
+      // Do not navigate away from a workspace while the user is editing behind the chat.
+      turn.reply = {...message, graph};
+      record(sid, updated, share);
+    } else if (graph) {
       // Persist the final exchange before leaving for the new editable dataset.
       const destination = new URL(graph.url, window.location.origin);
       destination.searchParams.set('generated_by', mode);
@@ -176,7 +207,10 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       setDraft(''); setRetry('local'); setSearch(null);
       if (action !== 'local') setFile(null);
     }
-    input.current?.focus({ preventScroll: true });
+    if (!dialog.open && log.current) log.current.dataset.newReply = 'true';
+    if (dialog.open && (!dialog.classList.contains('help-docked') || dialog.contains(document.activeElement))) {
+      input.current?.focus({ preventScroll:true });
+    }
   }
   function finishApproval(answer: string, applied: boolean) {
     const updated: Turn[] = [...turns, {question: 'Review decision', mode:'local', intent:'agent', reply:{ answer, applied }}];
@@ -184,7 +218,13 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     setTurns(updated);
     record(sid, updated, share);
   }
+  const docked = view === 'docked';
   return <>
+    {view === 'minimized' && createPortal(
+      <button type="button" className="fc-react-owned help-restore" title="Restore chat"
+        aria-label="Restore chat" aria-haspopup="dialog" aria-busy={busy} onClick={() => show('floating')}>
+        <MessageSquare size={23} aria-hidden/>
+      </button>, document.body)}
     <header>
       <MessageCircleQuestion size={23} aria-hidden/>
       <strong id="help-title">{activeAgent ? 'FigureCheck Agent' : 'FigureCheck help'}</strong>
@@ -196,7 +236,13 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       </>}
       <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file)}
         onClick={() => { cancel(); setApproval(undefined); record(sid, [], share); setTurns([]); setDraft(''); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
-      <button type="button" aria-label="Close help chat" title="Close" onClick={() => dialog.close()}><X size={21}/></button>
+      {window.figurecheckChatPane && <button type="button" className="help-dock-toggle"
+        aria-label={docked ? 'Undock chat' : 'Dock chat'} title={docked ? 'Undock chat' : 'Dock chat as a pane'}
+        onClick={() => show(docked ? 'floating' : 'docked')}>
+        {docked ? <PictureInPicture2 size={18}/> : <PanelRightOpen size={18}/>}
+      </button>}
+      <button type="button" aria-label="Minimize chat" title="Minimize chat" onClick={() => show('minimized')}><Minus size={19}/></button>
+      <button type="button" aria-label="Close help chat" title="Close" onClick={() => show('closed')}><X size={21}/></button>
     </header>
     <div className="help-log" role="log" aria-label="Help conversation" ref={log}>
       {activeAgent && !turns.length && <div className="help-welcome">
@@ -220,12 +266,16 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
           <AnswerText reply={reply}/>
           {reply.agent && <AgentResult report={reply.agent}
             approval={!status && i === turns.length - 1 ? approval : undefined} onBusy={setApproving} onFinish={finishApproval}/>}
+          {reply.addedColumn && <small>Added column: {reply.addedColumn}</small>}
           {reply.applied && reply.agent && <small>Plot changes applied · Undo available</small>}
-          {reply.graph && <a href={reply.graph.url}>Open graph</a>}
+          {reply.graph && <a href={reply.graph.url} onClick={() => {
+            const destination = new URL(reply.graph!.url, window.location.origin);
+            record(destination.searchParams.get('sid')!, turns, share);
+          }}>Open graph</a>}
           {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className="help-video"
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
           {!busy && i === turns.length - 1 && <div className="help-next">
-            {reply.applied && <button type="button" onClick={() => dialog.close()}>View figure</button>}
+            {reply.applied && <button type="button" onClick={() => show('minimized')}>View figure</button>}
             {enabled && source !== 'terra' && (!reply.applied || source === 'luna') && !reply.warning && <button type="button" onClick={() => {
               setRetry(source === 'luna' ? 'terra' : 'luna'); setDraft(question);
               setFile(lastFile.current); setSearch(!!reply.sources); input.current?.focus();
@@ -260,7 +310,7 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
         <small>{activeAgent ? !share ? 'Enable Use current table for Agent Mode.' :
-          'OpenAI receives chat, table, attachments and settings. Plot edits apply directly. Table edits require approval.' :
+          'OpenAI receives chat, table, attachments and settings. Plots and new columns apply directly. Existing cells require approval.' :
           web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
           ['local', 'undo', 'redo'].includes(intent) && !file && draft ? 'Handled in FigureCheck.' :
           'For edits and extra help, OpenAI receives your question' +
@@ -268,11 +318,17 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
           (file ? ', attached file' : '') + (table ? ' and plot settings' : '') + '. No upload until you send.'}</small>
         {!!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
-      <form onSubmit={event => { event.preventDefault(); ask(draft); }}>
+      <div className="help-compose" role="group" aria-label="Message">
         <input type="text" ref={input} aria-label="Ask FigureCheck" placeholder={activeAgent ? "Describe a task..." : "Ask about FigureCheck..."}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              ask(draft);
+            }
+          }}
           value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={500} autoComplete="off"/>
-        <button type="submit" aria-label="Send question" title="Send" disabled={busy || !draft.trim() || (activeAgent && !share)}><ArrowUp size={22}/></button>
-      </form>
+        <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || !draft.trim() || (activeAgent && !share)}><ArrowUp size={22}/></button>
+      </div>
       <div className="help-footer">
         <a href="/tutorial" target="_blank" rel="noopener noreferrer"><BookOpen size={15} aria-hidden/>All tutorials</a>
         <span>Chat saved in this tab</span>
@@ -290,37 +346,68 @@ export function installHelpChat() {
     setTimeout(() => { if (status.textContent?.startsWith('Graph generated')) status.hidden = true; }, 8000);
   }
   let opener: HTMLElement | null = null;
-  function createChat() {
-    const element = document.createElement('dialog');
-    element.className = 'fc-react-owned help-chat';
-    element.setAttribute('aria-labelledby', 'help-title');
-    document.body.append(element);
-    const root = createRoot(element);
-    const viewport = window.visualViewport;
-    const size = () => {
-      element.style.setProperty('--chat-height', (viewport?.height ?? innerHeight) + 'px');
-      element.style.setProperty('--chat-top', (viewport?.offsetTop ?? 0) + 'px');
-    };
-    element.addEventListener('keydown', event => event.stopPropagation());
-    element.addEventListener('click', event => {
-      if (event.target === element) element.close();
-    });
-    element.addEventListener('close', () => {
+  const pane = document.querySelector<HTMLElement>('[data-workspace-page="chat"]');
+  let view: View = 'closed';
+  let element: HTMLDialogElement | undefined;
+  let root: ReturnType<typeof createRoot>;
+  const viewport = window.visualViewport;
+  function size() {
+    element?.style.setProperty('--chat-height', (viewport?.height ?? innerHeight) + 'px');
+    element?.style.setProperty('--chat-top', (viewport?.offsetTop ?? 0) + 'px');
+  }
+  function show(next: View) {
+    if (next === 'docked' && (!pane || !window.figurecheckChatPane?.canDock())) {
+      if (element?.open) {
+        show('minimized');
+        document.getElementById('workspace-add-pane')?.click();
+      }
+      return;
+    }
+    if (!element) {
+      const dialog = element = document.createElement('dialog');
+      dialog.className = 'fc-react-owned help-chat';
+      dialog.setAttribute('aria-labelledby', 'help-title');
+      root = createRoot(dialog);
+      dialog.addEventListener('keydown', e => e.stopPropagation());
+      dialog.addEventListener('click', e => {
+        if (e.target === dialog && view === 'floating') show('closed');
+      });
+      dialog.addEventListener('cancel', e => { e.preventDefault(); show('closed'); });
+    }
+    if (view !== next) {
+      const old = view;
+      view = next;
+      element.toggleAttribute('data-minimized', next === 'minimized');
+      if (element.open) element.close();
       viewport?.removeEventListener('resize', size);
       viewport?.removeEventListener('scroll', size);
-      opener?.focus({ preventScroll: true });
+      const dock = next === 'docked';
+      element.classList.toggle('help-docked', dock);
+      (dock ? pane! : document.body).append(element);
+      if (dock || old === 'docked') window.figurecheckChatPane?.toggle(dock);
+      if (dock) element.show();
+      if (next === 'floating') {
+        size();
+        viewport?.addEventListener('resize', size);
+        viewport?.addEventListener('scroll', size);
+        element.showModal();
+      }
+      if (next === 'closed') opener?.focus({preventScroll:true});
+    }
+    const active = document.querySelector<HTMLElement>('.tab-button.active')?.dataset.tab || 'home';
+    root.render(<Chat dialog={element} active={active} view={view} show={show}/>);
+    if (element.open) requestAnimationFrame(() => {
+      if (element?.open) element.querySelector<HTMLInputElement>('input[type=text]')?.focus({preventScroll:true});
     });
-    return () => {
-      const active = document.querySelector<HTMLElement>('.tab-button.active')?.dataset.tab || 'home';
-      root.render(<Chat dialog={element} active={active}/>);
-      size();
-      viewport?.addEventListener('resize', size);
-      viewport?.addEventListener('scroll', size);
-      element.showModal();
-      requestAnimationFrame(() => element.querySelector<HTMLInputElement>('input[type=text]')?.focus({ preventScroll: true }));
-    };
   }
-  let show: ReturnType<typeof createChat> | undefined;
+  if (pane) {
+    const sync = () => {
+      if (pane.classList.contains('active') && view !== 'docked') show('docked');
+      else if (!pane.classList.contains('active') && view === 'docked') show('minimized');
+    };
+    document.addEventListener('figurecheck-chat-pane', sync);
+    sync();
+  }
   for (const trigger of document.querySelectorAll<HTMLElement>('[data-help-chat]')) {
     trigger.setAttribute('aria-haspopup', 'dialog');
     trigger.addEventListener('click', event => {
@@ -329,8 +416,7 @@ export function installHelpChat() {
       const menu = trigger.closest<HTMLElement>('#figure-context-menu');
       if (menu) menu.hidden = true;
       opener = menu ? document.querySelector<HTMLElement>('[data-plot-menu]') : trigger;
-      show ??= createChat();
-      show();
+      show(view === 'docked' ? 'docked' : 'floating');
     });
   }
 }
