@@ -886,7 +886,14 @@ APP_JS = r"""
         });
         document.querySelectorAll(".workspace-page").forEach(function (page) {
             page.classList.toggle("active", unique.includes(page.dataset.workspacePage));
+            page.classList.toggle("pane-focused", page.dataset.workspacePage === focusedWorkspacePane);
         });
+        if (grid && unique.length > 1) {
+            const focusedPage = grid.querySelector(".workspace-page.pane-focused");
+            if (focusedPage && grid.scrollHeight > grid.clientHeight) {
+                grid.scrollTop += focusedPage.getBoundingClientRect().top - grid.getBoundingClientRect().top;
+            }
+        }
         const active = document.getElementById("active-workspace");
         if (active) active.value = focusedWorkspacePane;
         try { sessionStorage.setItem("figurecheck-workspace-tab", focusedWorkspacePane); } catch (_) {}
@@ -906,10 +913,16 @@ APP_JS = r"""
         const mode = String(value || "Simple").toLowerCase() === "pro" ? "Pro" : "Simple";
         body.classList.toggle("simple-mode", mode === "Simple");
         body.classList.toggle("pro-mode", mode === "Pro");
+        if (mode === "Simple" && document.querySelector(".stats-subtab.pro-tab.active")) {
+            document.querySelector("[data-stats-tab='overview']")?.click();
+        }
         syncWorkspacePanelVisibility();
     }
 
     function activateControlTab(name) {
+        if (document.getElementById("active-tab")?.value !== name) {
+            document.querySelector(".controls")?.scrollTo(0, 0);
+        }
         document.querySelectorAll(".tab-button").forEach(function (button) {
             button.classList.toggle("active", button.dataset.tab === name);
         });
@@ -930,12 +943,15 @@ APP_JS = r"""
         renderWorkspacePanes([name], name, true);
     }
 
-    function prepareTableFields() {
+    function appendTableFields(payload) {
         document.querySelectorAll("[data-table-name]").forEach(function (field) {
-            field.setAttribute("name", field.dataset.tableName);
-            if (field.matches("[data-sheet-cell]") && field.dataset.cellFormula) {
-                field.value = field.dataset.cellFormula;
-            }
+            payload.append(field.dataset.tableName, field.dataset.cellFormula || field.value);
+        });
+    }
+
+    function resetAxisRanges() {
+        form.querySelectorAll("[data-axis-range]").forEach(function (control) {
+            control.dataset.rangeAuto = "true";
         });
     }
 
@@ -1140,11 +1156,9 @@ APP_JS = r"""
 
             const saved = await saveTableNow();
             if (!saved) return;
+            if (role !== "uncertainty") resetAxisRanges();
             const visibilityFlag = form.querySelector("input[name='series_visibility_present']");
             if (visibilityFlag) visibilityFlag.disabled = true;
-            document.querySelectorAll("[data-table-name]").forEach(function (field) {
-                field.removeAttribute("name");
-            });
             const query = new URLSearchParams();
             new FormData(form).forEach(function (value, key) {
                 if (typeof value === "string") query.append(key, value);
@@ -1267,6 +1281,12 @@ APP_JS = r"""
         }
 
         function selectCell(cell, extend) {
+            if (selectedColumns.length) {
+                selectedColumns = [];
+                columnSelectionAnchor = null;
+                paintColumnSelection();
+            }
+            editor.querySelector(".sheet-row-selected")?.classList.remove("sheet-row-selected");
             if (!extend || !selectionAnchor) selectionAnchor = cell;
             selectionFocus = cell;
             paintSelection();
@@ -1464,11 +1484,12 @@ APP_JS = r"""
 
         function tablePayload() {
             nameUsedTrailingColumn();
-            prepareTableFields();
             const payload = new URLSearchParams();
             new FormData(form).forEach(function (value, key) {
                 if (typeof value === "string") payload.append(key, value);
             });
+            // The graph form submits by GET. Never attach cell names or raw formulas to it.
+            appendTableFields(payload);
             payload.set("table_action", "apply");
             return payload;
         }
@@ -1536,6 +1557,11 @@ APP_JS = r"""
             const saved = await saveTableNow();
             if (!saved) return false;
             if (graphLocation) {
+                if (updatePending) {
+                    // The saved table URL predates the latest graph edits.
+                    scheduleSubmit("Refreshing graph from the spreadsheet...");
+                    return true;
+                }
                 const destination = new URL(graphLocation, window.location.origin);
                 destination.searchParams.set("workspace", workspaceName || "figure");
                 showBusy("Refreshing graph from the spreadsheet...");
@@ -1737,6 +1763,7 @@ APP_JS = r"""
                 const last = cellAt(row, document.querySelectorAll(".table-header-input").length - 1);
                 if (first && last) {
                     first.focus();
+                    first.closest("tr")?.classList.add("sheet-row-selected");
                     selectionAnchor = first;
                     selectionFocus = last;
                     paintSelection();
@@ -1747,6 +1774,9 @@ APP_JS = r"""
 
         document.querySelectorAll(".table-header-input").forEach(function (field) {
             field.addEventListener("input", markDirty);
+        });
+        editor.querySelectorAll("input[name='table_highlight_rows']").forEach(function (field) {
+            field.addEventListener("change", markDirty);
         });
         formula?.addEventListener("input", function () {
             if (!activeCell) return;
@@ -1787,16 +1817,20 @@ APP_JS = r"""
     }
 
     function openSettings() {
+        document.querySelector(".controls")?.scrollTo(0, 0);
         document.querySelector(".control-tabs")?.setAttribute("hidden", "hidden");
         document.querySelectorAll(".control-page").forEach(function (page) { page.classList.remove("active"); });
         document.querySelector(".settings-page")?.classList.add("active");
+        document.getElementById("settings-back")?.focus({ preventScroll: true });
         try { sessionStorage.setItem("figurecheck-settings-open", "1"); } catch (_) {}
     }
 
     function closeSettings() {
+        document.querySelector(".controls")?.scrollTo(0, 0);
         document.querySelector(".control-tabs")?.removeAttribute("hidden");
         document.querySelector(".settings-page")?.classList.remove("active");
         activateControlTab(document.getElementById("active-tab")?.value || "data");
+        document.getElementById("settings-button")?.focus({ preventScroll: true });
         try { sessionStorage.removeItem("figurecheck-settings-open"); } catch (_) {}
     }
 
@@ -1943,26 +1977,29 @@ APP_JS = r"""
         if (!layer) return;
         const status = document.getElementById("workspace-pane-dialog-status");
         const choices = Array.from(layer.querySelectorAll("[data-add-workspace-pane]"));
+        const atLimit = openWorkspacePanes.length >= 4;
         choices.forEach(function (choice) {
             const alreadyOpen = openWorkspacePanes.includes(choice.dataset.addWorkspacePane);
             const canAddAnotherFigure = choice.dataset.addWorkspacePane === "figure" &&
                 openWorkspacePanes.length < 4 &&
                 openWorkspacePanes.filter(function (pane) { return workspacePaneKind(pane) === "figure"; }).length < 4;
-            choice.disabled = alreadyOpen && !canAddAnotherFigure;
-            choice.title = choice.disabled ? "This pane is already open." : "Add this pane beside the current panes.";
+            choice.disabled = atLimit || (alreadyOpen && !canAddAnotherFigure);
+            choice.title = atLimit ? "Close a pane first." : choice.disabled ? "This pane is already open." : "Add this pane beside the current panes.";
         });
         const availableChoices = choices.filter(function (choice) {
             return workspacePanelIsAvailable(choice) && !choice.disabled;
         });
-        if (status) status.textContent = availableChoices.length ? "Your open panes will stay in place." : "All available panes are already open.";
+        if (status) status.textContent = atLimit ? "Up to four panes can be open at once. Close one to continue."
+            : availableChoices.length ? "Your open panes will stay in place." : "All available panes are already open.";
         layer.hidden = false;
         body.classList.add("modal-open");
-        availableChoices[0]?.focus();
+        (availableChoices[0] || document.getElementById("workspace-pane-dialog-close"))?.focus();
     }
 
     function closeWorkspacePaneDialog() {
         const layer = document.getElementById("workspace-pane-dialog");
-        if (layer) layer.hidden = true;
+        if (!layer || layer.hidden) return;
+        layer.hidden = true;
         body.classList.remove("modal-open");
         document.getElementById("workspace-add-pane")?.focus();
     }
@@ -1987,6 +2024,7 @@ APP_JS = r"""
             return;
         }
         if (openWorkspacePanes.length >= 4) {
+            openWorkspacePaneDialog();
             const status = document.getElementById("workspace-pane-dialog-status");
             if (status) status.textContent = "Up to four panes can be open at once. Close one to continue.";
             return;
@@ -2142,10 +2180,37 @@ APP_JS = r"""
         if (menu) menu.hidden = true;
     }
 
+    let updatePending = false;
+    let updateRevision = 0;
+    const scrollKey = "figurecheck-controls-scroll:" + workspaceSessionId;
+    function rememberScroll() {
+        const controls = document.querySelector(".controls");
+        if (!controls) return;
+        try {
+            sessionStorage.setItem(scrollKey, JSON.stringify({
+                top: controls.scrollTop, tab: document.getElementById("active-tab")?.value,
+                settings: Boolean(document.querySelector(".settings-page.active")),
+            }));
+        } catch (_) {}
+    }
+
     function scheduleSubmit(message) {
         if (!form) return;
+        updatePending = true;
+        const revision = ++updateRevision;
         window.clearTimeout(submitTimer);
-        submitTimer = window.setTimeout(function () {
+        submitTimer = window.setTimeout(async function () {
+            const editing = () => document.activeElement?.matches(
+                "input:not([type]), input[type='text'], input[type='number'], textarea"
+            ) && form.contains(document.activeElement);
+            if (editing() || body.classList.contains("modal-open")) return;
+            if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
+                if (revision === updateRevision) activateWorkspaceTab("data");
+                return;
+            }
+            if (revision !== updateRevision || editing() || body.classList.contains("modal-open")) return;
+            updatePending = false;
+            rememberScroll();
             showBusy(message || "Updating figure...");
             HTMLFormElement.prototype.submit.call(form);
         }, 420);
@@ -2162,6 +2227,10 @@ APP_JS = r"""
             const upperInput = control.querySelector("[data-range-bound='upper']");
             const track = control.querySelector(".dual-range");
             if (!lowerHandle || !upperHandle || !lowerInput || !upperInput || !track) return;
+
+            control.addEventListener("input", function () {
+                control.dataset.rangeAuto = "false";
+            });
 
             function valueFromPosition(position) {
                 const ratio = Number(position) / 1000;
@@ -2188,24 +2257,27 @@ APP_JS = r"""
             function paintTrack() {
                 track.style.setProperty("--range-start", (Number(lowerHandle.value) / 10) + "%");
                 track.style.setProperty("--range-end", (Number(upperHandle.value) / 10) + "%");
+                lowerHandle.setAttribute("aria-valuetext", lowerInput.value);
+                upperHandle.setAttribute("aria-valuetext", upperInput.value);
             }
 
             lowerHandle.addEventListener("input", function () {
-                lowerHandle.value = String(Math.min(Number(lowerHandle.value), Number(upperHandle.value)));
+                lowerHandle.value = String(Math.min(Number(lowerHandle.value), Number(upperHandle.value) - 1));
                 lowerInput.value = formatValue(valueFromPosition(lowerHandle.value));
                 paintTrack();
-                scheduleSubmit("Updating visible range...");
             });
             upperHandle.addEventListener("input", function () {
-                upperHandle.value = String(Math.max(Number(upperHandle.value), Number(lowerHandle.value)));
+                upperHandle.value = String(Math.max(Number(upperHandle.value), Number(lowerHandle.value) + 1));
                 upperInput.value = formatValue(valueFromPosition(upperHandle.value));
                 paintTrack();
-                scheduleSubmit("Updating visible range...");
+            });
+            [lowerHandle, upperHandle].forEach(function (handle) {
+                handle.addEventListener("change", function () { scheduleSubmit("Updating visible range..."); });
             });
 
             function syncTypedBounds() {
-                const lower = Number(lowerInput.value);
-                const upper = Number(upperInput.value);
+                const lower = lowerInput.valueAsNumber;
+                const upper = upperInput.valueAsNumber;
                 if (!Number.isFinite(lower) || !Number.isFinite(upper)) return;
                 const validLower = logarithmic && lower <= 0 ? minimum : lower;
                 const validUpper = logarithmic && upper <= 0 ? maximum : upper;
@@ -2290,7 +2362,7 @@ APP_JS = r"""
     document.querySelectorAll("[data-open-workspace]").forEach(function (button) {
         button.addEventListener("click", function () {
             showWorkspacePanel(button.dataset.openWorkspace);
-            activateWorkspaceTab(button.dataset.openWorkspace);
+            document.querySelector(".workspace-tab[data-workspace-tab='" + button.dataset.openWorkspace + "']")?.click();
         });
     });
     document.getElementById("workspace-add-pane")?.addEventListener("click", openWorkspacePaneDialog);
@@ -2325,7 +2397,20 @@ APP_JS = r"""
         if (menu && !menu.hidden && !menu.contains(event.target) && event.target !== figureTab) closeFigureContextMenu();
     });
     document.addEventListener("keydown", function (event) {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Tab" && event.key !== "Escape") return;
+        if (event.defaultPrevented || document.querySelector("[data-glass-popup]")) return;
+        if (event.key === "Tab" && body.classList.contains("modal-open")) {
+            const openDialog = Array.from(document.querySelectorAll('[role="dialog"]')).find(item => item.getClientRects().length);
+            const controls = openDialog && Array.from(openDialog.querySelectorAll("a[href],button:enabled,input:enabled"))
+                .filter(item => item.tabIndex >= 0 && item.getClientRects().length);
+            if (controls?.length) {
+                const first = controls[0], last = controls[controls.length - 1];
+                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+                if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+            }
+        }
+        if (event.key !== "Escape" || document.activeElement?.matches("input,textarea")) return;
+        if (!body.classList.contains("modal-open") && document.querySelector(".settings-page.active")) closeSettings();
         closeFigureContextMenu();
         if (!document.getElementById("workspace-pane-dialog")?.hidden) closeWorkspacePaneDialog();
     });
@@ -2342,24 +2427,37 @@ APP_JS = r"""
     });
 
     if (form) {
+        form.querySelectorAll(".field-row").forEach(function (row) {
+            const label = row.querySelector(":scope > label");
+            const control = row.querySelector("input[type='number'], input[type='color'], input[type='range']");
+            if (!label || !control?.name) return;
+            if (!control.id) control.id = "field-" + control.name;
+            label.htmlFor = control.id;
+        });
+        form.addEventListener("focusout", function () {
+            if (updatePending) scheduleSubmit();
+        });
+        new MutationObserver(function () {
+            if (updatePending && !body.classList.contains("modal-open")) scheduleSubmit();
+        }).observe(body, { attributes: true, attributeFilter: ["class"] });
         form.addEventListener("keydown", function (event) {
             const target = event.target;
             if (
                 event.key === "Enter"
+                && !event.defaultPrevented && !event.isComposing
                 && target instanceof HTMLInputElement
+                && target.dataset.noAuto !== "true" && !target.closest(".fc-react-owned")
                 && target.matches("input[type='text'], input[type='number']")
             ) {
                 event.preventDefault();
-                scheduleSubmit("Updating figure...");
+                target.blur();
             }
         });
         form.addEventListener("change", function (event) {
             const target = event.target;
-            if (!(target instanceof HTMLElement) || target.dataset.noAuto === "true") return;
-            if (target.matches("select[name='x_col'], select[name='y_col'], select[name='group_col'], select[name='analysis_series'], input[name='x_cols'], input[name='y_cols'], input[name='visible_series']")) {
-                form.querySelectorAll("input[name='x_range_min'], input[name='x_range_max'], input[name='y_range_min'], input[name='y_range_max']").forEach(function (input) {
-                    input.value = "";
-                });
+            if (!(target instanceof HTMLElement) || target.dataset.noAuto === "true" || target.closest(".fc-react-owned")) return;
+            if (target.matches("select[name='x_col'], select[name='y_col'], select[name='group_col'], select[name='analysis_series'], input[name='x_cols'], input[name='y_cols'], input[name='visible_series'], select[name$='_transform'], select[name$='_calc_op'], select[name$='_calc_col']")) {
+                resetAxisRanges();
             }
             if (target.matches("input[name='workspace_mode']")) setMode(target.value);
             if (target.matches("select[name='theme']")) setTheme(target.value);
@@ -2369,7 +2467,10 @@ APP_JS = r"""
             if (target.matches("input[name='force_fit_slope']")) syncFitComplexityControl();
             if (target.matches("select[name='yerr_col']") && target.value) {
                 const graphType = form.querySelector("select[name='graph_type']");
-                if (graphType) graphType.value = "Error bar";
+                if (graphType) {
+                    graphType.value = "Error bar";
+                    graphType.dispatchEvent(new Event("input", { bubbles: true }));
+                }
             }
             scheduleSubmit("Updating figure...");
         });
@@ -2384,14 +2485,21 @@ APP_JS = r"""
                     output.textContent = target.name === "outlier_iqr_multiplier" ? value + " x IQR" : value;
                 }
             }
-            if (target.matches("input[type='range'], input[type='color']")) {
-                scheduleSubmit("Updating figure...");
-            }
+        });
+        // Only the explicit table POST includes the sheet, not subsequent graph updates.
+        form.addEventListener("formdata", function (event) {
+            // Display auto bounds in the editor without locking them into future plots.
+            form.querySelectorAll("[data-range-auto='true'] [data-range-bound]").forEach(function (input) {
+                event.formData.delete(input.name);
+            });
+            if (event.formData.get("table_action") === "add_row") appendTableFields(event.formData);
         });
         form.addEventListener("submit", function (event) {
+            window.clearTimeout(submitTimer);
+            updatePending = false;
+            updateRevision += 1;
             const submitter = event.submitter;
             if (submitter instanceof HTMLElement && submitter.matches("[data-table-submit]")) {
-                prepareTableFields();
                 showBusy(submitter.dataset.showBusy || "Updating table...");
                 return;
             }
@@ -2399,9 +2507,6 @@ APP_JS = r"""
         });
     }
 
-    document.querySelectorAll("[data-table-submit]").forEach(function (button) {
-        button.addEventListener("click", prepareTableFields);
-    });
     document.querySelectorAll("[data-table-name]").forEach(function (field) {
         field.addEventListener("keydown", function (event) {
             if (event.key === "Enter" && !field.matches("[data-sheet-cell]")) event.preventDefault();
@@ -2484,7 +2589,8 @@ APP_JS = r"""
         activateWorkspaceTab(requestedWorkspace || savedWorkspace || "figure");
     }
     const savedStats = (function () { try { return sessionStorage.getItem("figurecheck-stats-tab"); } catch (_) { return null; } })();
-    if (savedStats) document.querySelector(".stats-subtab[data-stats-tab='" + savedStats + "']")?.click();
+    const statsButton = Array.from(document.querySelectorAll(".stats-subtab")).find(button => button.dataset.statsTab === savedStats);
+    if (statsButton && !statsButton.closest(".simple-mode .pro-tab")) statsButton.click();
     const settingsOpen = (function () { try { return sessionStorage.getItem("figurecheck-settings-open") === "1"; } catch (_) { return false; } })();
     if (settingsOpen) openSettings();
 
@@ -2494,13 +2600,24 @@ APP_JS = r"""
     if (themeControl) setTheme(themeControl.value);
     if (scaleControl) setScale(scaleControl.value);
     if (modeControl) setMode(modeControl.value);
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(scrollKey) || "null");
+        sessionStorage.removeItem(scrollKey);
+        if (saved && saved.tab === requestedControl && saved.settings === settingsOpen) {
+            requestAnimationFrame(function () {
+                document.querySelector(".controls")?.scrollTo(0, saved.top);
+            });
+        }
+    } catch (_) {}
     ["figure", "figure-2", "figure-3", "figure-4"].forEach(syncFrozenFigure);
     setupTutorialTour();
 
     document.querySelectorAll("select[name='analysis_series']").forEach(function (select) {
         select.addEventListener("change", function () {
             document.querySelectorAll("select[name='analysis_series']").forEach(function (other) {
+                if (other === select) return;
                 other.value = select.value;
+                other.dispatchEvent(new Event("input", { bubbles: true }));
             });
         });
     });
@@ -2667,9 +2784,9 @@ def brand_row(
   <span class="version-badge">v{escape(__version__)}</span>
   <span class="brand-spacer"></span>
   <span class="autosave-state" id="autosave-state">Saving locally</span>
-  <button class="toolbar-button" id="saves-button" type="button">Saves</button>
+  <button class="toolbar-button" id="saves-button" type="button" title="Saves">Saves</button>
   {extra_html}
-  <a class="icon-button" href="/tutorial" title="{escape(tutorial_label)}" aria-label="{escape(tutorial_label)}">?</a>
+  <a class="icon-button" href="/tutorial" data-icon="tutorials" title="{escape(tutorial_label)}" aria-label="{escape(tutorial_label)}">?</a>
   <button class="icon-button" id="settings-button" type="button" title="{escape(settings_label)}" aria-label="{escape(settings_label)}">&#9881;</button>
 </div>"""
 

@@ -171,6 +171,7 @@ class AxisRangeLimits:
     domain_max: float
     view_min: float
     view_max: float
+    automatic: bool
 
 
 def _read_table_bytes(filename: str, payload: bytes) -> pd.DataFrame:
@@ -433,10 +434,6 @@ def _clean_table_query(
         "table_action",
         "new_column",
         "table_error",
-        "x_range_min",
-        "x_range_max",
-        "y_range_min",
-        "y_range_max",
         "analysis_series",
         "selected_outlier_rows",
     ):
@@ -1524,11 +1521,17 @@ def _axis_range_limits(
 
     domain_low = min(data_low - domain_padding, view_low - basis * 0.25)
     domain_high = max(data_high + domain_padding, view_high + basis * 0.25)
+    # Older saved URLs include the displayed (12-digit) bounds even when untouched.
+    automatic = (
+        f"{restore(view_low):.12g}" == f"{restore(default_low):.12g}"
+        and f"{restore(view_high):.12g}" == f"{restore(default_high):.12g}"
+    )
     return AxisRangeLimits(
         domain_min=restore(domain_low),
         domain_max=restore(domain_high),
         view_min=restore(view_low),
         view_max=restore(view_high),
+        automatic=automatic,
     )
 
 
@@ -1542,17 +1545,16 @@ def _range_position(value: float, minimum: float, maximum: float, logarithmic: b
 
 def _axis_range_control(
     axis: str,
-    minimum: float,
-    maximum: float,
-    lower: float,
-    upper: float,
+    limits: AxisRangeLimits,
     logarithmic: bool,
 ) -> str:
+    minimum, maximum = limits.domain_min, limits.domain_max
+    lower, upper = limits.view_min, limits.view_max
     lower_position = _range_position(lower, minimum, maximum, logarithmic)
     upper_position = _range_position(upper, minimum, maximum, logarithmic)
     scale_name = "Logarithmic scale" if logarithmic else "Linear scale"
     return f"""
-    <div class="axis-range" data-axis-range data-range-axis="{axis}" data-range-min="{minimum:.17g}" data-range-max="{maximum:.17g}" data-range-log="{str(logarithmic).lower()}">
+    <div class="axis-range" data-axis-range data-range-axis="{axis}" data-range-min="{minimum:.17g}" data-range-max="{maximum:.17g}" data-range-log="{str(logarithmic).lower()}" data-range-auto="{str(limits.automatic).lower()}">
       <div class="axis-range-heading"><b>{axis.upper()} range</b><span>{scale_name}</span></div>
       <div class="dual-range" style="--range-start:{lower_position / 10:.1f}%;--range-end:{upper_position / 10:.1f}%">
         <div class="dual-range-track" aria-hidden="true"></div>
@@ -1563,7 +1565,6 @@ def _axis_range_control(
         <label><span>Lower</span><input type="number" name="{axis}_range_min" value="{lower:.12g}" step="any" data-range-bound="lower"></label>
         <label><span>Upper</span><input type="number" name="{axis}_range_max" value="{upper:.12g}" step="any" data-range-bound="upper"></label>
       </div>
-      <p class="note">Drag inward to zoom in or outward to zoom out. You can also type either bound.</p>
     </div>
     """
 
@@ -1650,14 +1651,14 @@ def _data_table_html(
                 f"data-no-auto='true' value='{escape('' if pd.isna(value) else str(value), quote=True)}'"
                 f"{formula_attribute} data-sheet-cell data-sheet-row='{position}' "
                 f"data-sheet-column='{column_position}' "
-                f"aria-label='Row {escape(row_label, quote=True)}, {escape(str(column), quote=True)}'>"
+                f"aria-label='Row {position + 1}, {escape(str(column), quote=True)}'>"
                 "<span class='sheet-fill-handle' data-fill-handle draggable='true' aria-hidden='true'></span></td>"
             )
         cell_html.append(
             "<td class='sheet-cell sheet-new-column'><input class='table-cell-input' type='text' "
             "data-table-name='table_cell' data-no-auto='true' value='' data-sheet-cell "
             f"data-sheet-row='{position}' data-sheet-column='{new_column_position}' "
-            f"aria-label='Row {escape(row_label, quote=True)}, new column'>"
+            f"aria-label='Row {position + 1}, new column'>"
             "<span class='sheet-fill-handle' data-fill-handle draggable='true' aria-hidden='true'></span></td>"
         )
         cells = "".join(cell_html)
@@ -1666,7 +1667,7 @@ def _data_table_html(
             f"<td class='sheet-highlight-cell'><input type='checkbox' name='table_highlight_rows' value='{escape(row_label, quote=True)}'"
             f"{_checked_attr(row_label in selected)} data-no-auto='true' "
             f"title='{escape(t('Highlight this row on the figure'), quote=True)}' "
-            f"aria-label='{escape(t('Highlight row'), quote=True)} {escape(row_label, quote=True)}'></td>"
+            f"aria-label='{escape(t('Highlight row'), quote=True)} {position + 1}'></td>"
             f"<th class='sheet-row-header' scope='row' title='Source row: {escape(row_label, quote=True)}'>"
             f"<button type='button' data-sheet-row-select='{position}' aria-label='Select row {position + 1}'>{position + 1}</button>"
             f"<input type='hidden' data-table-name='table_row_position' "
@@ -1679,9 +1680,9 @@ def _data_table_html(
         "<div class='table-editor'>"
         "<div class='table-toolbar' role='toolbar' aria-label='Spreadsheet actions'>"
         "<button class='button compact' type='submit' formaction='/table' formmethod='post' formnovalidate "
-        "name='table_action' value='add_row' data-table-submit title='Add a row'>+ Row</button>"
+        "name='table_action' value='add_row' data-table-submit data-icon='row' title='Add a row'>Add row</button>"
         "<span class='table-toolbar-spacer'></span><span class='table-inline-error' id='table-inline-error' role='alert' hidden></span>"
-        "<span class='table-save-state' id='table-save-state'>Saved automatically</span>"
+        "<span class='table-save-state' id='table-save-state' role='status'>Saved automatically</span>"
         "</div>"
         "<div class='sheet-column-actions' id='sheet-column-actions' role='toolbar' aria-label='Graph column actions' hidden>"
         f"<strong id='sheet-column-selection'>{escape(t('Select column headers to build the graph'))}</strong>"
@@ -1694,7 +1695,6 @@ def _data_table_html(
         "</div>"
         "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span>"
         "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Enter a value or formula, such as =AVERAGE(A1:A5)' aria-label='Selected cell value'></div>"
-        f"<p class='note table-note'>{escape(t('Click column letters to choose X, Y, uncertainty, or series. Select cells to copy, paste, or fill. Changes save automatically.'))}</p>"
         f"<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr><th class='sheet-highlight-header' title='{escape(t('Highlight rows on the figure'), quote=True)}'>{escape(t('Highlight'))}</th><th class='sheet-corner-header'></th>{header}</tr>"
         f"</thead><tbody>{''.join(rows)}</tbody></table></div>{note}</div>"
     )
@@ -1713,13 +1713,6 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
         <div class="startup-brand"><span class="brand-title"><img class="brand-mark" src="/favicon.png?v={escape(WEB_VERSION, quote=True)}" alt="" aria-hidden="true">FigureCheck</span><span class="version-badge">v{escape(WEB_VERSION)}</span></div>
         <div class="startup-card">
           <h1>{escape(t('Choose your workspace'))}</h1>
-          <p class="startup-intro">{escape(t('Start with the essentials or open the complete FigureCheck toolset. You can change this later in Settings.'))}</p>
-          <div class="startup-save-actions">
-            <a class="button tutorial-start-button" href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
-            <a class="button tutorial-start-button" href="/tools" data-analytics-event="homepage_tools">Explore free tools</a>
-            <a class="button tutorial-start-button" href="/science" data-analytics-event="homepage_science">Read science guides</a>
-          </div>
-          <div class="startup-save-actions"><button class="button" id="startup-saves-button" type="button">Open saved work</button><span class="startup-autosave-note">Browser autosave is on</span></div>
           {error_html}
           <form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
             <input type="hidden" name="workspace_mode" id="startup-mode" value="{escape(mode, quote=True)}">
@@ -1731,15 +1724,23 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
               <div class="stack-field"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), language)}</select></div>
               <div class="stack-field"><label>{escape(t('Theme'))}</label><select name="theme" id="startup-theme">{_options(list(THEMES), theme)}</select></div>
             </div>
-            <div class="stack-field"><label>{escape(t('Open data file'))}</label><input type="file" name="datafile" accept=".csv,.tsv,.tab,.xlsx" required></div>
-            <button class="button primary" type="submit" data-analytics-event="homepage_upload">{escape(t('Open data file'))}</button>
-            <div class="startup-divider"><span>{escape(t('or'))}</span></div>
-            <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-analytics-event="homepage_blank_table">{escape(t('Start with blank table'))}</button>
+            <div class="startup-upload">
+              <input type="file" name="datafile" aria-label="CSV, TSV or Excel file" accept=".csv,.tsv,.tab,.xlsx" required>
+              <button class="button primary" type="submit" data-analytics-event="homepage_upload">{escape(t('Open data file'))}</button>
+            </div>
+            <div class="startup-save-actions">
+              <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-icon="new" data-analytics-event="homepage_blank_table">{escape(t('Start with blank table'))}</button>
+              <button class="button" id="startup-saves-button" type="button">Open saved work</button>
+            </div>
           </form>
-          <div class="startup-divider"><span>{escape(t('or'))}</span></div>
+          <nav class="startup-resources" aria-label="Resources">
+            <a href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
+            <a href="/tools" data-analytics-event="homepage_tools">Explore free tools</a>
+            <a href="/science" data-analytics-event="homepage_science">Read science guides</a>
+          </nav>
           <div class="download-panel">
             <div><strong>{escape(t('FigureCheck for Windows'))}</strong><small>{escape(t('Use the desktop app without installing Python.'))}</small></div>
-            <a class="button download-button" href="/windows">{escape(t('Download for Windows (.exe)'))}</a>
+            <a class="button download-button" href="/windows" data-icon="download">{escape(t('Download for Windows (.exe)'))}</a>
           </div>
         </div>
         <p class="build-note">FigureCheck Web {escape(build_label())}</p>
@@ -1851,22 +1852,8 @@ def _render_app_page(
         spec.y_range_min,
         spec.y_range_max,
     )
-    x_range_control = _axis_range_control(
-        "x",
-        x_limits.domain_min,
-        x_limits.domain_max,
-        x_limits.view_min,
-        x_limits.view_max,
-        spec.log_x,
-    )
-    y_range_control = _axis_range_control(
-        "y",
-        y_limits.domain_min,
-        y_limits.domain_max,
-        y_limits.view_min,
-        y_limits.view_max,
-        spec.log_y,
-    )
+    x_range_control = _axis_range_control("x", x_limits, spec.log_x)
+    y_range_control = _axis_range_control("y", y_limits, spec.log_y)
     reference_available = bool((session or {}).get("reference"))
     tutorial_slug = str((session or {}).get("tutorial_slug") or "")
     tour_steps = tutorial_tour_steps(tutorial_slug)
@@ -1907,7 +1894,7 @@ def _render_app_page(
         tour_html = ""
     requested_workspace = _choice(
         _first(query, "workspace", "figure"),
-        ("figure", "data", "reference", "results"),
+        ("figure", "figure-2", "figure-3", "figure-4", "data", "reference", "results"),
         "figure",
     )
 
@@ -1938,6 +1925,7 @@ def _render_app_page(
       <input type="hidden" name="workspace" id="active-workspace" value="{escape(requested_workspace, quote=True)}">
       <aside class="controls">
         <div class="controls-inner">
+          <header class="controls-header">
           {brand_row(t('Settings'), t('Tutorials'), tour_button)}
           <nav class="control-tabs" aria-label="FigureCheck controls">
             <button class="tab-button" type="button" data-tab="data">{escape(t('Data'))}</button>
@@ -1947,6 +1935,7 @@ def _render_app_page(
             <button class="tab-button" type="button" data-tab="review">{escape(t('Review'))}</button>
             <button class="tab-button" type="button" data-tab="export">{escape(t('Export'))}</button>
           </nav>
+          </header>
 
           <section class="control-page" data-page="data">
             <a class="button primary" href="/">{escape(t('Open data file'))}</a>
@@ -1984,7 +1973,7 @@ def _render_app_page(
               <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>
             </fieldset>
-            <fieldset class="control-section"><legend>Legend</legend>
+            <fieldset class="control-section legend-controls"><legend>Legend</legend>
               <input type="hidden" name="legend_settings_present" value="1">
               <label class="check-row"><input type="checkbox" name="show_legend" value="1"{_checked_attr(spec.show_legend)}><span>Show legend</span></label>
               <label class="check-row"><input type="checkbox" name="show_data_legend" value="1"{_checked_attr(spec.show_data_legend)}><span>Show data in legend</span></label>
@@ -1996,8 +1985,8 @@ def _render_app_page(
               {y_range_control}
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Canvas'))}</legend>
-              <div class="field-row"><label>{escape(t('Image width'))}</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
-              <div class="field-row"><label>{escape(t('Image height'))}</label><input type="number" name="height_px" value="{spec.height_px}" min="300" max="8000" step="100"></div>
+              <div class="field-row"><label>{escape(t('Image width'))} (px)</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
+              <div class="field-row"><label>{escape(t('Image height'))} (px)</label><input type="number" name="height_px" value="{spec.height_px}" min="300" max="8000" step="100"></div>
               <div class="field-row"><label>{escape(t('Font size'))}</label><input type="number" name="font_size" value="{spec.font_size}" min="8" max="48"></div>
               <div class="field-row"><label>{escape(t('Plot size'))}</label><input type="number" name="scale" value="{spec.scale}" min="0.5" max="3" step="0.1"></div>
             </fieldset>
@@ -2043,8 +2032,10 @@ def _render_app_page(
             <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>
             <button class="button" type="button" data-copy-fit="{escape((fit.copy_text or fit.equation) if fit else '', quote=True)}"{' disabled' if fit is None else ''}>{escape(t('Copy fitted function'))}</button>
             <label class="check-row"><input type="checkbox" name="show_residuals" value="1"{_checked_attr(spec.show_residuals)}><span>{escape(t('Show residuals'))}</span></label>
-            <p class="note">The machine-learning fit check estimates whether a polynomial or Fourier fit is underfitting or overfitting the selected data.</p>
-            <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>
+            <div class="fit-diagnostics">
+              <p class="note">The machine-learning fit check estimates whether a polynomial or Fourier fit is underfitting or overfitting the selected data.</p>
+              <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>
+            </div>
           </section>
 
           <section class="control-page" data-page="stats">
@@ -2111,18 +2102,18 @@ def _render_app_page(
             <fieldset class="control-section"><legend>{escape(t('Appearance'))}</legend>
               <div class="field-row"><label>{escape(t('Workspace mode'))}</label><div class="mode-switch"><label><input type="radio" name="workspace_mode" value="Simple"{_checked_attr(settings.workspace_mode == 'Simple')}><span>{escape(t('Simple'))}</span></label><label><input type="radio" name="workspace_mode" value="Pro"{_checked_attr(settings.workspace_mode == 'Pro')}><span>{escape(t('Pro'))}</span></label></div></div>
               <div class="field-row"><label>{escape(t('Theme'))}</label><select name="theme">{_options(list(THEMES), settings.theme)}</select></div>
-              <div class="field-row"><label>{escape(t('UI size'))}</label><input type="number" name="ui_scale" value="{settings.ui_scale}" min="50" max="200" step="5"></div>
+              <div class="field-row"><label>{escape(t('UI size'))} (%)</label><input type="number" name="ui_scale" value="{settings.ui_scale}" min="50" max="200" step="5"></div>
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Language'))}</legend><div class="field-row"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), settings.language)}</select></div></fieldset>
             <fieldset class="control-section"><legend>{escape(t('Export'))}</legend>
               <div class="field-row"><label>{escape(t('Default image type'))}</label><select name="export_format">{_options(list(EXPORT_FORMATS), settings.export_format)}</select></div>
-              <div class="field-row"><label>{escape(t('Export resolution'))}</label><input type="number" name="export_dpi" value="{settings.export_dpi}" min="72" max="600" step="25"></div>
+              <div class="field-row"><label>{escape(t('Export resolution'))}</label><input type="number" name="export_dpi" value="{settings.export_dpi}" min="72" max="600" step="1"></div>
               <div class="field-row"><label>{escape(t('JPEG quality'))}</label><input type="number" name="jpeg_quality" value="{settings.jpeg_quality}" min="1" max="100"></div>
             </fieldset>
           </section>
 
           <div class="fit-card">{fit_summary}</div>
-          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><br>{len(df):,} rows, {len(df.columns):,} columns. Graph controls and spreadsheet edits save automatically.</div>
+          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><span>{len(df):,} rows, {len(df.columns):,} columns</span></div>
         </div>
       </aside>
 
@@ -2135,7 +2126,7 @@ def _render_app_page(
             <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
           </div>
           <span class="workspace-toolbar-spacer"></span>
-          <button class="workspace-add-pane" id="workspace-add-pane" type="button">+ {escape(t('Add pane'))}</button>
+          <button class="workspace-add-pane" id="workspace-add-pane" type="button" title="{escape(t('Add pane'))}">{escape(t('Add pane'))}</button>
         </nav>
         <div class="workspace-pane-grid" id="workspace-pane-grid">
           <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" src="/plot?{query_string}" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>

@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
 import { Window } from 'happy-dom';
+
+// Run the same form handlers that are embedded in the server-rendered page.
+const ui = readFileSync(new URL('../../src/figurecheck/web/ui.py', import.meta.url), 'utf8');
+const appJS = ui.split('APP_JS = r"""')[1].split('"""')[0];
 
 // Keep React and the adapter real; replace only GPU components for DOM unit tests.
 const mockGlass = `
@@ -133,5 +138,107 @@ test('text fields commit only changed values and do not submit during typing', a
     assert.equal(changes, 1);
     visible.focus(); visible.blur(); await page.flush(2);
     assert.equal(changes, 1);
+  } finally { await page.close(); }
+});
+
+test('moving between graph inputs defers the refresh until editing finishes', async () => {
+  const page = await fixture(`<form id="figure-form">
+    <div class="field-row"><label>Title</label><input type="text" name="title" value="Original"></div>
+    <div class="field-row"><label>X label</label><input type="text" name="x_label" value="X"></div>
+    </form>`);
+  const { window, document } = page;
+  try {
+    let submits = 0;
+    window.HTMLFormElement.prototype.submit = () => { submits += 1; };
+    window.eval(appJS);
+    const [title, axis] = document.querySelectorAll('.fc-react-owned input');
+    title.focus(); title.value = 'New title';
+    title.dispatchEvent(new window.Event('input', { bubbles: true }));
+    axis.focus();
+    await delay(500);
+    assert.equal(submits, 0, 'a prior change must not interrupt the next edit');
+    axis.value = 'Time';
+    axis.dispatchEvent(new window.Event('input', { bubbles: true }));
+    axis.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await delay(500);
+    assert.equal(submits, 1);
+    assert.equal(document.querySelector('[name="title"]').value, 'New title');
+    assert.equal(document.querySelector('[name="x_label"]').value, 'Time');
+  } finally { await page.close(); }
+});
+
+test('Enter advances a cell and only table POSTs include formulas and values', async () => {
+  const page = await fixture(`<form id="figure-form"><div class="table-editor">
+    <div class="table-wrap"><table><tbody>
+    <tr><td class="sheet-cell"><input type="text" data-sheet-cell data-table-name="table_cell"
+      data-no-auto="true" data-sheet-row="0" data-sheet-column="0" data-cell-formula="=1+2" value="3"></td></tr>
+    <tr><td class="sheet-cell"><input type="text" data-sheet-cell data-table-name="table_cell"
+      data-no-auto="true" data-sheet-row="1" data-sheet-column="0" value="0"></td></tr>
+    </tbody></table></div></div></form>`);
+  const { window, document } = page;
+  try {
+    const requests = [];
+    let submits = 0;
+    window.HTMLFormElement.prototype.submit = () => { submits += 1; };
+    window.fetch = async (url, options) => {
+      requests.push({ url, method: options.method, cells: new URLSearchParams(options.body).getAll('table_cell') });
+      return { ok: true, json: async () => ({ ok: true, renames: {} }) };
+    };
+    window.eval(appJS);
+    const form = document.querySelector('form');
+    const [first, second] = document.querySelectorAll('[data-sheet-cell]');
+    first.focus();
+    first.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    assert.ok(document.activeElement === second);
+    second.value = '42';
+    second.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(await window.figurecheckSaveTableOnly(), true);
+    assert.deepEqual(requests, [{ url: '/table/autosave', method: 'POST', cells: ['=1+2', '42'] }]);
+    assert.equal(first.value, '3', 'saving must not overwrite the displayed formula result');
+    assert.equal(new window.FormData(form).has('table_cell'), false, 'no cells in graph URLs');
+    const addRow = new window.Event('formdata');
+    addRow.formData = new window.FormData();
+    addRow.formData.set('table_action', 'add_row');
+    form.dispatchEvent(addRow);
+    assert.deepEqual([...addRow.formData.getAll('table_cell')], ['=1+2', '42']);
+    await delay(500);
+    assert.equal(submits, 0);
+  } finally { await page.close(); }
+});
+
+test('only edited axis ranges are sent, and switching columns restores auto bounds', async () => {
+  const axis = name => `<div data-axis-range data-range-auto="true" data-range-min="-1" data-range-max="2">
+    <div class="dual-range">
+      <input type="range" data-range-handle="lower" data-no-auto="true" min="0" max="1000" value="300">
+      <input type="range" data-range-handle="upper" data-no-auto="true" min="0" max="1000" value="700">
+    </div>
+    <input name="${name}_range_min" type="number" data-range-bound="lower" value="-0.025">
+    <input name="${name}_range_max" type="number" data-range-bound="upper" value="1.025">
+    </div>`;
+  const page = await fixture(`<form id="figure-form"><select name="x_col"><option>X</option><option>T</option></select>
+    ${axis('x')}${axis('y')}</form>`);
+  const { window, document } = page;
+  try {
+    window.eval(appJS);
+    const form = document.querySelector('form');
+    function bounds() {
+      const event = new window.Event('formdata');
+      event.formData = new window.FormData(form);
+      form.dispatchEvent(event);
+      return [...event.formData.keys()].filter(key => key.includes('_range_'));
+    }
+    assert.deepEqual(bounds(), []);
+    const xLower = form.querySelector('[name="x_range_min"]');
+    xLower.value = '0.5';
+    xLower.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.deepEqual(bounds(), ['x_range_min', 'x_range_max']);
+    const column = form.querySelector('select[name="x_col"]');
+    column.value = 'T';
+    column.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.deepEqual(bounds(), []);
+    const yHandle = form.querySelectorAll('[data-range-handle="upper"]')[1];
+    yHandle.value = '850';
+    yHandle.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.deepEqual(bounds(), ['y_range_min', 'y_range_max']);
   } finally { await page.close(); }
 });

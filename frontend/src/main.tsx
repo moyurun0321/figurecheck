@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
+import { ArrowLeft, CircleHelp, Columns2, Download, FilePlus2, Files,
+  FolderOpen, Plus, Settings, X, type LucideIcon } from 'lucide-react';
 import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
 import { GlassLens } from '../vendor/liquid-glass/glass-lens';
 import { getGlassEngine } from '../vendor/liquid-glass/engine';
@@ -8,7 +10,7 @@ import { GlassSelect } from '../vendor/liquid-glass/glass-select';
 import { GlassInput } from '../vendor/liquid-glass/glass-input';
 import { Checkbox } from '../vendor/liquid-glass/controls/Checkbox';
 
-type Layer = { host: HTMLElement; kind: 'button' | 'surface' | 'field' | 'thumb'; input?: HTMLInputElement };
+type Layer = { host: HTMLElement; kind: 'button' | 'field' | 'thumb'; input?: HTMLInputElement };
 type Entry = { id: number; host: HTMLElement; node: React.ReactNode };
 const entries = new Map<HTMLElement, Entry>();
 const canvases = new WeakMap<HTMLElement, HTMLCanvasElement>();
@@ -22,7 +24,9 @@ function labelFor(input: HTMLInputElement | HTMLSelectElement) {
   const label = row?.querySelector('label')?.textContent?.trim();
   const section = input.closest('fieldset')?.querySelector('legend')?.textContent?.trim();
   return input.getAttribute('aria-label') || input.labels?.[0]?.textContent?.trim()
-    || [section, label].filter(Boolean).join(' ') || input.name || 'Control';
+    || (input.name.endsWith('_calc_op') ? section + ' operation' : '')
+    || (input.name.endsWith('_calc_col') ? section + ' second column' : '')
+    || [section && !label?.startsWith(section) ? section : '', label].filter(Boolean).join(' ') || input.name || 'Control';
 }
 
 function NativeSelect({ input }: { input: HTMLSelectElement }) {
@@ -40,7 +44,7 @@ function NativeSelect({ input }: { input: HTMLSelectElement }) {
   return <GlassSelect label={<span className="sr-only">{labelFor(input)}</span>}
     className="w-full" tempo="quick" options={state.options} value={state.value} disabled={state.disabled}
     onValueChange={next => {
-      if (next === null) return;
+      if (next === null || next === 'fc:' + input.value) return;
       input.value = next.slice(3);
       setState(snapshot());
       input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -66,6 +70,7 @@ function NativeCheckbox({ input, mount }: { input: HTMLInputElement; mount: HTML
     onChange={checked => { input.checked = checked; setValue(checked); input.dispatchEvent(new Event('change', { bubbles: true })); }} />;
 }
 
+const textOptics = { shadow: .45, shadowSoftness: .85, shadowOffset: .65, outlineAlpha: .19 };
 function NativeText({ input }: { input: HTMLInputElement }) {
   const label = labelFor(input);
   const [value, setValue] = useState(input.value);
@@ -84,14 +89,28 @@ function NativeText({ input }: { input: HTMLInputElement }) {
     committedValue.current = input.value;
     input.dispatchEvent(new Event('change', { bubbles: true }));
   };
-  return <GlassInput aria-label={label} size="lg" material="tinted" className="w-full fc-text-control"
-    value={value} disabled={disabled} placeholder={input.placeholder} clearLabel={`Clear ${label}`}
+  return <GlassInput aria-label={label} size="md" material="tinted" className="w-full fc-text-control"
+    value={value} disabled={disabled} placeholder={input.placeholder} clearable={false} optics={textOptics}
     maxLength={input.maxLength >= 0 ? input.maxLength : undefined}
     onValueChange={next => { input.value = next; setValue(next); input.dispatchEvent(new Event('input', { bubbles: true })); }}
     onBlur={commit} onKeyDown={event => {
-      if (event.key === 'Enter') { event.preventDefault(); commit(); }
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        input.value = committedValue.current;
+        setValue(input.value);
+        event.currentTarget.blur();
+      }
     }} />;
 }
+
+const icons: Record<string, LucideIcon> = {
+  'saves-button': Files, 'startup-saves-button': FolderOpen, 'settings-button': Settings,
+  'settings-back': ArrowLeft, 'workspace-add-pane': Columns2, 'close-saves-button': X,
+  'workspace-pane-dialog-close': X, tutorials: CircleHelp, download: Download,
+  new: FilePlus2, row: Plus,
+};
 
 function Material({ host, kind, input }: Layer) {
   const [pulse, setPulse] = useState(0);
@@ -106,14 +125,15 @@ function Material({ host, kind, input }: Layer) {
     return () => { observer.disconnect(); input?.removeEventListener('pointerdown', press); input?.removeEventListener('input', press); };
   }, [host, input]);
   const button = kind === 'button';
-  return <GlassLayer material={kind === 'surface' || kind === 'thumb' ? 'clear' : 'tinted'}
-    backdrop={kind !== 'surface' && host.closest('.controls') ? '.controls' : undefined}
+  const Icon = button && icons[host.dataset.icon || host.id];
+  return <><GlassLayer material={kind === 'thumb' ? 'clear' : 'tinted'}
+    backdrop={host.closest('.controls') ? '.controls' : undefined}
     except=".table-wrap"
-    disabled={disabled} tint={kind === 'surface' ? .8 : kind === 'field' ? .74 : .35}
-    blur={kind === 'surface' ? 3 : kind === 'field' ? 2 : 0}
-    swell={button || kind === 'thumb'} pull={button} pulse={pulse}
-    optics={kind === 'surface' ? { bendMode: 'radial', bendDepth: .7, bendCurve: 12, saturation: 1.3,
-      dark: { tintColor: '#242a33', tint: .78, borderColor: '#ffffff', borderAlpha: .3 } } : undefined} />;
+    disabled={disabled} tint={kind === 'field' ? .74 : .35}
+    blur={kind === 'field' ? 2 : 0}
+    swell={button || kind === 'thumb'} pull={button} pulse={pulse} />
+    {Icon && <Icon aria-hidden="true" size={host.classList.contains('icon-button') ? 18 : 16} strokeWidth={1.9} />}
+  </>;
 }
 
 function Lens({ host }: { host: HTMLElement }) {
@@ -143,7 +163,8 @@ function Lens({ host }: { host: HTMLElement }) {
     observer.observe(host, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
     const onKey = (event: KeyboardEvent) => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      const all = options().filter(option => !option.hidden && !option.matches(':disabled'));
+      const all = options().filter(option => !option.hidden && !option.matches(':disabled')
+        && !option.closest('.simple-mode .pro-tab, .simple-mode .pro-only'));
       const index = all.indexOf(document.activeElement as HTMLElement);
       if (index < 0) return;
       event.preventDefault();
@@ -198,7 +219,6 @@ function discover() {
   document.querySelectorAll<HTMLElement>('.button, .icon-button, .toolbar-button, .workspace-add-pane, .download-button, .workspace-pane-choices > button').forEach(host => {
     if (!host.closest('.fc-react-owned') && !host.closest('.data-table')) changed = layer(host, 'button') || changed;
   });
-  document.querySelectorAll<HTMLElement>('.save-manager, .workspace-pane-dialog, .figure-context-menu, .tutorial-tour-popover').forEach(host => { changed = layer(host, 'surface') || changed; });
   document.querySelectorAll<HTMLSelectElement>('.field-row select, .stack-field select, .startup-grid select').forEach(input => {
     if (entries.has(input) || input.closest('.fc-react-owned')) return;
     const wrapper = document.createElement('span'); wrapper.className = 'fc-glass-select';
@@ -209,6 +229,8 @@ function discover() {
   });
   document.querySelectorAll<HTMLInputElement>('label.check-row > input[type="checkbox"]').forEach(input => {
     if (entries.has(input) || input.closest('.data-table') || !getGlassEngine()) return;
+    // Long column and category lists need just one native checkbox per row, not a WebGL surface.
+    if (input.closest('.checks')) return;
     const wrapper = document.createElement('span'); wrapper.className = 'fc-glass-check';
     const mount = document.createElement('span'); mount.className = 'fc-react-owned';
     input.before(wrapper); wrapper.append(input, mount);
@@ -296,5 +318,8 @@ darkMedia.addEventListener('change', syncTheme);
 document.documentElement.dataset.glassRuntime = 'official';
 document.documentElement.dataset.glassRenderer = getGlassEngine() ? 'webgl2' : 'fallback';
 discover();
-document.addEventListener('input', () => requestAnimationFrame(() => rangeUpdates.forEach(({ sync }) => sync())));
-document.addEventListener('change', () => requestAnimationFrame(() => rangeUpdates.forEach(({ sync }) => sync())));
+document.addEventListener('input', event => {
+  if (!(event.target instanceof HTMLInputElement) || !event.target.hasAttribute('data-range-bound')) return;
+  event.target.closest('.axis-range')?.querySelectorAll<HTMLInputElement>('input[type="range"]')
+    .forEach(input => rangeUpdates.get(input)?.sync());
+});

@@ -71,7 +71,8 @@ def test_axis_or_series_change_clears_manual_range_before_web_refresh():
     ).decode("utf-8")
 
     assert "select[name='x_col'], select[name='y_col']" in html
-    assert "input[name='x_range_min'], input[name='x_range_max']" in html
+    assert 'data-range-auto="true"' in html
+    assert "resetAxisRanges();" in html
 
 
 def test_web_rejects_legacy_xls_with_conversion_guidance():
@@ -230,10 +231,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.5.3">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.5.3">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.5.3">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.5.3" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.5.4">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.5.4">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.5.4">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.5.4" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -760,7 +761,9 @@ def test_web_blank_table_page_is_editable_without_a_csv():
     assert "data-sheet-cell" in app_html
     assert "sheet-formula-input" in app_html
     assert "Editable data spreadsheet" in app_html
-    assert "Click column letters to choose X, Y, uncertainty, or series" in app_html
+    assert "aria-label='Row 1, X'" in app_html
+    assert "aria-label='Highlight row 1'" in app_html
+    assert "aria-label='Row 0, X'" not in app_html
     assert "class='sheet-highlight-header'" in app_html
     assert ">Highlight</th>" in app_html
     assert ">Graph</th>" not in app_html
@@ -836,8 +839,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.5.3-figure.png" in app_html
-    assert "figurecheck-v1.5.3-plot.py" in app_html
+    assert "figurecheck-v1.5.4-figure.png" in app_html
+    assert "figurecheck-v1.5.4-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -909,6 +912,13 @@ def test_axis_ranges_start_padded_and_allow_linear_and_logarithmic_zoom_out():
     logarithmic = _axis_range_limits(1.0, 100.0, True)
     expanded_log = _axis_range_limits(1.0, 100.0, True, 0.01, 10000.0)
 
+    assert linear.automatic and logarithmic.automatic
+    assert not expanded_log.automatic
+    assert _axis_range_limits(0, 1, False, -0.025, 1.025).automatic
+    assert _axis_range_limits(
+        1, 100, True, float(f"{logarithmic.view_min:.12g}"), float(f"{logarithmic.view_max:.12g}")
+    ).automatic
+    assert not _axis_range_limits(0, 1, False, 0.2, 0.8).automatic
     assert linear.view_min == pytest.approx(97.5)
     assert linear.view_max == pytest.approx(202.5)
     assert linear.domain_min < linear.view_min
@@ -1035,7 +1045,8 @@ def test_web_text_inputs_wait_for_change_before_updating_figure():
         "data.csv",
     ).decode("utf-8")
 
-    assert "input[type='range'], input[type='color']" in html
+    assert 'handle.addEventListener("change"' in html
+    assert 'target.dataset.noAuto !== "true"' in html
     assert "input[type='text'], input[type='number'], input[type='range']" not in html
     assert 'event.key === "Enter"' in html
     assert "target.matches(\"input[type='text'], input[type='number']\")" in html
@@ -1175,4 +1186,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.5.3-plot.py"' in python_link
+    assert 'download="figurecheck-v1.5.4-plot.py"' in python_link

@@ -15,7 +15,9 @@ and enhanced controls. Missing WebGL2 keeps the readable CSS fallback.
 
 The layout follows the upstream screen guide: large layout panels remain plain,
 flat control backgrounds use tinted material, dropdowns retain their documented
-48 px height, and text fields use the official GlassInput at the same size.
+48 px height, and text fields use the 40 px GlassInput without the detached
+clear button. Scrolling dialogs use theme-aware CSS frost to prevent extra
+scrollbars from the optical canvas. Long checklists keep native controls.
 Custom button hosts and dual-bound range controls still use the upstream
 GlassLayer, while existing tab markup uses its documented GlassLens adapter.
 These are progressive enhancements, not a full React rewrite of the application.

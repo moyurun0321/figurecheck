@@ -603,6 +603,7 @@ PERSISTENCE_JS = r"""
     function openManager() {
         modal.hidden = false;
         document.body.classList.add("modal-open");
+        document.getElementById("close-saves-button")?.focus();
         refreshLists();
         if (saveName && lastProject && !saveName.value) saveName.value = lastProject.name || "";
     }
@@ -610,6 +611,7 @@ PERSISTENCE_JS = r"""
     function closeManager() {
         modal.hidden = true;
         document.body.classList.remove("modal-open");
+        document.querySelector("#saves-button, #startup-saves-button")?.focus({ preventScroll: true });
     }
 
     document.querySelectorAll("#saves-button, #startup-saves-button").forEach(function (button) {
@@ -654,7 +656,7 @@ PERSISTENCE_JS = r"""
         else setStatus("Signed out. Browser saves are still available.");
     });
 
-    document.querySelectorAll("input, select").forEach(function (control) {
+    document.querySelectorAll("[name='workspace_mode'], [name='mode_choice'], [name='theme'], [name='language'], [name='ui_scale'], [name='export_format']").forEach(function (control) {
         control.addEventListener("change", savePreferences);
     });
     document.addEventListener("figurecheck-project-changed", function () {
