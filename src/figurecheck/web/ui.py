@@ -3008,6 +3008,140 @@ APP_JS = r"""
             && form.contains(document.activeElement)) || body.classList.contains("modal-open");
     }
 
+    function figureValues() {
+        const values = new URLSearchParams();
+        new FormData(form).forEach((value, name) => {
+            if (typeof value === "string") values.append(name, value);
+        });
+        if (phoneLayout.matches) values.set("preview", window.innerHeight >= window.innerWidth ? "portrait" : "landscape");
+        return values;
+    }
+
+    async function renderPreview(values, signal) {
+        const response = await fetch("/refresh", {method:"POST", body:values, signal});
+        if (!response.ok) throw new Error("Could not render the graph.");
+        const result = await response.json();
+        if (result.error) throw new Error(result.error);
+        const image = new Image();
+        image.src = "data:image/png;base64," + result.png;
+        await image.decode();
+        return {result, image};
+    }
+
+    // Only graph controls may be patched. Undo stores affected settings, never a
+    // spreadsheet snapshot, so it cannot roll back unrelated user edits.
+    if (form) {
+        const back = [], forward = [];
+        const graphFields = new Set([
+            "title", "x_label", "y_label", "data_label", "fit_label", "legend_location",
+            "x_col", "y_col", "yerr_col", "group_col", "graph_type", "fit_model", "degree",
+            "fit_point_x", "fit_point_y", "fit_slope", "force_fit_point", "force_fit_slope",
+            "show_fit_point", "show_legend", "show_data_legend", "show_residuals", "show_sd", "show_95",
+            "log_x", "log_y", "invert_y_axis", "width_px", "height_px", "font_size", "scale",
+            "data_color", "fit_color", "outlier_color", "excluded_fit_color",
+            "x_range_min", "x_range_max", "y_range_min", "y_range_max",
+        ]);
+        const inputs = key => Array.from(form.querySelectorAll("[name='" + key + "']"));
+        const snapshot = (values, keys) => new Map(Array.from(keys, key => [key, values.getAll(key)]));
+        const history = () => ({undo: !!back.length, redo: !!forward.length});
+        window.figurecheckPlot = {
+            history,
+            async prepare(share) {
+                if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
+                    throw new Error("Save the table before continuing.");
+                }
+                const values = figureValues();
+                const settings = {};
+                for (const key of graphFields) {
+                    if (!share && (key.endsWith("_col") || key.endsWith("_label") || key === "title"
+                        || key.includes("_range_") || key.startsWith("fit_point_") || key === "fit_slope")) continue;
+                    const control = inputs(key)[0];
+                    if (control?.type === "checkbox") settings[key] = control.checked;
+                    else if (values.has(key)) settings[key] = values.get(key).slice(0, 180);
+                }
+                return {settings, revision:updateRevision};
+            },
+            async apply(action, revision, signal) {
+                const stale = () => revision !== updateRevision || signal.aborted;
+                const waitUntil = Date.now() + 15000;
+                while ((rendering || updatePending) && !stale() && Date.now() < waitUntil) {
+                    await new Promise(resolve => setTimeout(resolve, 75));
+                }
+                if (stale() || updatePending || rendering) throw new Error("The plot changed. Try again.");
+                const values = figureValues();
+                const initial = new URLSearchParams(values);
+                const keys = new Set();
+                const restoring = typeof action === "string";
+                const stack = action === "undo" ? back : forward;
+                if (restoring) {
+                    const entry = stack.at(-1);
+                    if (!entry) throw new Error("There are no more changes to " + action + ".");
+                    for (const [key, previous] of entry.before) {
+                        if (JSON.stringify(values.getAll(key)) !== JSON.stringify(entry.after.get(key))) {
+                            throw new Error("A setting changed since this edit. Ask for a new change instead.");
+                        }
+                        keys.add(key);
+                        values.delete(key);
+                        for (const value of previous) values.append(key, value);
+                    }
+                } else {
+                    if (["x_col", "y_col", "group_col"].some(k => k in action && action[k] !== values.get(k))) {
+                        for (const key of ["series_visibility_present", "visible_series", "x_range_min",
+                            "x_range_max", "y_range_min", "y_range_max", "x_cols", "y_cols", "analysis_series"]) {
+                            keys.add(key);
+                            if (!["x_cols", "y_cols", "analysis_series"].includes(key)) values.delete(key);
+                        }
+                        if ("group_col" in action && action.group_col !== values.get("group_col")) {
+                            for (const key of ["group_label", "group_values", "facet_by_group"]) {
+                                keys.add(key); values.delete(key);
+                            }
+                        }
+                    }
+                    for (const [key, value] of Object.entries(action)) {
+                        if (!graphFields.has(key) || typeof value !== "string") throw new Error("Unsupported change.");
+                        const control = inputs(key)[0];
+                        if (!control || (control.options && !Array.from(control.options).some(o => o.value === value))) {
+                            throw new Error("That option isn't available for this graph.");
+                        }
+                        keys.add(key);
+                        if (control.type === "checkbox") {
+                            if (value === "true") values.set(key, control.value);
+                            else values.delete(key);
+                        } else values.set(key, value);
+                    }
+                }
+                const {result, image} = await renderPreview(values, signal);
+                if (stale()) throw new Error("The plot changed. Try again.");
+                if (keys.has("fit_model") && values.get("fit_model") !== "None" && !result.copy) {
+                    throw new Error("That fit could not be calculated with these values.");
+                }
+                for (const key of keys) {
+                    if (!graphFields.has(key) && !["group_label", "facet_by_group"].includes(key)) continue;
+                    for (const control of inputs(key)) {
+                        if (control.type === "checkbox") control.checked = values.has(key);
+                        else if (values.has(key)) control.value = values.get(key);
+                        else if (key === "group_label") control.value = "";
+                        control.dispatchEvent(new Event("change"));
+                    }
+                }
+                syncFitComplexityControl();
+                applyPreview(result, image);
+                ++updateRevision;
+                if (restoring) stack.pop();
+                else forward.length = 0;
+                const target = action === "undo" ? forward : back;
+                target.push({before:snapshot(initial, keys), after:snapshot(figureValues(), keys)});
+                if (target.length > 20) target.shift();
+                previewStatus("");
+                showTools(false);
+                if (!openWorkspacePanes.some(name => name.startsWith("figure"))) {
+                    renderWorkspacePanes(openWorkspacePanes.length > 1 ? ["figure", ...openWorkspacePanes] : ["figure"], "figure", true);
+                }
+                return history();
+            },
+        };
+    }
+
     // At most one render runs at a time. Intermediate edits collapse into the newest revision.
     async function refreshFigure(revision, message) {
         if (!updatePending || revision !== updateRevision || editingFigure()) return;
@@ -3027,25 +3161,13 @@ APP_JS = r"""
             if (revision !== updateRevision || editingFigure()) return;
             updatePending = false;
             previewStatus(message || "Updating figure...");
-            const values = new URLSearchParams();
-            new FormData(form).forEach((value, name) => {
-                if (typeof value === "string") values.append(name, value);
-            });
-            if (phoneLayout.matches) values.set("preview", window.innerHeight >= window.innerWidth ? "portrait" : "landscape");
-            const response = await fetch("/refresh", {method:"POST", body:values, signal:controller.signal});
-            if (!response.ok) throw new Error();
-            const result = await response.json();
-            if (revision !== updateRevision) return;
-            if (result.error) { previewStatus(result.error, true); return; }
-            const image = new Image();
-            image.src = "data:image/png;base64," + result.png;
-            await image.decode();
+            const {result, image} = await renderPreview(figureValues(), controller.signal);
             if (revision !== updateRevision) return;
             if (editingFigure()) { updatePending = true; return; }
             applyPreview(result, image);
             previewStatus("");
         } catch (error) {
-            if (revision === updateRevision) previewStatus("Could not refresh. Showing the previous figure. Edit a setting to retry.", true);
+            if (revision === updateRevision) previewStatus(error.message || "Could not refresh. Showing the previous figure.", true);
         } finally {
             window.clearTimeout(timeout);
             rendering = false;

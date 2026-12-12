@@ -36,17 +36,16 @@
 .help-chat .help-video { font-size: 14px; min-height: 40px; }
 .help-next { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .help-chat footer { border-top: 1px solid var(--line); overflow-y: auto; max-height: min(340px, 60dvh); }
-.help-modes, .help-share { display:flex; gap:6px; align-items:center; font-size:14px; }
-.help-modes { background:var(--surface); padding:3px; border-radius:8px; margin-bottom:6px; }
-.help-modes button { flex:1; border-radius:6px; min-height:34px; }
-.help-chat .help-modes button[aria-pressed=true] { background:#1067b6; color:white; }
-.help-share { flex-wrap:wrap; }
+.help-share { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:14px; }
+.help-chat .help-cite { display:inline; font-size:14px; text-decoration:underline; text-underline-offset:2px; }
+.help-chat .help-credit { font-weight:600; color:var(--accent); margin-top:12px; }
+.help-turn [role=alert] { display:block; margin:8px 0; }
 .help-share button { overflow-wrap:anywhere; max-width:100%; }
+.help-chat .help-share button[aria-pressed] { border-radius:50%; width:40px; margin-left:auto; }
+.help-chat .help-share button[aria-pressed=true] { color:white; background:#1067b6; }
 .help-share label { display:flex; align-items:center; gap:4px; }
 .help-chat small { display:block; margin:6px 0; color:var(--muted); font-size:12px; line-height:1.4; }
 .help-turn p { white-space:pre-line; }
-.help-graph { border-left:3px solid var(--accent); padding-left:12px; margin:12px 0; font-size:14px; }
-.help-graph a { padding:8px 0; }
 .help-chat form { display: flex; align-items: center; border: 1px solid var(--line-strong); padding: 4px 5px 4px 12px; background: var(--surface); border-radius: 26px; }
 .help-chat form:focus-within { border-color: var(--accent); }
 .help-chat form input[type=text] {
@@ -58,7 +57,9 @@
 .help-footer { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin: 10px 5px 0; }
 @media (max-width: 600px), (max-height: 520px) {
   .help-chat { inset: var(--chat-top,0) 0 auto; width: 100%; height: var(--chat-height,100dvh); border: 0; border-radius: 0; }
-  .help-chat header { padding: max(6px,env(safe-area-inset-top)) 12px 6px; }
+  .help-chat header { padding: max(6px,env(safe-area-inset-top)) 12px 6px; gap:2px; }
+  .help-chat header strong { font-size:16px; }
+  .help-chat header > svg { display:none; }
   .help-chat footer { padding: 8px 12px max(10px,env(safe-area-inset-bottom)); }
   .help-chat button { min-height: 44px; }
   .help-chat header button, .help-chat form button { width: 44px; }

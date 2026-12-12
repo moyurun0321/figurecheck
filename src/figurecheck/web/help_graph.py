@@ -1,9 +1,9 @@
-"""Small data previews for the assistant and validated, editable plot proposals."""
+"""Table and document input, validated plot edits and editable plot proposals."""
 from __future__ import annotations
 
 from base64 import b64decode
 from io import BytesIO
-import json
+import re
 from math import isfinite
 from urllib.parse import urlencode
 from zipfile import BadZipFile, ZipFile
@@ -34,9 +34,34 @@ _GRAPH = _object({
     "fit": {"type": "string", "enum": list(FITS)}, "degree": {"type": "integer"},
     "points": {"type": "array", "items": _object({"x": {"type": "number"}, "y": {"type": "number"}})},
 })
+_BOOL = {
+    "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
+    "force_fit_point", "show_fit_point", "force_fit_slope", "show_sd", "show_95",
+}
+_NUMERIC = {
+    "degree": (1, 20), "font_size": (8, 48), "scale": (0.5, 3),
+    "width_px": (400, 8000), "height_px": (300, 8000),
+    **{key: (-1e100, 1e100) for key in (
+        "fit_point_x", "fit_point_y", "fit_slope", "x_range_min", "x_range_max", "y_range_min", "y_range_max",
+    )},
+}
+_CHOICES = {
+    "fit_model": (*FITS, "Gaussian", "Sine", "Fourier", "Cubic spline"),
+    "graph_type": KINDS,
+    "legend_location": ("best", "upper right", "upper left", "lower left", "lower right",
+                        "center right", "center left", "upper center", "lower center"),
+}
+_COLORS = {"data_color", "fit_color", "outlier_color", "excluded_fit_color"}
+_COLUMNS = {"x_col", "y_col", "yerr_col", "group_col"}
+_LABELS = {"title", "x_label", "y_label", "fit_label", "data_label"}
+FIELDS = _BOOL | _COLORS | _COLUMNS | _LABELS | _NUMERIC.keys() | _CHOICES.keys()
+_EDIT = _object({"field": {"type": "string", "enum": sorted(FIELDS)}, "value": _TEXT})
 FORMAT = {
     "type": "json_schema", "name": "figurecheck_reply", "strict": True,
-    "schema": _object({"answer": _TEXT, "graph": {"anyOf": [_GRAPH, {"type": "null"}]}}),
+    "schema": _object({
+        "answer": _TEXT, "graph": {"anyOf": [_GRAPH, {"type": "null"}]},
+        "edits": {"type": "array", "items": _EDIT},
+    }),
 }
 
 
@@ -62,7 +87,11 @@ def attachment(data: dict, sessions: dict, read_table) -> tuple[pd.DataFrame | N
             kind = file.get("kind")
             if not 0 < len(content) <= 1024 * 1024:
                 raise AttachmentError("Choose a nonempty file up to 1 MB.")
-            if kind == "jpeg":
+            if kind == "pdf":
+                if not content.startswith(b"%PDF-") or b"%%EOF" not in content[-1024:]:
+                    raise AttachmentError("Choose a readable PDF document.")
+                image = "data:application/pdf;base64," + file["base64"]
+            elif kind == "jpeg":
                 with Image.open(BytesIO(content), formats=["JPEG"]) as img:
                     if max(img.size) > 1600:
                         raise AttachmentError("Resize the image to 1600 pixels or less.")
@@ -79,40 +108,65 @@ def attachment(data: dict, sessions: dict, read_table) -> tuple[pd.DataFrame | N
                     # Spreadsheet readers can also raise engine-specific parsing errors.
                     raise AttachmentError("This file could not be read. Try exporting it as CSV.") from exc
             else:
-                raise AttachmentError("Choose one table, optionally with a chart image.")
+                raise AttachmentError("Choose one table, optionally with a chart image or PDF.")
         except AttachmentError:
             raise
         except (BadZipFile, UnidentifiedImageError, Image.DecompressionBombError, ValueError,
                 TypeError, KeyError, OSError, ImportError, OverflowError) as exc:
             raise AttachmentError("Could not read this file. Try a CSV or a chart image.") from exc
-    if frame is not None:
-        if frame.empty or len(frame.columns) > 40 or len(frame) > 10000 or frame.size > 150000:
-            raise AttachmentError("Use a table with up to 40 columns, 10,000 rows and 150,000 cells.")
+    if frame is not None and frame.empty:
+        raise AttachmentError("The selected table is empty.")
     return frame, image
 
 
 def describe(frame: pd.DataFrame) -> str:
-    # Bound the prompt independently of file size. Do not send a session ID,
-    # filename, index, original workbook, formulas or other project settings.
-    columns = [str(c)[:80] for c in frame.columns]
-    ranges = {}
-    for name in numeric_columns(frame):
-        numbers = pd.to_numeric(frame[name], errors="coerce").dropna()
-        numbers = numbers[np.isfinite(numbers)]
-        if len(numbers):
-            ranges[name[:80]] = [float(numbers.min()), float(numbers.max())]
-    sample = frame.head(12).astype(object)
-    rows = []
-    for row in sample.where(sample.notna(), "").astype(str).values.tolist():
-        item = [value[:60] for value in row]
-        if len(json.dumps(rows + [item], ensure_ascii=False)) > 3600:
-            break
-        rows.append(item)
-    return json.dumps({"columns": columns, "row_count": len(frame), "numeric_ranges": ranges,
-                       "first_rows": rows}, ensure_ascii=False)
+    # Send all values or none. Bound the request by size, not an arbitrary row sample.
+    message = "This full table is too large to send. Use a smaller table or uncheck Use current table."
+    if frame.size > 200_000:
+        raise AttachmentError(message)
+    table = frame.to_csv(index=False, lineterminator="\n")
+    if len(table.encode()) > 400_000:
+        raise AttachmentError(message)
+    return table
 
 
-def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_session) -> dict:
+def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
+    """Validate the whole change, never partially apply a malformed response."""
+    if not isinstance(edits, list) or not 1 <= len(edits) <= len(FIELDS):
+        raise ValueError
+    patch = {}
+    for edit in edits:
+        if not isinstance(edit, dict) or edit.keys() != {"field", "value"}:
+            raise ValueError
+        key, value = edit["field"], edit["value"]
+        if key not in FIELDS or key in patch or not isinstance(value, str):
+            raise ValueError
+        if len(value) > 180 or not value.isprintable():
+            raise ValueError
+        if key in _BOOL and value not in ("true", "false"):
+            raise ValueError
+        if key in _COLORS and not re.fullmatch("#[0-9a-fA-F]{6}", value):
+            raise ValueError
+        if key in _CHOICES and value not in _CHOICES[key]:
+            raise ValueError
+        if key in _NUMERIC:
+            lower, upper = _NUMERIC[key]
+            if not lower <= float(value) <= upper:
+                raise ValueError
+            if key in ("degree", "font_size", "width_px", "height_px"):
+                value = str(int(value))
+        if key in _COLUMNS and (value or key in ("x_col", "y_col")):
+            if value not in (frame.columns if key == "group_col" else numeric_columns(frame)):
+                raise ValueError
+        patch[key] = value
+    for axis in ("x", "y"):
+        if {axis + "_range_min", axis + "_range_max"} <= patch.keys():
+            if float(patch[axis + "_range_min"]) >= float(patch[axis + "_range_max"]):
+                raise ValueError
+    return patch
+
+
+def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_session, *, current=False) -> dict:
     """Accept only known plot settings. Never accept an action, URL or code from a model."""
     if not isinstance(graph, dict) or graph.keys() != _GRAPH["properties"].keys():
         raise ValueError
@@ -164,6 +218,10 @@ def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_se
     if fit in ("Log-log linear", "Power", "Exponential") and (valid[y] <= 0).any():
         raise ValueError
 
+    if current:
+        return {"edits": {"x_col": x, "y_col": y, "yerr_col": error, "x_label": x, "y_label": y,
+                          "title": title or f"{y} vs {x}", "graph_type": kind, "fit_model": fit,
+                          **({"degree": str(degree)} if fit == "Polynomial" else {})}}
     sid, _ = create_session(frame.copy(), "FigureCheck draft.csv", {})
     query = urlencode({
         "sid": sid, "workspace": "figure", "settings_present": 1,

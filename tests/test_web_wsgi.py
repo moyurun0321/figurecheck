@@ -105,8 +105,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.10.0",
-        "build": "20261212-214011",
+        "version": "1.11.0",
+        "build": "20261212-222338",
     }
 
 
@@ -145,7 +145,7 @@ def test_background_refresh_includes_matching_plot_fit_and_series_without_sheet(
     assert "error" in json.loads(_request("/refresh", method="POST", body=b"sid=expired")[2])
 
 
-def test_help_is_opt_in_and_graph_draft_uses_full_table_in_a_separate_project(monkeypatch):
+def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
     from figurecheck.web import help_chat
 
     def ask(data, content_type="application/json"):
@@ -167,23 +167,101 @@ def test_help_is_opt_in_and_graph_draft_uses_full_table_in_a_separate_project(mo
              "degree": 2, "x": "time", "y": "distance", "y_error": "", "points": []}
 
     def fake(question, previous, lesson, mode, summary, image):
-        if mode == "luna":
-            assert not summary and not image
-            return "Select the two columns."
-        assert len(json.loads(summary)["first_rows"]) == 12
-        return json.dumps({"answer": "Draft", "graph": graph})
+        assert "21,22\n" in summary and "time,distance" in summary
+        return {"answer": "Plot distance.", "graph": graph, "edits": []}
 
     monkeypatch.setattr(help_chat, "_ask", fake)
-    assert ask(question) == (200, {"answer": "Select the two columns."})
-    advanced = {**question, "mode": "terra", "table": "source"}
-    status, reply = ask(advanced)
-    assert status == 200 and reply["graph"]["rows"] == 22
-    sid = parse_qs(urlparse(reply["graph"]["url"]).query)["sid"][0]
-    assert sid != "source"
-    pd.testing.assert_frame_equal(SESSIONS.pop(sid)["df"], df)
+    current = {**question, "intent": "plot", "table": "source", "workspace": "source"}
+    for mode in ("luna", "terra"):
+        status, reply = ask({**current, "mode": mode})
+        assert status == 200 and "graph" not in reply
+        assert reply["edits"]["fit_model"] == "Linear"
+        assert reply["edits"]["y_col"] == "distance"
+    assert "warning" in ask({**current, "intent": "ask"})[1]
     graph["x"] = "not a column"
-    assert "warning" in ask(advanced)[1]
-    assert ask({**advanced, "file": {"kind": "jpeg", "base64": "?"}})[0] == 400
+    assert "warning" in ask(current)[1]
+    assert ask({**current, "file": {"kind": "jpeg", "base64": "?"}})[0] == 400
+    edits = [{"field": "title", "value": "Speed"}, {"field": "log_y", "value": "true"}]
+    monkeypatch.setattr(help_chat, "_ask", lambda *args: {"answer": "New title", "edits": edits})
+    assert ask(current)[1]["edits"] == {"title": "Speed", "log_y": "true"}
+    for invalid in ({"field": "sid", "value": "other"}, {"field": "y_col", "value": "other"},
+                    {"field": "title", "value": "repeat"}, {"field": "degree", "value": "999"}):
+        edits.append(invalid)
+        assert "edits" not in ask(current)[1]
+        edits.pop()
+    pd.testing.assert_frame_equal(SESSIONS["source"]["df"], df)
+
+
+def test_chat_attachments_and_research_are_separate(monkeypatch):
+    from base64 import b64encode
+
+    from PIL import Image
+
+    from figurecheck.web import help_chat
+
+    monkeypatch.setenv("OPENAI_API_KEY", "mock-only")
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: True)
+    calls = []
+    output = []
+    graph = {"source": "table", "title": "Distance", "kind": "Scatter", "fit": "Linear",
+             "degree": 2, "x": "time", "y": "distance", "y_error": "", "points": []}
+
+    class Stub:
+        status = 200
+
+        def __init__(self, host, timeout):
+            assert host == "api.openai.com"
+
+        def request(self, method, path, body, headers):
+            calls.append(json.loads(body))
+
+        def getresponse(self):
+            return self
+
+        def read(self, size):
+            return json.dumps({"status": "completed", "output": output}).encode()
+
+        def close(self):
+            pass
+
+    def ask(**kwargs):
+        body = json.dumps({"question": "Plot these", "intent": "plot", **kwargs}).encode()
+        status, _, payload = _request("/help/ask", method="POST", body=body, content_type="application/json")
+        assert status.startswith("200"), payload
+        return json.loads(payload)
+
+    monkeypatch.setattr(help_chat, "HTTPSConnection", Stub)
+    part = {"type": "output_text", "text": json.dumps({"answer": "Graph", "graph": graph, "edits": []})}
+    output.append({"type": "message", "content": [part]})
+    frame = pd.DataFrame({"time": range(25), "distance": range(1, 26)})
+    excel, jpg = BytesIO(), BytesIO()
+    frame.to_excel(excel, index=False)
+    Image.new("RGB", (4, 4)).save(jpg, "JPEG")
+    for kind, content in (("xlsx", excel.getvalue()), ("csv", frame.to_csv(index=False).encode()),
+                          ("tsv", frame.to_csv(index=False, sep="\t").encode())):
+        result = ask(file={"kind": kind, "base64": b64encode(content).decode()})
+        sid = parse_qs(urlparse(result["graph"]["url"]).query)["sid"][0]
+        assert len(SESSIONS.pop(sid)["df"]) == 25
+        assert "24,25" in calls[-1]["input"][0]["content"][1]["text"]
+        assert calls[-1]["text"]["format"]["strict"] and "tools" not in calls[-1]
+    part["text"] = json.dumps({"answer": "Document", "graph": None, "edits": []})
+    for kind, content in (("pdf", b"%PDF-1.4\n%%EOF"), ("jpeg", jpg.getvalue())):
+        ask(file={"kind": kind, "base64": b64encode(content).decode()})
+        assert calls[-1]["input"][0]["content"][-1]["type"] == ("input_file" if kind == "pdf" else "input_image")
+    output.insert(0, {"type": "web_search_call", "status": "completed"})
+    part.update(text="Gravity (link).", annotations=[{
+        "type": "url_citation", "url": "https://example.org/science", "title": "Example",
+        "start_index": 8, "end_index": 14,
+    }])
+    for mode in ("luna", "terra"):
+        reply = ask(question="Explain gravity", intent="research", mode=mode, previous="private",
+                    table="secret", settings="private", file={"kind": "pdf", "base64": "private"})
+        assert reply["answer"] == "Gravity  [1]."
+        assert reply["sources"][0]["url"] == "https://example.org/science"
+        assert calls[-1]["tools"] == [{"type": "web_search"}]
+        assert calls[-1]["input"] == [{"role": "user", "content": [{"type": "input_text", "text": "Explain gravity"}]}]
+    part["annotations"][0]["url"] = "javascript:bad"
+    assert not help_chat._research_reply({"output": output})
 
 
 def test_fit_exclusion_actions_keep_source_data_and_can_be_restored():
@@ -443,7 +521,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.10.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.11.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -669,7 +747,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.10.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.11.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

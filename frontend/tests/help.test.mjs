@@ -6,6 +6,40 @@ const bundle = await build({ entryPoints: ['src/help.ts'], bundle: true, write: 
 const { helpAnswer, lessonLink } = await import('data:text/javascript;base64,' +
   Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 
+const assistant = await build({ entryPoints: ['src/assistant.ts'], bundle: true, write: false, format: 'esm' });
+const { route, pastedFile } = await import('data:text/javascript;base64,' +
+  Buffer.from(assistant.outputFiles[0].contents).toString('base64'));
+
+test('route questions, research, plot changes and undo independently', () => {
+  for (const [question, intent] of [
+    ['How do I set my plot color?', 'local'],
+    ['How do I show standard deviation?', 'local'],
+    ['Can you please fit a quadratic to this graph?', 'plot'],
+    ['Make the data blue instead', 'plot'],
+    ['Change my legend', 'plot'],
+    ['undo that', 'undo'],
+    ['redo', 'redo'],
+    ['What is gravity?', 'research'],
+    ['What is the Arrhenius equation?', 'research'],
+    ['Research the link between mass and temperature', 'research'],
+    ['Explain the residuals in my dataset', 'ask'],
+    ['That still didn’t help', 'ask'],
+    ['Some unknown topic', 'ask'],
+  ]) assert.equal(route(question, helpAnswer(question), null), intent, question);
+  assert.equal(route('Explain gravity', helpAnswer('Explain gravity'), {}), 'ask');
+});
+
+test('paste prioritizes cell data, preserves the first numeric row and leaves ordinary text alone', async () => {
+  const file = {type:'image/png'};
+  assert.equal(pastedFile({ files:[file], getData: () => '' }), file);
+  assert.equal(pastedFile({ files:[], getData: () => 'What should I plot?' }), null);
+  const cells = pastedFile({ files:[file], getData: () => '1\t2\n3\t4\n' });
+  assert.equal(cells.name, 'Pasted cells.tsv');
+  assert.equal(await cells.text(), 'Column 1\tColumn 2\n1\t2\n3\t4');
+  const pdf = {type:'application/pdf'};
+  assert.equal(pastedFile({files:[], items:[{kind:'file', getAsFile: () => pdf}]}), pdf);
+});
+
 test('common questions prioritize the action over a generic noun', () => {
   for (const [question, expected] of [
     ['How do I import my Excel spreadsheet?', /XLSX/],

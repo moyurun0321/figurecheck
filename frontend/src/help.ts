@@ -6,6 +6,7 @@ export type Answer = {
   lesson?: Lesson;
   step?: number;
   follow?: string;
+  unmatched?: boolean;
 };
 type Topic = Answer & { match: RegExp };
 
@@ -157,7 +158,7 @@ export function helpAnswer(question: string, previous?: Answer): Answer {
   if (/\b(thanks|thank you)\b$/.test(query)) return { answer: "You're welcome. What else would you like to do?" };
   const topic = topics.find(item => item.match.test(query));
   if (topic) return topic;
-  return { answer: 'I couldn’t match that to a FigureCheck control. Which part are you working on: the data table, graph, fit, statistics or export?' };
+  return { unmatched: true, answer: 'I couldn’t match that to a FigureCheck control. Which part are you working on: the data table, graph, fit, statistics or export?' };
 }
 
 export function lessonLink({ lesson, step = 1 }: Answer) {

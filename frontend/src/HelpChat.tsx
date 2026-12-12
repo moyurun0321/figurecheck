@@ -1,8 +1,8 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUp, BookOpen, ChevronRight, MessageCircleQuestion, Paperclip, Play, RotateCcw, X } from 'lucide-react';
+import { ArrowUp, BookOpen, ChevronRight, Globe, MessageCircleQuestion, Paperclip, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, type Mode, type Reply } from './assistant';
+import { askAssistant, isTable, pastedFile, route, type Intent, type Mode, type Reply } from './assistant';
 
 const prompts: Record<string, string[]> = {
   home: ['Make my first plot', 'Import an Excel file', 'Open a saved project'],
@@ -14,77 +14,128 @@ const prompts: Record<string, string[]> = {
   export: ['Export a PDF', 'Set the image size', 'Download Python code'],
 };
 type Turn = { question: string; reply: Reply; mode: Mode };
-const labels = { local: 'Built-in', luna: 'Luna', terra: 'Terra' };
+const labels = { local: 'FigureCheck', luna: 'Luna', terra: 'Terra' };
+
+function AnswerText({ reply }: { reply: Reply }) {
+  if (!reply.sources?.length) return <p>{reply.answer}</p>;
+  return <p>{reply.answer.split(/(\[\d+\])/).map((part, i) => {
+    const source = reply.sources?.[Number(part.slice(1, -1)) - 1];
+    if (i % 2 === 0 || !source || !/^https?:\/\//i.test(source.url)) return part;
+    return <a className="help-cite" key={i} href={source.url} target="_blank" rel="noopener noreferrer"
+      title={source.title} aria-label={source.title}>{part} {new URL(source.url).hostname.replace(/^www\./, '')}</a>;
+  })}</p>;
+}
 
 function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string }) {
   const input = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
-  const [mode, setMode] = useState<Mode>('local');
   const [file, setFile] = useState<File | null>(null);
-  const [share, setShare] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [share, setShare] = useState(true);
+  const [search, setSearch] = useState<boolean | null>(null);
+  const lastFile = useRef<File | null>(null);
+  const [status, setStatus] = useState('');
+  const [retry, setRetry] = useState<Mode>('local');
+  const busy = !!status;
   const controller = useRef<AbortController | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const sid = document.querySelector<HTMLInputElement>('#figure-form input[name=sid]')?.value;
   const enabled = document.body.hasAttribute('data-ai-help');
-  function cancel() {
-    controller.current?.abort();
-    controller.current = null;
-    setBusy(false);
-    setShare(false);
-    setFile(null);
-  }
-  useLayoutEffect(() => {
-    dialog.addEventListener('close', cancel);
-    return () => dialog.removeEventListener('close', cancel);
-  }, [dialog]);
+  const history = window.figurecheckPlot?.history();
   const last = turns.at(-1)?.reply;
   const suggestions = prompts[active] ?? prompts.home;
   const next = last?.lesson && (last.step ?? 1) < 4;
+  const table = sid && !(file && isTable(file));
+  const routing = (text: string): Intent => {
+    if (!enabled || !text.trim()) return 'local';
+    if (search && !file) return 'research';
+    const intent = route(text, helpAnswer(text, last), file, last);
+    if (intent === 'research' && search === false) return 'ask';
+    return intent === 'local' && retry !== 'local' ? 'ask' : intent;
+  };
+  const intent = routing(draft);
+  const web = intent === 'research' || (search === true && !file);
+  function cancel() {
+    controller.current?.abort();
+    controller.current = null;
+    setStatus('');
+  }
+  useLayoutEffect(() => {
+    dialog.addEventListener('close', cancel);
+    function paste(event: ClipboardEvent) {
+      if (!enabled || !event.clipboardData || controller.current) return;
+      const pasted = pastedFile(event.clipboardData);
+      if (!pasted) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFile(pasted);
+    }
+    dialog.addEventListener('paste', paste);
+    return () => {
+      dialog.removeEventListener('close', cancel);
+      dialog.removeEventListener('paste', paste);
+    };
+  }, [dialog, enabled]);
   useLayoutEffect(() => {
     const lastTurn = log.current?.lastElementChild;
     if (lastTurn instanceof HTMLElement && log.current) log.current.scrollTop = lastTurn.offsetTop;
   }, [turns]);
-  async function ask(text: string) {
+  async function ask(text: string, action: Intent = routing(text)) {
     const question = text.trim();
-    if (!question || busy) return;
+    if (!question || busy || controller.current) return;
     const local = helpAnswer(question, last);
+    const undoing = action === 'undo' || action === 'redo';
+    const mode = retry === 'terra' ? 'terra' : 'luna';
     let reply: Reply = local;
-    if (enabled && mode !== 'local') {
+    if (enabled && action !== 'local') {
       const request = new AbortController();
       controller.current = request;
-      setBusy(true);
+      setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' : 'Working...');
       const prior = turns.at(-1);
-      const previous = prior && prior.mode !== 'local' && prior.question !== question ? prior.question : '';
+      const previous = share && !file && prior?.reply.generated && !prior.reply.sources && prior.question !== question ? prior.question : '';
       try {
-        reply = await askAssistant(mode, question, previous, local, file, share && sid ? sid : '', request.signal);
-      } catch {
-        reply = { ...local, warning: 'AI unavailable. Showing built-in help.' };
+        reply = await askAssistant(mode, question, previous, local, undoing ? null : file,
+          !undoing && share, sid, action, request.signal);
+      } catch (error) {
+        reply = { answer: error instanceof Error ? error.message : 'Request failed. Please try again.' };
       }
       if (request.signal.aborted) return;
       cancel();
+      if (reply.graph) {
+        // A separate dataset needs its own session. Back still restores the original.
+        const destination = new URL(reply.graph.url, window.location.origin);
+        destination.searchParams.set('generated_by', mode);
+        window.location.assign(destination.href);
+        return;
+      }
     }
-    setTurns(history => [...history.slice(-29), { question, reply, mode }]);
-    setDraft('');
+    lastFile.current = reply.generated ? file : null;
+    setTurns(history => [...history.slice(-29), { question, reply, mode: reply.generated ? mode : 'local' }]);
+    if (!undoing && (reply.generated || action === 'local') && !reply.warning) {
+      setDraft(''); setRetry('local'); setSearch(null);
+      if (action !== 'local') setFile(null);
+    }
     input.current?.focus({ preventScroll: true });
   }
   return <>
     <header>
       <MessageCircleQuestion size={23} aria-hidden/>
       <strong id="help-title">FigureCheck help</strong>
-      <button type="button" aria-label="Clear chat" title="Clear chat" disabled={!turns.length && !draft && !busy && !file && !share}
-        onClick={() => { cancel(); setTurns([]); setDraft(''); input.current?.focus(); }}><RotateCcw size={18}/></button>
+      {enabled && (history?.undo || history?.redo) && <>
+        <button type="button" aria-label="Undo graph change" title="Undo graph change" disabled={busy || !history.undo}
+          onClick={() => ask('Undo', 'undo')}><Undo2 size={18}/></button>
+        <button type="button" aria-label="Redo graph change" title="Redo graph change" disabled={busy || !history.redo}
+          onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
+      </>}
+      <button type="button" aria-label="Clear chat" title="Clear chat" disabled={!turns.length && !draft && !busy && !file}
+        onClick={() => { cancel(); setTurns([]); setDraft(''); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
       <button type="button" aria-label="Close help chat" title="Close" onClick={() => dialog.close()}><X size={21}/></button>
     </header>
     <div className="help-log" role="log" aria-label="Help conversation" ref={log}>
       {turns.length === 0 && <div className="help-welcome">
         <h2>What are you working on?</h2>
-        <p>{mode === 'terra' ? 'Solve a plotting problem or draft a graph in a new project.' :
-          mode === 'luna' ? 'Ask Luna about a setting, a fit or a result.' :
-          'Ask about a FigureCheck feature. Answers come from built-in help, not a live agent.'}</p>
-        {suggestions.map(text => <button key={text} type="button" disabled={busy} onClick={() => ask(text)}>
+        {suggestions.map(text => <button key={text} type="button" disabled={busy} onClick={() => ask(text, 'local')}>
           {text}<ChevronRight size={17} aria-hidden/>
         </button>)}
       </div>}
@@ -93,47 +144,43 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
         const follow = reply.follow;
         return <div key={i} className="help-turn">
           <div className="help-question">{question}</div>
-          {enabled && <small>{labels[source]} {reply.warning}</small>}
-          <p>{reply.answer}</p>
-          {reply.graph && <div className="help-graph">
-            <strong>{reply.graph.title}</strong>
-            <div>{reply.graph.source} · {reply.graph.rows} rows · {reply.graph.y} vs {reply.graph.x}</div>
-            <a href={reply.graph.url} target="_blank" rel="noopener noreferrer">Open editable graph <ChevronRight size={16}/></a>
-          </div>}
+          {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
+          {reply.warning && <strong role="alert">{reply.warning}</strong>}
+          <AnswerText reply={reply}/>
           {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className="help-video"
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
           {!busy && i === turns.length - 1 && <div className="help-next">
-            {source === 'luna' && mode !== 'terra' && <button type="button" onClick={() => {
-              setMode('terra'); setDraft(question); input.current?.focus();
-            }}>Try with Terra</button>}
-            {follow && <button type="button" onClick={() => ask(follow)}>{follow}</button>}
-            {next && <button type="button" onClick={() => ask('Next step')}>Next step</button>}
-            {!follow && !link && suggestions.filter(text => text !== question).map(text =>
-              <button key={text} type="button" onClick={() => ask(text)}>{text}</button>)}
+            {reply.applied && <button type="button" onClick={() => dialog.close()}>View figure</button>}
+            {enabled && source !== 'terra' && (!reply.applied || source === 'luna') && !reply.warning && <button type="button" onClick={() => {
+              setRetry(source === 'luna' ? 'terra' : 'luna'); setDraft(question);
+              setFile(lastFile.current); setSearch(!!reply.sources); input.current?.focus();
+            }}>{source === 'luna' ? 'Try with Terra' : 'Ask for more detail'}</button>}
+            {follow && <button type="button" onClick={() => ask(follow, 'local')}>{follow}</button>}
+            {next && <button type="button" onClick={() => ask('Next step', 'local')}>Next step</button>}
           </div>}
         </div>;
       })}
     </div>
     <footer>
       {enabled && <>
-        <div className="help-modes" role="group" aria-label="Answer source">
-          {(['local','luna','terra'] as const).map(option => <button type="button" key={option}
-            disabled={busy} aria-pressed={mode === option} onClick={() => { cancel(); setMode(option); }}>
-            {labels[option]}</button>)}
-        </div>
-        {mode === 'terra' && <div className="help-share">
-          <button type="button" disabled={busy} onClick={() => file ? setFile(null) : picker.current?.click()}>
+        <div className="help-share">
+          <button type="button" disabled={busy} title={file ? 'Remove attachment' : 'Attach or paste an image, CSV, TSV, XLSX or PDF'}
+            onClick={() => file ? setFile(null) : picker.current?.click()}>
             {file ? <><X size={16}/>{file.name}</> : <><Paperclip size={16}/>Attach file</>}</button>
-          <input hidden type="file" accept=".csv,.tsv,.xlsx,image/jpeg,image/png,image/webp" ref={picker}
-            onChange={e => { const selected = e.target.files?.[0]; if (selected) {
-              setFile(selected); if (!selected.type.startsWith('image/')) setShare(false);
-            } e.target.value = ''; }}/>
-          {sid && (!file || file.type.startsWith('image/')) && <label><input type="checkbox" disabled={busy}
-            checked={share} onChange={e => setShare(e.target.checked)}/>Use current table</label>}
-        </div>}
-        {mode !== 'local' && <small>OpenAI receives this and the previous AI question.
-          {mode === 'terra' && ' Attachments share the image or table columns, ranges and up to 12 rows.'}</small>}
-        {busy && <div role="status">Asking {labels[mode]}... <button type="button" onClick={cancel}>Cancel</button></div>}
+          <input hidden type="file" accept=".csv,.tsv,.xlsx,.pdf,image/jpeg,image/png,image/webp" ref={picker}
+            onChange={e => { const selected = e.target.files?.[0]; if (selected) setFile(selected); e.target.value = ''; }}/>
+          {table && <label><input type="checkbox" disabled={busy || web}
+            checked={share && !web} onChange={e => setShare(e.target.checked)}/>Use current table</label>}
+          {!file && <button type="button" disabled={busy} title="Search the web without sharing your table"
+            aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
+          {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
+        </div>
+        <small>{web ? 'OpenAI web search receives only this question, not your table.' :
+          ['local', 'undo', 'redo'].includes(intent) && !file && draft ? 'Handled in FigureCheck.' :
+          'For edits and extra help, OpenAI receives your question' +
+          (last?.generated && !last.sources && share && !file ? ', prior question' : '') + (table && share ? ', full table' : '') +
+          (file ? ', attached file' : '') + (table ? ' and plot settings' : '') + '. No upload until you send.'}</small>
+        {busy && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <form onSubmit={event => { event.preventDefault(); ask(draft); }}>
         <input type="text" ref={input} aria-label="Ask FigureCheck" placeholder="Ask about FigureCheck..."
@@ -142,13 +189,20 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       </form>
       <div className="help-footer">
         <a href="/tutorial" target="_blank" rel="noopener noreferrer"><BookOpen size={15} aria-hidden/>All tutorials</a>
-        <span>{mode === 'local' ? 'Chat stays on this page' : 'Check AI answers before use'}</span>
+        <span>{enabled ? 'Verify generated answers' : 'Chat stays on this page'}</span>
       </div>
     </footer>
   </>;
 }
 
 export function installHelpChat() {
+  const generated = new URLSearchParams(location.search).get('generated_by');
+  const status = document.getElementById('preview-state');
+  if (status && (generated === 'luna' || generated === 'terra')) {
+    status.textContent = 'Graph generated by OpenAI · ' + labels[generated] + '. Verify the data and fit.';
+    status.hidden = false;
+    setTimeout(() => { if (status.textContent?.startsWith('Graph generated')) status.hidden = true; }, 8000);
+  }
   let opener: HTMLElement | null = null;
   function createChat() {
     const element = document.createElement('dialog');

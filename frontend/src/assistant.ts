@@ -3,13 +3,72 @@ import type { Answer } from './help';
 export type Mode = 'local' | 'luna' | 'terra';
 export type Reply = Answer & {
   warning?: string;
+  generated?: boolean;
+  applied?: boolean;
+  sources?: { title: string; url: string }[];
   graph?: { url: string; title: string; rows: number; source: string; x: string; y: string; fit: string };
 };
 
+export type Action = 'undo' | 'redo';
+export type Intent = 'local' | 'research' | 'plot' | 'ask' | Action;
+export type History = { undo: boolean; redo: boolean };
+type Plot = {
+  history: () => History;
+  prepare: (share: boolean) => Promise<{ revision: number; settings: Record<string, string | boolean> }>;
+  apply: (change: Action | Record<string, string>, revision: number, signal: AbortSignal) => Promise<History>;
+};
+declare global { interface Window { figurecheckPlot?: Plot } }
+
+export function route(question: string, local: Answer, file: File | null, previous?: Reply): Intent {
+  const q = question.toLowerCase().trim().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
+  if (!file && /^(please )?(undo|go back|revert)( (it|that|last change|the last change))?$/.test(q)) return 'undo';
+  if (!file && /^(please )?redo( (it|that|last change))?$/.test(q)) return 'redo';
+  const tutorial = /^(how (can|do|would|should|to)|where|can i|show me how|teach me|what button|why can't i)\b/.test(q);
+  const research = /\b(research|search (online|the web|the internet)|look up|cite|citations?|references|sources|published studies|papers|literature)\b/.test(q);
+  const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
+  const personal = /\b(my|our|this|these|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b/.test(q);
+  if (!file && research && !/\b(my|our|attached) (table|dataset|file|data)\b/.test(q)) return 'research';
+  if (tutorial && !file && !local.unmatched) return 'local';
+  const command = q.replace(/^(?:(?:can you|could you|would you|please|i want you to|now|also|then|let's|instead|just),? )+/, '');
+  const edit = /^(change|modify|adjust|make|draw|create|generate|graph|plot|fit|refit|add|set|turn|switch|move|remove|hide|include|rename|label|colou?r|swap|flip|invert|update|edit|apply|use|enable|disable|increase|decrease|put|show|try|fix|zoom|replace)\b/.test(command)
+    || /\b(can|could|would) you (make|edit|change|plot|fit|draw|set|add|update|create)\b/.test(q)
+    || /\b(instead|should be|want (a|the|my)|through the origin)\b/.test(q)
+    || (previous?.applied && /^(red|blue|green|orange|larger|smaller|darker|lighter|no,|actually|and )/.test(q));
+  if (!tutorial && edit && !/^show me (why|what|how|the (science|research|evidence))\b/.test(command)) return 'plot';
+  if (file || (personal && /\b(why|explain|analy[sz]e|interpret|calculate|find|what does|what is|wrong|check my)\b/.test(q))) return 'ask';
+  const general = /^(what (is|are|causes|does)|why |how (does|do |is )|explain |compare |who discovered|define )/.test(q);
+  if (!personal && (science || (general && (local.unmatched || /\b(variance|residuals?|regression|correlation|pearson|overfitting|underfitting|power law|r squared|r²)\b/.test(q))))) return 'research';
+  if (local.unmatched || /\b(doesn.t work|didn.t help|not helpful|still stuck|wrong|confused|more detail|don.t understand)\b/.test(q)) return 'ask';
+  return 'local';
+}
+
+export function isTable(file: File) {
+  return /\.(csv|tsv|xlsx)$/i.test(file.name) || /csv|tab-separated|spreadsheetml/.test(file.type);
+}
+
+export function pastedFile(clipboard: DataTransfer): File | null {
+  const file = clipboard.files?.[0] ?? Array.from(clipboard.items ?? []).find(i => i.kind === 'file')?.getAsFile();
+  if (file && !file.type.startsWith('image/')) return file;
+  // Excel can put a screenshot and structured cells on the clipboard together.
+  const text = (clipboard.getData('text/plain') || '').trimEnd();
+  const lines = text.split(/\r?\n/);
+  const sep = text.includes('\t') ? '\t' : ',';
+  const first = lines[0].split(sep);
+  if (lines.length > 1 && first.length > 1 && lines.every(l => l.split(sep).length === first.length)
+    && (sep === '\t' || lines.slice(1).some(l => l.split(sep).some(v => v.trim() && Number.isFinite(Number(v)))))) {
+    const header = first.every(v => !v.trim() || Number.isFinite(Number(v))) ?
+      first.map((_, i) => 'Column ' + (i + 1)).join(sep) + '\n' : '';
+    return new File([header + text], sep === '\t' ? 'Pasted cells.tsv' : 'Pasted cells.csv');
+  }
+  return file ?? null;
+}
+
 async function attachment(file: File) {
-  const kind = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const kind = ({ 'application/pdf': 'pdf', 'text/csv': 'csv', 'text/tab-separated-values': 'tsv',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx' } as Record<string, string>)[file.type]
+    ?? file.name.split('.').pop()?.toLowerCase() ?? '';
   let blob: Blob = file;
-  const image = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
+  const image = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || ['jpg', 'jpeg', 'png', 'webp'].includes(kind);
   if (image) {
     if (file.size > 10000000) throw new Error('Use an image under 10 MB.');
     const bitmap = await createImageBitmap(file);
@@ -24,7 +83,7 @@ async function attachment(file: File) {
     bitmap.close();
     blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) :
       reject(new Error('Try a smaller image.')), 'image/jpeg', 0.8));
-  } else if (!['csv', 'tsv', 'xlsx'].includes(kind)) throw new Error('Select a CSV, TSV, XLSX or chart image.');
+  } else if (!['csv', 'tsv', 'xlsx', 'pdf'].includes(kind)) throw new Error('Select a CSV, TSV, XLSX, PDF or chart image.');
   if (!blob.size || blob.size > 1048576) throw new Error('Choose a nonempty file under 1 MB after resizing.');
   const base64 = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -36,21 +95,40 @@ async function attachment(file: File) {
 }
 
 export async function askAssistant(mode: Exclude<Mode, 'local'>, question: string, previous: string,
-  local: Answer, file: File | null, table: string, signal: AbortSignal): Promise<Reply> {
-  let upload;
-  if (mode === 'terra' && file) {
-    try { upload = await attachment(file); }
-    catch (error) { return { answer: error instanceof Error ? error.message : 'Select a different file.' }; }
+  local: Answer, file: File | null, share: boolean, sid: string | undefined,
+  intent: Exclude<Intent, 'local'>, signal: AbortSignal): Promise<Reply> {
+  const plot = window.figurecheckPlot;
+  const web = intent === 'research';
+  const current = sid && !web && !(file && isTable(file)) ? sid : undefined;
+  const prepared = current && plot ? await plot.prepare(share) : undefined;
+  if (intent === 'undo' || intent === 'redo') {
+    if (!plot || !prepared || !plot.history()[intent]) return { answer: 'No graph changes to ' + intent + '.' };
+    await plot.apply(intent, prepared.revision, signal);
+    return { answer: intent === 'undo' ? 'Reverted the last graph change.' : 'Reapplied the graph change.', applied: true };
   }
+  const upload = file && !web ? await attachment(file) : undefined;
   const response = await fetch('/help/ask', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-    body: JSON.stringify({ mode, question, previous, lesson: local.lesson, file: upload,
-      table: mode === 'terra' && table ? table : undefined }),
+    body: JSON.stringify({ mode, question, intent, ...(!web && {
+      previous, lesson: local.lesson, file: upload, workspace: current, table: share ? current : undefined,
+      settings: prepared && JSON.stringify(prepared.settings),
+    }) }),
   });
-  if (response.status === 429) return { ...local, warning: 'AI limit reached. Showing built-in help.' };
+  if (response.status === 429) return { ...local, warning: 'Request limit reached. No changes made.' };
   const data = await response.json();
-  if (response.status === 400) return { answer: data.error || 'Check your message and remove any secret keys.' };
-  if (!response.ok || typeof data.answer !== 'string') throw new Error();
-  const graph = /^\/\?sid=[a-f0-9]{32}&/.test(data.graph?.url) ? data.graph : undefined;
-  return { answer: data.answer, lesson: local.lesson, step: local.step, warning: data.warning, graph };
+  if (!response.ok || typeof data.answer !== 'string') {
+    return { answer: data.error || 'Could not get a response. Please try again. No changes were made.' };
+  }
+  const reply: Reply = { answer: data.answer, generated: true, warning: data.warning, sources: data.sources };
+  if (intent === 'plot' && data.edits && prepared && plot) {
+    try {
+      await plot.apply(data.edits, prepared.revision, signal);
+      reply.applied = true;
+    } catch (error) {
+      reply.warning = 'No changes applied. ' + (error instanceof Error ? error.message : 'Please try again.');
+    }
+  } else if (intent === 'plot' && !current && /^\/\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
+    if (!signal.aborted && (!plot || await plot.prepare(false))) reply.graph = data.graph;
+  }
+  return reply;
 }
