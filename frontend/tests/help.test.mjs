@@ -7,8 +7,37 @@ const { helpAnswer, lessonLink } = await import('data:text/javascript;base64,' +
   Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 
 const assistant = await build({ entryPoints: ['src/assistant.ts'], bundle: true, write: false, format: 'esm' });
-const { route, pastedFile } = await import('data:text/javascript;base64,' +
+const { route, pastedFile, conversation } = await import('data:text/javascript;base64,' +
   Buffer.from(assistant.outputFiles[0].contents).toString('base64'));
+
+test('clarifications stay in the active chat instead of matching generic tutorials', () => {
+  const initial = 'I want a quadratic figure';
+  const first = {question: initial, intent: 'plot', mode: 'luna',
+    reply: {generated: true, answer: 'Please provide the paired X and Y values.'}};
+  assert.equal(route(initial, helpAnswer(initial), null), 'plot');
+  for (const question of ['A theoretical graph of y=x2', 'y = x²', 'Theoretical', 'From -3 to 5', 'blue']) {
+    assert.equal(route(question, helpAnswer(question), null, first), 'plot', question);
+  }
+  assert.equal(route('Why that fit?', helpAnswer('Why that fit?'), null, first), 'ask');
+  const research = {intent: 'research', reply: {generated: true, sources: [{title: 'Study'}]}};
+  assert.equal(route('What about at higher temperatures?', {}, null, research), 'research');
+  assert.equal(route('What about my data?', {}, null, research), 'ask');
+  assert.equal(route('How do I change the legend?', helpAnswer('legend'), null), 'local');
+});
+
+test('the text transcript retains every turn and isolates web-only follow-ups', () => {
+  const turns = Array.from({length: 40}, (_, i) => ({
+    question: 'Turn ' + i, intent: 'plot', mode: i % 2 ? 'luna' : 'terra',
+    reply: {answer: 'Answer ' + i, outcome: 'Applied settings: red', graph: {url:'private'}},
+  }));
+  turns.push({question:'Science question', intent:'research', reply:{answer:'Study [1]', sources:[{title:'Study'}]}});
+  const history = conversation(turns, false);
+  assert.equal(history.length, 41);
+  assert.equal(history[0].answer, 'Answer 0\nApplied settings: red');
+  assert.equal(history[39].question, 'Turn 39');
+  assert.ok(!JSON.stringify(history).includes('private'));
+  assert.deepEqual(conversation(turns, true), [{question:'Science question', answer:'Study [1]', web:true}]);
+});
 
 test('route questions, research, plot changes and undo independently', () => {
   for (const [question, intent] of [

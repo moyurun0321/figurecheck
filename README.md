@@ -1,4 +1,4 @@
-# FigureCheck v1.11.0
+# FigureCheck v1.11.1
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -107,9 +107,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.11.0-windows\FigureCheck.exe
-output\FigureCheck-v1.11.0-windows.zip
-output\FigureCheck-v1.11.0-windows.zip.sha256.txt
+output\FigureCheck-v1.11.1-windows\FigureCheck.exe
+output\FigureCheck-v1.11.1-windows.zip
+output\FigureCheck-v1.11.1-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -157,17 +157,20 @@ Environment and redeploy. Never commit the key or put it in a browser bundle.
 Built-in help handles common controls locally. Graph requests and unmatched
 questions go to Luna; Terra is an optional retry. Both accept pasted images,
 PDFs, CSV, TSV, XLSX and copied cells. For analysis and edits, OpenAI receives
-the question, preceding AI question, plot settings, attachment and, by default,
+the question, conversation text, plot settings, current attachment and, by default,
 the entire current table (uncheck Use current table to opt out). Oversize tables
-are rejected rather than sampled. An attached spreadsheet replaces the current
-table as context. Science searches use just the question, with clickable web
-citations. Requests use store=false. Plot changes are checked and rendered in
+and conversations are rejected rather than silently truncated. An attached
+spreadsheet replaces the current table as context. The tab keeps both sides of
+the conversation across refreshes and graph creation until Clear chat, not raw
+attachments. Science searches receive only the question and prior web exchanges.
+Theoretical curves use FigureCheck's restricted math evaluator, not guessed
+coordinates. Requests use store=false. Plot changes are checked and rendered in
 place with session-only undo/redo. New datasets open in the same tab in a
 separate project. Process-wide caps: 10 attempts per minute,
 200 per rolling day, including at most 30 Terra attempts. These reset at restart,
 so also monitor provider billing. Remove the key and redeploy to disable AI.
 
-The public web build keeps the FigureCheck v1.11.0 interface and runs behind
+The public web build keeps the FigureCheck v1.11.1 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

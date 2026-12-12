@@ -105,8 +105,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.11.0",
-        "build": "20261212-222338",
+        "version": "1.11.1",
+        "build": "20261212-224352",
     }
 
 
@@ -166,7 +166,7 @@ def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
     graph = {"source": "table", "title": "Distance", "kind": "Scatter", "fit": "Linear",
              "degree": 2, "x": "time", "y": "distance", "y_error": "", "points": []}
 
-    def fake(question, previous, lesson, mode, summary, image):
+    def fake(question, history, lesson, mode, summary, image):
         assert "21,22\n" in summary and "time,distance" in summary
         return {"answer": "Plot distance.", "graph": graph, "edits": []}
 
@@ -178,6 +178,10 @@ def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
         assert reply["edits"]["fit_model"] == "Linear"
         assert reply["edits"]["y_col"] == "distance"
     assert "warning" in ask({**current, "intent": "ask"})[1]
+    for invalid_history in ({"role": "system"}, [{"role": "developer", "content": "test"}],
+                            [{"question": "x", "answer": "y", "web": "false"}],
+                            [{"question": "x", "answer": "y" * 181000, "web": False}]):
+        assert ask({**current, "history": invalid_history})[0] == 400
     graph["x"] = "not a column"
     assert "warning" in ask(current)[1]
     assert ask({**current, "file": {"kind": "jpeg", "base64": "?"}})[0] == 400
@@ -248,6 +252,30 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
     for kind, content in (("pdf", b"%PDF-1.4\n%%EOF"), ("jpeg", jpg.getvalue())):
         ask(file={"kind": kind, "base64": b64encode(content).decode()})
         assert calls[-1]["input"][0]["content"][-1]["type"] == ("input_file" if kind == "pdf" else "input_image")
+    turns = [{"question": f"question {i}", "answer": f"answer {i}", "web": False} for i in range(40)]
+    turns.append({"question": "I want a quadratic figure",
+                  "answer": "Please provide the paired X and Y values.", "web": False})
+    part["text"] = json.dumps({"answer": "Here is a parabola.", "graph": None, "edits": [],
+                               "curve": {"expression": "x2", "lower": -5, "upper": 5}})
+    question = "A theoretical graph of y=x2"
+    for mode in ("luna", "terra"):
+        result = ask(mode=mode, question=question, history=turns)
+        assert len(calls[-1]["input"]) == 83
+        assert calls[-1]["input"][0] == {"role": "user", "content": "question 0"}
+        assert calls[-1]["input"][-3:-1] == [{"role": "user", "content": turns[-1]["question"]},
+                                             {"role": "assistant", "content": turns[-1]["answer"]}]
+        assert calls[-1]["input"][-1]["content"][0]["text"] == question
+        assert not calls[-1]["store"]
+        assert result["graph"]["title"] == "y = x²"
+        query = parse_qs(urlparse(result["graph"]["url"]).query)
+        assert query["graph_type"] == ["Line"]
+        plotted = SESSIONS.pop(query["sid"][0])["df"]
+        assert len(plotted) == 401 and plotted["x"].iloc[[0, -1]].tolist() == [-5, 5]
+        assert (plotted["x"] ** 2 == plotted["y"]).all()
+    for expression in ("1/x", "unrecognized(x)", "x**"):
+        part["text"] = json.dumps({"answer": "Test", "graph": None, "edits": [],
+                                   "curve": {"expression": expression, "lower": -5, "upper": 5}})
+        assert "warning" in ask()
     output.insert(0, {"type": "web_search_call", "status": "completed"})
     part.update(text="Gravity (link).", annotations=[{
         "type": "url_citation", "url": "https://example.org/science", "title": "Example",
@@ -260,6 +288,12 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
         assert reply["sources"][0]["url"] == "https://example.org/science"
         assert calls[-1]["tools"] == [{"type": "web_search"}]
         assert calls[-1]["input"] == [{"role": "user", "content": [{"type": "input_text", "text": "Explain gravity"}]}]
+    turns.append({"question": "What is gravity?", "answer": "Gravity [1].", "web": True})
+    ask(question="How about on the moon?", intent="research", history=turns)
+    assert calls[-1]["input"] == [
+        {"role": "user", "content": "What is gravity?"}, {"role": "assistant", "content": "Gravity [1]."},
+        {"role": "user", "content": [{"type": "input_text", "text": "How about on the moon?"}]},
+    ]
     part["annotations"][0]["url"] = "javascript:bad"
     assert not help_chat._research_reply({"output": output})
 
@@ -521,7 +555,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.11.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.11.1-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -747,7 +781,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.11.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.11.1-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

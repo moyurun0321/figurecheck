@@ -13,6 +13,7 @@ import pandas as pd
 from PIL import Image, UnidentifiedImageError
 
 from figurecheck.core.data import numeric_columns
+from figurecheck.core.fitting import evaluate_manual_function
 
 
 FITS = ("None", "Linear", "Polynomial", "Log-log linear", "Logarithmic", "Exponential", "Power")
@@ -34,6 +35,7 @@ _GRAPH = _object({
     "fit": {"type": "string", "enum": list(FITS)}, "degree": {"type": "integer"},
     "points": {"type": "array", "items": _object({"x": {"type": "number"}, "y": {"type": "number"}})},
 })
+_CURVE = _object({"expression": _TEXT, "lower": {"type": "number"}, "upper": {"type": "number"}})
 _BOOL = {
     "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
     "force_fit_point", "show_fit_point", "force_fit_slope", "show_sd", "show_95",
@@ -61,6 +63,7 @@ FORMAT = {
     "schema": _object({
         "answer": _TEXT, "graph": {"anyOf": [_GRAPH, {"type": "null"}]},
         "edits": {"type": "array", "items": _EDIT},
+        "curve": {"anyOf": [_CURVE, {"type": "null"}]},
     }),
 }
 
@@ -164,6 +167,41 @@ def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
             if float(patch[axis + "_range_min"]) >= float(patch[axis + "_range_max"]):
                 raise ValueError
     return patch
+
+
+def theoretical_curve(curve: dict, create_session) -> dict:
+    """Sample a theoretical function with the same restricted parser as Manual function."""
+    if not isinstance(curve, dict) or curve.keys() != _CURVE["properties"].keys():
+        raise ValueError
+    expression, lower, upper = curve["expression"], curve["lower"], curve["upper"]
+    if not isinstance(expression, str) or not expression.isprintable() or not 0 < len(expression) <= 120:
+        raise ValueError
+    if not all(type(v) in (int, float) and isfinite(v) and abs(v) <= 1e100 for v in (lower, upper)):
+        raise ValueError
+    if lower >= upper:
+        raise ValueError
+    expression = re.sub(r"^y\s*=\s*", "", expression.strip(), flags=re.I)
+    expression = re.sub(r"\bx2\b", "x^2", expression.replace("²", "^2").replace("³", "^3"))
+    x = np.linspace(lower, upper, 401)
+    try:
+        y = evaluate_manual_function(expression, x)
+    except (SyntaxError, ArithmeticError, RecursionError) as exc:
+        raise ValueError from exc
+    if np.any(np.abs(y) > 1e100) or len(np.unique(x)) != len(x):
+        raise ValueError
+    sid, _ = create_session(pd.DataFrame({"x": x, "y": y}), "Theoretical curve.csv", {})
+    powers = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+    title = "y = " + re.sub(r"(?:\^|\*\*)\s*(-?\d+)(?![\w.])",
+                          lambda match: match[1].translate(powers), expression)
+    query = urlencode({
+        "sid": sid, "workspace": "figure", "settings_present": 1,
+        "graph_type": "Line", "x_col": "x", "y_col": "y", "yerr_col": "",
+        "title": title, "x_label": "x", "y_label": "y", "fit_model": "None",
+        "legend_settings_present": 1,
+    })
+    return {"url": "/?" + query, "title": title, "source": "Theoretical curve",
+            "rows": len(x), "x": "x", "y": "y", "kind": "Line", "fit": "None",
+            "domain": [lower, upper]}
 
 
 def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_session, *, current=False) -> dict:

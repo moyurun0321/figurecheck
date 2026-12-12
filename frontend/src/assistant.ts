@@ -5,12 +5,22 @@ export type Reply = Answer & {
   warning?: string;
   generated?: boolean;
   applied?: boolean;
+  outcome?: string;
   sources?: { title: string; url: string }[];
-  graph?: { url: string; title: string; rows: number; source: string; x: string; y: string; fit: string };
+  graph?: { url: string; title: string; rows: number; source: string; x: string; y: string; fit: string; domain?: [number, number] };
 };
 
 export type Action = 'undo' | 'redo';
 export type Intent = 'local' | 'research' | 'plot' | 'ask' | Action;
+export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent };
+export function conversation(turns: Turn[], web: boolean) {
+  return turns.filter(turn => !web || (turn.intent === 'research' && turn.reply.sources?.length))
+    .map(({question, reply, intent}) => ({
+      question, web: intent === 'research' && !!reply.sources?.length,
+      answer: [reply.answer, reply.warning, reply.outcome].filter(Boolean).join('\n'),
+    }));
+}
+
 export type History = { undo: boolean; redo: boolean };
 type Plot = {
   history: () => History;
@@ -19,7 +29,8 @@ type Plot = {
 };
 declare global { interface Window { figurecheckPlot?: Plot } }
 
-export function route(question: string, local: Answer, file: File | null, previous?: Reply): Intent {
+export function route(question: string, local: Answer, file: File | null, prior?: Turn): Intent {
+  const previous = prior?.reply;
   const q = question.toLowerCase().trim().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
   if (!file && /^(please )?(undo|go back|revert)( (it|that|last change|the last change))?$/.test(q)) return 'undo';
   if (!file && /^(please )?redo( (it|that|last change))?$/.test(q)) return 'redo';
@@ -28,17 +39,29 @@ export function route(question: string, local: Answer, file: File | null, previo
   const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
   const personal = /\b(my|our|this|these|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b/.test(q);
   if (!file && research && !/\b(my|our|attached) (table|dataset|file|data)\b/.test(q)) return 'research';
-  if (tutorial && !file && !local.unmatched) return 'local';
+  const inChat = previous?.generated || previous?.applied;
+  const plotThread = inChat && (prior?.intent === 'plot' || previous?.applied);
+  const followUp = /^(and |but |then |that |it |what about|how about|why\b|which one|what if|can you explain|tell me more|yes\b|no\b|actually\b|instead\b)|\b(same|earlier|above|previous|those|them|that|it|you said|you mentioned)\b/.test(q);
+  if (!file && !inChat && tutorial && !local.unmatched) return 'local';
+  if (!tutorial && !/^(what|why|how|is|does|explain|describe|can i)\b/.test(q)
+    && (/\b(theoretical|example|sample|ideal)\s+(graph|plot|curve|figure)\b/.test(q)
+      || /\b(y|f\s*\(\s*x\s*\))\s*=\s*.+/.test(q))) return 'plot';
   const command = q.replace(/^(?:(?:can you|could you|would you|please|i want you to|now|also|then|let's|instead|just),? )+/, '');
   const edit = /^(change|modify|adjust|make|draw|create|generate|graph|plot|fit|refit|add|set|turn|switch|move|remove|hide|include|rename|label|colou?r|swap|flip|invert|update|edit|apply|use|enable|disable|increase|decrease|put|show|try|fix|zoom|replace)\b/.test(command)
     || /\b(can|could|would) you (make|edit|change|plot|fit|draw|set|add|update|create)\b/.test(q)
     || /\b(instead|should be|want (a|the|my)|through the origin)\b/.test(q)
     || (previous?.applied && /^(red|blue|green|orange|larger|smaller|darker|lighter|no,|actually|and )/.test(q));
   if (!tutorial && edit && !/^show me (why|what|how|the (science|research|evidence))\b/.test(command)) return 'plot';
+  if (plotThread && !tutorial && !/^(why|explain|what (is|are|does)|how (does|did)|describe|tell me|analy[sz]e|interpret|calculate|find|check|is |does |did )\b/.test(q)
+    && (!science || followUp || file)) return 'plot';
+  if (inChat && (tutorial || followUp) && !file) {
+    if (previous?.sources && !personal && !tutorial && followUp) return 'research';
+    return 'ask';
+  }
   if (file || (personal && /\b(why|explain|analy[sz]e|interpret|calculate|find|what does|what is|wrong|check my)\b/.test(q))) return 'ask';
   const general = /^(what (is|are|causes|does)|why |how (does|do |is )|explain |compare |who discovered|define )/.test(q);
   if (!personal && (science || (general && (local.unmatched || /\b(variance|residuals?|regression|correlation|pearson|overfitting|underfitting|power law|r squared|r²)\b/.test(q))))) return 'research';
-  if (local.unmatched || /\b(doesn.t work|didn.t help|not helpful|still stuck|wrong|confused|more detail|don.t understand)\b/.test(q)) return 'ask';
+  if (inChat || local.unmatched || /\b(doesn.t work|didn.t help|not helpful|still stuck|wrong|confused|more detail|don.t understand)\b/.test(q)) return 'ask';
   return 'local';
 }
 
@@ -94,7 +117,7 @@ async function attachment(file: File) {
   return { kind: image ? 'jpeg' : kind, base64 };
 }
 
-export async function askAssistant(mode: Exclude<Mode, 'local'>, question: string, previous: string,
+export async function askAssistant(mode: Exclude<Mode, 'local'>, question: string, turns: Turn[],
   local: Answer, file: File | null, share: boolean, sid: string | undefined,
   intent: Exclude<Intent, 'local'>, signal: AbortSignal): Promise<Reply> {
   const plot = window.figurecheckPlot;
@@ -109,8 +132,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   const upload = file && !web ? await attachment(file) : undefined;
   const response = await fetch('/help/ask', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-    body: JSON.stringify({ mode, question, intent, ...(!web && {
-      previous, lesson: local.lesson, file: upload, workspace: current, table: share ? current : undefined,
+    body: JSON.stringify({ mode, question, intent, history: conversation(turns, web), ...(!web && {
+      lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
       settings: prepared && JSON.stringify(prepared.settings),
     }) }),
   });
@@ -124,11 +147,16 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     try {
       await plot.apply(data.edits, prepared.revision, signal);
       reply.applied = true;
+      reply.outcome = 'Applied settings: ' + JSON.stringify(data.edits);
     } catch (error) {
       reply.warning = 'No changes applied. ' + (error instanceof Error ? error.message : 'Please try again.');
     }
-  } else if (intent === 'plot' && !current && /^\/\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
-    if (!signal.aborted && (!plot || await plot.prepare(false))) reply.graph = data.graph;
+  } else if (intent === 'plot' && (!current || data.graph?.source === 'Theoretical curve') && /^\/\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
+    if (!signal.aborted && (!plot || await plot.prepare(false))) {
+      reply.graph = data.graph;
+      const { source, title, rows, domain } = data.graph;
+      reply.outcome = source + ': ' + title + (domain ? ' (x = ' + domain.join(' to ') + ')' : '') + ', ' + rows + ' rows.';
+    }
   }
   return reply;
 }

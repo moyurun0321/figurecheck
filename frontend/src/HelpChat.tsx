@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowUp, BookOpen, ChevronRight, Globe, MessageCircleQuestion, Paperclip, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, isTable, pastedFile, route, type Intent, type Mode, type Reply } from './assistant';
+import { askAssistant, isTable, pastedFile, route, type Intent, type Mode, type Reply, type Turn } from './assistant';
 
 const prompts: Record<string, string[]> = {
   home: ['Make my first plot', 'Import an Excel file', 'Open a saved project'],
@@ -13,7 +13,27 @@ const prompts: Record<string, string[]> = {
   review: ['Fix missing units', 'Read residuals', 'Check overfitting'],
   export: ['Export a PDF', 'Set the image size', 'Download Python code'],
 };
-type Turn = { question: string; reply: Reply; mode: Mode };
+const chatKey = 'figurecheck.help.conversation.v1';
+
+function transcript(sid: string) {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(chatKey) || 'null');
+    if (stored?.sid === sid && Array.isArray(stored.turns)) {
+      return { turns: stored.turns as Turn[], share: stored.share !== false };
+    }
+  } catch { /* Private browsing may disable storage. */ }
+  return { turns: [] as Turn[], share: true };
+}
+
+function record(sid: string, turns: Turn[], share: boolean) {
+  try {
+    if (turns.length) sessionStorage.setItem(chatKey, JSON.stringify({sid, turns, share}));
+    else sessionStorage.removeItem(chatKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
 const labels = { local: 'FigureCheck', luna: 'Luna', terra: 'Terra' };
 
 function AnswerText({ reply }: { reply: Reply }) {
@@ -29,10 +49,12 @@ function AnswerText({ reply }: { reply: Reply }) {
 function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string }) {
   const input = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const sid = document.querySelector<HTMLInputElement>('#figure-form input[name=sid]')?.value || '';
+  const [restored] = useState(() => transcript(sid));
+  const [turns, setTurns] = useState<Turn[]>(restored.turns);
   const [draft, setDraft] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [share, setShare] = useState(true);
+  const [share, setShare] = useState(restored.share);
   const [search, setSearch] = useState<boolean | null>(null);
   const lastFile = useRef<File | null>(null);
   const [status, setStatus] = useState('');
@@ -40,7 +62,6 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
   const busy = !!status;
   const controller = useRef<AbortController | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const sid = document.querySelector<HTMLInputElement>('#figure-form input[name=sid]')?.value;
   const enabled = document.body.hasAttribute('data-ai-help');
   const history = window.figurecheckPlot?.history();
   const last = turns.at(-1)?.reply;
@@ -50,7 +71,7 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
   const routing = (text: string): Intent => {
     if (!enabled || !text.trim()) return 'local';
     if (search && !file) return 'research';
-    const intent = route(text, helpAnswer(text, last), file, last);
+    const intent = route(text, helpAnswer(text, last), file, turns.at(-1));
     if (intent === 'research' && search === false) return 'ask';
     return intent === 'local' && retry !== 'local' ? 'ask' : intent;
   };
@@ -62,6 +83,16 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     setStatus('');
   }
   useLayoutEffect(() => {
+    // A restored back/forward-cache page must not bring back a cleared thread.
+    function restore(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      const saved = transcript(sid);
+      setTurns(saved.turns);
+      setShare(saved.share);
+      lastFile.current = null;
+      setFile(null);
+    }
+    window.addEventListener('pageshow', restore);
     dialog.addEventListener('close', cancel);
     function paste(event: ClipboardEvent) {
       if (!enabled || !event.clipboardData || controller.current) return;
@@ -73,10 +104,11 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     }
     dialog.addEventListener('paste', paste);
     return () => {
+      window.removeEventListener('pageshow', restore);
       dialog.removeEventListener('close', cancel);
       dialog.removeEventListener('paste', paste);
     };
-  }, [dialog, enabled]);
+  }, [dialog, enabled, sid]);
   useLayoutEffect(() => {
     const lastTurn = log.current?.lastElementChild;
     if (lastTurn instanceof HTMLElement && log.current) log.current.scrollTop = lastTurn.offsetTop;
@@ -92,26 +124,32 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       const request = new AbortController();
       controller.current = request;
       setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' : 'Working...');
-      const prior = turns.at(-1);
-      const previous = share && !file && prior?.reply.generated && !prior.reply.sources && prior.question !== question ? prior.question : '';
       try {
-        reply = await askAssistant(mode, question, previous, local, undoing ? null : file,
+        reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
           !undoing && share, sid, action, request.signal);
       } catch (error) {
         reply = { answer: error instanceof Error ? error.message : 'Request failed. Please try again.' };
       }
       if (request.signal.aborted) return;
       cancel();
-      if (reply.graph) {
-        // A separate dataset needs its own session. Back still restores the original.
-        const destination = new URL(reply.graph.url, window.location.origin);
-        destination.searchParams.set('generated_by', mode);
+    }
+    lastFile.current = reply.generated ? file : null;
+    const { graph, ...message } = reply;
+    const turn: Turn = { question, reply: message, mode: reply.generated ? mode : 'local', intent: action };
+    const updated = [...turns, turn];
+    if (graph) {
+      // Persist the final exchange before leaving for the new editable dataset.
+      const destination = new URL(graph.url, window.location.origin);
+      destination.searchParams.set('generated_by', mode);
+      if (record(destination.searchParams.get('sid')!, updated, share)) {
         window.location.assign(destination.href);
         return;
       }
+      turn.reply = { ...message, graph, warning: 'Tab storage is unavailable. Opening the graph will leave this chat.' };
+    } else if (!record(sid, updated, share)) {
+      turn.reply = { ...message, warning: [message.warning, 'Chat is only available until you reload.'].filter(Boolean).join(' ') };
     }
-    lastFile.current = reply.generated ? file : null;
-    setTurns(history => [...history.slice(-29), { question, reply, mode: reply.generated ? mode : 'local' }]);
+    setTurns(updated);
     if (!undoing && (reply.generated || action === 'local') && !reply.warning) {
       setDraft(''); setRetry('local'); setSearch(null);
       if (action !== 'local') setFile(null);
@@ -129,7 +167,7 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
           onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
       </>}
       <button type="button" aria-label="Clear chat" title="Clear chat" disabled={!turns.length && !draft && !busy && !file}
-        onClick={() => { cancel(); setTurns([]); setDraft(''); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
+        onClick={() => { cancel(); record(sid, [], share); setTurns([]); setDraft(''); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
       <button type="button" aria-label="Close help chat" title="Close" onClick={() => dialog.close()}><X size={21}/></button>
     </header>
     <div className="help-log" role="log" aria-label="Help conversation" ref={log}>
@@ -147,6 +185,7 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
           {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
           {reply.warning && <strong role="alert">{reply.warning}</strong>}
           <AnswerText reply={reply}/>
+          {reply.graph && <a href={reply.graph.url}>Open graph</a>}
           {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className="help-video"
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
           {!busy && i === turns.length - 1 && <div className="help-next">
@@ -170,15 +209,18 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
           <input hidden type="file" accept=".csv,.tsv,.xlsx,.pdf,image/jpeg,image/png,image/webp" ref={picker}
             onChange={e => { const selected = e.target.files?.[0]; if (selected) setFile(selected); e.target.value = ''; }}/>
           {table && <label><input type="checkbox" disabled={busy || web}
-            checked={share && !web} onChange={e => setShare(e.target.checked)}/>Use current table</label>}
+            checked={share && !web} onChange={e => {
+              setShare(e.target.checked);
+              if (turns.length) record(sid, turns, e.target.checked);
+            }}/>Use current table</label>}
           {!file && <button type="button" disabled={busy} title="Search the web without sharing your table"
             aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
-        <small>{web ? 'OpenAI web search receives only this question, not your table.' :
+        <small>{web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
           ['local', 'undo', 'redo'].includes(intent) && !file && draft ? 'Handled in FigureCheck.' :
           'For edits and extra help, OpenAI receives your question' +
-          (last?.generated && !last.sources && share && !file ? ', prior question' : '') + (table && share ? ', full table' : '') +
+          (turns.length ? ', chat history' : '') + (table && share ? ', full table' : '') +
           (file ? ', attached file' : '') + (table ? ' and plot settings' : '') + '. No upload until you send.'}</small>
         {busy && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
@@ -189,7 +231,7 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       </form>
       <div className="help-footer">
         <a href="/tutorial" target="_blank" rel="noopener noreferrer"><BookOpen size={15} aria-hidden/>All tutorials</a>
-        <span>{enabled ? 'Verify generated answers' : 'Chat stays on this page'}</span>
+        <span>Chat saved in this tab</span>
       </div>
     </footer>
   </>;
