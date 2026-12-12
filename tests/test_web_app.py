@@ -231,10 +231,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.9.0">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.9.0">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.9.0">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.9.0" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.10.0">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.10.0">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.10.0">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=1.10.0" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -318,6 +318,28 @@ def test_named_tutorial_pages_explain_the_main_workflows():
         "polynomial-regression-degree",
         "fourier-curve-fitting-periodic-data",
         "exponential-vs-power-law-fit",
+        "linear-fit-slope",
+        "fit-through-origin",
+        "set-fit-slope",
+        "copy-fit-equation",
+        "manual-function",
+        "log-log-fit",
+        "gaussian-peak",
+        "sine-period",
+        "logarithmic-fit",
+        "fit-each-series",
+        "rename-legend",
+        "zoom-axis-range",
+        "exclude-outlier-fit",
+        "missing-fit",
+        "pro-axis-functions",
+        "pro-combine-columns",
+        "pro-multiple-series",
+        "pro-group-panels",
+        "pro-paired-comparison",
+        "pro-export-statistics",
+        "pro-residual-trend",
+        "pro-fit-label",
     )
     getting_started = render_tutorial_page("getting-started").decode("utf-8")
     data_tutorial = render_tutorial_page("data-and-series").decode("utf-8")
@@ -478,6 +500,8 @@ def test_tutorials_are_grouped_once_into_clear_sections():
 
     assert tuple(section.title for section in sections) == (
         "Start here",
+        "Fit a specific model",
+        "Pro workflows",
         "Data and spreadsheets",
         "Graph design and uncertainty",
         "Fits and data quality",
@@ -497,7 +521,7 @@ def test_tutorial_hub_has_search_and_separate_topic_bands():
     assert '<a class="brand-title" href="/"' in html
     assert 'id="tutorial-search" type="search"' in html
     assert "Search by topic, such as uncertainty or outliers" in html
-    assert html.count('<section class="tutorial-hub-section"') == 6
+    assert html.count('<section class="tutorial-hub-section"') == 8
     assert html.count('data-tutorial-card ') == len(tutorial_slugs())
     assert 'id="section-graph-design-uncertainty"' in html
     assert "filterTutorials" in html
@@ -510,7 +534,7 @@ def test_tutorial_page_only_expands_its_current_topic_section():
     html = render_tutorial_page("uncertainty-calculations").decode("utf-8")
 
     assert '<a class="brand-title" href="/"' in html
-    assert html.count('<details class="tutorial-nav-group"') == 6
+    assert html.count('<details class="tutorial-nav-group"') == 8
     assert html.count('<details class="tutorial-nav-group" open>') == 1
     assert (
         '<details class="tutorial-nav-group" open><summary><span>'
@@ -520,10 +544,13 @@ def test_tutorial_page_only_expands_its_current_topic_section():
 
 
 def test_system_theme_uses_browser_preference_and_saved_override():
+    from figurecheck.web.appearance import load_glass_asset
+
     html = render_tutorial_index().decode("utf-8")
 
     assert 'data-theme="system"' in html
-    assert "prefers-color-scheme: dark" in html
+    assert '/static/glass/public.css?v=' in html
+    assert "prefers-color-scheme: dark" in load_glass_asset("public.css")[0].decode()
     assert "figurecheck-preferences" in html
     assert 'if (theme === "light" || theme === "dark")' in html
 
@@ -778,7 +805,9 @@ def test_web_blank_table_page_is_editable_without_a_csv():
     assert "data-sheet-role='group'" in app_html
     assert "applyColumnRole" in app_html
     assert "Updating graph from selected columns" in app_html
-    assert 'window.location.assign(form.action + "?" + query.toString())' in app_html
+    assert 'fetch("/refresh"' in app_html
+    assert 'await image.decode()' in app_html
+    assert 'window.location.assign(form.action' not in app_html
     assert app_html.count("formnovalidate") == 5
     assert "value='add_column'" not in app_html
     assert "class='new-column-input'" not in app_html
@@ -813,7 +842,7 @@ def test_web_spreadsheet_headers_show_all_graph_column_roles():
 
     assert html.count("<span class='sheet-column-role'>Y</span>") == 2
     assert "<span class='sheet-column-role'>Uncertainty</span>" in html
-    assert "<span class='sheet-column-role'>Split</span>" in html
+    assert "<span class='sheet-column-role'>Group</span>" in html
 
 
 def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block():
@@ -839,8 +868,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.9.0-figure.png" in app_html
-    assert "figurecheck-v1.9.0-plot.py" in app_html
+    assert "figurecheck-v1.10.0-figure.png" in app_html
+    assert "figurecheck-v1.10.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1186,4 +1215,4 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.9.0-plot.py"' in python_link
+    assert 'download="figurecheck-v1.10.0-plot.py"' in python_link

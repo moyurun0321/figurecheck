@@ -174,20 +174,28 @@ test('moving between graph inputs defers the refresh until editing finishes', as
     </form>`);
   const { window, document } = page;
   try {
-    let submits = 0;
-    window.HTMLFormElement.prototype.submit = () => { submits += 1; };
+    const renders = [];
+    window.HTMLFormElement.prototype.submit = () => assert.fail('must not navigate');
+    window.fetch = async (url, init) => {
+      renders.push({ url, init });
+      return { ok: false };
+    };
     window.eval(appJS);
     const [title, axis] = document.querySelectorAll('.fc-react-owned input');
     title.focus(); title.value = 'New title';
     title.dispatchEvent(new window.Event('input', { bubbles: true }));
     axis.focus();
     await delay(500);
-    assert.equal(submits, 0, 'a prior change must not interrupt the next edit');
+    assert.equal(renders.length, 0, 'a prior change must not interrupt the next edit');
     axis.value = 'Time';
     axis.dispatchEvent(new window.Event('input', { bubbles: true }));
     axis.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await delay(500);
-    assert.equal(submits, 1);
+    assert.equal(renders.length, 1);
+    assert.equal(renders[0].url, '/refresh');
+    assert.equal(renders[0].init.method, 'POST');
+    assert.equal(renders[0].init.body.get('title'), 'New title');
+    assert.equal(renders[0].init.body.get('x_label'), 'Time');
     assert.equal(document.querySelector('[name="title"]').value, 'New title');
     assert.equal(document.querySelector('[name="x_label"]').value, 'Time');
   } finally { await page.close(); }

@@ -29,6 +29,7 @@ from figurecheck.web.app import (
     _parse_multipart,
     _plot_rows,
     _preview_spec,
+    _refresh_figure,
     _read_table_bytes,
     _remove_outlier_rows,
     _render_app_page,
@@ -43,6 +44,7 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
+from figurecheck.web import help_chat
 from figurecheck.web.lessons import MEDIA_PATH, media_response
 from figurecheck.web.projects import serialize_web_project
 from figurecheck.web.science_guides import (
@@ -376,10 +378,20 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
 
 def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     path = environ.get("PATH_INFO", "/")
+    if path == help_chat.PATH:
+        status, payload = help_chat.respond(
+            environ["wsgi.input"], environ.get("CONTENT_LENGTH", "0"),
+            environ.get("CONTENT_TYPE", ""), environ.get("HTTP_SEC_FETCH_SITE", ""),
+            sessions=SESSIONS, read_table=_read_table_bytes, create_session=_create_web_session,
+        )
+        return _response(start_response, payload, "application/json; charset=utf-8", status=status)
     body = _request_body(
         environ,
         _max_project_bytes() if path == "/project/restore" else None,
     )
+
+    if path == "/refresh":
+        return _response(start_response, _refresh_figure(body), "application/json; charset=utf-8")
 
     if path == "/upload":
         files, fields = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)

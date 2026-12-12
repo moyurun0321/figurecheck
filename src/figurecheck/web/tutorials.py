@@ -7,6 +7,7 @@ from pathlib import Path
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web.lessons import LESSONS, MEDIA_PATH, duration, video_metadata, video_player
 from figurecheck.web.ui import build_label, page
+from figurecheck.web.walkthroughs import PRO_TASKS, TASKS
 
 
 @dataclass(frozen=True)
@@ -1090,6 +1091,29 @@ TUTORIALS = (
 )
 
 
+def _walkthrough(slug: str) -> Tutorial:
+    task = TASKS[slug]
+    lesson = LESSONS[slug]
+    steps = "".join(
+        f'<li><strong>{escape(step["name"])}.</strong> {escape(step["text"])}</li>'
+        for step in lesson["steps"]
+    )
+    mode = "Pro" if slug in PRO_TASKS else "Simple"
+    return Tutorial(
+        slug, lesson["title"], task.topic, task.intro,
+        f"""<section class="tutorial-section">
+          <h2>Where to start: {mode} &gt; {task.tab.title()}</h2>
+          <ol>{steps}</ol>
+          <h2>How it works</h2><p>{escape(task.explanation)}</p>
+          <h2>Check your result</h2><p>{escape(task.check)}</p>
+        </section>""",
+        search_terms=f"{mode} {task.tab} {task.settings.get('fit_model', '')}",
+    )
+
+
+TUTORIALS += tuple(_walkthrough(slug) for slug in TASKS)
+
+
 LINEAR_PRACTICE_COLUMNS = ("Time (s)", "Measurement", "Uncertainty", "Group")
 LINEAR_PRACTICE_ROWS = (
     (1, 2.2, 0.35, "Control"),
@@ -1187,6 +1211,17 @@ def _practice(
     extra_query: tuple[tuple[str, str], ...] = (),
 ) -> TutorialPractice:
     datasets = {
+        "peak": (("Position", "Intensity"), tuple(enumerate(
+            (1.02, 1.22, 2.25, 4.53, 6.05, 4.49, 2.27, 1.18, 1.03)
+        )), "Position", "Intensity"),
+        "wave": (PERIODIC_PRACTICE_COLUMNS, PERIODIC_PRACTICE_ROWS[:9], "Time (s)", "Signal"),
+        "logcurve": (("Input", "Output"), tuple(enumerate(
+            (1.01, 2.38, 3.22, 3.78, 4.2, 4.58, 4.90, 5.16), 1
+        )), "Input", "Output"),
+        "matched": (("Sample", "Before", "After"), (
+            (1, 7.0, 7.4), (2, 8.4, 8.6), (3, 6.2, 6.3), (4, 7.7, 8.3),
+            (5, 8.1, 8.0), (6, 6.9, 7.1), (7, 7.8, 8.3), (8, 7.5, 7.8),
+        ), "Sample", "Before"),
         "linear": (LINEAR_PRACTICE_COLUMNS, LINEAR_PRACTICE_ROWS, "Time (s)", "Measurement"),
         "curve": (CURVE_PRACTICE_COLUMNS, CURVE_PRACTICE_ROWS, "Input", "Response"),
         "log": (LOG_PRACTICE_COLUMNS, LOG_PRACTICE_ROWS, "Step", "Signal"),
@@ -1452,7 +1487,7 @@ _TUTORIAL_FOCUS_STEPS = {
     ),
     "data-and-series": TutorialTourStep(
         "Choose columns from the sheet",
-        "Click the Group column letter, then choose Split by. You can select numeric column letters the same way to set X, Y, uncertainty, or additional series.",
+        "Click the Group column letter, then choose Group by column. You can select numeric column letters the same way to set X, Y, uncertainty, or additional series.",
         "[data-sheet-column-select='3']",
         workspace_tab="data",
     ),
@@ -1614,6 +1649,19 @@ _TUTORIAL_FOCUS_STEPS = {
 }
 
 
+for _slug, _task in TASKS.items():
+    _lesson = LESSONS[_slug]
+    TUTORIAL_PRACTICES[_slug] = _practice(
+        _task.intro, "Try: " + _lesson["title"], tab=_task.tab, dataset=_task.dataset,
+        mode="Pro" if _slug in PRO_TASKS else "Simple",
+        extra_query=tuple({"title": _lesson["title"], "yerr_col": "", **_task.settings}.items()),
+    )
+    _TUTORIAL_FOCUS_STEPS[_slug] = TutorialTourStep(
+        _lesson["title"], _lesson["steps"][1]["text"], _task.selector,
+        control_tab=_task.tab, stats_tab=_task.stats_tab,
+    )
+
+
 def tutorial_tour_steps(slug: str) -> tuple[TutorialTourStep, ...]:
     practice = TUTORIAL_PRACTICES.get(slug)
     focus = _TUTORIAL_FOCUS_STEPS.get(slug)
@@ -1659,6 +1707,20 @@ TUTORIAL_SECTIONS = (
         tutorial_slugs=("getting-started", "csv-to-scatter-plot"),
     ),
     TutorialSection(
+        slug="fit-recipes",
+        title="Fit a specific model",
+        description="Choose a curve, set constraints, and troubleshoot missing fits.",
+        tutorial_slugs=tuple(
+            slug for slug, task in TASKS.items() if task.tab == "fit" and slug not in PRO_TASKS
+        ),
+    ),
+    TutorialSection(
+        slug="pro-workflows",
+        title="Pro workflows",
+        description="Calculate columns, fit groups, compare samples and export results.",
+        tutorial_slugs=PRO_TASKS,
+    ),
+    TutorialSection(
         slug="data-spreadsheets",
         title="Data and spreadsheets",
         description="Import, enter, calculate, group, and prepare measurements for plotting.",
@@ -1670,6 +1732,8 @@ TUTORIAL_SECTIONS = (
         description="Choose an honest presentation, show uncertainty, and prepare final figures.",
         tutorial_slugs=(
             "better-graphs",
+            "rename-legend",
+            "zoom-axis-range",
             "scatter-plot-vs-line-graph",
             "scientific-axis-labels-and-units",
             "scatter-plots-and-error-bars",
@@ -1690,6 +1754,7 @@ TUTORIAL_SECTIONS = (
             "interpreting-r-squared-and-correlation",
             "how-to-read-residual-plot",
             "outliers-and-data-cleaning",
+            "exclude-outlier-fit",
             "cubic-spline-curve-fitting",
             "polynomial-regression-degree",
             "fourier-curve-fitting-periodic-data",
@@ -1727,10 +1792,10 @@ TUTORIAL_SEARCH_JS = """<script>
       video ? "video " + video.getAttribute("aria-label") : ""].join(" ").toLowerCase();
   }
   function filterTutorials() {
-    const query = input.value.trim().toLowerCase();
+    const words = input.value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     let visible = 0;
     cards.forEach(function (card) {
-      const matches = !query || String(card.dataset.search || "").includes(query);
+      const matches = words.every(word => card.dataset.search.includes(word));
       card.hidden = !matches;
       if (matches) visible += 1;
     });
@@ -1741,6 +1806,8 @@ TUTORIAL_SEARCH_JS = """<script>
     empty.hidden = visible !== 0;
   }
   input.addEventListener("input", filterTutorials);
+  input.value = new URLSearchParams(location.search).get("q") || "";
+  filterTutorials();
 })();
 </script>"""
 

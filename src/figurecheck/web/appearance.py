@@ -4,6 +4,10 @@ from pathlib import Path
 
 
 def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
+    if filename == "public.css":
+        from figurecheck.web.ui import PUBLIC_CSS
+
+        return (PUBLIC_CSS + GLASS_CSS).encode(), "text/css; charset=utf-8"
     types = {
         "glass.js": "text/javascript; charset=utf-8",
         "glass.css": "text/css; charset=utf-8",

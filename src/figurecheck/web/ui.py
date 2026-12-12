@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
+from figurecheck.web import help_chat
 from figurecheck.web.appearance import GLASS_CSS, PHONE_CSS, SHEET_CSS
 from figurecheck.web.persistence_ui import (
     PERSISTENCE_CSS,
@@ -336,6 +337,25 @@ textarea { min-height: 110px; resize: vertical; }
 
 .check-row { display: flex; align-items: flex-start; gap: 8px; margin: 7px 0; font-size: 13px; line-height: 1.35; }
 .check-row input { width: 17px; height: 17px; flex: 0 0 auto; margin: 1px 0 0; accent-color: var(--accent); }
+#control-search { margin:10px 0 0; }
+.controls-inner:has(.settings-page.active) #control-search { display:none; }
+#control-search input { background:var(--panel); border:1px solid var(--line); color:var(--text); padding:9px 12px; font:inherit; font-size:14px; width:100%; border-radius:8px; }
+#control-hits > * { display:block; text-align:left; width:100%; font:inherit; font-size:14px; padding:9px 8px; cursor:pointer; background:transparent; border:0; border-bottom:1px solid var(--line); color:var(--accent); }
+#control-hits > *:hover { background:var(--accent-soft); }
+#fit-guide { display:inline-block; color:var(--accent); font-size:13px; margin:0 0 10px; }
+[data-found] { outline:2px solid var(--accent); outline-offset:3px; }
+#preview-state {
+    position:absolute; right:14px; bottom:16px; z-index:8; pointer-events:none; max-width:85%;
+    background:var(--panel); color:var(--text); padding:7px 12px; font-size:13px;
+    border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:6px;
+}
+#preview-state[data-error] { border-left-color:var(--danger); }
+#series-editor [hidden], [data-part="filter"]:empty, #extra-series-list:empty { display:none !important; }
+#series-editor summary { cursor:pointer; margin:9px 0; font-size:13px; }
+#series-editor #add-series { color:var(--accent); font-weight:600; width:100%; }
+#series-choices .checks { margin-bottom:6px; max-height:190px; }
+#extra-series-list { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+#extra-series-list button { background:var(--panel-soft); color:inherit; padding:5px 9px; border:1px solid var(--line); border-radius:6px; cursor:pointer; overflow-wrap:anywhere; }
 .checks { max-height: 132px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-soft); }
 .muted, .note { color: var(--muted); }
 .note { margin: 7px 0 10px; font-size: 12px; line-height: 1.45; }
@@ -395,7 +415,7 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
 .metric b { display: block; margin-bottom: 2px; font-size: 12px; }
 .metric span { color: var(--accent); font-size: 15px; font-weight: 700; }
 
-.workspace { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; background: var(--bg); }
+.workspace { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; background: var(--bg); }
 .workspace-toolbar { display: flex; align-items: center; min-height: 43px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .workspace-tabs { display: flex; min-width: 0; align-self: stretch; align-items: stretch; overflow-x: auto; }
 .workspace-toolbar-spacer { flex: 1; }
@@ -1453,6 +1473,7 @@ APP_JS = r"""
                 return false;
             }
             select.value = value;
+            select.dispatchEvent(new Event("input", { bubbles: true }));
             return true;
         }
 
@@ -1525,7 +1546,7 @@ APP_JS = r"""
                 return;
             }
             if (role !== "group" && !names.every(name => numericNames.has(name))) {
-                showInlineError("Choose numeric columns for the graph. Use Split by for categories.");
+                showInlineError("Choose numeric columns for the graph. Use Group by column for categories.");
                 return;
             }
 
@@ -1584,12 +1605,8 @@ APP_JS = r"""
                 const fresh = ["figure", "figure-2", "figure-3", "figure-4"].find(name => !openWorkspacePanes.includes(name));
                 renderWorkspacePanes([...openWorkspacePanes, fresh], fresh, true);
             }
-            const query = new URLSearchParams();
-            new FormData(form).forEach(function (value, key) {
-                if (typeof value === "string") query.append(key, value);
-            });
-            showBusy("Updating graph from selected columns...");
-            window.location.assign(form.action + "?" + query.toString());
+            syncSeriesEditor();
+            scheduleSubmit("Updating graph from selected columns...");
         }
 
         function coordinates(cell) {
@@ -1964,14 +1981,8 @@ APP_JS = r"""
         }
 
         function syncSheetPreview() {
-            const params = new URL(graphLocation, window.location.origin).search;
-            const live = "/plot" + params + "&sheet_revision=" + savedRevision;
-            document.querySelectorAll(".figure-workspace .plot-preview").forEach(preview => {
-                preview.dataset.liveSrc = live;
-                const pane = preview.closest(".workspace-page");
-                if (pane?.classList.contains("active") && !readFrozenFigure(pane.dataset.workspacePage)) preview.src = previewUrl(live);
-            });
-            document.querySelectorAll("[data-download-link]").forEach(link => { link.search = params; });
+            graphLocation = "";
+            scheduleSubmit("Refreshing graph from the spreadsheet...");
         }
 
         function tablePayload() {
@@ -2055,19 +2066,7 @@ APP_JS = r"""
         window.figurecheckCommitTable = async function (workspaceName, preservePanes) {
             const saved = await saveTableNow();
             if (!saved) return false;
-            if (graphLocation) {
-                if (updatePending) {
-                    // The saved table URL predates the latest graph edits.
-                    scheduleSubmit("Refreshing graph from the spreadsheet...");
-                    return true;
-                }
-                const destination = new URL(graphLocation, window.location.origin);
-                destination.searchParams.set("workspace", workspaceName || "figure");
-                if (form.hasAttribute("data-tools")) rememberScroll();
-                showBusy("Refreshing graph from the spreadsheet...");
-                window.location.assign(destination.pathname + destination.search);
-                return true;
-            }
+            if (graphLocation) syncSheetPreview();
             if (!preservePanes) activateWorkspaceTab(workspaceName || "figure");
             return true;
         };
@@ -2395,7 +2394,8 @@ APP_JS = r"""
             moveFrom(activeCell, event.shiftKey ? -1 : 1, 0);
         });
 
-        form.querySelector("[data-clear-plot]")?.addEventListener("click", () => {
+        form.addEventListener("click", event => {
+            if (!event.target.closest("[data-clear-plot]")) return;
             plottedField.value = "";
             resetAxisRanges();
             scheduleSubmit("Updating figure...");
@@ -2695,10 +2695,9 @@ APP_JS = r"""
         return url.href;
     }
 
+    let liveImage = "";
     function refreshPreviews() {
-        for (const image of document.querySelectorAll(".plot-preview[data-live-src]")) {
-            if (!image.closest(".figure-frozen")) image.src = previewUrl(image.dataset.liveSrc);
-        }
+        if (form) scheduleSubmit();
     }
 
     function syncFrozenFigure(paneName) {
@@ -2706,7 +2705,7 @@ APP_JS = r"""
         const frozen = readFrozenFigure(targetPane);
         const preview = figurePreview(targetPane);
         const figureTab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
-        if (preview) preview.src = frozen?.dataUrl || previewUrl(preview.dataset.liveSrc || preview.src);
+        if (preview) preview.src = frozen?.dataUrl || liveImage || previewUrl(preview.dataset.liveSrc || preview.src);
         document.querySelector("[data-workspace-page='" + targetPane + "']")?.classList.toggle("figure-frozen", Boolean(frozen));
         const anyFrozen = ["figure", "figure-2", "figure-3", "figure-4"].some(function (name) {
             return Boolean(readFrozenFigure(name));
@@ -2735,10 +2734,13 @@ APP_JS = r"""
         if (!preview) return false;
         setFigureContextStatus("Freezing figure...");
         try {
-            const response = await fetch(preview.src, { credentials: "same-origin" });
-            if (!response.ok) throw new Error("Figure image could not be read.");
-            const dataUrl = await imageBlobAsDataUrl(await response.blob());
-            const location = window.location.pathname + window.location.search;
+            let dataUrl = preview.src;
+            const location = preview.dataset.liveSrc?.replace(/^\/plot\?/, "/?") || window.location.href;
+            if (!dataUrl.startsWith("data:image/")) {
+                const response = await fetch(dataUrl, { credentials: "same-origin" });
+                if (!response.ok) throw new Error("Figure image could not be read.");
+                dataUrl = await imageBlobAsDataUrl(await response.blob());
+            }
             sessionStorage.setItem(frozenFigureKey(targetPane), JSON.stringify({ dataUrl: dataUrl, location: location }));
             syncFrozenFigure(targetPane);
             setFigureContextStatus("Figure frozen. Settings can now change independently.");
@@ -2819,29 +2821,246 @@ APP_JS = r"""
         } catch (_) {}
     }
 
-    function scheduleSubmit(message) {
-        if (!form) return;
-        updatePending = true;
-        const revision = ++updateRevision;
-        window.clearTimeout(submitTimer);
-        submitTimer = window.setTimeout(async function () {
-            const editing = () => document.activeElement?.matches(
-                "input:not([type]), input[type='text'], input[type='number'], textarea"
-            ) && form.contains(document.activeElement);
-            if (editing() || body.classList.contains("modal-open")) return;
+    function setupControlSearch() {
+        const search = document.querySelector("#control-search input");
+        const hits = document.getElementById("control-hits");
+        if (!search || !hits) return;
+        const entries = [
+            ["data", "#add-series", "Add series", "more y columns measurements plot"],
+            ["data", "[name=group_col]", "Group by column", "split series colors categories", "pro"],
+            ["data", "[name=yerr_col]", "Error bars", "uncertainty"],
+            ["data", "[name=x_transform]", "X and Y functions", "transform sin cos", "pro"],
+            ["data", "[name=x_calc_op]", "Combine columns", "divide calculate", "pro"],
+            ["graph", "[name=title]", "Title and axis labels", "rename"],
+            ["graph", "[name=legend_location]", "Legend position", "key"],
+            ["graph", "[name=x_range_min]", "X and Y range", "zoom bounds"],
+            ["graph", "[name=log_x]", "Logarithmic axes", "log scale"],
+            ["graph", "[name=data_color]", "Series colors", "fit line"],
+            ["graph", "[name=width_px]", "Figure size", "pixels font width height"],
+            ["graph", "[name=facet_by_group]", "Separate panels", "split groups", "pro"],
+            ["fit", "[name=fit_model]", "Fit model", "spline polynomial degree fourier linear quadratic exponential gaussian manual function slope origin"],
+            ["fit", "[data-copy-fit]", "Copy fitted function", "equation"],
+            ["fit", "[name=show_residuals]", "Show residuals", "errors"],
+            ["stats", "[data-stats-tab=outliers]", "Outliers", "exclude restore remove"],
+            ["stats", "[data-stats-tab=overview]", "Gradient uncertainty", "min max slope"],
+            ["stats", "[data-stats-tab=compare]", "Compare series", "t test paired comparison", "pro"],
+            ["review", ".review-card", "Figure reviewer", "check quality"],
+            ["export", "[data-download-link]", "Export figure", "download python pdf png jpeg svg"],
+        ];
+        function clear() { search.value = ""; hits.replaceChildren(); }
+        search.addEventListener("input", () => {
+            hits.replaceChildren();
+            const query = search.value.trim();
+            if (!query) return;
+            const words = query.toLowerCase().split(/\s+/);
+            for (const [tab, selector, label, aliases, pro] of entries) {
+                const text = [tab, label, aliases].join(" ").toLowerCase();
+                if (!words.every(word => text.includes(word))) continue;
+                const button = document.createElement("button");
+                button.type = "button";
+                const locked = pro && body.classList.contains("simple-mode");
+                button.textContent = tab[0].toUpperCase() + tab.slice(1) + " / " + label + (locked ? " (Pro settings)" : "");
+                button.addEventListener("click", () => {
+                    clear();
+                    if (locked) { openSettings(); return; }
+                    activateControlTab(tab);
+                    const target = form.querySelector("[data-page=" + tab + "] " + selector);
+                    if (!target) return;
+                    if (target.matches("[data-stats-tab], #add-series[aria-expanded=false]")) target.click();
+                    const row = target.closest(".field-row, .check-row, .axis-range") || target;
+                    row.scrollIntoView({block:"center"});
+                    row.setAttribute("data-found", "");
+                    window.setTimeout(() => row.removeAttribute("data-found"), 2000);
+                    (row.querySelector("button, input:not(.fc-native-control)") || target).focus({preventScroll:true});
+                });
+                hits.append(button);
+                if (hits.childElementCount === 5) break;
+            }
+            const link = document.createElement("a");
+            link.href = "/tutorial?q=" + encodeURIComponent(query);
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = "Search tutorials";
+            hits.append(link);
+        });
+        search.addEventListener("keydown", event => {
+            if (event.key === "Enter" && !event.isComposing) {
+                event.preventDefault();
+                hits.firstElementChild?.click();
+            }
+            if (event.key === "Escape") clear();
+        });
+    }
+    setupControlSearch();
+
+    function syncSeriesEditor() {
+        const list = document.getElementById("extra-series-list");
+        if (!list) return;
+        list.replaceChildren();
+        form.querySelectorAll("input[name='y_cols']:checked").forEach(input => {
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.textContent = input.value + "  ×";
+            remove.setAttribute("aria-label", "Remove series " + input.value);
+            remove.addEventListener("click", () => input.click());
+            list.append(remove);
+        });
+        const group = form.querySelector("[name=group_col]").value;
+        document.getElementById("merge-series").hidden = !group;
+        const panels = form.querySelector("[name=facet_by_group]");
+        panels.disabled = !group;
+        if (!group) panels.checked = false;
+    }
+
+    const addSeries = document.getElementById("add-series");
+    addSeries?.addEventListener("click", () => {
+        const choices = document.getElementById("series-choices");
+        choices.hidden = !choices.hidden;
+        addSeries.setAttribute("aria-expanded", String(!choices.hidden));
+        if (!choices.hidden) choices.scrollIntoView({ block: "nearest" });
+    });
+    syncSeriesEditor();
+
+    let rendering = false;
+    let queued = false;
+    let lastParts = {};
+    function previewStatus(message, error = false) {
+        const status = document.getElementById("preview-state");
+        if (!status) return;
+        status.hidden = !message;
+        status.toggleAttribute("data-error", error);
+        status.textContent = message;
+    }
+
+    function applyPreview(result, image) {
+        const params = new URLSearchParams(result.query);
+        params.set("active_tab", document.getElementById("active-tab").value);
+        params.set("workspace", document.getElementById("active-workspace").value);
+        const search = "?" + params.toString();
+        const roles = [
+            ["X", [params.get("x_col"), ...params.getAll("x_cols")]],
+            ["Y", [params.get("y_col"), ...params.getAll("y_cols")]],
+            ["Uncertainty", [params.get("yerr_col")]], ["Group", [params.get("group_col")]],
+        ];
+        for (const header of form.querySelectorAll("[data-sheet-column-header]")) {
+            const name = header.dataset.columnName;
+            const text = roles.filter(([,cols]) => name && cols.includes(name)).map(([role]) => role).join(" / ");
+            const badge = header.querySelector(".sheet-column-role") || document.createElement("span");
+            if (text === badge.textContent) continue;
+            badge.className = "sheet-column-role";
+            badge.textContent = text;
+            if (text) header.querySelector("[data-sheet-column-select]")?.append(badge);
+            else badge.remove();
+        }
+        for (const [name, options] of Object.entries(result.selectors)) {
+            form.querySelectorAll("select[name='" + name + "']").forEach(select => {
+                select.innerHTML = options;
+                select.dispatchEvent(new Event("input", { bubbles:true }));
+            });
+        }
+        for (const [part, html] of Object.entries(result.parts)) {
+            if (html === lastParts[part] && !["visibility", "x-columns", "y-columns"].includes(part)) continue;
+            form.querySelectorAll("[data-part='" + part + "']").forEach(container => {
+                const top = container.scrollTop;
+                const checked = new Set(Array.from(container.querySelectorAll("input[data-no-auto]:checked"), el => el.value));
+                const focus = container.contains(document.activeElement) ? document.activeElement : null;
+                container.innerHTML = html;
+                for (const item of container.querySelectorAll("input")) {
+                    if (item.dataset.noAuto && checked.has(item.value)) item.checked = true;
+                    if (focus && focus.name === item.name && item.value === focus.value) item.focus({preventScroll:true});
+                }
+                container.scrollTop = top;
+            });
+        }
+        if (lastParts.bounds !== result.parts.bounds) setupAxisRanges();
+        lastParts = result.parts;
+        form.querySelectorAll("[data-sheet-generated-role]").forEach(input => input.remove());
+        form.querySelector("[name=series_visibility_present]").disabled = false;
+        syncSeriesEditor();
+        const check = form.querySelector(".fit-card[data-state]");
+        check.dataset.state = result.state;
+        check.textContent = result.check;
+        const copy = form.querySelector("[data-copy-fit]");
+        copy.dataset.copyFit = result.copy;
+        copy.disabled = !result.copy;
+        updateOutlierRemoveButton();
+        form.querySelector("#remove-all-outliers-button").disabled = !form.querySelector("[data-outlier-choice]");
+        form.querySelectorAll("[name=outlier_action][value^=restore_fit]").forEach(el => el.disabled = !result.can_include);
+        for (const link of form.querySelectorAll("[data-download-link]")) {
+            link.search = search;
+            if (link.pathname !== "/download") continue;
+            link.download = link.dataset.downloadName = result.filename;
+            for (const node of link.childNodes) {
+                if (node.nodeType === Node.TEXT_NODE) node.textContent = node.textContent.replace(/(PNG|JPEG|SVG|PDF)$/i, result.export_format);
+            }
+        }
+        liveImage = image.src;
+        for (const preview of form.querySelectorAll(".plot-preview")) {
+            preview.dataset.liveSrc = "/plot" + search;
+            if (!preview.closest(".figure-frozen")) preview.src = liveImage;
+        }
+        window.history.replaceState(null, "", "/" + search);
+        document.dispatchEvent(new CustomEvent("figurecheck-project-changed"));
+    }
+
+    function editingFigure() {
+        return (document.activeElement?.matches("input:not([type]), input[type='text'], input[type='number'], textarea")
+            && form.contains(document.activeElement)) || body.classList.contains("modal-open");
+    }
+
+    // At most one render runs at a time. Intermediate edits collapse into the newest revision.
+    async function refreshFigure(revision, message) {
+        if (!updatePending || revision !== updateRevision || editingFigure()) return;
+        if (rendering) { queued = true; return; }
+        rendering = true;
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 45000);
+        try {
             if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
                 if (revision === updateRevision) {
+                    updatePending = false;
                     showTools(false);
                     activateWorkspaceTab("data");
                 }
                 return;
             }
-            if (revision !== updateRevision || editing() || body.classList.contains("modal-open")) return;
+            if (revision !== updateRevision || editingFigure()) return;
             updatePending = false;
-            rememberScroll();
-            showBusy(message || "Updating figure...");
-            HTMLFormElement.prototype.submit.call(form);
-        }, 420);
+            previewStatus(message || "Updating figure...");
+            const values = new URLSearchParams();
+            new FormData(form).forEach((value, name) => {
+                if (typeof value === "string") values.append(name, value);
+            });
+            if (phoneLayout.matches) values.set("preview", window.innerHeight >= window.innerWidth ? "portrait" : "landscape");
+            const response = await fetch("/refresh", {method:"POST", body:values, signal:controller.signal});
+            if (!response.ok) throw new Error();
+            const result = await response.json();
+            if (revision !== updateRevision) return;
+            if (result.error) { previewStatus(result.error, true); return; }
+            const image = new Image();
+            image.src = "data:image/png;base64," + result.png;
+            await image.decode();
+            if (revision !== updateRevision) return;
+            if (editingFigure()) { updatePending = true; return; }
+            applyPreview(result, image);
+            previewStatus("");
+        } catch (error) {
+            if (revision === updateRevision) previewStatus("Could not refresh. Showing the previous figure. Edit a setting to retry.", true);
+        } finally {
+            window.clearTimeout(timeout);
+            rendering = false;
+            if (updatePending) previewStatus("");
+            if (queued) { queued = false; refreshFigure(updateRevision); }
+        }
+    }
+
+    function scheduleSubmit(message) {
+        if (!form) return;
+        updatePending = true;
+        queued = false;
+        const revision = ++updateRevision;
+        window.clearTimeout(submitTimer);
+        submitTimer = window.setTimeout(() => refreshFigure(revision, message), 420);
     }
 
     function setupAxisRanges() {
@@ -2933,6 +3152,18 @@ APP_JS = r"""
         const slopeOptions = form.querySelector("[data-fit-slope-options]");
         const label = complexity?.querySelector("[data-fit-complexity-label]");
         if (!fitModel || !complexity) return;
+        const guide = document.getElementById("fit-guide");
+        if (guide) {
+            const slug = {
+                "Linear": "linear-fit-slope", "Fourier": "fourier-curve-fitting-periodic-data",
+                "Cubic spline": "cubic-spline-curve-fitting", "Manual function": "manual-function",
+                "Log-log linear": "log-log-fit", "Logarithmic": "logarithmic-fit",
+                "Power": "exponential-vs-power-law-fit", "Exponential": "exponential-vs-power-law-fit",
+                "Gaussian": "gaussian-peak", "Sine": "sine-period",
+            }[fitModel.value];
+            guide.href = "/tutorial/" + (slug || "choosing-a-curve-fit") + "#watch";
+            guide.textContent = "Watch: " + (slug ? fitModel.value + " fit" : "Choose a fit");
+        }
         const applicable = fitModel.value === "Polynomial" || fitModel.value === "Fourier";
         complexity.hidden = !applicable;
         if (splineOptions) splineOptions.hidden = fitModel.value !== "Cubic spline";
@@ -3102,6 +3333,21 @@ APP_JS = r"""
             if (target.matches("select[name='x_col'], select[name='y_col'], select[name='group_col'], select[name='analysis_series'], input[name='x_cols'], input[name='y_cols'], input[name='visible_series'], select[name$='_transform'], select[name$='_calc_op'], select[name$='_calc_col']")) {
                 resetAxisRanges();
             }
+            if (["x_col", "y_col", "x_cols", "y_cols", "group_col", "group_label", "group_values"].includes(target.name)) {
+                form.querySelector("[name=series_visibility_present]").disabled = true;
+                if (target.name === "group_col") {
+                    form.querySelector("[name=group_label]").value = "";
+                    form.querySelectorAll("[name=group_values]").forEach(input => input.checked = false);
+                }
+                syncSeriesEditor();
+            }
+            if (target.name === "language") {
+                ++updateRevision;
+                updatePending = false;
+                rememberScroll();
+                HTMLFormElement.prototype.submit.call(form);
+                return;
+            }
             if (target.matches("input[name='workspace_mode']")) setMode(target.value);
             if (target.matches("select[name='theme']")) setTheme(target.value);
             if (target.matches("input[name='ui_scale']")) setScale(target.value);
@@ -3157,8 +3403,8 @@ APP_JS = r"""
     });
     setupSpreadsheet();
 
-    document.querySelectorAll("input[data-outlier-choice]").forEach(function (choice) {
-        choice.addEventListener("change", updateOutlierRemoveButton);
+    form?.addEventListener("change", event => {
+        if (event.target.matches("[data-outlier-choice]")) updateOutlierRemoveButton();
     });
     updateOutlierRemoveButton();
     document.querySelectorAll("input[data-restore-outlier-choice]").forEach(function (choice) {
@@ -3181,6 +3427,7 @@ APP_JS = r"""
                 if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
                     throw new Error("Resolve the spreadsheet error before exporting.");
                 }
+                if (rendering || updatePending) throw new Error("Finish updating the figure before exporting.");
                 const response = await fetch(link.href, { credentials: "same-origin" });
                 const contentType = response.headers.get("Content-Type") || "";
                 if (!response.ok || contentType.includes("text/html")) {
@@ -3270,8 +3517,9 @@ APP_JS = r"""
         });
     });
 
-    document.querySelectorAll("[data-info]").forEach(function (button) {
-        button.addEventListener("click", function () { window.alert(button.dataset.info); });
+    document.addEventListener("click", event => {
+        const button = event.target.closest("[data-info]");
+        if (button) window.alert(button.dataset.info);
     });
     document.querySelectorAll("[data-copy-fit]").forEach(function (button) {
         button.addEventListener("click", async function () {
@@ -3385,7 +3633,8 @@ def page(
         encoded = encoded.replace("</", "<\\/")
         metadata.append(f'  <script type="application/ld+json">{encoded}</script>')
     metadata_html = "\n".join(metadata)
-    styles = PUBLIC_CSS + GLASS_CSS if lightweight else APP_CSS + PERSISTENCE_CSS + GLASS_CSS + SHEET_CSS + PHONE_CSS
+    styles = "" if lightweight else APP_CSS + PERSISTENCE_CSS + GLASS_CSS + SHEET_CSS + PHONE_CSS
+    public_style = f'<link rel="stylesheet" href="/static/glass/public.css?v={__version__}">' if lightweight else ""
     if lightweight and canonical_path and canonical_path.startswith("/tutorial/"):
         styles += LESSON_CSS
     persistence_head = "" if lightweight else persistence_head_html()
@@ -3411,12 +3660,13 @@ def page(
   <link rel="apple-touch-icon" href="/favicon.png?v={escape(__version__, quote=True)}">
 {metadata_html}
   <title>{escape(title)}</title>
+  {public_style}
   <style>{styles}</style>
   <link rel="stylesheet" href="/static/glass/glass.css?v={escape(__version__, quote=True)}">
   <script defer src="/static/glass/glass.js?v={escape(__version__, quote=True)}"></script>
   {persistence_head}
 </head>
-<body class="{safe_mode}">
+<body class="{safe_mode}"{' data-ai-help' if help_chat.enabled() else ''}>
 {body}
 {footer}
 </body>

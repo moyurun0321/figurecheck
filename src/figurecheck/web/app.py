@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base64 import b64encode
 from dataclasses import dataclass, replace
 from email.parser import BytesParser
 from email.policy import default
@@ -21,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from figurecheck import __build_timestamp__, __version__
+from figurecheck.web import help_chat
 from figurecheck.core.classification_study import compare_series_distributions
 from figurecheck.core.codegen import generate_matplotlib_script
 from figurecheck.core.data import (
@@ -1096,7 +1098,7 @@ def _checkboxes(name: str, values: list[str], selected: tuple[str, ...], exclude
 
 def _group_value_checkboxes(df: pd.DataFrame, spec: FigureSpec) -> str:
     if not spec.group_col or spec.group_col not in df.columns:
-        return "<p class='muted'>Choose a split column first.</p>"
+        return "<p class='muted'>Choose a grouping column first.</p>"
     values = [str(value) if not pd.isna(value) else "(blank)" for value in pd.unique(df[spec.group_col])]
     values = sorted(dict.fromkeys(values))
     selected = set(spec.group_values)
@@ -1709,7 +1711,7 @@ def _data_table_html(
         if column_name == spec.yerr_col:
             roles.append("Uncertainty")
         if column_name == spec.group_col:
-            roles.append("Split")
+            roles.append("Group")
         role_text = " / ".join(roles)
         role_html = (
             f"<span class='sheet-column-role'>{escape(role_text)}</span>" if role_text else ""
@@ -1798,7 +1800,7 @@ def _data_table_html(
         f"<button class='button compact' type='button' data-sheet-role='y'>{escape(t('Set as Y'))}</button>"
         f"<button class='button compact' type='button' data-sheet-role='series'>{escape(t('Add series'))}</button>"
         f"<button class='button compact' type='button' data-sheet-role='uncertainty'>{escape(t('Use as uncertainty'))}</button>"
-        f"<button class='button compact pro-only' type='button' data-sheet-role='group'>{escape(t('Split by'))}</button>"
+        "<button class='button compact pro-only' type='button' data-sheet-role='group'>Group by column</button>"
         "</div>"
         "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span><i aria-hidden='true'>fx</i>"
         "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Value or formula' aria-label='Selected cell value'>"
@@ -1892,12 +1894,26 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
     ).encode("utf-8")
 
 
+def _refresh_figure(body: bytes) -> bytes:
+    query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    sid = _first(query, "sid")
+    session = SESSIONS.get(sid)
+    if not session:
+        return json.dumps({"error": "Session expired. Reopen your saved project."}).encode()
+    try:
+        return _render_app_page(sid, session["df"], query, session.get("filename"), session, refresh=True)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}).encode()
+
+
 def _render_app_page(
     sid: str,
     df: pd.DataFrame,
     query: dict[str, list[str]],
     filename: str | None,
     session: dict[str, Any] | None = None,
+    *,
+    refresh: bool = False,
 ) -> bytes:
     settings = _settings_from_query(query, session)
     spec = _spec_from_query(df, query, filename)
@@ -2026,6 +2042,39 @@ def _render_app_page(
         f"<span>{escape(choice.label)}</span></label>"
         for choice in _series_choices(df, replace(spec, hidden_series=()), visible_only=False)
     ) or "<p class='muted'>No plotted series.</p>"
+    x_columns = _checkboxes("x_cols", cols, spec.x_cols, {spec.x_col, spec.y_col, spec.yerr_col or "", *spec.y_cols})
+    y_columns = _checkboxes("y_cols", cols, spec.y_cols, {spec.x_col, *spec.x_cols, spec.y_col})
+    if refresh:
+        # Only send the new plot and its dependent results. The user's editor stays mounted.
+        preview = _preview_spec(spec, query)
+        fig, _ = create_figure(df, preview)
+        buffer = BytesIO()
+        try:
+            fig.savefig(buffer, format="png", dpi=preview.dpi)
+        finally:
+            fig.clear()
+        if session is not None:
+            session["settings"] = dict(_settings_pairs(settings))
+        return json.dumps({
+            "png": b64encode(buffer.getvalue()).decode("ascii"),
+            "query": query_string,
+            "selectors": {
+                "analysis_series": _series_select_options(choices, current_token),
+                "study_series_a": _series_select_options(choices, settings.study_series_a),
+                "study_series_b": _series_select_options(choices, settings.study_series_b),
+            },
+            "parts": {
+                "fit": fit_summary, "group-values": _group_value_checkboxes(df, spec),
+                "x-columns": x_columns, "y-columns": y_columns, "visibility": series_visibility,
+                "overview": stats_overview, "candidates": outlier_candidates, "excluded": _excluded_fit_html(df, spec),
+                "comparison": comparison, "review": findings_html, "bounds": x_range_control + y_range_control,
+                "filter": row_filter,
+            },
+            "check": fit_check, "state": fit_state,
+            "copy": (fit.copy_text or fit.equation) if fit else "",
+            "export_format": settings.export_format, "filename": figure_download_name,
+            "can_include": bool(spec.excluded_fit_rows),
+        }).encode()
     extra_figure_panes = "".join(
         f'<section class="workspace-page figure-workspace" data-workspace-page="figure-{number}">'
         f'<header class="workspace-pane-header"><strong>{escape(t("Figure"))} {number}</strong>'
@@ -2059,7 +2108,11 @@ def _render_app_page(
           </nav>
           </header>
 
-          {row_filter}
+          <div id="control-search">
+            <input type="search" placeholder="Find a setting or tutorial" aria-label="Find a setting or tutorial" data-no-auto="true" autocomplete="off" aria-controls="control-hits">
+            <div id="control-hits"></div>
+          </div>
+          <div data-part="filter">{row_filter}</div>
           <section class="control-page" data-page="data">
             <a class="button primary" href="/">{escape(t('Open data file'))}</a>
             <button class="button pro-only" id="reference-button" type="button">{escape(t('Open reference graph PNG'))}</button>
@@ -2079,12 +2132,20 @@ def _render_app_page(
               <div class="field-row"><label>{escape(t('Error bars'))}</label><select name="yerr_col">{_options(cols, spec.yerr_col or '', True)}</select></div>
             </fieldset>
 
-            <fieldset class="control-section pro-only"><legend>{escape(t('Series'))}</legend>
-              <div class="field-row"><label>{escape(t('Split by'))}</label><select name="group_col">{_options(all_cols, spec.group_col or '', True)}</select></div>
+            <fieldset class="control-section" id="series-editor"><legend>{escape(t('Series'))}</legend>
+              <div id="extra-series-list"></div>
+              <button type="button" class="button" id="add-series" data-icon="plus" aria-expanded="false" aria-controls="series-choices">Add series</button>
+              <div id="series-choices" hidden>
+                <h3>More Y columns</h3>
+                <div class="checks" data-part="y-columns">{y_columns}</div>
+              </div>
+              <div class="field-row pro-only"><label for="group-column">Group by column</label><select id="group-column" name="group_col" aria-describedby="group-hint">{_options(all_cols, spec.group_col or '', True)}</select></div>
+              <p class="note pro-only" id="group-hint">Split the same X and Y points by category. For example, grouping by Treatment gives Control and Treated their own colors and fits.</p>
+              <div id="merge-series" class="pro-only">
               <div class="field-row"><label>{escape(t('Merge label'))}</label><input type="text" name="group_label" value="{escape(spec.group_label, quote=True)}" placeholder="Example: Animals"></div>
-              <h3>{escape(t('Values for this merge group'))}</h3><div class="checks">{_group_value_checkboxes(df, spec)}</div>
-              <h3>{escape(t('Additional x columns'))}</h3><div class="checks">{_checkboxes('x_cols', cols, spec.x_cols, {spec.x_col, spec.y_col, spec.yerr_col or ''})}</div>
-              <h3>{escape(t('Additional y plots'))}</h3><div class="checks">{_checkboxes('y_cols', cols, spec.y_cols, {spec.x_col, *spec.x_cols, spec.y_col})}</div>
+              <h3>{escape(t('Values for this merge group'))}</h3><div class="checks" data-part="group-values">{_group_value_checkboxes(df, spec)}</div>
+              </div>
+              <details class="pro-only"><summary>{escape(t('Additional x columns'))}</summary><div class="checks" data-part="x-columns">{x_columns}</div></details>
             </fieldset>
             <button class="button" type="button" data-open-workspace="data">{escape(t('Open data table'))}</button>
           </section>
@@ -2104,8 +2165,7 @@ def _render_app_page(
               <div class="field-row"><label>Legend position</label><select name="legend_location">{_legend_options(spec.legend_location)}</select></div>
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Visible data range'))}</legend>
-              {x_range_control}
-              {y_range_control}
+              <div data-part="bounds">{x_range_control}{y_range_control}</div>
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Canvas'))}</legend>
               <div class="field-row"><label>{escape(t('Image width'))} (px)</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
@@ -2124,14 +2184,15 @@ def _render_app_page(
               <label class="check-row"><input type="checkbox" name="log_y" value="1"{_checked_attr(spec.log_y)}><span>{escape(t('Log y'))}</span></label>
               <label class="check-row"><input type="checkbox" name="invert_y_axis" value="1"{_checked_attr(spec.invert_y_axis)}><span>{escape(t('Invert y-axis'))}</span></label>
               <label class="check-row pro-only"><input type="checkbox" name="facet_by_group" value="1"{_checked_attr(spec.facet_by_group)}{' disabled' if not spec.group_col else ''}><span>Separate groups into panels</span></label>
-              <p class="note pro-only">Uses the Split by column and fits every visible panel independently.</p>
-              <div class="pro-only"><h3>{escape(t('Visible series'))}</h3><div class="checks">{series_visibility}</div></div>
+              <p class="note pro-only">Choose Group by column in Data to fit each panel independently.</p>
+              <div><h3>{escape(t('Visible series'))}</h3><div class="checks" data-part="visibility">{series_visibility}</div></div>
             </fieldset>
           </section>
 
           <section class="control-page" data-page="fit">
-            <div class="field-row pro-only"><label>{escape(t('Series'))}</label><select name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
+            <div class="field-row"><label>{escape(t('Series'))}</label><select name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
             <div class="field-row"><label>{escape(t('Fit model'))}</label><select name="fit_model">{_options(list(FIT_MODELS), spec.fit_model)}</select></div>
+            <a id="fit-guide" target="_blank" rel="noopener noreferrer" href="/tutorial/choosing-a-curve-fit#watch">Watch: Choose a fit</a>
             <div class="fit-complexity" data-fit-complexity data-polynomial-label="{escape(t('Polynomial degree'), quote=True)}" data-fourier-label="{escape(t('Terms'), quote=True)}"{' hidden' if spec.fit_model not in {'Polynomial', 'Fourier'} else ''}><div class="field-row"><label data-fit-complexity-label>{escape(t('Terms') if spec.fit_model == 'Fourier' else t('Polynomial degree'))}</label><input type="number" name="degree" value="{spec.polynomial_degree}" min="1" max="999"></div>
             <p class="note">Above 6 is available, but not recommended unless the data strongly justifies it.</p></div>
             <div class="fit-model-options" data-spline-options{' hidden' if spec.fit_model != 'Cubic spline' else ''}>
@@ -2172,7 +2233,7 @@ def _render_app_page(
               <button class="stats-subtab" type="button" data-stats-tab="outliers">{escape(t('Outliers'))}</button>
               <button class="stats-subtab pro-tab" type="button" data-stats-tab="compare">{escape(t('Compare'))}</button>
             </div>
-            <div class="stats-subpage active" data-stats-page="overview">{stats_overview}</div>
+            <div class="stats-subpage active" data-stats-page="overview" data-part="overview">{stats_overview}</div>
             <div class="stats-subpage" data-stats-page="outliers">
               <fieldset class="control-section"><legend>{escape(t('Find unusual points'))}</legend>
                 <div class="field-row"><label>{escape(t('Detection method'))}</label><select name="outlier_method">{_options(list(OUTLIER_METHODS), spec.outlier_method)}</select></div>
@@ -2185,14 +2246,14 @@ def _render_app_page(
                 <label class="check-row"><input type="checkbox" name="show_95" value="1"{_checked_attr(spec.show_standard_error_band)}><span>{escape(t('Show visual 95% residual band'))}</span></label>
               </fieldset>
               <fieldset class="control-section"><legend>{escape(t('Suggested points'))}</legend>
-                <div class="checks">{outlier_candidates}</div>
+                <div class="checks" data-part="candidates">{outlier_candidates}</div>
                 <button class="button" id="exclude-fit-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="exclude_fit">Exclude checked from fit</button>
                 <div class="button-row"><button class="button danger" id="remove-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="remove_selected" data-show-busy="Removing selected rows...">{escape(t('Remove checked outliers'))}</button>
                 <button class="button danger secondary-danger" id="remove-all-outliers-button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="remove_all" data-show-busy="Removing all suggested rows..."{' disabled' if not suggested_outlier_rows else ''}>Remove all suggested</button></div>
               </fieldset>
               <fieldset class="control-section"><legend>Excluded from fit</legend>
                 <p class="note">Excluded points remain visible in their own color and do not contribute to fitting.</p>
-                <div class="checks">{_excluded_fit_html(df, spec)}</div>
+                <div class="checks" data-part="excluded">{_excluded_fit_html(df, spec)}</div>
                 <div class="button-row">
                   <button class="button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="restore_fit"{' disabled' if not spec.excluded_fit_rows else ''}>Include checked in fit</button>
                   <button class="button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="restore_fit_all"{' disabled' if not spec.excluded_fit_rows else ''}>Include all in fit</button>
@@ -2207,11 +2268,11 @@ def _render_app_page(
                 <div class="field-row"><label>{escape(t('Series B'))}</label><select name="study_series_b">{_series_select_options(choices, settings.study_series_b)}</select></div>
                 <label class="check-row"><input type="checkbox" name="paired_data" value="1"{_checked_attr(settings.paired_data)}><span>{escape(t('Data are intentionally matched'))}</span></label>
               </fieldset>
-              {comparison}
+              <div data-part="comparison">{comparison}</div>
             </div>
           </section>
 
-          <section class="control-page" data-page="review"><h2>{escape(t('Figure reviewer'))}</h2><div class="review-card"><ul class="review-list">{findings_html}</ul></div></section>
+          <section class="control-page" data-page="review"><h2>{escape(t('Figure reviewer'))}</h2><div class="review-card"><ul class="review-list" data-part="review">{findings_html}</ul></div></section>
 
           <section class="control-page" data-page="export">
             <a class="button primary" href="/download?{query_string}" download="{escape(figure_download_name, quote=True)}" data-download-link data-download-name="{escape(figure_download_name, quote=True)}">{escape(t('Export figure'))} {escape(settings.export_format)}</a>
@@ -2235,12 +2296,13 @@ def _render_app_page(
             </fieldset>
           </section>
 
-          <div class="fit-card">{fit_summary}</div>
+          <div class="fit-card" data-part="fit">{fit_summary}</div>
           <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><span data-table-size>{len(sheet):,} rows, {len(sheet.columns):,} columns</span></div>
         </div>
       </aside>
 
       <main class="workspace">
+        <div id="preview-state" role="status" hidden></div>
         <nav class="workspace-toolbar" aria-label="Workspace panels">
           <div class="workspace-tabs">
             <button class="workspace-tab" type="button" data-workspace-tab="figure">{escape(t('Figure'))}</button>
@@ -2263,7 +2325,7 @@ def _render_app_page(
           {extra_figure_panes}
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
-          <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div style="width:100%">{comparison}</div></section>
+          <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div data-part="comparison" style="width:100%">{comparison}</div></section>
         </div>
         <div class="workspace-pane-dialog-layer" id="workspace-pane-dialog" hidden>
           <section class="workspace-pane-dialog" role="dialog" aria-modal="true" aria-labelledby="workspace-pane-dialog-title">
@@ -2497,6 +2559,14 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == help_chat.PATH:
+            status, payload = help_chat.respond(
+                self.rfile, self.headers.get("Content-Length", "0"),
+                self.headers.get("Content-Type", ""), self.headers.get("Sec-Fetch-Site", ""),
+                sessions=SESSIONS, read_table=_read_table_bytes, create_session=_create_web_session,
+            )
+            self._send_bytes(payload, "application/json; charset=utf-8", status=status)
+            return
         try:
             content_length = int(self.headers.get("Content-Length", "0"))
             request_limit = (
@@ -2510,7 +2580,9 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     f"{request_limit // (1024 * 1024)} MB."
                 )
             body = self.rfile.read(content_length)
-            if parsed.path == "/upload":
+            if parsed.path == "/refresh":
+                self._send_bytes(_refresh_figure(body), "application/json; charset=utf-8")
+            elif parsed.path == "/upload":
                 self._handle_upload(body)
             elif parsed.path == "/new":
                 self._handle_new(body)

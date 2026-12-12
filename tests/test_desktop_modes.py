@@ -200,6 +200,31 @@ def test_left_scrollbar_only_appears_for_tall_active_tabs() -> None:
     app.processEvents()
 
 
+def test_add_series_in_simple_mode_and_ignore_superseded_render() -> None:
+    from PySide6.QtCore import Qt
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window._set_loaded_dataframe(
+        pd.DataFrame({"Time": [1, 2, 3], "A": [4, 5, 6], "B": [7, 8, 9]}), None,
+    )
+    assert not window.add_series_button.isHidden()
+    assert window.y_series_list.isHidden()
+    window.add_series_button.click()
+    assert not window.y_series_list.isHidden()
+    window.y_series_list.item(0).setCheckState(Qt.CheckState.Checked)
+    assert len(window.make_spec().y_cols) == 1
+    assert not window.fit_series_combo.isHidden()
+    previous = window.current_figure
+    window._figure_update_running = True
+    window.update_figure()
+    window._finish_figure_update(window._figure_request_id, window.make_spec(), object(), None)
+    assert window.current_figure is previous
+    assert window._update_timer.isActive()
+    window.close()
+    app.processEvents()
+
+
 def test_table_rows_can_be_added_to_graph_and_panels_can_show_together() -> None:
     app = QApplication.instance() or QApplication([])
     window = MainWindow(initial_workspace_mode="Pro")

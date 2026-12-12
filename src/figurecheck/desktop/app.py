@@ -195,7 +195,26 @@ def _load_runtime_dependencies() -> None:
 
     np = np_module
     pd = pd_module
-    FigureCanvas = FigureCanvasQTAgg
+    class PreviewCanvas(FigureCanvasQTAgg):
+        """Present Agg's completed frame; redraw normally for resize and picking."""
+
+        def __init__(self, figure):
+            prepared = figure.canvas.get_renderer()
+            super().__init__(figure)
+            self._first_frame = prepared
+
+        def draw(self):
+            prepared, self._first_frame = self._first_frame, None
+            if prepared is not None:
+                renderer = self.get_renderer()
+                if (renderer.width, renderer.height, renderer.dpi) == (prepared.width, prepared.height, prepared.dpi):
+                    self.renderer = renderer
+                    np_module.copyto(np_module.asarray(renderer.buffer_rgba()), np_module.asarray(prepared.buffer_rgba()))
+                    self.update()
+                    return
+            super().draw()
+
+    FigureCanvas = PreviewCanvas
     generate_matplotlib_script = generate_matplotlib_script_func
     guess_label = guess_label_func
     load_csv = load_csv_func
@@ -1553,7 +1572,10 @@ class FigureUpdateWorker(QObject):
 
     def run(self) -> None:
         try:
+            from matplotlib.backends.backend_agg import FigureCanvasAgg
+
             fig, fit = create_figure(self.df, self.spec)
+            FigureCanvasAgg(fig).draw()
             self.finished.emit(self.request_id, fig, fit)
         except Exception as exc:
             self.failed.emit(self.request_id, exc)
@@ -1630,7 +1652,34 @@ def _clean_series_xy(df: object, spec: object, y_col: str, group: str | None, *,
     return series_xy
 
 
+def _series_statistics(df, spec, y_col, group, fit):
+    selected_xy = _clean_series_xy(df, spec, y_col, group)
+    if selected_xy.empty:
+        return selected_xy, None, None, None, "", ""
+
+    x = selected_xy[COMBINED_X_COL].to_numpy(dtype=float)
+    y = selected_xy[COMBINED_Y_COL].to_numpy(dtype=float)
+    baseline_label = "linear trend"
+    baseline_y = None
+    training_xy = selected_xy.loc[~selected_xy[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
+    analysis_x = training_xy[COMBINED_X_COL].to_numpy(dtype=float)
+    analysis_y = training_xy[COMBINED_Y_COL].to_numpy(dtype=float)
+
+    if fit is not None:
+        baseline_label = f"{fit.model} fit"
+        analysis_x = np.asarray(fit.x_sorted, dtype=float)
+        baseline_y = np.asarray(fit.y_fit, dtype=float)
+        analysis_y = baseline_y + np.asarray(fit.residuals, dtype=float)
+
+    stats = describe_xy(analysis_x, analysis_y, baseline_y)
+    detection_baseline = np.interp(x, fit.curve_x, fit.curve_y) if fit is not None else None
+    outliers = detect_xy_outliers(x, y, spec.outlier_method, detection_baseline, spec.outlier_iqr_multiplier)
+    gradient, note = MainWindow._gradient_uncertainty_for_selection(training_xy, spec, y_col)
+    return selected_xy, stats, outliers, gradient, note, baseline_label
+
+
 class FigureAnalysisWorker(QObject):
+    statistics_ready = Signal(int, object)
     finished = Signal(int, object, object)
     failed = Signal(int, object)
 
@@ -1641,9 +1690,12 @@ class FigureAnalysisWorker(QObject):
         self.spec = spec
         self.analysis_y_col = analysis_y_col
         self.analysis_group = analysis_group
+        self.fit = None
 
     def run(self) -> None:
         try:
+            statistics = _series_statistics(self.df, self.spec, self.analysis_y_col, self.analysis_group, self.fit)
+            self.statistics_ready.emit(self.request_id, statistics)
             findings = review_figure(self.df, self.spec)
             assessment = None
             if self.spec.fit_model in {"Polynomial", "Fourier"}:
@@ -2324,7 +2376,7 @@ class MainWindow(QMainWindow):
         self.invert_y_check = QCheckBox("Invert y-axis")
         self.facet_by_group_check = QCheckBox("Separate groups into panels")
         self.facet_by_group_check.setToolTip(
-            "Creates one independently fitted chart panel for each visible value in the Split by column."
+            "Creates one independently fitted chart panel for each visible group."
         )
         self.facet_by_group_check.setEnabled(False)
         self.show_sd_band_check = QCheckBox("Show fit/trend +/- 1 residual SD")
@@ -2761,6 +2813,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.close)
 
     def closeEvent(self, event: object) -> None:
+        self._update_timer.stop()
         active_threads = [thread for thread in self._background_threads if thread.isRunning()]
         if active_threads:
             self._close_when_idle = True
@@ -3086,24 +3139,41 @@ class MainWindow(QMainWindow):
         self.data_y_form = y_form
         data_layout.addWidget(y_group)
 
-        series_group = QGroupBox("Series")
+        self.add_series_button = QPushButton("Add series")
+        self.add_series_button.setCheckable(True)
+        self.add_series_button.setEnabled(False)
+        self.add_series_button.setToolTip("Plot another Y column against the same X axis.")
+        self.add_series_button.toggled.connect(self.y_series_list.setVisible)
+        self.y_series_list.hide()
+        data_layout.addWidget(self.add_series_button)
+        data_layout.addWidget(self.y_series_list)
+
+        series_group = QGroupBox("Group series")
         series_layout = QVBoxLayout(series_group)
         series_layout.setContentsMargins(10, 10, 10, 10)
         series_layout.setSpacing(8)
         series_form = self._build_form_layout()
-        series_form.addRow("Split by", self.group_combo)
-        series_form.addRow("Merge label", self.group_label_edit)
+        series_form.addRow("Group by column", self.group_combo)
         series_layout.addLayout(series_form)
-        series_layout.addWidget(QLabel("Values for this merge group"))
-        series_layout.addWidget(self.group_values_list)
-        series_layout.addWidget(self.add_group_rule_button)
-        series_layout.addWidget(QLabel("Saved merge groups"))
-        series_layout.addWidget(self.group_merge_rules_list)
-        series_layout.addWidget(self.remove_group_rule_button)
+        hint = QLabel("Split the same X and Y points by category. For example, grouping by Treatment gives Control and Treated their own colors and fits.")
+        hint.setWordWrap(True)
+        series_layout.addWidget(hint)
+        self.merge_series_controls = QWidget()
+        series_layout.addWidget(self.merge_series_controls)
+        merge_layout = QVBoxLayout(self.merge_series_controls)
+        merge_layout.setContentsMargins(0, 0, 0, 0)
+        merge_form = self._build_form_layout()
+        merge_form.addRow("Merge label", self.group_label_edit)
+        merge_layout.addLayout(merge_form)
+        self.merge_series_controls.hide()
+        merge_layout.addWidget(QLabel("Values for this merge group"))
+        merge_layout.addWidget(self.group_values_list)
+        merge_layout.addWidget(self.add_group_rule_button)
+        merge_layout.addWidget(QLabel("Saved merge groups"))
+        merge_layout.addWidget(self.group_merge_rules_list)
+        merge_layout.addWidget(self.remove_group_rule_button)
         series_layout.addWidget(QLabel("Additional x columns"))
         series_layout.addWidget(self.x_series_list)
-        series_layout.addWidget(QLabel("Additional y plots"))
-        series_layout.addWidget(self.y_series_list)
         data_layout.addWidget(series_group)
         self.data_series_group = series_group
         self.update_axis_calc_visibility(update=False)
@@ -3798,7 +3868,7 @@ class MainWindow(QMainWindow):
         self.visible_series_label.setVisible(is_pro)
         self.visible_series_list.setVisible(is_pro)
 
-        self._set_form_row_visible(self.fit_form, self.fit_series_combo, is_pro)
+        self._set_form_row_visible(self.fit_form, self.fit_series_combo, is_pro or self.fit_series_combo.count() > 1)
         self._set_form_row_visible(self.fit_form, self.fit_label_edit, is_pro)
         self.copy_fit_button.setVisible(True)
         self.fit_history_label.setVisible(is_pro)
@@ -5193,6 +5263,12 @@ class MainWindow(QMainWindow):
         index = self.fit_series_combo.findData(current)
         self.fit_series_combo.setCurrentIndex(index if index >= 0 else 0)
         self.fit_series_combo.blockSignals(False)
+        self._set_form_row_visible(self.fit_form, self.fit_series_combo, self.workspace_mode == "Pro" or len(options) > 1)
+        self.add_series_button.setEnabled(self.y_series_list.count() > 0)
+        self.add_series_button.setToolTip(
+            "Plot another Y column against the same X axis." if self.y_series_list.count()
+            else "Add a numeric column in the data table first."
+        )
 
         self.stats_series_combo.blockSignals(True)
         self.stats_series_combo.clear()
@@ -5323,6 +5399,7 @@ class MainWindow(QMainWindow):
         self.group_values_list.blockSignals(False)
         self.group_values_list.setEnabled(bool(group_col))
         self.group_label_edit.setEnabled(bool(group_col))
+        self.merge_series_controls.setVisible(bool(group_col))
         self.facet_by_group_check.setEnabled(bool(group_col))
         if update:
             self.refresh_grouping_options()
@@ -6314,11 +6391,11 @@ class MainWindow(QMainWindow):
                 return
 
             preview_spec = self.make_preview_spec(spec)
-            self.begin_busy("Updating figure...")
+            self.status_label.setText("Updating figure...")
             self._start_figure_worker(spec, preview_spec)
         except Exception as exc:
+            self._figure_update_running = False
             self._show_user_error("Could not create the figure.", self._friendly_exception_messages(exc))
-            self.end_busy()
 
     def _start_figure_worker(self, spec: FigureSpec, preview_spec: FigureSpec) -> None:
         self._figure_request_id += 1
@@ -6358,9 +6435,10 @@ class MainWindow(QMainWindow):
 
     def _finish_figure_update(self, request_id: int, spec: FigureSpec, fig: object, fit: object) -> None:
         try:
-            if request_id != self._figure_request_id:
+            if request_id != self._figure_request_id or self._figure_update_pending or self._close_when_idle:
                 return
 
+            canvas = FigureCanvas(fig)
             self.current_figure = fig
             self.current_fit = fit
             self.current_spec = spec
@@ -6372,9 +6450,8 @@ class MainWindow(QMainWindow):
                 if widget:
                     widget.deleteLater()
 
-            canvas = FigureCanvas(fig)
             self.canvas_layout.addWidget(canvas)
-            canvas.draw()
+            canvas.draw_idle()
             self._current_canvas = canvas
             self._point_highlight_artist = None
             self._point_annotation = None
@@ -6400,45 +6477,38 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, lambda rid=request_id, checked_spec=spec: self._run_post_figure_checks(rid, checked_spec))
         finally:
             self._figure_update_running = False
-            self.end_busy()
-            if self._figure_update_pending:
+            if self._figure_update_pending and not self._close_when_idle:
                 self._figure_update_pending = False
                 self.update_figure()
 
     def _fail_figure_update(self, request_id: int, exc: object) -> None:
         try:
             self._figure_request_specs.pop(request_id, None)
-            if request_id == self._figure_request_id:
+            if request_id == self._figure_request_id and not self._figure_update_pending:
                 error = exc if isinstance(exc, Exception) else Exception(str(exc))
                 self._show_user_error("Could not create the figure.", self._friendly_exception_messages(error))
         finally:
             self._figure_update_running = False
-            self.end_busy()
-            if self._figure_update_pending:
+            if self._figure_update_pending and not self._close_when_idle:
                 self._figure_update_pending = False
                 self.update_figure()
 
     def _run_post_figure_checks(self, request_id: int, spec: FigureSpec) -> None:
-        if request_id != self._figure_request_id or self.df is None:
+        if request_id != self._figure_request_id or self.df is None or self._close_when_idle or self._update_timer.isActive():
             return
-        try:
-            self.begin_busy("Updating statistics...")
-            self.update_statistics_result(spec)
-        except Exception as exc:
-            self._show_user_error("Could not update statistics.", self._friendly_exception_messages(exc))
-        finally:
-            self.end_busy()
         self._start_analysis_worker(request_id, spec)
 
     def _start_analysis_worker(self, request_id: int, spec: FigureSpec) -> None:
         if request_id != self._figure_request_id or self.df is None:
             return
-        self.begin_busy("Checking figure and fit...")
         analysis_y_col, analysis_group = self._analysis_selection("stats")
         worker_df = self.df.copy()
         thread = QThread(self)
         self._track_background_thread(thread)
         worker = FigureAnalysisWorker(request_id, worker_df, spec, analysis_y_col, analysis_group)
+        if self.stats_trend_baseline_combo.currentText() == "Selected fit model":
+            worker.fit = self.current_fit
+        worker.statistics_ready.connect(self._receive_statistics, Qt.ConnectionType.QueuedConnection)
         self._analysis_request_specs[request_id] = spec
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -6465,23 +6535,23 @@ class MainWindow(QMainWindow):
             return
         self._finish_analysis_update(request_id, spec, findings, assessment)
 
+    @Slot(int, object)
+    def _receive_statistics(self, request_id: int, statistics: object) -> None:
+        spec = self._analysis_request_specs.get(request_id)
+        if spec and request_id == self._figure_request_id and not self._update_timer.isActive():
+            self.update_statistics_result(spec, statistics)
+
     def _finish_analysis_update(self, request_id: int, spec: FigureSpec, findings: object, assessment: object) -> None:
-        try:
-            if request_id != self._figure_request_id:
-                return
-            self._render_review_findings(findings)
-            self._apply_overfitting_assessment(spec, assessment)
-        finally:
-            self.end_busy()
+        if request_id != self._figure_request_id or self._update_timer.isActive():
+            return
+        self._render_review_findings(findings)
+        self._apply_overfitting_assessment(spec, assessment)
 
     def _fail_analysis_update(self, request_id: int, exc: object) -> None:
-        try:
-            self._analysis_request_specs.pop(request_id, None)
-            if request_id == self._figure_request_id:
-                error = exc if isinstance(exc, Exception) else Exception(str(exc))
-                self._show_user_error("Could not finish figure checks.", self._friendly_exception_messages(error))
-        finally:
-            self.end_busy()
+        self._analysis_request_specs.pop(request_id, None)
+        if request_id == self._figure_request_id and not self._update_timer.isActive():
+            error = exc if isinstance(exc, Exception) else Exception(str(exc))
+            self._show_user_error("Could not finish figure checks.", self._friendly_exception_messages(error))
 
     def update_overfitting_result(self, spec: FigureSpec | None) -> None:
         self.fit_complexity_note_label.setVisible(
@@ -6558,8 +6628,8 @@ class MainWindow(QMainWindow):
             return
         self.fit_history_box.setPlainText("\n".join(self.fit_check_history))
 
+    @staticmethod
     def _gradient_uncertainty_for_selection(
-        self,
         selected_xy: "pd.DataFrame",
         spec: FigureSpec,
         analysis_y_col: str,
@@ -6585,7 +6655,7 @@ class MainWindow(QMainWindow):
             return None, "At least two uncertain points with different X values are required."
         return result, result.message + " Symmetric Y uncertainty only; X uncertainty is not included."
 
-    def update_statistics_result(self, spec: FigureSpec | None) -> None:
+    def update_statistics_result(self, spec: FigureSpec | None, statistics: object = None) -> None:
         if self.df is None or spec is None:
             self.current_outlier_row_labels = []
             self.current_outlier_plot_points = []
@@ -6596,7 +6666,10 @@ class MainWindow(QMainWindow):
 
         analysis_y_col, analysis_group = self._analysis_selection("stats")
         analysis_label = analysis_y_col if analysis_group is None else f"{analysis_y_col}: {analysis_group}"
-        selected_xy = self._filtered_series_xy(spec, analysis_y_col, analysis_group)
+        if statistics is None:
+            fit = self.current_fit if self.stats_trend_baseline_combo.currentText() == "Selected fit model" else None
+            statistics = _series_statistics(self.df, spec, analysis_y_col, analysis_group, fit)
+        selected_xy, stats, outliers, gradient, gradient_note, baseline_label = statistics
 
         if selected_xy.empty:
             self.current_outlier_row_labels = []
@@ -6646,11 +6719,6 @@ class MainWindow(QMainWindow):
         if stats.slope is not None and stats.intercept is not None:
             linear_reference = f"y = {fmt(stats.slope)}x + {fmt(stats.intercept)}"
 
-        gradient, gradient_note = self._gradient_uncertainty_for_selection(
-            training_xy,
-            spec,
-            analysis_y_col,
-        )
         self.show_gradient_bounds_check.setEnabled(gradient is not None)
         self.show_gradient_bounds_check.setToolTip(gradient_note)
         if gradient is None:

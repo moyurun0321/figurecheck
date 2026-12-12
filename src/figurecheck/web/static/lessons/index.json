@@ -54,7 +54,7 @@
       },
       {
         "name": "Split the data",
-        "text": "Under Data, find Series. Set Split by to Group."
+        "text": "Under Data, find Series. Set Group by column to Group."
       },
       {
         "name": "Read the legend",
@@ -403,7 +403,7 @@
     "steps": [
       {
         "name": "Separate the groups",
-        "text": "Use Pro mode. In Data, choose Group under Split by."
+        "text": "Use Pro mode. In Data, choose Group under Group by column."
       },
       {
         "name": "Check the colors",
@@ -563,6 +563,468 @@
       {
         "name": "Check the residuals",
         "text": "Here the fitted curve misses both ends. A model name alone does not guarantee a good fit."
+      }
+    ]
+  },
+  "linear-fit-slope": {
+    "title": "Read a linear fit",
+    "steps": [
+      {
+        "name": "Start with scatter",
+        "text": "Use time as X and measurement as Y. A line joining the dots is not a fit."
+      },
+      {
+        "name": "Choose Linear",
+        "text": "Open Fit and choose Linear. The fitted line balances vertical deviations."
+      },
+      {
+        "name": "Read the slope",
+        "text": "For each additional second, the predicted measurement increases by about two units."
+      },
+      {
+        "name": "Check the intercept",
+        "text": "The intercept is a prediction at zero. Our first measurement was at one second."
+      }
+    ]
+  },
+  "fit-through-origin": {
+    "title": "Fit through the origin",
+    "steps": [
+      {
+        "name": "Start with Linear",
+        "text": "Choose Fit > Linear. A straight line normally has a free intercept."
+      },
+      {
+        "name": "Require a point",
+        "text": "Check Require fit to pass through a point. Set Required X and Required Y to zero."
+      },
+      {
+        "name": "Inspect the result",
+        "text": "The fitted equation now has no meaningful constant term. The observations did not move."
+      },
+      {
+        "name": "Compare residuals",
+        "text": "Clear the requirement and compare the low-X deviations. Did the constraint add a pattern?"
+      }
+    ]
+  },
+  "set-fit-slope": {
+    "title": "Set a local slope",
+    "steps": [
+      {
+        "name": "Pick a polynomial",
+        "text": "In Fit choose Polynomial, degree 2. The example starts near Y = 1."
+      },
+      {
+        "name": "Set the location",
+        "text": "Require the point X = 0 and Y = 1. This sets the height, not the slope."
+      },
+      {
+        "name": "Set the tangent",
+        "text": "Enable Also require a slope at this point. Enter 0 for a horizontal tangent."
+      },
+      {
+        "name": "Test the constraint",
+        "text": "Change only the required slope to 1. The curve still passes through the same point."
+      }
+    ]
+  },
+  "copy-fit-equation": {
+    "title": "Copy a fitted equation",
+    "steps": [
+      {
+        "name": "Select the fit",
+        "text": "Choose Linear in Fit. Wait for the equation to appear."
+      },
+      {
+        "name": "Find the button",
+        "text": "Use Copy fitted function below the model controls."
+      },
+      {
+        "name": "Keep the precision",
+        "text": "Paste the expression into your notes. Use the full coefficients for later calculations."
+      },
+      {
+        "name": "Check one value",
+        "text": "Substitute X = 4. The model predicts about eight, not necessarily the observed 8.2."
+      }
+    ]
+  },
+  "manual-function": {
+    "title": "Plot a formula",
+    "steps": [
+      {
+        "name": "Choose Manual function",
+        "text": "Open Fit and select Manual function. The function box appears."
+      },
+      {
+        "name": "Type the expression",
+        "text": "Enter x**2 + 1 without a y = prefix. Press Enter when finished."
+      },
+      {
+        "name": "Read the prediction",
+        "text": "At X = 6, the rule predicts 37. The example measurement is 48."
+      },
+      {
+        "name": "Check the difference",
+        "text": "Turn on Show residuals. The vertical difference at X = 6 is positive 11."
+      }
+    ]
+  },
+  "log-log-fit": {
+    "title": "Fit a power law in log space",
+    "steps": [
+      {
+        "name": "Check positivity",
+        "text": "Use Input and Power response. Every included X and Y must be positive."
+      },
+      {
+        "name": "Choose Log-log linear",
+        "text": "In Fit choose Log-log linear. This fits the logarithms, not just the display."
+      },
+      {
+        "name": "Read the exponent",
+        "text": "The coefficient of log X is the exponent. An exponent near 1.5 means doubling X roughly triples Y."
+      },
+      {
+        "name": "Recover the scale",
+        "text": "For log base 10, raise 10 to the intercept to get the multiplier on the original scale."
+      }
+    ]
+  },
+  "gaussian-peak": {
+    "title": "Fit a Gaussian peak",
+    "steps": [
+      {
+        "name": "Inspect both sides",
+        "text": "The example has a peak near X = 4 with measurements on both flanks."
+      },
+      {
+        "name": "Choose Gaussian",
+        "text": "Select Gaussian in Fit. Look for a single symmetric peak above a baseline."
+      },
+      {
+        "name": "Read the center",
+        "text": "The center locates the peak. The height above the baseline is not its absolute Y value."
+      },
+      {
+        "name": "Check the wings",
+        "text": "Read the residuals left and right of the peak. Opposite patterns can indicate asymmetry."
+      }
+    ]
+  },
+  "sine-period": {
+    "title": "Fit a sine wave",
+    "steps": [
+      {
+        "name": "Estimate the cycle",
+        "text": "Start near the midline. The signal returns to the same phase after about four seconds."
+      },
+      {
+        "name": "Choose Sine",
+        "text": "In Fit, choose Sine to estimate a single oscillation with an offset."
+      },
+      {
+        "name": "Convert frequency",
+        "text": "The equation uses 2 pi times frequency. A frequency of 0.25 Hz gives a period of 4 s."
+      },
+      {
+        "name": "Inspect the offset",
+        "text": "The signal oscillates around 2, not zero. Check whether the residuals still repeat."
+      }
+    ]
+  },
+  "logarithmic-fit": {
+    "title": "Fit a logarithmic trend",
+    "steps": [
+      {
+        "name": "Inspect the inputs",
+        "text": "X must be positive. The response can include zero or negative values."
+      },
+      {
+        "name": "Choose Logarithmic",
+        "text": "Choose Logarithmic in Fit for y = a ln(x) + b."
+      },
+      {
+        "name": "Look for doubling",
+        "text": "Compare the change from 1 to 2 and from 2 to 4. The increases are similar."
+      },
+      {
+        "name": "Interpret the offset",
+        "text": "At X = 1, ln(1) is zero, so the fitted value is the intercept b."
+      }
+    ]
+  },
+  "fit-each-series": {
+    "title": "Fit each group separately",
+    "steps": [
+      {
+        "name": "Use Pro mode",
+        "text": "In Data > Series, set Group by column to Group."
+      },
+      {
+        "name": "Choose the series",
+        "text": "In Fit use Series to select the first visible group."
+      },
+      {
+        "name": "Set a model",
+        "text": "Choose Linear. Each group gets its own slope and intercept, using the same model type."
+      },
+      {
+        "name": "Check both lines",
+        "text": "The plotted colors identify the groups. If one is missing, check Graph > Visible series."
+      }
+    ]
+  },
+  "rename-legend": {
+    "title": "Rename a legend entry",
+    "steps": [
+      {
+        "name": "Open Graph",
+        "text": "Find Legend below the graph type and axis labels."
+      },
+      {
+        "name": "Name the data",
+        "text": "Type Trial A in Data legend label. Commit the edit with Enter."
+      },
+      {
+        "name": "Check the legend",
+        "text": "The points now use the new label. The fitted equation is a separate entry."
+      },
+      {
+        "name": "Hide just the data",
+        "text": "Clear Show data in legend to keep the equation. Show legend controls the whole box."
+      }
+    ]
+  },
+  "zoom-axis-range": {
+    "title": "Zoom the axes",
+    "steps": [
+      {
+        "name": "Find the range",
+        "text": "Open Graph > Visible data range. The example starts with a narrow X window."
+      },
+      {
+        "name": "Choose a lower edge",
+        "text": "Move the left X handle or type 2 into Lower."
+      },
+      {
+        "name": "Choose the upper edge",
+        "text": "Set Upper to 7. The end observations now sit outside the view."
+      },
+      {
+        "name": "Widen the view",
+        "text": "Type 0 and 9 for X. The measurements at 1 and 8 are visible again."
+      }
+    ]
+  },
+  "exclude-outlier-fit": {
+    "title": "Keep a point but refit",
+    "steps": [
+      {
+        "name": "Inspect the point",
+        "text": "The response at X = 6 stands above the quadratic trend. Check the original measurement."
+      },
+      {
+        "name": "Open Outliers",
+        "text": "In Stats > Outliers check the selected trend and the suggested coordinates."
+      },
+      {
+        "name": "Exclude from fit",
+        "text": "Check the point. Choose Exclude checked from fit, not Remove checked outliers."
+      },
+      {
+        "name": "Compare both results",
+        "text": "The point stays visible in a different color. Use Include checked in fit to restore it."
+      }
+    ]
+  },
+  "missing-fit": {
+    "title": "Troubleshoot a missing fit",
+    "steps": [
+      {
+        "name": "Check the series",
+        "text": "Confirm that the visible X and Y columns contain numeric pairs. Check the selected series in Pro."
+      },
+      {
+        "name": "Start simple",
+        "text": "Choose Linear. A line needs at least two distinct X positions."
+      },
+      {
+        "name": "Check the domain",
+        "text": "This example includes X = 0. A logarithmic model cannot use that input."
+      },
+      {
+        "name": "Try a suitable model",
+        "text": "Choose Polynomial, degree 2. Inspect the residuals before adding more complexity."
+      }
+    ]
+  },
+  "pro-axis-functions": {
+    "title": "Transform an axis",
+    "steps": [
+      {
+        "name": "Find Function",
+        "text": "Choose Pro. In Data, open the Y section and choose Signal for Column."
+      },
+      {
+        "name": "Apply log10",
+        "text": "Set Function to log10(x). Here x in the menu means each value from the selected column."
+      },
+      {
+        "name": "Verify a point",
+        "text": "A signal of 10 becomes 1. The Y axis now contains transformed values."
+      },
+      {
+        "name": "Label the transform",
+        "text": "In Graph, label Y as log10 signal. Leave Log y off to avoid a second logarithm."
+      }
+    ]
+  },
+  "pro-combine-columns": {
+    "title": "Calculate a ratio",
+    "steps": [
+      {
+        "name": "Pick the numerator",
+        "text": "In Data > Y choose Measurement. Keep Time (s) on X."
+      },
+      {
+        "name": "Choose division",
+        "text": "Under Combine with choose / and then Time (s)."
+      },
+      {
+        "name": "Check a row",
+        "text": "At two seconds the result is 4.1 divided by 2, or 2.05."
+      },
+      {
+        "name": "Interpret the ratio",
+        "text": "A nearly constant ratio is consistent with proportionality. Check the axis units."
+      }
+    ]
+  },
+  "pro-multiple-series": {
+    "title": "Add another Y series",
+    "steps": [
+      {
+        "name": "Choose X",
+        "text": "In Pro > Data, use Input for X and Exponential response for Y."
+      },
+      {
+        "name": "Add the second Y",
+        "text": "Click Add series. Check Power response to plot a second Y column."
+      },
+      {
+        "name": "Compare at one X",
+        "text": "At X = 4, the responses are 3.32 and 11.30. Both use the same X position."
+      },
+      {
+        "name": "Check visibility",
+        "text": "Use Graph > Visible series to hide one response temporarily, without deleting it."
+      }
+    ]
+  },
+  "pro-group-panels": {
+    "title": "Separate group panels",
+    "steps": [
+      {
+        "name": "Split the rows",
+        "text": "In Data, set Group by column to Group. Check both names."
+      },
+      {
+        "name": "Turn on panels",
+        "text": "Open Graph > Axes and visibility. Check Separate groups into panels."
+      },
+      {
+        "name": "Compare the panels",
+        "text": "Both groups rise across observations. Compare their positions at the same X."
+      },
+      {
+        "name": "Return to one plot",
+        "text": "Clear Separate groups into panels. The grouping column is still selected."
+      }
+    ]
+  },
+  "pro-paired-comparison": {
+    "title": "Compare matched pairs",
+    "steps": [
+      {
+        "name": "Keep rows matched",
+        "text": "Each row contains the same sample before and after. Never sort one column by itself."
+      },
+      {
+        "name": "Select both series",
+        "text": "In Stats > Compare set Series A to Before and Series B to After."
+      },
+      {
+        "name": "Confirm pairing",
+        "text": "Check Data are intentionally matched only because the row identity is known."
+      },
+      {
+        "name": "Read the paired result",
+        "text": "Find Matched-row p. Examine the size and direction of the within-row differences as well."
+      }
+    ]
+  },
+  "pro-export-statistics": {
+    "title": "Export statistics",
+    "steps": [
+      {
+        "name": "Check the fit",
+        "text": "In Fit, confirm Linear and the intended series. The example includes Y uncertainties."
+      },
+      {
+        "name": "Check the values",
+        "text": "Inspect the slope in Stats before exporting so you know which result to verify."
+      },
+      {
+        "name": "Choose Export",
+        "text": "In the Pro workspace, select Export stat data, not Export figure."
+      },
+      {
+        "name": "Check the CSV",
+        "text": "Open the downloaded statistics file. Compare its values with the same fit in FigureCheck."
+      }
+    ]
+  },
+  "pro-residual-trend": {
+    "title": "Choose an outlier baseline",
+    "steps": [
+      {
+        "name": "Fit the curve",
+        "text": "Choose Polynomial, degree 2, and turn on Show residuals."
+      },
+      {
+        "name": "Choose a baseline",
+        "text": "In Stats > Trend for residuals select Selected fit model."
+      },
+      {
+        "name": "Inspect suggestions",
+        "text": "Open Outliers and inspect the point at X = 6. Its height is unusual relative to the curve."
+      },
+      {
+        "name": "Change only the trend",
+        "text": "Switch to Linear trend. A wrong baseline can make an ordinary curved pattern look unusual."
+      }
+    ]
+  },
+  "pro-fit-label": {
+    "title": "Name a fitted line",
+    "steps": [
+      {
+        "name": "Choose the series",
+        "text": "In Fit, confirm the visible series and choose Polynomial."
+      },
+      {
+        "name": "Name the curve",
+        "text": "Enter Quadratic model under Fitted line label and press Enter."
+      },
+      {
+        "name": "Read the legend",
+        "text": "The short label replaces the equation. The points are still identified separately."
+      },
+      {
+        "name": "Keep the equation",
+        "text": "Use Copy fitted function to record the coefficients. Clear the field for the default legend."
       }
     ]
   }

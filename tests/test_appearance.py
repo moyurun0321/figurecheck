@@ -11,7 +11,7 @@ from figurecheck.core.models import FigureSpec
 from figurecheck.desktop.app import MainWindow, WorkspaceModeDialog, _scale_stylesheet
 from figurecheck.desktop.appearance import glass_stylesheet
 from figurecheck.web.app import _render_app_page, _render_upload_page, _spec_from_query
-from figurecheck.web.appearance import GLASS_CSS
+from figurecheck.web.appearance import GLASS_CSS, load_glass_asset
 from figurecheck.web.tutorials import render_tutorial_page
 
 
@@ -24,7 +24,12 @@ def test_glass_materials_cover_workspace_and_public_pages_with_self_hosted_runti
     )
     for page in pages:
         html = page.decode() if isinstance(page, bytes) else page
-        assert GLASS_CSS in html
+        if '/static/glass/public.css?v=' in html:
+            css, mime = load_glass_asset("public.css")
+            assert mime.startswith("text/css")
+            assert GLASS_CSS in css.decode()
+        else:
+            assert GLASS_CSS in html
         assert html.count('id=G-G0658477EP') == 1
         assert html.count('/static/glass/glass.js?v=') == 1
         assert html.count('/static/glass/glass.css?v=') == 1

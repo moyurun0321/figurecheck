@@ -1,4 +1,4 @@
-# FigureCheck v1.9.0
+# FigureCheck v1.10.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -107,9 +107,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.9.0-windows\FigureCheck.exe
-output\FigureCheck-v1.9.0-windows.zip
-output\FigureCheck-v1.9.0-windows.zip.sha256.txt
+output\FigureCheck-v1.10.0-windows\FigureCheck.exe
+output\FigureCheck-v1.10.0-windows.zip
+output\FigureCheck-v1.10.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -152,7 +152,18 @@ question mark. It matches English questions to built-in answers and video
 chapters in the browser. No AI API key is needed. The last 30 exchanges stay
 in memory until the page reloads or the user clears the chat.
 
-The public web build keeps the FigureCheck v1.9.0 interface and runs behind
+To enable optional AI help, set `OPENAI_API_KEY` in the Render web service's
+Environment and redeploy. Never commit the key or put it in a browser bundle.
+Built-in help stays the default. Luna answers text questions. Terra is an
+explicit choice for problem solving, images and editable graph drafts. Only
+the current and preceding AI question and any explicitly attached context
+are sent to OpenAI (store disabled). Tables send column names, numeric ranges,
+row count and up to 12 sample rows. FigureCheck uses the full table for plots.
+Drafts open in a new project. Process-wide caps: 10 attempts per minute,
+200 per rolling day, including at most 30 Terra attempts. These reset at restart,
+so also monitor provider billing. Remove the key and redeploy to disable AI.
+
+The public web build keeps the FigureCheck v1.10.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

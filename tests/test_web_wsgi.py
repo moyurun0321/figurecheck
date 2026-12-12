@@ -105,8 +105,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.9.0",
-        "build": "20261212-204055",
+        "version": "1.10.0",
+        "build": "20261212-214011",
     }
 
 
@@ -119,6 +119,71 @@ def test_official_glass_assets_are_self_hosted_with_correct_types():
         assert headers['X-Content-Type-Options'] == 'nosniff'
     assert _request('/static/glass/../../app.py')[0] == '404 Not Found'
     assert _request('/static/glass/unknown.js')[0] == '404 Not Found'
+
+
+def test_background_refresh_includes_matching_plot_fit_and_series_without_sheet(monkeypatch):
+    from base64 import b64decode
+
+    df = pd.DataFrame({"t": [1, 2, 3, 4], "A": [1, 3, 5, 7], "B": [2, 4, 6, 8],
+                       "kind": ["red", "blue", "red", "blue"]})
+    monkeypatch.setitem(SESSIONS, "refresh", {"df": df, "filename": "test.csv"})
+    request = {"sid": "refresh", "x_col": "t", "y_col": "A", "y_cols": "B",
+               "fit_model": "Linear", "export_format": "PDF"}
+    status, headers, payload = _request("/refresh", method="POST", body=urlencode(request).encode())
+    assert status.startswith("200") and "application/json" in headers["Content-Type"]
+    result = json.loads(payload)
+    assert b64decode(result["png"]).startswith(b"\x89PNG")
+    assert "data-sheet-cell" not in result["parts"]["overview"]
+    assert result["copy"] and result["filename"].endswith(".pdf")
+    assert result["selectors"]["analysis_series"].count("<option") == 2
+    assert parse_qs(result["query"])["y_cols"] == ["B"]
+    request.pop("y_cols")
+    request.update(group_col="kind", fit_model="None")
+    result = json.loads(_request("/refresh", method="POST", body=urlencode(request).encode())[2])
+    assert "red" in result["parts"]["visibility"] and "blue" in result["selectors"]["analysis_series"]
+    assert not result["copy"]
+    assert "error" in json.loads(_request("/refresh", method="POST", body=b"sid=expired")[2])
+
+
+def test_help_is_opt_in_and_graph_draft_uses_full_table_in_a_separate_project(monkeypatch):
+    from figurecheck.web import help_chat
+
+    def ask(data, content_type="application/json"):
+        status, _, result = _request("/help/ask", method="POST", body=json.dumps(data).encode(),
+                                     content_type=content_type)
+        return int(status[:3]), json.loads(result)
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    question = {"question": "Plot distance against time"}
+    assert ask(question)[0] == 503
+    monkeypatch.setenv("OPENAI_API_KEY", "mock-only")
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: True)
+    assert ask(question, "text/plain")[0] == 403
+    assert ask({**question, "mode": "unsupported"})[0] == 400
+    assert ask({**question, "table": "source"})[0] == 400
+    df = pd.DataFrame({"time": range(22), "distance": range(1, 23)})
+    monkeypatch.setitem(SESSIONS, "source", {"df": df})
+    graph = {"source": "table", "title": "Distance", "kind": "Scatter", "fit": "Linear",
+             "degree": 2, "x": "time", "y": "distance", "y_error": "", "points": []}
+
+    def fake(question, previous, lesson, mode, summary, image):
+        if mode == "luna":
+            assert not summary and not image
+            return "Select the two columns."
+        assert len(json.loads(summary)["first_rows"]) == 12
+        return json.dumps({"answer": "Draft", "graph": graph})
+
+    monkeypatch.setattr(help_chat, "_ask", fake)
+    assert ask(question) == (200, {"answer": "Select the two columns."})
+    advanced = {**question, "mode": "terra", "table": "source"}
+    status, reply = ask(advanced)
+    assert status == 200 and reply["graph"]["rows"] == 22
+    sid = parse_qs(urlparse(reply["graph"]["url"]).query)["sid"][0]
+    assert sid != "source"
+    pd.testing.assert_frame_equal(SESSIONS.pop(sid)["df"], df)
+    graph["x"] = "not a column"
+    assert "warning" in ask(advanced)[1]
+    assert ask({**advanced, "file": {"kind": "jpeg", "base64": "?"}})[0] == 400
 
 
 def test_fit_exclusion_actions_keep_source_data_and_can_be_restored():
@@ -378,7 +443,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.9.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.10.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -604,7 +669,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.9.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.10.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
