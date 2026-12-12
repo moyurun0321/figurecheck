@@ -42,6 +42,30 @@ test('agent respects opt-out and stale revisions, and only applies the graph edi
   assert.deepEqual(applied, [[agent.edits, 2]]);
 });
 
+test('agent opens a standalone curve in the same tab without applying edits to the source', async t => {
+  const original = globalThis.window;
+  t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
+  const graph = {url: '/?sid=' + 'c'.repeat(32) + '&workspace=figure', title: 'y = x²',
+    source: 'Theoretical curve', rows: 401, domain: [0, 10]};
+  globalThis.window = {figurecheckPlot: {
+    prepare: async () => ({stamp: 'original', settings: {}, state: 'x_col=X'}),
+    stamp: () => 'original',
+    apply: () => assert.fail('The source project must not be modified'),
+  }};
+  t.mock.method(globalThis, 'fetch', async () => Response.json({answer: 'Created', mode: 'local', graph}));
+  const ask = () => askAssistant('luna', 'Create a graph of y=x^2 from 0 to 10', [], {}, null, true, 'current',
+    'agent', new AbortController().signal);
+  const reply = await ask();
+  assert.deepEqual(reply.graph, graph);
+  assert.equal(reply.generated, false);
+  assert.equal(route('From -3 to 5', {}, null, {intent:'agent', reply}), 'plot');
+  globalThis.window.figurecheckPlot.stamp = () => 'changed';
+  assert.equal((await ask()).graph, undefined);
+  graph.url = 'https://example.com/';
+  globalThis.window.figurecheckPlot.stamp = () => 'original';
+  assert.equal((await ask()).graph, undefined);
+});
+
 test('clarifications stay in the active chat instead of matching generic tutorials', () => {
   const initial = 'I want a quadratic figure';
   const first = {question: initial, intent: 'plot', mode: 'luna',

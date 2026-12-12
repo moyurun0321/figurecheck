@@ -25,6 +25,7 @@ EXPORTS = ("", "PNG", "PDF", "JPEG", "SVG", "Statistics CSV", "Python")
 PLAN = help_graph._object({
     "answer": {"type": "string"},
     "needs_sol": {"type": "boolean"},
+    "curve": {"anyOf": [help_graph._CURVE, {"type": "null"}]},
     "calculate": {"anyOf": [{"type": "null"}, help_graph._object({
         "source": {"type": "string"}, "name": {"type": "string"}, "expression": {"type": "string"},
         "axis": {"type": "string", "enum": ["", "x", "y"]},
@@ -60,6 +61,12 @@ authorizes new calculated columns and graph edits. Do NOT ask for confirmation a
 users to supply calculated values. Unused calculate=null, guides=[], needs_sol=false. Use
 needs_sol=true only if you predict a more capable model is needed to plan a difficult request;
 never escalate just to ask about missing data.
+For a standalone theoretical graph or equation, including on a blank table, return ONLY
+curve={expression,lower,upper} and a short answer. Leave other actions empty. Use explicit
+* multiplication, x, ^, pi, e, sin, cos, exp, sqrt, log. Respect the requested X bounds,
+including prior turns; if unspecified choose a useful range. FigureCheck samples a NEW
+project. No data or cell edits are required. Otherwise use curve=null. For an overlay on
+existing data use guides instead. For a fit use edits; for a derived column use calculate.
 calculate appends a new numeric column over ALL rows. Use the exact source header, a new name,
 and a math expression with x denoting the source cell (e.g. 10^(-0.4*x) for relative brightness
 from magnitude). Use explicit * multiplication, ^, pi, e, sin, cos, exp, sqrt, log, log10.
@@ -199,6 +206,8 @@ def _plot_context(frame, state, patch):
 
 
 def context(frame, state):
+    if frame.isna().all().all():
+        return "Blank table. Use curve for standalone functions. Do not fit or analyze nonexistent measurements."
     try:
         _, spec, choices, selected, _ = _plot_context(frame, state, {})
     except ValueError as exc:

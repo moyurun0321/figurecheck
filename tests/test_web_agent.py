@@ -8,7 +8,7 @@ import pytest
 
 from figurecheck.core.codegen import generate_matplotlib_script
 from figurecheck.core.plotting import create_figure
-from figurecheck.web import agent, app, help_chat
+from figurecheck.web import agent, app, help_chat, help_graph
 from figurecheck.web.calculated import derive
 
 
@@ -72,6 +72,65 @@ def test_agent_only_proposes_changes_and_never_drops_points():
         with pytest.raises(ValueError):
             agent.execute(unsafe, data, state())
     pd.testing.assert_frame_equal(data, original)
+
+
+@pytest.mark.parametrize("intent", ["agent", "plot"])
+@pytest.mark.parametrize("blank", [True, False])
+def test_explicit_equation_creates_an_independent_project_without_model(monkeypatch, intent, blank):
+    frame = app.blank_data_table() if blank else pd.DataFrame({"Time": [5, 6], "Height": [8, 9]})
+    original = frame.copy()
+    sessions = {}
+    monkeypatch.setattr(app, "SESSIONS", sessions)
+    monkeypatch.setenv("OPENAI_API_KEY", "mock")
+    monkeypatch.setattr(help_chat, "_reserve", lambda _: True)
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **k: pytest.fail("Unexpected model call"))
+    sid, _ = app._create_web_session(frame, "Original.csv", {"workspace_mode": "Pro"})
+    body = json.dumps({"question": "Create a graph of y=x^2 from 0 to 10", "intent": intent,
+                       "workspace": sid, "table": sid, "state": state()}).encode()
+    status, output = help_chat.respond(BytesIO(body), str(len(body)), "application/json", "same-origin",
+                                       sessions=sessions, read_table=None, create_session=app._create_web_session)
+    reply = json.loads(output)
+    assert status == 200 and reply["mode"] == "local"
+    graph = reply["graph"]
+    assert graph["domain"] == [0, 10] and graph["rows"] == 401
+    query = parse_qs(graph["url"].split("?")[1])
+    new = sessions[query["sid"][0]]
+    assert len(sessions) == 2 and new["settings"]["workspace_mode"] == "Pro"
+    pd.testing.assert_frame_equal(sessions[sid]["df"], original)
+    spec = app._spec_from_query(new["df"], query)
+    fig, _ = create_figure(new["df"], spec)
+    x, y = fig.axes[0].lines[0].get_data()
+    np.testing.assert_allclose(x, np.linspace(0, 10, 401))
+    np.testing.assert_allclose(y, x**2)
+
+
+def test_equation_routing_distinguishes_overlays_and_fit_requests():
+    assert help_graph.explicit_curve("Plot y = x² from −2 to 2")["lower"] == -2
+    assert help_graph.explicit_curve("Graph f(x) = sin(x) from 0 to 6.28.")["upper"] == 6.28
+    for question in ("How do I plot y=x^2 from 0 to 10?", "Overlay y=x^2 from 0 to 10",
+                     "Fit y=x^2 from 0 to 10", "Plot y=x^2 from 0 to 10 and export"):
+        assert help_graph.explicit_curve(question) is None
+
+
+def test_planner_can_create_curves_without_an_existing_series(monkeypatch):
+    curve = {"expression": "sin(x)", "lower": -2, "upper": 2}
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **k: plan(curve=curve))
+    created = []
+
+    def create(frame, *_):
+        created.append(frame)
+        return "test", ""
+
+    def run():
+        return help_chat._run_agent("Graph a sine wave", [], "luna", "", "", app.blank_data_table(),
+                                    state(), create_session=create)
+
+    assert run()["graph"]["domain"] == [-2, 2]
+    np.testing.assert_allclose(created[0].y, np.sin(created[0].x))
+    curve["expression"] = "1/x"
+    with pytest.raises(help_graph.AttachmentError, match="X range"):
+        run()
+    assert len(created) == 1
 
 
 def test_agent_endpoint_limits_calls_repairs_and_preserves_session(monkeypatch):

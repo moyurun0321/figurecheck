@@ -66,8 +66,9 @@ export function route(question: string, local: Answer, file: File | null, prior?
   const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
   const personal = /\b(my|our|this|these|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b/.test(q);
   if (!file && research && !/\b(my|our|attached) (table|dataset|file|data)\b/.test(q)) return 'research';
-  const inChat = previous?.generated || previous?.applied;
-  const plotThread = inChat && (prior?.intent === 'plot' || previous?.applied);
+  const curve = previous?.outcome?.startsWith('Theoretical curve:');
+  const inChat = previous?.generated || previous?.applied || curve;
+  const plotThread = inChat && (prior?.intent === 'plot' || previous?.applied || curve);
   const followUp = /^(and |but |then |that |it |what about|how about|why\b|which one|what if|can you explain|tell me more|yes\b|no\b|actually\b|instead\b)|\b(same|earlier|above|previous|those|them|that|it|you said|you mentioned)\b/.test(q);
   if (!file && !inChat && tutorial && !local.unmatched) return 'local';
   if (!tutorial && !/^(what|why|how|is|does|explain|describe|can i)\b/.test(q)
@@ -172,12 +173,12 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (!response.ok || typeof data.answer !== 'string') {
     return { answer: data.error || 'Could not get a response. Please try again. No changes were made.' };
   }
-  const reply: Reply = { answer: data.answer, generated: true, warning: data.warning, sources: data.sources };
+  const reply: Reply = { answer: data.answer, generated: data.mode !== 'local', warning: data.warning, sources: data.sources };
+  if (data.mode === 'sol' || data.mode === 'local') reply.usedModel = data.mode;
   if (intent === 'agent' && data.agent && prepared && plot) {
     if (signal.aborted || prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Run the analysis again.'};
     const report: AgentReport = data.agent;
     reply.agent = report;
-    if (data.mode === 'sol') reply.usedModel = 'sol';
     const evidence = report.steps.map(s => s.name + ': ' + s.detail);
     if (report.scores) evidence.push(...report.scores.map(s => s.label + ' RMSE ' + s.rmse.toPrecision(5)));
     if (report.points?.length) evidence.push(report.points.map(p => 'Row ' + p.position + ': x=' + p.x + ', y=' + p.y).join('; '));
@@ -214,7 +215,12 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     } catch (error) {
       reply.warning = 'No changes applied. ' + (error instanceof Error ? error.message : 'Please try again.');
     }
-  } else if (intent === 'plot' && (!current || data.graph?.source === 'Theoretical curve') && /^\/\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
+  } else if ((intent === 'plot' || intent === 'agent') &&
+      ((!current && intent === 'plot') || data.graph?.source === 'Theoretical curve') &&
+      /^\/\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
+    if (prepared && plot && prepared.stamp !== plot.stamp()) {
+      return {answer: 'The workspace changed. Ask for the graph again.'};
+    }
     if (!signal.aborted && (!plot || await plot.prepare(false))) {
       reply.graph = data.graph;
       const { source, title, rows, domain } = data.graph;

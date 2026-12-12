@@ -228,7 +228,20 @@ Held-out scores compare candidates, not truth. Never infer causation or invent u
         client.close()
 
 
-def _run_agent(question, history, mode, summary, image, frame, state, preset=""):
+def _curve_reply(curve, create_session, settings, mode):
+    try:
+        graph = help_graph.theoretical_curve(curve, create_session, settings)
+    except (ValueError, TypeError, ArithmeticError, KeyError) as exc:
+        raise help_graph.AttachmentError(
+            "Could not plot this equation. Use an increasing X range where the function is defined, "
+            "for example y = x^2 from 0 to 10."
+        ) from exc
+    lower, upper = graph["domain"]
+    return {"mode": mode, "graph": graph,
+            "answer": f"Created {graph['title']} for x from {lower:g} to {upper:g} in a new editable graph."}
+
+
+def _run_agent(question, history, mode, summary, image, frame, state, preset="", *, create_session=None, settings=None):
     """One planning call plus one explanation OR one repair, both rate limited."""
     advanced = mode == "terra"
     escalation = ""
@@ -247,12 +260,20 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="")
                     and re.search(r"\b(confirm|confirmation|separate step|individual cell values)\b", plan["answer"], re.I)
                     and re.search(r"\b(yes|go ahead|do it|go all the way|add|convert|calculate|plot)\b", question, re.I)):
                 raise ValueError("Use calculate for a new column and plot it directly if requested. Avoid repeated confirmations.")
+            if plan.get("curve") is not None:
+                if any(plan.get(k) for k in ("tools", "cells", "calculate", "edits", "export", "guides", "series")):
+                    raise ValueError("Create a standalone curve separately from changes to the current project.")
+                return _curve_reply(plan["curve"], create_session, settings, mode)
             report = agent.execute(plan, frame, state)
             break
+        except help_graph.AttachmentError:
+            raise
         except (KeyError, ValueError, TypeError, ArithmeticError, SyntaxError) as exc:
             if preset:
                 raise help_graph.AttachmentError("Check your active series, range and fit. No changes were made.") from exc
             if attempt or not _reserve(True):
+                if not isinstance(plan, dict) or not plan.get("answer"):
+                    raise help_graph.AttachmentError("The model returned no usable plan. Please try again.") from exc
                 raise help_graph.AttachmentError("No changes made. Check your columns, fit or cell references.") from exc
             if mode == "luna":
                 mode = "sol"
@@ -333,6 +354,12 @@ def respond(
             return HTTPStatus.BAD_REQUEST, b"{}"
         if workspace and workspace not in sessions:
             raise help_graph.AttachmentError("This workspace expired. Reopen it and try again.")
+        preferences = sessions[workspace].get("settings", {}) if workspace else {}
+        if intent in ("plot", "agent") and not preset and "file" not in data:
+            curve = help_graph.explicit_curve(question)
+            if curve:
+                response = _curve_reply(curve, create_session, preferences, "local")
+                return HTTPStatus.OK, json.dumps(response).encode()
         frame, image = help_graph.attachment(data, sessions, read_table)
         attached_table = frame is not None and not data.get("table")
         current = bool(workspace and not attached_table)
@@ -353,7 +380,8 @@ def respond(
             summary += "\n" + agent.context(frame, state)
             if re.search(r"\bsk-[a-zA-Z0-9_-]{12,}", summary):
                 raise help_graph.AttachmentError("Remove secret keys before sharing the data.")
-            response = _run_agent(question, history, mode, summary, image, frame, state, preset)
+            response = _run_agent(question, history, mode, summary, image, frame, state, preset,
+                                  create_session=create_session, settings=preferences)
             return HTTPStatus.OK, json.dumps(response, allow_nan=False).encode()
         result = _ask(question, history, data.get("lesson", ""), mode, summary, image)
         if not isinstance(result.get("answer"), str) or not result["answer"].strip():
@@ -365,7 +393,7 @@ def respond(
                 if intent != "plot" or sum((graph is not None, bool(edits), curve is not None)) != 1:
                     raise ValueError
                 if curve is not None:
-                    payload["graph"] = help_graph.theoretical_curve(curve, create_session)
+                    payload["graph"] = help_graph.theoretical_curve(curve, create_session, preferences)
                 elif current and edits:
                     payload["edits"] = help_graph.validated_edits(edits, sessions[workspace]["df"])
                 else:

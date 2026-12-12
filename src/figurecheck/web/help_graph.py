@@ -209,7 +209,31 @@ def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
     return patch
 
 
-def theoretical_curve(curve: dict, create_session) -> dict:
+_BOUND = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?"
+_EXPLICIT_CURVE = re.compile(
+    r"(?:(?:can|could|would) you )?(?:please )?"
+    r"(?:(?:create|make|draw|generate|show(?: me)?) )?(?:(?:a|the) )?"
+    r"(?:(?:graph|plot|curve)(?: of| for)? )?"
+    r"(?:y|f\s*\(\s*x\s*\))\s*=\s*(?P<expression>[a-z0-9.+*/^%() ²³-]{1,120}?)"
+    rf"\s+from\s+(?:x\s*=\s*)?(?P<lower>{_BOUND})\s+to\s+(?:x\s*=\s*)?(?P<upper>{_BOUND})[.?!]?",
+    re.IGNORECASE,
+)
+
+
+def explicit_curve(question: str) -> dict | None:
+    """Only standalone equation commands with numeric bounds bypass the planner."""
+    text = " ".join(question.split()).replace("−", "-").replace("×", "*")
+    match = _EXPLICIT_CURVE.fullmatch(text)
+    if not match:
+        return None
+    expression = match["expression"].strip().lower()
+    # Leave prose, implicit multiplication and compound requests to the planner.
+    if re.search(r"\w\s+\w|\d[a-df-z]|\b[a-z]{2,}\b(?!\s*\()", expression.replace("pi", "1")):
+        return None
+    return {"expression": expression, "lower": float(match["lower"]), "upper": float(match["upper"])}
+
+
+def theoretical_curve(curve: dict, create_session, settings: dict | None = None) -> dict:
     """Sample a theoretical function with the same restricted parser as Manual function."""
     if not isinstance(curve, dict) or curve.keys() != _CURVE["properties"].keys():
         raise ValueError
@@ -225,11 +249,12 @@ def theoretical_curve(curve: dict, create_session) -> dict:
     x = np.linspace(lower, upper, 401)
     try:
         y = evaluate_manual_function(expression, x)
-    except (SyntaxError, ArithmeticError, RecursionError) as exc:
+    except (SyntaxError, ArithmeticError, RecursionError, TypeError) as exc:
         raise ValueError from exc
     if np.any(np.abs(y) > 1e100) or len(np.unique(x)) != len(x):
         raise ValueError
-    sid, _ = create_session(pd.DataFrame({"x": x, "y": y}), "Theoretical curve.csv", {})
+    preferences = {k: v for k, v in (settings or {}).items() if k in {"workspace_mode", "language", "theme"}}
+    sid, _ = create_session(pd.DataFrame({"x": x, "y": y}), "Theoretical curve.csv", preferences)
     powers = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
     title = "y = " + re.sub(r"(?:\^|\*\*)\s*(-?\d+)(?![\w.])",
                           lambda match: match[1].translate(powers), expression)
