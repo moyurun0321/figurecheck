@@ -1,7 +1,19 @@
 import type { Answer } from './help';
 
 export type Mode = 'local' | 'luna' | 'terra';
+export type CellChange = { address: string; before: string; after: string };
+export type Preset = 'inspect' | 'fit' | 'publish';
+export type AgentReport = {
+  canExclude?: boolean;
+  steps: { name: string; detail: string }[];
+  scores?: { label: string; rmse: number }[];
+  points?: { row: string; position: number; x: string; y: string }[];
+  cells?: Record<string, string>;
+  edits?: Record<string, string>;
+  export?: string;
+};
 export type Reply = Answer & {
+  agent?: AgentReport;
   warning?: string;
   generated?: boolean;
   applied?: boolean;
@@ -11,7 +23,7 @@ export type Reply = Answer & {
 };
 
 export type Action = 'undo' | 'redo';
-export type Intent = 'local' | 'research' | 'plot' | 'ask' | Action;
+export type Intent = 'local' | 'research' | 'plot' | 'ask' | 'agent' | Action;
 export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent };
 export function conversation(turns: Turn[], web: boolean) {
   return turns.filter(turn => !web || (turn.intent === 'research' && turn.reply.sources?.length))
@@ -24,10 +36,20 @@ export function conversation(turns: Turn[], web: boolean) {
 export type History = { undo: boolean; redo: boolean };
 type Plot = {
   history: () => History;
-  prepare: (share: boolean) => Promise<{ revision: number; settings: Record<string, string | boolean> }>;
-  apply: (change: Action | Record<string, string>, revision: number, signal: AbortSignal) => Promise<History>;
+  stamp: () => string;
+  download: (format: string) => Promise<void>;
+  prepare: (share: boolean) => Promise<{ revision: number; stamp: string; state: string; settings: Record<string, string | boolean> }>;
+  apply: (change: Action | Record<string, string>, revision: number, signal: AbortSignal, exclude?: string[]) => Promise<History>;
 };
-declare global { interface Window { figurecheckPlot?: Plot } }
+declare global {
+  interface Window {
+    figurecheckPlot?: Plot;
+    figurecheckCells?: {
+      preview: (changes: Record<string, string>) => CellChange[];
+      commit: (changes: CellChange[]) => Promise<void>;
+    };
+  }
+}
 
 export function route(question: string, local: Answer, file: File | null, prior?: Turn): Intent {
   const previous = prior?.reply;
@@ -119,10 +141,13 @@ async function attachment(file: File) {
 
 export async function askAssistant(mode: Exclude<Mode, 'local'>, question: string, turns: Turn[],
   local: Answer, file: File | null, share: boolean, sid: string | undefined,
-  intent: Exclude<Intent, 'local'>, signal: AbortSignal): Promise<Reply> {
+  intent: Exclude<Intent, 'local'>, signal: AbortSignal, progress?: (message: string) => void, preset?: Preset): Promise<Reply> {
   const plot = window.figurecheckPlot;
   const web = intent === 'research';
   const current = sid && !web && !(file && isTable(file)) ? sid : undefined;
+  if (intent === 'agent' && (!share || !current || !plot)) {
+    return {answer: 'Open a graph and enable Use current table for Agent Mode. Use Chat to plot an attached spreadsheet first.'};
+  }
   const prepared = current && plot ? await plot.prepare(share) : undefined;
   if (intent === 'undo' || intent === 'redo') {
     if (!plot || !prepared || !plot.history()[intent]) return { answer: 'No graph changes to ' + intent + '.' };
@@ -132,9 +157,9 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   const upload = file && !web ? await attachment(file) : undefined;
   const response = await fetch('/help/ask', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-    body: JSON.stringify({ mode, question, intent, history: conversation(turns, web), ...(!web && {
+    body: JSON.stringify({ mode, question, intent, preset, history: conversation(turns, web), ...(!web && {
       lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
-      settings: prepared && JSON.stringify(prepared.settings),
+      settings: prepared && JSON.stringify(prepared.settings), state: intent === 'agent' ? prepared?.state : undefined,
     }) }),
   });
   if (response.status === 429) return { ...local, warning: 'Request limit reached. No changes made.' };
@@ -143,7 +168,29 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     return { answer: data.error || 'Could not get a response. Please try again. No changes were made.' };
   }
   const reply: Reply = { answer: data.answer, generated: true, warning: data.warning, sources: data.sources };
-  if (intent === 'plot' && data.edits && prepared && plot) {
+  if (intent === 'agent' && data.agent && prepared && plot) {
+    if (signal.aborted || prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Run the analysis again.'};
+    const report: AgentReport = data.agent;
+    reply.agent = report;
+    const evidence = report.steps.map(s => s.name + ': ' + s.detail);
+    if (report.scores) evidence.push(...report.scores.map(s => s.label + ' RMSE ' + s.rmse.toPrecision(5)));
+    if (report.points?.length) evidence.push(report.points.map(p => 'Row ' + p.position + ': x=' + p.x + ', y=' + p.y).join('; '));
+    if (report.edits && Object.keys(report.edits).length) {
+      progress?.('Verifying the updated figure...');
+      try {
+        await plot.apply(report.edits, prepared.revision, signal);
+        reply.applied = true;
+        evidence.push('Applied settings: ' + JSON.stringify(report.edits));
+      } catch (error) {
+        reply.warning = 'No changes applied. ' + (error instanceof Error ? error.message : 'Please try again.');
+        report.points = [];
+        report.export = '';
+        report.steps = [];
+        report.scores = [];
+      }
+    }
+    reply.outcome = reply.warning || evidence.join('\n');
+  } else if (intent === 'plot' && data.edits && prepared && plot) {
     try {
       await plot.apply(data.edits, prepared.revision, signal);
       reply.applied = true;

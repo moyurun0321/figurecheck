@@ -1,4 +1,4 @@
-# FigureCheck v1.11.1
+# FigureCheck v1.12.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -107,9 +107,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.11.1-windows\FigureCheck.exe
-output\FigureCheck-v1.11.1-windows.zip
-output\FigureCheck-v1.11.1-windows.zip.sha256.txt
+output\FigureCheck-v1.12.0-windows\FigureCheck.exe
+output\FigureCheck-v1.12.0-windows.zip
+output\FigureCheck-v1.12.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -149,8 +149,7 @@ ruff check src tests
 
 Help chat is available on the home page, in guides, and from the workspace
 question mark. It matches English questions to built-in answers and video
-chapters in the browser. No AI API key is needed. The last 30 exchanges stay
-in memory until the page reloads or the user clears the chat.
+chapters in the browser. No AI API key is needed for built-in help.
 
 To enable optional AI help, set `OPENAI_API_KEY` in the Render web service's
 Environment and redeploy. Never commit the key or put it in a browser bundle.
@@ -170,7 +169,22 @@ separate project. Process-wide caps: 10 attempts per minute,
 200 per rolling day, including at most 30 Terra attempts. These reset at restart,
 so also monitor provider billing. Remove the key and redeploy to disable AI.
 
-The public web build keeps the FigureCheck v1.11.1 interface and runs behind
+**Agent Mode** is opt-in under **? > Agent** in an open web workspace with AI
+and table sharing enabled. The three shortcuts run fixed FigureCheck tasks and
+send their results for explanation. Custom requests use a validated plan and
+at most one follow-up call for an explanation or repair. The agent cannot run
+arbitrary code. It can review the active series, change graph settings, compare
+two visible independent samples, and prepare downloads. Graph edits are reversible.
+Excluding flagged points from a fit or changing numeric cells requires review.
+Cell changes use spreadsheet Undo, not graph Undo. Downloads require a click.
+
+Fit selection compares linear, quadratic, cubic and (where valid) logarithmic
+and log-log fits by five-fold RMSE on the original Y scale. Distinct X values
+are sorted and assigned to folds in turn, keeping repeated X values together.
+It needs six distinct X values. This tests interpolation, not forecasting, and
+the lowest error among these candidates does not establish a physical law.
+
+The public web build keeps the FigureCheck v1.12.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

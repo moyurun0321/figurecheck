@@ -37,7 +37,7 @@ _GRAPH = _object({
 })
 _CURVE = _object({"expression": _TEXT, "lower": {"type": "number"}, "upper": {"type": "number"}})
 _BOOL = {
-    "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
+    "highlight_outliers", "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
     "force_fit_point", "show_fit_point", "force_fit_slope", "show_sd", "show_95",
 }
 _NUMERIC = {
@@ -50,6 +50,8 @@ _NUMERIC = {
 _CHOICES = {
     "fit_model": (*FITS, "Gaussian", "Sine", "Fourier", "Cubic spline"),
     "graph_type": KINDS,
+    "stats_trend": ("Linear trend", "Selected fit model"),
+    "outlier_method": ("Residual 1.5 IQR", "Residual 3 z-score", "Mahalanobis 97.5%", "Cook's distance"),
     "legend_location": ("best", "upper right", "upper left", "lower left", "lower right",
                         "center right", "center left", "upper center", "lower center"),
 }

@@ -2063,6 +2063,34 @@ APP_JS = r"""
         }
 
         window.figurecheckSaveTableOnly = saveTableNow;
+        // Resolve addresses against the same grid and raw formula values used by
+        // native spreadsheet undo. Never create or discard rows from a model plan.
+        const atAddress = address => {
+            const match = /^([A-Z]{1,3})([1-9]\d{0,2})$/.exec(address);
+            const cell = match && cellAt(Number(match[2]) - 1, spreadsheetColumnIndex(match[1]));
+            if (!cell) throw new Error("Cell " + address + " is no longer visible.");
+            return cell;
+        };
+        window.figurecheckCells = {
+            revision: () => editRevision,
+            preview: changes => Object.entries(changes).map(([address, after]) => ({
+                address, before:raw(atAddress(address)), after,
+            })),
+            async commit(changes) {
+                const fields = changes.map(({address, before, after}) => {
+                    const field = atAddress(address);
+                    if (raw(field) !== before || !after.trim() || !Number.isFinite(Number(after))) {
+                        throw new Error("A cell changed. Ask for a fresh proposal.");
+                    }
+                    return field;
+                });
+                fields.forEach((field, i) => setCellValue(field, changes[i].after));
+                record(fields);
+                if (!await saveTableNow()) {
+                    throw new Error("Save paused. Review the table or use its Undo button.");
+                }
+            },
+        };
         window.figurecheckCommitTable = async function (workspaceName, preservePanes) {
             const saved = await saveTableNow();
             if (!saved) return false;
@@ -3036,6 +3064,7 @@ APP_JS = r"""
             "title", "x_label", "y_label", "data_label", "fit_label", "legend_location",
             "x_col", "y_col", "yerr_col", "group_col", "graph_type", "fit_model", "degree",
             "fit_point_x", "fit_point_y", "fit_slope", "force_fit_point", "force_fit_slope",
+            "highlight_outliers", "stats_trend", "outlier_method",
             "show_fit_point", "show_legend", "show_data_legend", "show_residuals", "show_sd", "show_95",
             "log_x", "log_y", "invert_y_axis", "width_px", "height_px", "font_size", "scale",
             "data_color", "fit_color", "outlier_color", "excluded_fit_color",
@@ -3044,8 +3073,15 @@ APP_JS = r"""
         const inputs = key => Array.from(form.querySelectorAll("[name='" + key + "']"));
         const snapshot = (values, keys) => new Map(Array.from(keys, key => [key, values.getAll(key)]));
         const history = () => ({undo: !!back.length, redo: !!forward.length});
+        const stamp = () => updateRevision + ":" + (window.figurecheckCells?.revision() || 0);
         window.figurecheckPlot = {
-            history,
+            history, stamp,
+            async download(format) {
+                const target = format === "Statistics CSV" ? "/stats.csv" : format === "Python" ? "/code" : "/download";
+                const link = Array.from(form.querySelectorAll("[data-download-link]")).find(el => el.pathname === target);
+                if (!link) throw new Error("Export is unavailable.");
+                await downloadLink(link, target === "/download" ? format : "");
+            },
             async prepare(share) {
                 if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
                     throw new Error("Save the table before continuing.");
@@ -3059,10 +3095,13 @@ APP_JS = r"""
                     if (control?.type === "checkbox") settings[key] = control.checked;
                     else if (values.has(key)) settings[key] = values.get(key).slice(0, 180);
                 }
-                return {settings, revision:updateRevision};
+                // The server derives the local analysis scope, not the model.
+                values.delete("sid");
+                return {settings, revision:updateRevision, state:values.toString(), stamp:stamp()};
             },
-            async apply(action, revision, signal) {
-                const stale = () => revision !== updateRevision || signal.aborted;
+            async apply(action, revision, signal, exclude = []) {
+                const initialStamp = stamp();
+                const stale = () => revision !== updateRevision || initialStamp !== stamp() || signal.aborted;
                 const waitUntil = Date.now() + 15000;
                 while ((rendering || updatePending) && !stale() && Date.now() < waitUntil) {
                     await new Promise(resolve => setTimeout(resolve, 75));
@@ -3097,6 +3136,12 @@ APP_JS = r"""
                             }
                         }
                     }
+                    if (exclude.length) {
+                        keys.add("excluded_fit_rows");
+                        for (const row of exclude) {
+                            if (!values.getAll("excluded_fit_rows").includes(row)) values.append("excluded_fit_rows", row);
+                        }
+                    }
                     for (const [key, value] of Object.entries(action)) {
                         if (!graphFields.has(key) || typeof value !== "string") throw new Error("Unsupported change.");
                         const control = inputs(key)[0];
@@ -3112,7 +3157,7 @@ APP_JS = r"""
                 }
                 const {result, image} = await renderPreview(values, signal);
                 if (stale()) throw new Error("The plot changed. Try again.");
-                if (keys.has("fit_model") && values.get("fit_model") !== "None" && !result.copy) {
+                if ((keys.has("fit_model") || keys.has("excluded_fit_rows")) && values.get("fit_model") !== "None" && !result.copy) {
                     throw new Error("That fit could not be calculated with these values.");
                 }
                 for (const key of keys) {
@@ -3535,54 +3580,61 @@ APP_JS = r"""
     updateOutlierRestoreButton();
 
     document.querySelectorAll("[data-download-link]").forEach(function (link) {
-        link.addEventListener("click", async function (event) {
+        link.addEventListener("click", function (event) {
             event.preventDefault();
-            const status = document.getElementById("download-status");
-            if (link.dataset.downloading === "true") return;
-            link.dataset.downloading = "true";
-            link.setAttribute("aria-disabled", "true");
-            if (status) {
-                status.classList.remove("download-error");
-                status.textContent = "Preparing " + (link.dataset.downloadName || "download") + "...";
-            }
-            try {
-                if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
-                    throw new Error("Resolve the spreadsheet error before exporting.");
-                }
-                if (rendering || updatePending) throw new Error("Finish updating the figure before exporting.");
-                const response = await fetch(link.href, { credentials: "same-origin" });
-                const contentType = response.headers.get("Content-Type") || "";
-                if (!response.ok || contentType.includes("text/html")) {
-                    let message = await response.text();
-                    if (contentType.includes("text/html")) {
-                        message = new DOMParser().parseFromString(message, "text/html").body.textContent || "";
-                    }
-                    throw new Error(message.trim() || "The server could not create this export.");
-                }
-                const disposition = response.headers.get("Content-Disposition") || "";
-                const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
-                const filename = filenameMatch?.[1] || link.dataset.downloadName || "figurecheck-export";
-                const blob = await response.blob();
-                const objectUrl = URL.createObjectURL(blob);
-                const saveLink = document.createElement("a");
-                saveLink.href = objectUrl;
-                saveLink.download = filename;
-                document.body.appendChild(saveLink);
-                saveLink.click();
-                saveLink.remove();
-                window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
-                if (status) status.textContent = "Downloaded " + filename + ".";
-            } catch (error) {
-                if (status) {
-                    status.classList.add("download-error");
-                    status.textContent = "Could not export: " + (error instanceof Error ? error.message : String(error));
-                }
-            } finally {
-                delete link.dataset.downloading;
-                link.removeAttribute("aria-disabled");
-            }
+            downloadLink(link, "").catch(() => {}); // The export panel already shows the error.
         });
     });
+
+    async function downloadLink(link, format) {
+        const status = document.getElementById("download-status");
+        if (link.dataset.downloading === "true") throw new Error("Export already in progress.");
+        link.dataset.downloading = "true";
+        link.setAttribute("aria-disabled", "true");
+        if (status) {
+            status.classList.remove("download-error");
+            status.textContent = "Preparing " + (link.dataset.downloadName || "download") + "...";
+        }
+        try {
+            if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
+                throw new Error("Resolve the spreadsheet error before exporting.");
+            }
+            if (rendering || updatePending) throw new Error("Finish updating the figure before exporting.");
+            const url = new URL(link.href);
+            if (format) url.searchParams.set("export_format", format);
+            const response = await fetch(url.href, { credentials: "same-origin" });
+            const contentType = response.headers.get("Content-Type") || "";
+            if (!response.ok || contentType.includes("text/html")) {
+                let message = await response.text();
+                if (contentType.includes("text/html")) {
+                    message = new DOMParser().parseFromString(message, "text/html").body.textContent || "";
+                }
+                throw new Error(message.trim() || "The server could not create this export.");
+            }
+            const disposition = response.headers.get("Content-Disposition") || "";
+            const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+            const filename = filenameMatch?.[1] || link.dataset.downloadName || "figurecheck-export";
+            const blob = await response.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            const saveLink = document.createElement("a");
+            saveLink.href = objectUrl;
+            saveLink.download = filename;
+            document.body.appendChild(saveLink);
+            saveLink.click();
+            saveLink.remove();
+            window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
+            if (status) status.textContent = "Downloaded " + filename + ".";
+        } catch (error) {
+            if (status) {
+                status.classList.add("download-error");
+                status.textContent = "Could not export: " + (error instanceof Error ? error.message : String(error));
+            }
+            throw error;
+        } finally {
+            delete link.dataset.downloading;
+            link.removeAttribute("aria-disabled");
+        }
+    }
 
     document.querySelectorAll(".plot-preview").forEach(function (preview) {
         preview.addEventListener("load", hideBusy);

@@ -7,8 +7,40 @@ const { helpAnswer, lessonLink } = await import('data:text/javascript;base64,' +
   Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 
 const assistant = await build({ entryPoints: ['src/assistant.ts'], bundle: true, write: false, format: 'esm' });
-const { route, pastedFile, conversation } = await import('data:text/javascript;base64,' +
+const { route, pastedFile, conversation, askAssistant } = await import('data:text/javascript;base64,' +
   Buffer.from(assistant.outputFiles[0].contents).toString('base64'));
+
+test('agent respects opt-out and stale revisions, and only applies the graph edits', async t => {
+  const original = globalThis.window;
+  t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
+  const applied = [];
+  let stamp = '2:1';
+  globalThis.window = { figurecheckPlot: {
+    prepare: async () => ({revision: 2, stamp: '2:1', state: 'x_col=Time', settings: {}}),
+    stamp: () => stamp,
+    apply: async (edits, revision) => applied.push([edits, revision]),
+  }};
+  let agent = {steps: [], cells: {B3: '94'}};
+  const requests = t.mock.method(globalThis, 'fetch', async (_, init) => {
+    const payload = JSON.parse(init.body);
+    assert.equal(payload.table, 'current');
+    assert.equal(payload.state, 'x_col=Time');
+    return Response.json({answer: 'Results', agent});
+  });
+  const ask = share => askAssistant('luna', 'Check it', [], {}, null, share, 'current', 'agent',
+    new AbortController().signal);
+  assert.match((await ask(false)).answer, /Use current table/);
+  assert.equal(requests.mock.callCount(), 0);
+  assert.equal((await ask(true)).agent.cells.B3, '94');
+  assert.equal(applied.length, 0);
+  agent = {steps: [], edits: {fit_model: 'Linear'}};
+  stamp = '2:2';
+  assert.match((await ask(true)).answer, /workspace changed/);
+  assert.equal(applied.length, 0);
+  stamp = '2:1';
+  assert.equal((await ask(true)).applied, true);
+  assert.deepEqual(applied, [[agent.edits, 2]]);
+});
 
 test('clarifications stay in the active chat instead of matching generic tutorials', () => {
   const initial = 'I want a quadratic figure';

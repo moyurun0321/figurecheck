@@ -6,6 +6,7 @@
   border-radius: 18px; box-shadow: 0 16px 64px rgb(2 12 37 / 25%);
   font: 15px/1.5 "Segoe UI", Arial, sans-serif;
 }
+.help-chat:has(.agent-switch) { width:min(448px, calc(100vw - 32px)); height:min(726px, calc(100dvh - 40px)); }
 .help-chat[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
 .help-chat::backdrop { background: rgb(10 21 39 / 16%); }
 .help-chat header, .help-chat footer { padding: 12px 16px; background: var(--panel); }
@@ -41,6 +42,26 @@
 .help-chat .help-credit { font-weight:600; color:var(--accent); margin-top:12px; }
 .help-turn [role=alert] { display:block; margin:8px 0; }
 .help-share button { overflow-wrap:anywhere; max-width:100%; }
+.agent-switch { display:flex; gap:3px; padding:3px; background:var(--surface); border:1px solid var(--line); border-radius:10px; }
+.agent-switch button { border-radius:7px; flex:1; min-height:32px; font-size:14px; }
+.help-chat .agent-switch button[aria-pressed=true] { background:#1067b6; color:white; }
+.agent-result { font-size:14px; margin:14px 0; text-align:left; }
+.agent-result > strong { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+.agent-step { padding:7px 0; border-top:1px solid var(--line); display:flex; gap:8px; }
+.agent-step svg { color:var(--accent); margin-top:3px; }
+.agent-step b { display:block; color:var(--text); }
+.agent-step > div { color:var(--muted); min-width:0; }
+.agent-result table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+.agent-result :is(th,td) { padding:5px 8px; text-align:left; border-bottom:1px solid var(--line); }
+.agent-result tr > :last-child { text-align:right; }
+.agent-result tbody tr:first-child { color:var(--accent); background:var(--accent-soft); font-weight:600; }
+.agent-result fieldset { margin:12px 0; border:1px solid var(--line); border-radius:8px; padding:9px; min-width:0; }
+.agent-result legend { color:var(--text); font-weight:600; }
+.agent-list { overflow-y:auto; max-height:144px; overflow-wrap:anywhere; }
+.agent-list label { display:flex; gap:6px; align-items:center; min-height:36px; }
+.agent-list input { accent-color:#1067b6; width:16px; height:16px; flex:none; }
+.agent-result button { padding:6px 10px; margin:5px 3px 0 0; background:var(--accent-soft); border-radius:7px; }
+.help-chat .agent-download { width:100%; margin-top:10px; }
 .help-chat .help-share button[aria-pressed] { border-radius:50%; width:40px; margin-left:auto; }
 .help-chat .help-share button[aria-pressed=true] { color:white; background:#1067b6; }
 .help-share label { display:flex; align-items:center; gap:4px; }
@@ -56,7 +77,7 @@
 .help-chat form button:hover:not(:disabled) { background: #064c91; }
 .help-footer { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin: 10px 5px 0; }
 @media (max-width: 600px), (max-height: 520px) {
-  .help-chat { inset: var(--chat-top,0) 0 auto; width: 100%; height: var(--chat-height,100dvh); border: 0; border-radius: 0; }
+  .help-chat, .help-chat:has(.agent-switch) { inset: var(--chat-top,0) 0 auto; width: 100%; height: var(--chat-height,100dvh); border: 0; border-radius: 0; }
   .help-chat header { padding: max(6px,env(safe-area-inset-top)) 12px 6px; gap:2px; }
   .help-chat header strong { font-size:16px; }
   .help-chat header > svg { display:none; }

@@ -1,8 +1,9 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUp, BookOpen, ChevronRight, Globe, MessageCircleQuestion, Paperclip, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
+import { ArrowUp, BookOpen, ChevronRight, Globe, ListChecks, MessageCircleQuestion, Paperclip, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
+import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, isTable, pastedFile, route, type Intent, type Mode, type Reply, type Turn } from './assistant';
+import { askAssistant, isTable, pastedFile, route, type Intent, type Mode, type Preset, type Reply, type Turn } from './assistant';
 
 const prompts: Record<string, string[]> = {
   home: ['Make my first plot', 'Import an Excel file', 'Open a saved project'],
@@ -13,6 +14,11 @@ const prompts: Record<string, string[]> = {
   review: ['Fix missing units', 'Read residuals', 'Check overfitting'],
   export: ['Export a PDF', 'Set the image size', 'Download Python code'],
 };
+const tasks: [Preset, string, string][] = [
+  ['inspect', 'Analyze this series', 'Summarize this series, check outliers and review the plot. Do not change the graph.'],
+  ['fit', 'Compare fits and apply the best', 'Compare fits with cross-validation, apply the best one, check for unusual points and review the result.'],
+  ['publish', 'Prepare a publication PDF', 'Prepare a publication figure, review the labels and offer a PDF export.'],
+];
 const chatKey = 'figurecheck.help.conversation.v1';
 
 function transcript(sid: string) {
@@ -55,11 +61,16 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
   const [draft, setDraft] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [share, setShare] = useState(restored.share);
+  const [agent, setAgent] = useState(false);
+  const [approval, setApproval] = useState<Approval>();
+  const activeAgent = enabledForPlot() && agent;
+  function enabledForPlot() { return !!sid && !!window.figurecheckPlot; }
   const [search, setSearch] = useState<boolean | null>(null);
   const lastFile = useRef<File | null>(null);
   const [status, setStatus] = useState('');
   const [retry, setRetry] = useState<Mode>('local');
-  const busy = !!status;
+  const [approving, setApproving] = useState(false);
+  const busy = !!status || approving;
   const controller = useRef<AbortController | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const enabled = document.body.hasAttribute('data-ai-help');
@@ -72,6 +83,7 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     if (!enabled || !text.trim()) return 'local';
     if (search && !file) return 'research';
     const intent = route(text, helpAnswer(text, last), file, turns.at(-1));
+    if (activeAgent && !['undo', 'redo'].includes(intent)) return 'agent';
     if (intent === 'research' && search === false) return 'ask';
     return intent === 'local' && retry !== 'local' ? 'ask' : intent;
   };
@@ -89,6 +101,7 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       const saved = transcript(sid);
       setTurns(saved.turns);
       setShare(saved.share);
+      setApproval(undefined);
       lastFile.current = null;
       setFile(null);
     }
@@ -100,6 +113,7 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       if (!pasted) return;
       event.preventDefault();
       event.stopPropagation();
+      if (isTable(pasted)) setAgent(false);
       setFile(pasted);
     }
     dialog.addEventListener('paste', paste);
@@ -113,9 +127,10 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     const lastTurn = log.current?.lastElementChild;
     if (lastTurn instanceof HTMLElement && log.current) log.current.scrollTop = lastTurn.offsetTop;
   }, [turns]);
-  async function ask(text: string, action: Intent = routing(text)) {
+  async function ask(text: string, action: Intent = routing(text), preset?: Preset) {
     const question = text.trim();
     if (!question || busy || controller.current) return;
+    setApproval(undefined);
     const local = helpAnswer(question, last);
     const undoing = action === 'undo' || action === 'redo';
     const mode = retry === 'terra' ? 'terra' : 'luna';
@@ -123,10 +138,15 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     if (enabled && action !== 'local') {
       const request = new AbortController();
       controller.current = request;
-      setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' : 'Working...');
+      setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' :
+        action === 'agent' ? 'Planning and checking your data...' : 'Working...');
       try {
         reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
-          !undoing && share, sid, action, request.signal);
+          !undoing && share, sid, action, request.signal, setStatus, preset);
+        if (!request.signal.aborted && reply.agent && window.figurecheckPlot && !reply.warning) {
+          const cells = reply.agent.cells && window.figurecheckCells?.preview(reply.agent.cells);
+          setApproval({stamp:window.figurecheckPlot.stamp(), cells});
+        }
       } catch (error) {
         reply = { answer: error instanceof Error ? error.message : 'Request failed. Please try again.' };
       }
@@ -134,6 +154,8 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
       cancel();
     }
     lastFile.current = reply.generated ? file : null;
+    // Keep measurements and scores in the conversation, never pending write permissions.
+    if (reply.agent) delete reply.agent.cells;
     const { graph, ...message } = reply;
     const turn: Turn = { question, reply: message, mode: reply.generated ? mode : 'local', intent: action };
     const updated = [...turns, turn];
@@ -156,22 +178,33 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     }
     input.current?.focus({ preventScroll: true });
   }
+  function finishApproval(answer: string, applied: boolean) {
+    const updated: Turn[] = [...turns, {question: 'Review decision', mode:'local', intent:'agent', reply:{ answer, applied }}];
+    setApproval(undefined);
+    setTurns(updated);
+    record(sid, updated, share);
+  }
   return <>
     <header>
       <MessageCircleQuestion size={23} aria-hidden/>
-      <strong id="help-title">FigureCheck help</strong>
+      <strong id="help-title">{activeAgent ? 'FigureCheck Agent' : 'FigureCheck help'}</strong>
       {enabled && (history?.undo || history?.redo) && <>
         <button type="button" aria-label="Undo graph change" title="Undo graph change" disabled={busy || !history.undo}
           onClick={() => ask('Undo', 'undo')}><Undo2 size={18}/></button>
         <button type="button" aria-label="Redo graph change" title="Redo graph change" disabled={busy || !history.redo}
           onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
       </>}
-      <button type="button" aria-label="Clear chat" title="Clear chat" disabled={!turns.length && !draft && !busy && !file}
-        onClick={() => { cancel(); record(sid, [], share); setTurns([]); setDraft(''); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
+      <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file)}
+        onClick={() => { cancel(); setApproval(undefined); record(sid, [], share); setTurns([]); setDraft(''); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
       <button type="button" aria-label="Close help chat" title="Close" onClick={() => dialog.close()}><X size={21}/></button>
     </header>
     <div className="help-log" role="log" aria-label="Help conversation" ref={log}>
-      {turns.length === 0 && <div className="help-welcome">
+      {activeAgent && !turns.length && <div className="help-welcome">
+        <h2>What should I work on?</h2>
+        {tasks.map(([preset, name, task]) => <button key={name} type="button" disabled={busy || !share || !!file}
+          onClick={() => ask(task, 'agent', preset)}>{name}<ChevronRight size={17} aria-hidden/></button>)}
+      </div>}
+      {!activeAgent && turns.length === 0 && <div className="help-welcome">
         <h2>What are you working on?</h2>
         {suggestions.map(text => <button key={text} type="button" disabled={busy} onClick={() => ask(text, 'local')}>
           {text}<ChevronRight size={17} aria-hidden/>
@@ -185,6 +218,9 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
           {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
           {reply.warning && <strong role="alert">{reply.warning}</strong>}
           <AnswerText reply={reply}/>
+          {reply.agent && <AgentResult report={reply.agent}
+            approval={!status && i === turns.length - 1 ? approval : undefined} onBusy={setApproving} onFinish={finishApproval}/>}
+          {reply.applied && reply.agent && <small>Plot changes applied · Undo available</small>}
           {reply.graph && <a href={reply.graph.url}>Open graph</a>}
           {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className="help-video"
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
@@ -202,32 +238,40 @@ function Chat({ dialog, active }: { dialog: HTMLDialogElement; active: string })
     </div>
     <footer>
       {enabled && <>
+        {enabledForPlot() && <div className="agent-switch" role="group" aria-label="Assistant mode">
+          <button type="button" disabled={busy} aria-pressed={!agent} onClick={() => {setAgent(false); setSearch(null);}}>
+            <MessageCircleQuestion size={16}/>Chat</button>
+          <button type="button" disabled={busy || !table} aria-pressed={agent} onClick={() => {setAgent(true); setSearch(null);}}>
+            <ListChecks size={17}/>Agent</button>
+        </div>}
         <div className="help-share">
           <button type="button" disabled={busy} title={file ? 'Remove attachment' : 'Attach or paste an image, CSV, TSV, XLSX or PDF'}
             onClick={() => file ? setFile(null) : picker.current?.click()}>
             {file ? <><X size={16}/>{file.name}</> : <><Paperclip size={16}/>Attach file</>}</button>
           <input hidden type="file" accept=".csv,.tsv,.xlsx,.pdf,image/jpeg,image/png,image/webp" ref={picker}
-            onChange={e => { const selected = e.target.files?.[0]; if (selected) setFile(selected); e.target.value = ''; }}/>
+            onChange={e => { const selected = e.target.files?.[0]; if (selected && isTable(selected)) setAgent(false); if (selected) setFile(selected); e.target.value = ''; }}/>
           {table && <label><input type="checkbox" disabled={busy || web}
             checked={share && !web} onChange={e => {
               setShare(e.target.checked);
               if (turns.length) record(sid, turns, e.target.checked);
             }}/>Use current table</label>}
-          {!file && <button type="button" disabled={busy} title="Search the web without sharing your table"
+          {!file && !activeAgent && <button type="button" disabled={busy} title="Search the web without sharing your table"
             aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
-        <small>{web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
+        <small>{activeAgent ? !share ? 'Enable Use current table for Agent Mode.' :
+          'OpenAI receives chat, table, attachments and settings. Plot edits apply directly. Table edits require approval.' :
+          web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
           ['local', 'undo', 'redo'].includes(intent) && !file && draft ? 'Handled in FigureCheck.' :
           'For edits and extra help, OpenAI receives your question' +
           (turns.length ? ', chat history' : '') + (table && share ? ', full table' : '') +
           (file ? ', attached file' : '') + (table ? ' and plot settings' : '') + '. No upload until you send.'}</small>
-        {busy && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
+        {!!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <form onSubmit={event => { event.preventDefault(); ask(draft); }}>
-        <input type="text" ref={input} aria-label="Ask FigureCheck" placeholder="Ask about FigureCheck..."
+        <input type="text" ref={input} aria-label="Ask FigureCheck" placeholder={activeAgent ? "Describe a task..." : "Ask about FigureCheck..."}
           value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={500} autoComplete="off"/>
-        <button type="submit" aria-label="Send question" title="Send" disabled={busy || !draft.trim()}><ArrowUp size={22}/></button>
+        <button type="submit" aria-label="Send question" title="Send" disabled={busy || !draft.trim() || (activeAgent && !share)}><ArrowUp size={22}/></button>
       </form>
       <div className="help-footer">
         <a href="/tutorial" target="_blank" rel="noopener noreferrer"><BookOpen size={15} aria-hidden/>All tutorials</a>
