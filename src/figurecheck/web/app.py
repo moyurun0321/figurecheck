@@ -54,6 +54,7 @@ from figurecheck.core.statistics import (
     gradient_uncertainty,
 )
 from figurecheck.desktop.translations import LANGUAGES, translate
+from figurecheck.web.lessons import MEDIA_PATH, media_response
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.science_guides import (
     render_about_page,
@@ -2381,11 +2382,30 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
 class FigureCheckHandler(BaseHTTPRequestHandler):
     server_version = f"FigureCheckWeb/{WEB_VERSION}"
 
+    def _send_lesson(self, path: str) -> None:
+        result = media_response(path, self.headers.get("Range", ""))
+        self.send_response(result.status)
+        for key, value in result.headers.items():
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command == "GET":
+            for block in result.chunks():
+                self.wfile.write(block)
+
+    def do_HEAD(self) -> None:
+        path = urlparse(self.path).path
+        if path.startswith(MEDIA_PATH):
+            self._send_lesson(path)
+        else:
+            self.send_error(HTTPStatus.NOT_IMPLEMENTED)
+
     def do_GET(self) -> None:
         try:
             parsed = urlparse(self.path)
             query = parse_qs(parsed.query, keep_blank_values=True)
-            if parsed.path == "/plot":
+            if parsed.path.startswith(MEDIA_PATH):
+                self._send_lesson(parsed.path)
+            elif parsed.path == "/plot":
                 self._handle_plot(query, download=False)
             elif parsed.path == "/download":
                 self._handle_plot(query, download=True)

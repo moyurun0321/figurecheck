@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 import pandas as pd
 
 from figurecheck.web.app import SESSIONS, _pack_rows, _sheet_rows
+from figurecheck.web.lessons import LESSONS, MEDIA_PATH
 from figurecheck.web.science_guides import science_guide_slugs, science_image_paths
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_practice, tutorial_slugs
 from figurecheck.web.tools import tool_slugs
@@ -20,6 +21,7 @@ def _request(
     method: str = "GET",
     body: bytes = b"",
     content_type: str = "application/x-www-form-urlencoded",
+    byte_range: str = "",
 ):
     captured: dict[str, object] = {}
 
@@ -34,10 +36,64 @@ def _request(
         "QUERY_STRING": query,
         "CONTENT_LENGTH": str(len(body)),
         "CONTENT_TYPE": content_type,
+        "HTTP_RANGE": byte_range,
         "wsgi.input": BytesIO(body),
     }
     payload = b"".join(application(environ, start_response))
     return str(captured["status"]), captured["headers"], payload
+
+
+def test_tutorial_media_and_chapters_match_each_guide():
+    index = _request("/tutorial")[2].decode()
+    sitemap = ET.fromstring(_request("/sitemap.xml")[2])
+    videos = sitemap.findall(".//{http://www.google.com/schemas/sitemap-video/1.1}content_loc")
+    assert {video.text for video in videos} == {
+        f"https://figurecheck.app{MEDIA_PATH}{slug}.mp4" for slug in tutorial_slugs()
+    }
+    assert set(LESSONS) == set(tutorial_slugs())
+    assert "<video" not in index
+    for slug in tutorial_slugs():
+        assert f'href="/tutorial/{slug}#watch"' in index
+        html = _request(f"/tutorial/{slug}")[2].decode()
+        assert html.count("<video ") == 1 and 'preload="none" playsinline' in html
+        assert f'poster="{MEDIA_PATH}{slug}.jpg" src="{MEDIA_PATH}{slug}.mp4"' in html
+        assert '"@type":"VideoObject"' in html
+        assert 'Video transcript' in html
+        for second in (0, 7, 14, 21):
+            assert f'data-seek="{second}"' in html
+        status, headers, poster = _request(f"{MEDIA_PATH}{slug}.jpg")
+        assert status == "200 OK" and headers["Content-Type"] == "image/jpeg"
+        assert poster.startswith(b"\xff\xd8")
+        status, headers, movie = _request(f"{MEDIA_PATH}{slug}.mp4", byte_range="bytes=0-31")
+        assert status.startswith("206") and headers["Content-Type"] == "video/mp4"
+        assert movie[4:8] == b"ftyp"
+
+
+def test_video_seek_head_and_missing_media():
+    path = MEDIA_PATH + "getting-started.mp4"
+    status, headers, movie = _request(path)
+    assert status == "200 OK" and headers["Accept-Ranges"] == "bytes"
+    size = len(movie)
+    assert size == int(headers["Content-Length"]) > 10000
+    status, headers, body = _request(path, method="HEAD")
+    assert status == "200 OK" and int(headers["Content-Length"]) == size and not body
+    for header, start, end in [
+        ("bytes=0-1", 0, 1),
+        ("bytes=23-65560", 23, 65560),
+        ("bytes=-7", size - 7, size - 1),
+        (f"bytes={size - 5}-", size - 5, size - 1),
+        (f"bytes={size - 5}-{size + 2}", size - 5, size - 1),
+    ]:
+        status, headers, part = _request(path, byte_range=header)
+        assert status.startswith("206") and part == movie[start:end + 1]
+        assert headers["Content-Range"] == f"bytes {start}-{end}/{size}"
+        assert int(headers["Content-Length"]) == len(part)
+    for header in (f"bytes={size}-", "bytes=10-3", "bytes=-0"):
+        status, headers, part = _request(path, byte_range=header)
+        assert status.startswith("416") and headers["Content-Range"] == f"bytes */{size}"
+        assert not part
+    for name in ("../getting-started.mp4", "index.json", "unknown.mp4", "getting-started.py"):
+        assert _request(MEDIA_PATH + name)[0].startswith("404")
 
 
 def test_production_health_check_reports_release_metadata():
@@ -47,8 +103,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.7.0",
-        "build": "20261212-183051",
+        "version": "1.8.0",
+        "build": "20261212-195010",
     }
 
 
@@ -319,7 +375,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.7.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.8.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -545,7 +601,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.7.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.8.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

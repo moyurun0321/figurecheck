@@ -1,0 +1,569 @@
+{
+  "getting-started": {
+    "title": "Your first plot",
+    "steps": [
+      {
+        "name": "Start in Simple",
+        "text": "Choose Start with blank table or open the example below."
+      },
+      {
+        "name": "Enter pairs",
+        "text": "In Data table, put time in A and one measurement per row in B."
+      },
+      {
+        "name": "Make a chart",
+        "text": "Select A and B, then choose Make chart above the table."
+      },
+      {
+        "name": "Check the axes",
+        "text": "Time runs across the bottom. Each dot represents one row."
+      }
+    ]
+  },
+  "csv-to-scatter-plot": {
+    "title": "Plot a CSV file",
+    "steps": [
+      {
+        "name": "Choose your CSV",
+        "text": "Choose a CSV with one header row and a name for each column."
+      },
+      {
+        "name": "Open the file",
+        "text": "Select Open data file. Check the rows in Data table."
+      },
+      {
+        "name": "Set X and Y",
+        "text": "In Data, use Time (s) for X and Measurement for Y."
+      },
+      {
+        "name": "Choose Scatter",
+        "text": "In Graph, set Type to Scatter to see the individual readings."
+      }
+    ]
+  },
+  "data-and-series": {
+    "title": "Split a series",
+    "steps": [
+      {
+        "name": "Use Pro mode",
+        "text": "Choose Pro on the start screen or switch in Settings."
+      },
+      {
+        "name": "Find your labels",
+        "text": "Here the Group column identifies Control and Treatment."
+      },
+      {
+        "name": "Split the data",
+        "text": "Under Data, find Series. Set Split by to Group."
+      },
+      {
+        "name": "Read the legend",
+        "text": "Control and Treatment now have separate colors on the same axes."
+      }
+    ]
+  },
+  "spreadsheet-editing": {
+    "title": "Select and fill",
+    "steps": [
+      {
+        "name": "Start in A1",
+        "text": "Click a cell to edit it, or paste a block starting here."
+      },
+      {
+        "name": "Select a range",
+        "text": "Drag from A1 to B8 to select both columns of readings."
+      },
+      {
+        "name": "Extend a series",
+        "text": "Select A1 and A2. Drag the blue corner down to extend the 1, 2 pattern."
+      },
+      {
+        "name": "Plot the range",
+        "text": "Select the values you want, then choose Make chart."
+      }
+    ]
+  },
+  "spreadsheet-formulas": {
+    "title": "Average a column",
+    "steps": [
+      {
+        "name": "Find the range",
+        "text": "The eight measurements run from B1 through B8."
+      },
+      {
+        "name": "Pick an empty cell",
+        "text": "Use E1 so the formula will not replace any measurements."
+      },
+      {
+        "name": "Enter the formula",
+        "text": "Type =AVERAGE(B1:B8) and press Enter. The colon includes both ends."
+      },
+      {
+        "name": "Check the result",
+        "text": "The eight values add to 72.6. Dividing by 8 gives 9.075."
+      }
+    ]
+  },
+  "better-graphs": {
+    "title": "Clean up a graph",
+    "steps": [
+      {
+        "name": "Open Review",
+        "text": "Read the flags. This graph may be missing a unit on its Y axis."
+      },
+      {
+        "name": "Name the quantity",
+        "text": "In Graph, include the measured quantity and its unit on each axis."
+      },
+      {
+        "name": "Trim the legend",
+        "text": "With one obvious series, turn off Show legend or rename Data."
+      },
+      {
+        "name": "Check the size",
+        "text": "Set the final width and height, then check that labels are readable."
+      }
+    ]
+  },
+  "scatter-plot-vs-line-graph": {
+    "title": "Points or lines?",
+    "steps": [
+      {
+        "name": "Start with dots",
+        "text": "Set Graph type to Scatter. Each dot is a measured pair."
+      },
+      {
+        "name": "Look at the gaps",
+        "text": "No readings were taken between the integer times in this example."
+      },
+      {
+        "name": "Try Line",
+        "text": "Switch Type to Line when the order of observations matters."
+      },
+      {
+        "name": "Read the segments",
+        "text": "Lines connect samples. They are not additional measurements or a fitted model."
+      }
+    ]
+  },
+  "scientific-axis-labels-and-units": {
+    "title": "Label your axes",
+    "steps": [
+      {
+        "name": "Find the warning",
+        "text": "Open Review and check whether a unit is missing."
+      },
+      {
+        "name": "Name X",
+        "text": "Open Graph. For time recorded in seconds, enter Time (s)."
+      },
+      {
+        "name": "Name Y",
+        "text": "If the readings are distances in meters, use Distance (m)."
+      },
+      {
+        "name": "Verify the axes",
+        "text": "Compare both labels with your source. Changing a label does not convert a value."
+      }
+    ]
+  },
+  "scatter-plots-and-error-bars": {
+    "title": "Add error bars",
+    "steps": [
+      {
+        "name": "Prepare a column",
+        "text": "Use a nonnegative uncertainty for each Y value, in the same units as Y."
+      },
+      {
+        "name": "Select the column",
+        "text": "Under Data, set Y error bars to Uncertainty."
+      },
+      {
+        "name": "Read a bar",
+        "text": "The first value is 2.2. Its bar extends 0.35 above and below it."
+      },
+      {
+        "name": "State the meaning",
+        "text": "Report how you found the uncertainty. A bar is not automatically a confidence interval."
+      }
+    ]
+  },
+  "standard-deviation-vs-standard-error": {
+    "title": "SD or standard error?",
+    "steps": [
+      {
+        "name": "Show residual SD",
+        "text": "In Stats, open Outliers. Turn on the band for one residual SD."
+      },
+      {
+        "name": "Read the shading",
+        "text": "This band describes scatter around the fit, not uncertainty in the mean."
+      },
+      {
+        "name": "Compare repeats",
+        "text": "For 9 independent repeats with sample SD 3, divide 3 by the square root of 9 to get 1."
+      },
+      {
+        "name": "Plot your choice",
+        "text": "Calculate the right uncertainty for each mean, then select that column in Data."
+      }
+    ]
+  },
+  "uncertainty-calculations": {
+    "title": "Slope uncertainty",
+    "steps": [
+      {
+        "name": "Supply Y errors",
+        "text": "Choose the uncertainty column in Data. Use the units of your Y values."
+      },
+      {
+        "name": "Fit a straight line",
+        "text": "Open Fit and choose Linear for this trend."
+      },
+      {
+        "name": "Find the limits",
+        "text": "Open Stats in Pro mode. Under Overview, read the minimum and maximum slopes."
+      },
+      {
+        "name": "Take half the range",
+        "text": "Half the difference between the limiting slopes gives about 0.086 here."
+      }
+    ]
+  },
+  "ib-gradient-uncertainty": {
+    "title": "IB gradient limits",
+    "steps": [
+      {
+        "name": "Fit with error bars",
+        "text": "Use a Linear fit and a Y uncertainty column in the same units as the readings."
+      },
+      {
+        "name": "Show both limits",
+        "text": "In Stats, open Overview and turn on the maximum and minimum gradient lines."
+      },
+      {
+        "name": "Inspect each bar",
+        "text": "Both limits cross all included Y bars. If no line works, revisit the model or uncertainties."
+      },
+      {
+        "name": "Report your method",
+        "text": "Use half the slope range for this estimate. State that the calculation used Y errors only."
+      }
+    ]
+  },
+  "logarithmic-axes": {
+    "title": "Use a log scale",
+    "steps": [
+      {
+        "name": "Start on linear axes",
+        "text": "The signal spans 1 to 1,000. Small changes are hard to see near zero."
+      },
+      {
+        "name": "Check for zeros",
+        "text": "A log axis requires positive values. Inspect zero or negative readings before switching."
+      },
+      {
+        "name": "Enable Log y",
+        "text": "Open Graph. Under Axes and visibility, select Log y."
+      },
+      {
+        "name": "Read the ticks",
+        "text": "Equal vertical steps now show equal ratios. From 1 to 10 is the same height as 10 to 100."
+      }
+    ]
+  },
+  "publication-ready-figures": {
+    "title": "Before submission",
+    "steps": [
+      {
+        "name": "Review the figure",
+        "text": "Check each warning. Add missing units and inspect the fit before export."
+      },
+      {
+        "name": "Choose dimensions",
+        "text": "Use Graph to set the image width, height and font size for the final layout."
+      },
+      {
+        "name": "Choose a format",
+        "text": "In Settings, choose PDF for a vector figure or PNG for a fixed pixel size."
+      },
+      {
+        "name": "Inspect the file",
+        "text": "Export your figure. Open it at the size readers will see and check the labels."
+      }
+    ]
+  },
+  "fits-and-statistics": {
+    "title": "Fit a curve",
+    "steps": [
+      {
+        "name": "Pick a model",
+        "text": "In Fit, set Fit model to Polynomial for these curved measurements."
+      },
+      {
+        "name": "Start at degree 2",
+        "text": "A quadratic can describe one bend. Check how well it follows the data."
+      },
+      {
+        "name": "Show residuals",
+        "text": "Select Show residuals. Each value is the observation minus its fitted value."
+      },
+      {
+        "name": "Inspect the gap",
+        "text": "At X = 6 the reading sits well above the fit. Check the original record."
+      }
+    ]
+  },
+  "choosing-a-curve-fit": {
+    "title": "Compare two fits",
+    "steps": [
+      {
+        "name": "Start with Linear",
+        "text": "In Fit, choose Linear and turn on Show residuals."
+      },
+      {
+        "name": "Find the pattern",
+        "text": "Residuals tend to be higher at the ends and lower in the middle. Try a curve."
+      },
+      {
+        "name": "Try a quadratic",
+        "text": "Choose Polynomial with degree 2 and keep the same observations."
+      },
+      {
+        "name": "Compare the scales",
+        "text": "The broad bend is smaller. The large positive residual at X = 6 still needs attention."
+      }
+    ]
+  },
+  "interpreting-r-squared-and-correlation": {
+    "title": "Read fit quality",
+    "steps": [
+      {
+        "name": "Fit the curve",
+        "text": "Open Fit, choose Polynomial and enter 2 for the degree."
+      },
+      {
+        "name": "Read R squared",
+        "text": "Here R squared is about 0.98. The fit explains most of the observed variation."
+      },
+      {
+        "name": "Check the pairing",
+        "text": "Here Pearson r compares fitted and measured Y values. It is not a test of causation."
+      },
+      {
+        "name": "Look beyond scores",
+        "text": "Even with a high score, the point at X = 6 is far above the curve."
+      }
+    ]
+  },
+  "how-to-read-residual-plot": {
+    "title": "Read residuals",
+    "steps": [
+      {
+        "name": "Show residuals",
+        "text": "Use the checkbox in Fit to open the second plot."
+      },
+      {
+        "name": "Locate zero",
+        "text": "Zero means the measured value and fitted value are equal."
+      },
+      {
+        "name": "Check the sign",
+        "text": "At X = 6, the positive residual means the reading is above the curve."
+      },
+      {
+        "name": "Look for a pattern",
+        "text": "Switch to Linear. The dip in the middle suggests this line misses curvature."
+      }
+    ]
+  },
+  "outliers-and-data-cleaning": {
+    "title": "Check a possible outlier",
+    "steps": [
+      {
+        "name": "Check the baseline",
+        "text": "In Stats, use Selected fit model to compare points with the quadratic fit."
+      },
+      {
+        "name": "Choose a rule",
+        "text": "Open Outliers. Use Residual 1.5 IQR to flag unusually large or small residuals."
+      },
+      {
+        "name": "Show candidates",
+        "text": "Turn on highlighting. The point at X = 6 is flagged relative to this model."
+      },
+      {
+        "name": "Keep the evidence",
+        "text": "If justified, check the point and exclude it from the fit. The measurement stays visible."
+      }
+    ]
+  },
+  "comparing-two-groups": {
+    "title": "Compare two groups",
+    "steps": [
+      {
+        "name": "Separate the groups",
+        "text": "Use Pro mode. In Data, choose Group under Split by."
+      },
+      {
+        "name": "Check the colors",
+        "text": "Make sure Control and Treatment are both visible in the legend."
+      },
+      {
+        "name": "Choose A and B",
+        "text": "Open Stats, then Compare. Use Control for A and Treatment for B."
+      },
+      {
+        "name": "Read the effect",
+        "text": "Hedges' g is negative here because the mean of A is lower than the mean of B."
+      }
+    ]
+  },
+  "t-test-vs-mann-whitney": {
+    "title": "Choose a group test",
+    "steps": [
+      {
+        "name": "Select both groups",
+        "text": "In Pro, open Stats and Compare. Choose Control for A and Treatment for B."
+      },
+      {
+        "name": "Check the design",
+        "text": "Leave matching off for independent groups. Equal sample sizes do not make pairs."
+      },
+      {
+        "name": "Compare means",
+        "text": "Use Welch's test for a difference between means. It allows unequal variances."
+      },
+      {
+        "name": "Compare ranks",
+        "text": "Use Mann-Whitney to check which group tends to be higher. Read the rank effect too."
+      }
+    ]
+  },
+  "exporting": {
+    "title": "Export your work",
+    "steps": [
+      {
+        "name": "Open Settings",
+        "text": "Use the gear above the tools. Find the Export section."
+      },
+      {
+        "name": "Select PDF",
+        "text": "Choose PDF as the default image type, then use the back arrow."
+      },
+      {
+        "name": "Download the plot",
+        "text": "Open Export and select Export figure PDF. Check your browser downloads."
+      },
+      {
+        "name": "Get reusable files",
+        "text": "Export Python code to reproduce the plot. Pro also offers a statistics CSV."
+      }
+    ]
+  },
+  "saving-work": {
+    "title": "Save a project",
+    "steps": [
+      {
+        "name": "Open Saves",
+        "text": "Use Saves above the workspace to see local and cloud options."
+      },
+      {
+        "name": "Name the project",
+        "text": "Give the project a recognizable name, such as Trial 1."
+      },
+      {
+        "name": "Save now",
+        "text": "Choose Save now. Local saves stay in this browser. Sign in for cloud sync."
+      },
+      {
+        "name": "Resume later",
+        "text": "On the home screen, select Open saved work and choose your project."
+      }
+    ]
+  },
+  "cubic-spline-curve-fitting": {
+    "title": "Fit a cubic spline",
+    "steps": [
+      {
+        "name": "Choose Cubic spline",
+        "text": "Open Fit and select Cubic spline for a smooth curve with several regions."
+      },
+      {
+        "name": "Set the boundaries",
+        "text": "Enter 0, 2, 5, 8 in increasing order. The first and last values set the fitted span."
+      },
+      {
+        "name": "Inspect the joins",
+        "text": "The three regions form one smooth curve. A boundary need not lie on a data point."
+      },
+      {
+        "name": "Copy the function",
+        "text": "Use Copy fitted function to get the equation for each interval."
+      }
+    ]
+  },
+  "polynomial-regression-degree": {
+    "title": "Choose a degree",
+    "steps": [
+      {
+        "name": "Start at 2",
+        "text": "In Fit, choose Polynomial. Begin with the lowest plausible degree for a bend."
+      },
+      {
+        "name": "Read the residuals",
+        "text": "Notice the large positive value at X = 6 before adding complexity."
+      },
+      {
+        "name": "Change to 3",
+        "text": "Keep the observations fixed and change the polynomial degree to 3."
+      },
+      {
+        "name": "Check validation",
+        "text": "Inspect the fit check. A higher training score alone is not a reason to keep the extra term."
+      }
+    ]
+  },
+  "fourier-curve-fitting-periodic-data": {
+    "title": "Model a repeating signal",
+    "steps": [
+      {
+        "name": "Try one term",
+        "text": "In Fit, choose Fourier. Set Terms to 1 and enable residuals."
+      },
+      {
+        "name": "Count the cycles",
+        "text": "One cycle over the whole span misses the two peaks in these measurements."
+      },
+      {
+        "name": "Try two terms",
+        "text": "Change Terms to 2. This adds a component at twice the base frequency."
+      },
+      {
+        "name": "Check the new fit",
+        "text": "Both peaks are captured. Compare residual scales before adding more terms."
+      }
+    ]
+  },
+  "exponential-vs-power-law-fit": {
+    "title": "Exponential or power?",
+    "steps": [
+      {
+        "name": "Fit exponential data",
+        "text": "Select Exponential response for Y. In Fit, choose Exponential."
+      },
+      {
+        "name": "Look for ratios",
+        "text": "Equal steps in X give roughly equal factors in Y for this example."
+      },
+      {
+        "name": "Change the series",
+        "text": "Set Y to Power response. In Fit, choose Power for that series."
+      },
+      {
+        "name": "Check the residuals",
+        "text": "Here the fitted curve misses both ends. A model name alone does not guarantee a good fit."
+      }
+    ]
+  }
+}

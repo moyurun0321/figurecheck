@@ -43,6 +43,7 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
+from figurecheck.web.lessons import MEDIA_PATH, media_response
 from figurecheck.web.projects import serialize_web_project
 from figurecheck.web.science_guides import (
     render_about_page,
@@ -475,6 +476,11 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
 def application(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     method = environ.get("REQUEST_METHOD", "GET").upper()
     try:
+        path = environ.get("PATH_INFO", "/")
+        if method in {"GET", "HEAD"} and path.startswith(MEDIA_PATH):
+            result = media_response(path, environ.get("HTTP_RANGE", ""))
+            start_response(f"{result.status.value} {result.status.phrase}", list(result.headers.items()))
+            return [] if method == "HEAD" else result.chunks()
         if method == "GET":
             return _get(environ, start_response)
         if method == "POST":

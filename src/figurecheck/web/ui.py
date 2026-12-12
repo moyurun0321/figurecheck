@@ -35,6 +35,62 @@ html[data-theme="dark"]{--bg:#101720;--surface:#18222e;--text:#edf4fb;--muted:#a
 @media(max-width:760px){.tutorial-layout,.public-grid{grid-template-columns:1fr}.tutorial-nav{position:static;max-height:none}.tutorial-header-inner,.public-header{align-items:flex-start;flex-wrap:wrap}.tutorial-header-actions,.public-actions{margin-left:0}.tutorial-practice,.tutorial-next,.tutorial-cta{align-items:flex-start;flex-direction:column}.public-actions{width:100%}.public-actions .button{flex:1 1 auto}.section-heading{align-items:flex-start;flex-direction:column;gap:2px}}
 """
 
+PUBLIC_CSS += """
+.tutorial-hub-grid .tutorial-card { padding: 0; overflow: hidden; }
+.tutorial-card[hidden], .tutorial-hub-section[hidden], .lesson-chapters[hidden] { display: none; }
+.lesson-guide { display: block; padding: 16px; text-decoration: none; }
+.lesson-guide:hover strong { text-decoration: underline; }
+.lesson-poster { display: block; position: relative; background: #0753ea; }
+.lesson-poster img { display: block; width: 100%; height: auto; aspect-ratio: 16/9; }
+.lesson-poster span {
+    position: absolute; right: 9px; bottom: 9px; display: flex; align-items: center;
+    gap: 7px; background: #071834e6; border-radius: 5px; color: white;
+    padding: 4px 8px; font-size: 13px; font-weight: 600;
+}
+.lesson-poster span::before {
+    content: ""; border: 5px solid transparent; border-left: 8px solid currentColor; border-right: 0;
+}
+.lesson-poster:focus-visible, .lesson-guide:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px; }
+"""
+
+LESSON_CSS = """
+.lesson { margin: 22px 0; scroll-margin-top: 18px; }
+.lesson video { display: block; width: 100%; height: auto; aspect-ratio: 16/9; background: #071834; border-radius: 8px; }
+.lesson .lesson-instruction { display: none; }
+.lesson-chapters { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 6px; margin-top: 10px; }
+.lesson-chapters button {
+    display: block; font: inherit; font-size: 14px; font-weight: 600; text-align: left;
+    color: var(--text); background: transparent; border: 0; border-top: 3px solid var(--line);
+    padding: 8px 10px; cursor: pointer; overflow-wrap: anywhere; line-height: 1.35;
+}
+.lesson-chapters button span { display: block; color: var(--muted); font-size: 13px; margin-bottom: 2px; }
+.lesson-chapters button:hover, .lesson-chapters button[aria-current] {
+    background: var(--blue-soft); color: var(--blue); border-color: var(--blue);
+}
+.lesson-links { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 14px; }
+.lesson-links > a { flex-shrink: 0; }
+.lesson-links summary { cursor: pointer; font-weight: 600; }
+.lesson-links li { margin-bottom: 8px; }
+@media(max-width:760px) {
+    .lesson .lesson-instruction:not([hidden]) { display: block; margin: 12px 0; min-height: 4.5em; line-height: 1.5; font-size: 16px; }
+    .lesson-chapters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .lesson-links { flex-wrap: wrap; }
+    .tutorial-content .tutorial-practice { flex-direction: column; }
+}
+"""
+
+
+PUBLIC_CSS += """
+@media(max-width:760px) {
+    .tutorial-layout .tutorial-nav { grid-row: 2; }
+    main.tutorial-page { padding: 14px; }
+    .tutorial-page .tutorial-header-actions .button { font-size: 13px; min-height: 40px; padding: 6px 10px; }
+    .tutorial-page .tutorial-header-actions { gap: 6px; }
+    .tutorial-layout .tutorial-content > h1 { font-size: 27px; }
+    .tutorial-page .tutorial-lead { font-size: 16px; }
+}
+"""
+
 PUBLIC_JS = r"""
 document.addEventListener("click",function(event){var target=event.target.closest("[data-analytics-event]");if(!target||typeof window.gtag!=="function")return;window.gtag("event",target.dataset.analyticsEvent,{event_category:"engagement",event_label:target.dataset.analyticsLabel||location.pathname});});
 var scienceSearch=document.getElementById("science-search");if(scienceSearch){scienceSearch.addEventListener("input",function(){var query=scienceSearch.value.trim().toLowerCase(),visible=0;document.querySelectorAll("[data-guide-card]").forEach(function(card){var match=!query||(card.dataset.search||"").includes(query);card.hidden=!match;if(match)visible+=1;});document.querySelectorAll(".science-category").forEach(function(section){section.hidden=!section.querySelector("[data-guide-card]:not([hidden])");});var status=document.getElementById("science-search-status");if(status)status.textContent=query?(visible+" guide"+(visible===1?"":"s")+" found"):"";});}
@@ -3330,6 +3386,8 @@ def page(
         metadata.append(f'  <script type="application/ld+json">{encoded}</script>')
     metadata_html = "\n".join(metadata)
     styles = PUBLIC_CSS + GLASS_CSS if lightweight else APP_CSS + PERSISTENCE_CSS + GLASS_CSS + SHEET_CSS + PHONE_CSS
+    if lightweight and canonical_path and canonical_path.startswith("/tutorial/"):
+        styles += LESSON_CSS
     persistence_head = "" if lightweight else persistence_head_html()
     if lightweight:
         footer = f"<script>{PUBLIC_JS}</script>"

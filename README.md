@@ -1,4 +1,4 @@
-# FigureCheck v1.7.0
+# FigureCheck v1.8.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -107,9 +107,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.7.0-windows\FigureCheck.exe
-output\FigureCheck-v1.7.0-windows.zip
-output\FigureCheck-v1.7.0-windows.zip.sha256.txt
+output\FigureCheck-v1.8.0-windows\FigureCheck.exe
+output\FigureCheck-v1.8.0-windows.zip
+output\FigureCheck-v1.8.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -147,7 +147,7 @@ ruff check src tests
 
 ## Publish the web app
 
-The public web build keeps the FigureCheck v1.7.0 interface and runs behind
+The public web build keeps the FigureCheck v1.8.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
@@ -162,8 +162,10 @@ cross-device saves.
 
 The learning centre begins at `https://figurecheck.app/tutorial` and links to focused data,
 spreadsheet editing, formulas, graph design, error-bar, logarithmic-axis, fitting, outlier,
-statistics, export, publication, and saving guides. Public guide images use stable descriptive URLs and are listed
-in the image-aware sitemap.
+statistics, export, publication, and saving guides. Each guide includes a self-hosted video,
+four seekable steps, a transcript, and an editable practice dataset. The MP4s, JPEG posters,
+and step descriptions live in `src/figurecheck/web/static/lessons/`. The browser does not
+need to fetch any MP4s to browse the index. The sitemap lists guide images and videos.
 
 The science learning centre at `https://figurecheck.app/science` adds sourced, worked guides
 for measurement uncertainty, experimental design, data analysis, and scientific writing. Its

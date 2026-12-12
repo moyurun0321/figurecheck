@@ -5,6 +5,7 @@ from html import escape
 from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
+from figurecheck.web.lessons import LESSONS, MEDIA_PATH, duration, video_metadata, video_player
 from figurecheck.web.ui import build_label, page
 
 
@@ -1718,6 +1719,13 @@ TUTORIAL_SEARCH_JS = """<script>
   if (!input || !status || !empty) return;
   const cards = Array.from(document.querySelectorAll("[data-tutorial-card]"));
   const sections = Array.from(document.querySelectorAll("[data-tutorial-section]"));
+  for (const card of cards) {
+    const topic = card.closest("section").querySelector("h2").textContent;
+    const labels = Array.from(card.querySelectorAll(".lesson-guide > *"), node => node.textContent);
+    const video = card.querySelector(".lesson-poster");
+    card.dataset.search = [topic, ...labels, card.dataset.search,
+      video ? "video " + video.getAttribute("aria-label") : ""].join(" ").toLowerCase();
+  }
   function filterTutorials() {
     const query = input.value.trim().toLowerCase();
     let visible = 0;
@@ -1807,6 +1815,26 @@ def load_example_image(filename: str) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
 
 
+def _tutorial_card(item: Tutorial) -> str:
+    url = f"/tutorial/{escape(item.slug, quote=True)}"
+    search = item.search_terms
+    thumbnail = ""
+    if item.slug in LESSONS:
+        thumbnail = (
+            f'<a class="lesson-poster" href="{url}#watch" aria-label="Watch {escape(LESSONS[item.slug]["title"])}">'
+            f'<img loading="lazy" decoding="async" width="960" height="540" alt="" '
+            f'src="{MEDIA_PATH}{item.slug}.jpg">'
+            f'<span>0:{duration(item.slug):02d}</span></a>'
+        )
+    return (
+        f'<div class="tutorial-card" data-tutorial-card data-search="{escape(search.lower())}">'
+        f'{thumbnail}<a class="lesson-guide" href="{url}">'
+        f'<span class="tutorial-card-kicker">{escape(item.eyebrow)}</span>'
+        f"<strong>{escape(item.title)}</strong>"
+        f'<span class="tutorial-card-description">{escape(item.lead)}</span></a></div>'
+    )
+
+
 def render_tutorial_index() -> bytes:
     section_navigation = "".join(
         f'<a href="#section-{escape(section.slug, quote=True)}">{escape(section.title)}</a>'
@@ -1814,15 +1842,7 @@ def render_tutorial_index() -> bytes:
     )
     sections: list[str] = []
     for section in TUTORIAL_SECTIONS:
-        cards = "".join(
-            f'<a class="tutorial-card" data-tutorial-card '
-            f'data-search="{escape(f"{section.title} {item.eyebrow} {item.title} {item.lead} {item.search_terms}".lower(), quote=True)}" '
-            f'href="/tutorial/{escape(item.slug, quote=True)}">'
-            f'<span class="tutorial-card-kicker">{escape(item.eyebrow)}</span>'
-            f"<strong>{escape(item.title)}</strong>"
-            f'<span class="tutorial-card-description">{escape(item.lead)}</span></a>'
-            for item in _section_tutorials(section)
-        )
+        cards = "".join(_tutorial_card(item) for item in _section_tutorials(section))
         sections.append(
             f'<section class="tutorial-hub-section" id="section-{escape(section.slug, quote=True)}" '
             f'data-tutorial-section><div class="tutorial-hub-section-heading">'
@@ -1849,7 +1869,7 @@ def render_tutorial_index() -> bytes:
         <article class="tutorial-content">
           <p class="tutorial-eyebrow">FigureCheck learning centre</p>
           <h1>Scientific plotting tutorials and practical guides</h1>
-          <p class="tutorial-lead">Learn how to prepare data, choose an honest graph, fit curves, compare groups, review outliers, and export reproducible scientific figures.</p>
+          <p class="tutorial-lead">Watch a short video, then try the same example in FigureCheck. Each guide includes a practice dataset and a written walkthrough.</p>
           <div class="tutorial-search" role="search">
             <label for="tutorial-search">Find a tutorial</label>
             <input id="tutorial-search" type="search" placeholder="Search by topic, such as uncertainty or outliers" autocomplete="off">
@@ -1973,6 +1993,8 @@ def render_tutorial_page(slug: str) -> bytes | None:
     }
     if image_path:
         article_data["image"] = f"https://figurecheck.app{image_path}"
+    if slug in LESSONS:
+        article_data["video"] = video_metadata(slug)
     structured_data: dict[str, object] = {
         "@context": "https://schema.org",
         "@graph": [
@@ -2024,6 +2046,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
           <p class="tutorial-eyebrow">{escape(tutorial.eyebrow)}</p>
           <h1>{escape(tutorial.title)}</h1>
           <p class="tutorial-lead">{escape(tutorial.lead)}</p>
+          {video_player(slug)}
           {practice_html}
           {figure}
           {tutorial.content}
