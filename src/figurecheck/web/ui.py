@@ -2982,6 +2982,8 @@ APP_JS = r"""
         if (!search || !hits) return;
         const entries = [
             ["data", "#add-series", "Add series", "more y columns measurements plot"],
+            ["data", "[data-work-study=calculate]", "Process data", "trials means sd sem derivative velocity integral interpolation baseline normalize periodogram lomb-scargle phase bootstrap"],
+            ["data", "[data-work-study=history]", "Analysis history", "previous calculations linked measurements"],
             ["data", "[name=group_col]", "Group by column", "split series colors categories", "pro"],
             ["data", "[name=yerr_col]", "Error bars", "uncertainty"],
             ["data", "[name=x_transform]", "X and Y functions", "transform sin cos", "pro"],
@@ -3236,7 +3238,7 @@ APP_JS = r"""
                 const values = figureValues();
                 const settings = {};
                 for (const key of graphFields) {
-                    if (key === "guides" || key.endsWith("_transform") || key.endsWith("_calc_op")) continue;
+                    if (["guides","custom_regression","regression_method"].includes(key) || key.endsWith("_transform") || key.endsWith("_calc_op")) continue;
                     if (!share && (key.endsWith("_col") || key.endsWith("_label") || key === "title"
                         || key.includes("_range_") || key.startsWith("fit_point_") || key === "fit_slope")) continue;
                     const control = inputs(key)[0];
@@ -4046,6 +4048,7 @@ def page(
 <script src="/static/glass/updates.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/workbench.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/regression.js?v={__version__}" defer></script>
+<script src="/static/glass/workflow.js?v={__version__}" defer></script>
 <div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
   <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
 </div>

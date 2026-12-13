@@ -1875,9 +1875,10 @@ def tutorial_image_paths() -> dict[str, str]:
 
 
 def load_example_image(filename: str) -> bytes | None:
-    from figurecheck.web.labs import EXPERIMENTS
+    from figurecheck.web.labs import EXPERIMENTS, PRACTICE
     allowed = {tutorial.image_filename for tutorial in TUTORIALS if tutorial.image_filename}
     allowed.update(lab.image for lab in EXPERIMENTS)
+    allowed.update(f"process-{slug}.png" for slug in PRACTICE)
     if filename not in allowed or Path(filename).name != filename:
         return None
     path = Path(__file__).with_name("static") / "examples" / filename

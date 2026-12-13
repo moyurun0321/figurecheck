@@ -142,7 +142,7 @@
       show(result.series+' · Row '+result.row,result.xColumn+': '+number(result.x)+err(result.xUncertainty)+'\n'+result.yColumn+': '+number(result.y)+err(result.uncertainty)+extra);
       action('Show row',()=>{
         $('[data-workspace-tab=data]').click();
-        const target=form.querySelector('[data-sheet-row="'+(result.row-1)+'"]');
+        const target=form.querySelector('[data-sheet-row="'+(result.row-1)+'"]') || form.querySelectorAll(".linked-view tbody tr")[result.row-1];
         if (target) {target.scrollIntoView({block:'center'});target.focus();}
         else {show('Row '+result.row,'This row is beyond the editable preview. It is included in the original file.');}
       });
@@ -184,7 +184,7 @@
   }
   function trackGraph(img) {
     if (img.closest('.figure-frozen') || !img.naturalWidth || !img.closest('.workspace-page.active')) return;
-    if (!Array.from(form.querySelectorAll('[data-sheet-column="0"]')).some(el=>el.value.trim())) return;
+    if (!form.querySelector('.linked-view') && !Array.from(form.querySelectorAll('[data-sheet-column="0"]')).some(el=>el.value.trim())) return;
     window.figurecheckMetric('data_entered');
     window.figurecheckMetric('first_graph_generated');
     if($('[data-copy-fit]')?.dataset.copyFit) window.figurecheckMetric("fit_performed");

@@ -179,9 +179,28 @@ async function attachment(file: File) {
   return { kind: image ? (blob === file ? 'png' : 'jpeg') : kind, base64 };
 }
 
+export type Proposal = { title: string; changes: [string,string][] };
+export type Approve = (proposal: Proposal) => Promise<boolean>;
+
+function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
+  const changes: [string,string][] = [];
+  if (column) {
+    const { name, expression, source } = column.request;
+    changes.push(["Add column", name + " = " + expression + " (x = " + source + ")"]);
+  }
+  const labels: Record<string,string> = { y_cols:'Additional Y series', yerr_col:'Y error', x_col:'X', y_col:'Y',
+    visible_series:'Visible series', fit_model:'Fit', graph_type:'Graph type', force_fit_point:'Require point' };
+  for (const [key, value] of Object.entries(edits)) {
+    changes.push([labels[key] || key.replaceAll('_',' '), (Array.isArray(value) ? value.join(', ') : value) || 'Clear']);
+  }
+  return {title:'Review proposed changes',changes};
+}
+
 export async function askAssistant(mode: Exclude<Mode, 'local'>, question: string, turns: Turn[],
   local: Answer, file: File | null, share: boolean, sid: string | undefined,
-  intent: Exclude<Intent, 'local'>, signal: AbortSignal, progress?: (message: string) => void, preset?: Preset): Promise<Reply> {
+  intent: Exclude<Intent, 'local'>, signal: AbortSignal, progress?: (message: string) => void, preset?: Preset, approve?: Approve): Promise<Reply> {
+  const declined: Reply = {answer:'No changes applied.'};
+  const stale: Reply = {answer:'The workspace changed. Request a fresh proposal.'};
   const plot = window.figurecheckPlot;
   const web = intent === 'research';
   const current = sid && !web && !(file && isTable(file)) ? sid : undefined;
@@ -192,6 +211,10 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (intent === 'undo' || intent === 'redo') {
     if (!plot || !prepared || !plot.history()[intent]) return { answer: 'No graph changes to ' + intent + '.' };
     const column = intent === 'undo' ? plot.history().undoColumn : plot.history().redoColumn;
+    if (!await approve?.({title: intent === 'undo' ? 'Undo last change?' : 'Redo last change?',
+      changes: [['Graph settings',intent === 'undo' ? 'Restore previous settings' : 'Reapply settings'],
+        ...(column ? [[intent === 'undo' ? 'Remove column' : 'Restore column', column] as [string,string]] : [])]})) return declined;
+    if (signal.aborted || prepared.stamp !== plot.stamp()) return stale;
     await plot.apply(intent, prepared.revision, signal);
     if (column) return {answer: intent === 'undo' ? 'Restored the previous graph and removed ' + column + '.'
       : 'Restored ' + column + ' and its graph settings.', applied: true};
@@ -204,7 +227,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
     body: JSON.stringify({ mode, question, intent, preset, history: conversation(turns, web), ...(!web && {
       lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
-      settings: prepared && JSON.stringify(prepared.settings), state: intent === 'agent' ? prepared?.state : undefined,
+      settings: prepared && JSON.stringify(prepared.settings), state: share ? prepared?.state : undefined,
       startup: startup ? JSON.stringify(Object.fromEntries(['workspace_mode','language','theme'].map(k=>[k,startup.get(k)]))) : undefined,
     }) }),
   });
@@ -233,6 +256,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       return reply;
     }
     if (column || (report.edits && Object.keys(report.edits).length)) {
+      if (!await approve?.(previewEdits(report.edits ?? {},column))) return declined;
+      if (signal.aborted || prepared.stamp !== plot.stamp()) return stale;
       progress?.(column ? 'Checking the calculation and graph...' : 'Verifying the updated figure...');
       try {
         const result = await plot.apply(report.edits ?? {}, prepared.revision, signal, [], report.plotted, column);
@@ -264,6 +289,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   } else if (intent === 'plot' && data.edits && prepared && plot && !readOnlyQuestion(question)) {
     if (prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Ask for the edit again.'};
     try {
+      if (!await approve?.(previewEdits(data.edits))) return declined;
+      if (signal.aborted || prepared.stamp !== plot.stamp()) return stale;
       await plot.apply(data.edits, prepared.revision, signal);
       reply.applied = true;
       reply.outcome = 'Applied settings: ' + JSON.stringify(data.edits);
@@ -279,8 +306,11 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       return {answer: 'The workspace changed. Ask for the graph again.'};
     }
     if (!signal.aborted && (!plot || await plot.prepare(false))) {
-      reply.graph = data.graph;
       const { source, title, rows, domain } = data.graph;
+      if (!await approve?.({title:'Open a new graph?',changes:[['Source',source],['Graph',title],['Rows',String(rows)],
+        ['Axes',String(data.graph.x || 'x')+' / '+String(data.graph.y || 'y')]]})) return declined;
+      if (signal.aborted || (prepared && prepared.stamp !== plot?.stamp())) return stale;
+      reply.graph = data.graph;
       reply.outcome = source + ': ' + title + (domain ? ' (x = ' + domain.join(' to ') + ')' : '') + ', ' + rows + ' rows.';
     }
   }

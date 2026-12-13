@@ -5,7 +5,7 @@ from html import escape
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web.ui import build_label, page
-from figurecheck.web.labs import LABS, EXPERIMENTS, lab_table
+from figurecheck.web.labs import LABS, EXPERIMENTS, PRACTICE, lab_table
 
 
 @dataclass(frozen=True)
@@ -249,6 +249,92 @@ def _lab_guide(lab):
     )
 
 
+def _activity(slug, title, question, answer, sections, worked, mistakes, alt, sources, related):
+    return ScienceGuide(
+        slug=slug, title=title, category="Working with measurements", description=question, answer=answer,
+        sections=sections, example_title=PRACTICE[slug][1], example=worked, mistakes=mistakes,
+        practice_slug=slug, practice_label="Try the calculation", image=f"process-{slug}.png",
+        image_alt=alt, sources=sources, related=related,
+    )
+
+
+PROCESSING_GUIDES = (
+    _activity("position-velocity-displacement", "From position to velocity and back",
+        "How do you get velocity from a table of positions, and why does integrating it not recover the starting point?",
+        "Velocity is the local slope of position against time. Signed area under the velocity curve gives a change in position. Add the initial position separately to get an absolute position.",
+        (("Put the measurements in time order", "The simulated object falls downward, which we define as positive. Choose time in seconds and downward position in meters. If two positions were recorded at the same time, check whether they are repeats before averaging them. A slope needs a nonzero time difference."),
+         ("Estimate a local velocity", "Open Differentiate. With evenly spaced readings, the middle velocity uses the positions immediately before and after that time. With uneven time steps, the three-point formula adjusts the weights. There is no neighbor beyond either end, so the endpoints use one-sided differences."),
+         ("Recover the displacement", "Create the linked result. In Data, choose Process data again, then Cumulative integral. Keep time on X and velocity on Y. Each interval contributes its duration times the mean of the two endpoint velocities. Read the last row of the new table."),
+         ("Check the units and the noise", "Meters divided by seconds give m/s, then multiplying by seconds returns meters. A fixed position error has more influence on a slope over a short interval. Try changing just the position at 0.3 s and see which velocities move.")),
+        "At 0.3 s the velocity is (1.110 − 0.465) / (0.4 − 0.2) = 3.225 m/s. Integrating all eight velocity estimates gives 2.60875 m. Subtracting the first measured position from the last gives 2.814 − 0.200 = 2.614 m. The small difference comes from estimating slopes and areas from discrete samples.",
+        ("Calling displacement total distance when velocity changes sign.", "Adding the initial position twice, or mistaking a faster sampling rate for a more precise derivative."),
+        "Velocities calculated from eight simulated positions, including one-sided endpoint estimates",
+        (("NumPy: gradient on nonuniform grids", "https://numpy.org/doc/stable/reference/generated/numpy.gradient.html"),
+         ("SciPy: cumulative trapezoidal integration", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.cumulative_trapezoid.html")),
+        ("free-fall-acceleration", "interpolating-measurements")),
+    _activity("interpolating-measurements", "Read a value between measurements",
+        "A thermometer logged at two and five minutes. Can you compare its readings to a second sensor at three minutes?",
+        "Use interpolation only inside the measured interval. An interpolated temperature is an estimate, not another observation. Keep the original sampling times so you can see which estimates bridge a long gap.",
+        (("Start with the straight segment", "Find the observations immediately before and after the target time. Divide the elapsed time since the first reading by the time between them. Apply that fraction to the measured change in temperature."),
+         ("Choose the new time grid", "Open Interpolate and use Linear. The activity requests 19 positions including both endpoints, so the output runs from 0 to 18 minutes at one-minute intervals. With a second data logger, choose its numeric time column under New X positions instead."),
+         ("Compare two assumptions", "Select Shape-preserving cubic to fit smoothly between neighboring temperatures without adding local overshoots to monotone data. Compare the estimate at minute three with the straight segment. A smoother line does not tell you what happened in a long gap.")),
+        "At 2 min the temperature was 68 °C. At 5 min it was 56 °C. Minute 3 is one third of the way along, so the linear estimate is 68 + (56 − 68) / 3 = 64 °C. A value at 20 min would be an extrapolation; FigureCheck rejects it in this operation.",
+        ("Counting all 19 positions as independent temperature measurements.", "Combining a time column in seconds with a target column in minutes."),
+        "Six simulated temperature measurements and linear estimates at one-minute intervals",
+        (("NumPy: piecewise linear interpolation", "https://numpy.org/doc/stable/reference/generated/numpy.interp.html"),
+         ("SciPy: shape-preserving PCHIP", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html")),
+        ("position-velocity-displacement", "linearizing-experimental-data")),
+    _activity("baseline-correction-normalization", "Subtract a baseline before normalizing a spectrum",
+        "Two spectra have different offsets and peak heights. What can you compare after scaling them?",
+        "Subtract a defensible background to correct an additive offset. Divide by a scale to compare shape. Keep the original readings for any conclusion about absolute intensity or concentration.",
+        (("Identify a blank region", "In the simulated spectrum there is no absorption band between 400 and 440 nm. Use the mean there as a constant background. In an experiment, verify that choice using a blank or independent knowledge of the spectrum. The lowest observed point may be noise."),
+         ("Subtract before dividing", "Open Subtract baseline with the interval 400 to 440 nm. Create the linked table. Process that table with Normalize and select Divide by absolute peak. The resulting dimensionless curve preserves the sign of each corrected measurement."),
+         ("Test the assumption", "Move the upper baseline limit to 520 nm and preview again. Part of the peak now enters the estimated background. If your background changes with wavelength, a single offset cannot correct it. Keep small negative residuals visible.")),
+        "The three blank-region readings average (0.021 + 0.020 + 0.019) / 3 = 0.020. At 560 nm, 0.721 − 0.020 = 0.701. This is the corrected maximum. At 500 nm the normalized value is (0.220 − 0.020) / 0.701 ≈ 0.285. The absolute absorbance scale has now been removed.",
+        ("Comparing concentrations from spectra scaled to their own peaks.", "Assuming a flat baseline without checking the blank."),
+        "Simulated absorbance before and after subtraction of a constant baseline",
+        (("IUPAC: Beer–Lambert law", "https://goldbook.iupac.org/terms/view/B00626"),
+         ("scikit-learn: effect of min–max scaling and outliers", "https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.MinMaxScaler.html")),
+        ("beer-lambert-calibration", "accuracy-vs-precision-random-systematic-error")),
+    _activity("lomb-scargle-phase-folding", "Find a period in unevenly sampled data",
+        "Can you see a repeating pattern when cloudy nights leave gaps in a light curve?",
+        "A Lomb–Scargle periodogram compares sinusoidal models across frequencies at the actual observation times. A large peak identifies a candidate. Check that candidate by folding the measured brightness, not the power spectrum, over one cycle.",
+        (("Choose a physical search range", "These 90 simulated flux measurements span roughly six weeks. Start with periods from 2 to 8 days. The program tests 1,000 equally spaced frequencies from 1/8 to 1/2 cycles per day. A fitted offset at every frequency accounts for the nonzero mean brightness."),
+         ("Read the reciprocal", "The plot uses frequency, not period, on the horizontal axis. Inspect the Period column or read the strongest candidate in the preview. A peak right at a search boundary is a reason to revisit the limits. Adding grid points refines the search, not the duration of the record."),
+         ("Fold the original data", "After creating the spectrum, choose Back to measurements. Select Process data, then Fold by period. Enter 3.695 for the period and 0 for the epoch. Phase is the fractional part of (time − epoch) / period. Each measurement keeps its brightness, but repeated cycles now share the horizontal axis."),
+         ("Try to break the pattern", "Repeat with a period of 3.4 days. The observations disperse because the phase error builds over many cycles. Also try twice the candidate. Sampling aliases and multiple peaks per cycle can leave more than one plausible period.")),
+        "The simulated input has a 3.7-day cycle plus noise. The highest power occurs near 0.27065 cycles per day, or 3.695 days. That difference is not an uncertainty estimate. This search does not calculate a false-alarm probability or establish that a real object varies periodically.",
+        ("Folding the frequency and power columns instead of the original times and brightness.", "Interpreting normalized power as the probability that a signal is real."),
+        "Lomb–Scargle power and the same simulated star observations folded at the candidate period",
+        (("Astropy: frequency grids, aliases and false alarms", "https://docs.astropy.org/en/stable/timeseries/lombscargle.html"),
+         ("SciPy: generalized Lomb–Scargle with floating mean", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.lombscargle.html")),
+        ("cepheid-period-luminosity", "interpolating-measurements")),
+    _activity("bootstrap-a-slope", "Bootstrap a slope without separating X and Y",
+        "How much does the slope of a mass–length graph change if the measured specimens change?",
+        "Resample complete observations, including both coordinates. Fit a line to each new sample and inspect the spread of the slopes. This pairs bootstrap assumes the measured units are independent and representative.",
+        (("Define the sampling unit", "Each row represents one simulated piece of wire with length in centimeters and mass in grams. This example samples pieces with varying lengths. Repeated readings from one piece are not independent specimens. Fixed design points can call for a different resampling method."),
+         ("Sample with replacement", "Open Bootstrap slope and intercept. In each draw, the program selects 12 complete rows with replacement and fits an ordinary line with an intercept. Some rows appear more than once; others are absent. A sample with no variation in X has no slope and is counted as invalid."),
+         ("Interpret the spread", "The new table has a slope and intercept for each usable draw. Read their sample standard deviations and the central 95% percentile intervals in the preview. A cloud that leans downward means a larger fitted slope often goes with a smaller intercept. This is not a plot of wire mass.")),
+        "Using 2,000 draws and seed 1741, the slope SD is about 0.00821 g/cm. The 2.5th and 97.5th percentiles are about 0.375 and 0.408 g/cm. Keep the seed to reproduce the run, then vary it to check simulation variability. More draws do not create more independent specimens.",
+        ("Resampling length and mass separately, which destroys their association.", "Assuming this interval includes calibration bias or is exact with a small sample."),
+        "Paired bootstrap estimates of wire mass per unit length and intercept from simulated measurements",
+        (("SciPy: paired resampling and percentile intervals", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.bootstrap.html"),),
+        ("confidence-vs-prediction", "uncertainty-both-axes")),
+    _activity("repeated-trials-by-column", "Combine repeated trials into one point per X",
+        "You recorded three timings in separate columns. Which number becomes the point, and which becomes the error bar?",
+        "Plot the mean time at each length. Use the sample SD to show the spread of timings, or the standard error of the mean (SEM) to describe the precision of the mean for independent trials. Label the bars explicitly.",
+        (("Keep the quantities comparable", "Each column in this example is the time for ten complete pendulum swings in seconds. Use the length as X, Trial 1 as Y, and select the other two trial columns. Do not include a calculated average as another repeat."),
+         ("Read the counts", "Repeated trials pools the selected readings at exactly equal X. Missing or nonnumeric readings do not count. A group with one reading has a mean but no sample SD or SEM. If all trials are in one Y column, leave the other trial columns unchecked."),
+         ("Choose what the bars mean", "The linked plot starts with SEM when available. Change Y uncertainty to SD to show the spread instead. A shared stopwatch bias is not reduced by adding repeats. To plot the period of one swing, divide the mean time and its uncertainty by ten.")),
+        "At 0.50 m the readings are 14.10, 14.20 and 14.30 s. Their mean is 14.20 s. The sample variance is (0.10² + 0 + 0.10²) / 2 = 0.0100 s². The SD is 0.10 s; the SEM is 0.10 / √3 ≈ 0.058 s. The corresponding period is 1.420 s with SEM about 0.0058 s.",
+        ("Counting the ten swings in a single timing as ten independent trials.", "Mixing measurements of different quantities or rounding X until unrelated groups merge."),
+        "Simulated trial times at seven lengths with the mean and one standard error at each length",
+        (("SciPy: standard error of a mean", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.sem.html"),
+         ("NIST: uncertainty budgets", "https://www.itl.nist.gov/div898/handbook/mpc/section5/mpc56.htm")),
+        ("pendulum-gravity", "choosing-error-bars-sd-sem-confidence-interval")),
+)
+
+
 def _resistance_guide(slug, title, question, answer, sections, worked, mistake, sources):
     return ScienceGuide(
         slug=slug, title=title, category="Data analysis", description=question, answer=answer,
@@ -316,7 +402,7 @@ RESEARCH_GUIDES = (
 )
 
 
-GUIDES = tuple(_lab_guide(lab) for lab in EXPERIMENTS) + RESEARCH_GUIDES + GUIDES
+GUIDES = tuple(_lab_guide(lab) for lab in EXPERIMENTS) + PROCESSING_GUIDES + RESEARCH_GUIDES + GUIDES
 _BY_SLUG = {guide.slug: guide for guide in GUIDES}
 
 
@@ -384,10 +470,9 @@ def render_science_index() -> bytes:
 
 
 def _guide_card(guide: ScienceGuide) -> str:
-    lab = LABS.get(guide.slug)
     terms = " ".join((guide.title, guide.description, guide.category, guide.answer[:180])).casefold()
-    image = (f'<img loading="lazy" width="1200" height="672" src="/static/examples/{lab.image}" alt="">'
-             if lab else "")
+    image = (f'<img loading="lazy" width="1200" height="672" src="/static/examples/{escape(guide.image, quote=True)}" alt="">'
+             if guide.slug in LABS or guide.slug in PRACTICE else "")
     return f"""<article class="guide-card" data-guide-card data-search="{escape(terms, quote=True)}">
       {image}
       <span class="guide-category">{escape(guide.category)}</span><h2><a href="/science/{escape(guide.slug, quote=True)}">{escape(guide.title)}</a></h2>
@@ -416,6 +501,10 @@ def render_science_guide(slug: str) -> bytes | None:
     related = "".join(_guide_card(_BY_SLUG[item]) for item in guide.related)
     lab = LABS.get(slug)
     measurements = ""
+    if slug in PRACTICE:
+        measurements = f"""<section class="lab-data"><div><h2>Reproduce the example</h2>
+        <a download href="/examples/{slug}.csv" class="text-link">Download the simulated measurements (CSV)</a></div>
+        <p>Try the calculation below to open the same data and settings. Preview the result before creating a linked table. The original readings stay editable.</p></section>"""
     if lab:
         measurements = f"""<section class="lab-data"><div><h2>Example measurements</h2>
         <a href="/tools/{slug}-calculator">Use calculator</a>

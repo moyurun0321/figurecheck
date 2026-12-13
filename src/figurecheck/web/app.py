@@ -24,10 +24,9 @@ import pandas as pd
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web import help_chat, help_graph
-from figurecheck.web import releases, home, transparency, inspect_plot, feedback, research
+from figurecheck.web import releases, home, transparency, inspect_plot, feedback, research, workflow
 from figurecheck.web.calculated import derive
 from figurecheck.core.classification_study import compare_series_distributions
-from figurecheck.core.codegen import generate_matplotlib_script
 from figurecheck.core.comparison import CANDIDATES, study
 from figurecheck.core.data import (
     AXIS_OPERATIONS,
@@ -61,7 +60,7 @@ from figurecheck.core.statistics import (
 )
 from figurecheck.desktop.translations import LANGUAGES, translate
 from figurecheck.web.lessons import MEDIA_PATH, media_response
-from figurecheck.web.labs import LABS, analysis_example, calculate_lab, example_sheet, lab_csv, measurements
+from figurecheck.web.labs import LABS, PRACTICE, analysis_example, calculate_lab, example_sheet, lab_csv, measurements
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.science_guides import (
     render_about_page,
@@ -284,6 +283,7 @@ def _restore_web_session(payload: object) -> tuple[str, str]:
     session = SESSIONS[sid]
     session["table_formulas"] = formulas
     session["removed_outliers"] = removed_outliers
+    workflow.restore(session, payload)
     if isinstance(payload, dict) and payload.get("project_id"):
         try:
             session["project_id"] = str(uuid.UUID(str(payload["project_id"])))
@@ -453,6 +453,8 @@ def _updated_table_from_query(
     }
     formulas = {**preserved_formulas, **visible_formulas}
     available_rows = {str(index) for index in updated.index}
+    if removed is not None:
+        available_rows.update(removed.index.map(str))
     formulas = {
         key: formula
         for key, formula in formulas.items()
@@ -480,7 +482,7 @@ def _clean_table_query(
     for key in (
         "x_col",
         "y_col",
-        "yerr_col",
+        "yerr_col", "xerr_col", "xerr_upper", "yerr_upper",
         "group_col",
         "x_calc_col",
         "y_calc_col",
@@ -491,10 +493,10 @@ def _clean_table_query(
         if key in cleaned:
             cleaned[key] = [rename_map.get(value, value) for value in cleaned[key]]
     for key in list(cleaned):
-        if key.startswith("yerr_for:"):
-            col = key.removeprefix("yerr_for:")
+        if key.startswith(("yerr_for:", "yerr_plus:")):
+            kind, col = key.split(":", 1)
             values = cleaned.pop(key)
-            cleaned["yerr_for:" + rename_map.get(col, col)] = [rename_map.get(v, v) for v in values]
+            cleaned[kind + ":" + rename_map.get(col, col)] = [rename_map.get(v, v) for v in values]
     old_x, old_y = _first(query, "x_col"), _first(query, "y_col")
     new_x, new_y = _first(cleaned, "x_col"), _first(cleaned, "y_col")
     if old_x and old_y and (old_x, old_y) != (new_x, new_y):
@@ -518,6 +520,7 @@ def _apply_table_query(
     session = SESSIONS.get(sid)
     if session is None:
         raise ValueError("The data session has expired. Open a data file or start a new table again.")
+    workflow.editable(query)
     updated, rename_map, formulas = _updated_table_from_query(
         session["df"],
         query,
@@ -525,6 +528,9 @@ def _apply_table_query(
         preserve_blank_rows=preserve_blank_rows,
         removed=session.get("removed_outliers"),
     )
+    workflow.update_columns(session, rename_map, updated.columns)
+    workflow.record(session, "Spreadsheet updated", f"{len(updated)} rows · {len(updated.columns)} columns · "
+                    f"{len(formulas)} formulas · {workflow.stamp(updated)[:12]}", "table")
     session["df"] = updated
     session.pop("agent_columns", None)
     session["table_formulas"] = formulas
@@ -538,6 +544,7 @@ def _apply_table_query(
 
 def _calculation_change(session, query):
     """Preview and commit use the same guarded, last-column-only operation."""
+    workflow.editable(query)
     original = session["df"]
     history = session.get("agent_columns", [])
     if "undo_calculation" in query:
@@ -564,6 +571,9 @@ def _save_sheet(query: dict[str, list[str]]) -> bytes:
             preview = ["" if pd.isna(v) else str(v) for v in updated.iloc[:TABLE_PREVIEW_ROWS, -1]]
         if session["df"] is not original:
             raise ValueError("The table changed. Run the calculation again.")
+        workflow.update_columns(session, {}, updated.columns)
+        workflow.record(session, "Calculated column" if preview else "Undo calculated column",
+                        _first(query, "append_calculation") if preview else str(original.columns[-1]), "column")
         session.update(df=updated, agent_columns=history)
         return json.dumps({"ok": True, "columns": list(updated.columns), "numeric": numeric_columns(updated),
                            "undo": history[-1][0] if preview else "", "rows": len(updated), "values": preview}).encode()
@@ -615,13 +625,16 @@ def _update_fit_exclusions(query: dict[str, list[str]], session: dict[str, Any])
         return False
     excluded = set(query.get("excluded_fit_rows", []))
     if action == "exclude_fit":
-        available = set(session["df"].index.map(str))
+        available = set(workflow.view(session, query)["df"].index.map(str))
         excluded.update(available.intersection(query.get("selected_outlier_rows", [])))
     elif action == "restore_fit":
         excluded.difference_update(query.get("restore_fit_rows", []))
     else:
         excluded.clear()
     query["excluded_fit_rows"] = sorted(excluded)
+    label = session.get("analyses", {}).get(workflow.key(query), {}).get("name", "Original measurements")
+    workflow.record(session, "Fit exclusions", label + " · excluded row IDs: "
+                    + (", ".join(sorted(excluded)) or "none"), "exclusions")
     return True
 
 
@@ -638,6 +651,7 @@ def _remove_outlier_rows(session: dict[str, Any], row_labels: set[str]) -> int:
         history = pd.DataFrame(columns=df.columns)
     session["removed_outliers"] = pd.concat([history, removed], axis=0)
     session["df"] = df.loc[~mask].copy()
+    workflow.record(session, "Removed rows", ", ".join(removed.index.map(str)), "removal")
     session.pop("agent_columns", None)
     return len(removed)
 
@@ -656,6 +670,7 @@ def _restore_outlier_rows(session: dict[str, Any], row_labels: set[str] | None) 
     except (TypeError, ValueError):
         pass
     session["df"] = combined
+    workflow.record(session, "Restored rows", ", ".join(restored.index.map(str)), "removal")
     session.pop("agent_columns", None)
     session["removed_outliers"] = history.loc[~mask].copy()
     return len(restored)
@@ -2007,7 +2022,7 @@ def _inspect_figure(body: bytes) -> bytes:
     session = SESSIONS.get(_first(query, "sid"))
     if not session:
         raise ValueError("The data session has expired.")
-    sheet = session["df"]
+    sheet = workflow.view(session, query)["df"]
     spec = _preview_spec(_spec_from_query(sheet, query, session.get("filename")), query)
     result = inspect_plot.inspect(_plot_rows(sheet, query), spec, float(_first(query, "u")),
                                   float(_first(query, "v")), float(_first(query, "radius")))
@@ -2040,6 +2055,11 @@ def _render_app_page(
     *,
     refresh: bool = False,
 ) -> bytes:
+    original_session = session
+    uid = workflow.key(query)
+    if uid and session:
+        session = workflow.view(session, query)
+        df = session["df"]
     settings = _settings_from_query(query, session)
     spec = _spec_from_query(df, query, filename)
     table_error = _first(query, "table_error")
@@ -2093,6 +2113,8 @@ def _render_app_page(
             ),
         )
     query_string = _query_from_spec(sid, spec, settings)
+    if uid:
+        query_string += "&" + urlencode({"analysis_id": uid})
     if row_ids:
         query_string += "&" + urlencode({"plot_rows": _pack_rows(row_ids)})
     removed_outliers = _removed_outliers_html(session)
@@ -2100,6 +2122,8 @@ def _render_app_page(
     train = included_fit_rows(_clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group),
                                spec.excluded_fit_rows)
     models, simulation = study(train, spec)
+    if original_session is not None and "append_calculation" not in query and "undo_calculation" not in query:
+        workflow.record_fit(original_session, spec, fit, models, uid)
     model_table = research.model_table(models, spec)
     regression = research.results(fit) + research.influence_table(fit, train)
     simulated = research.simulation_table(simulation)
@@ -2239,6 +2263,7 @@ def _render_app_page(
     body = f"""
     <form class="app-shell" id="figure-form" method="get" action="/app">
       <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
+      <input type="hidden" name="analysis_id" value="{escape(uid, quote=True)}">
       <input type="hidden" name="settings_present" value="1">
       <input type="hidden" name="guides" value="{escape(help_graph.guide_value(spec.guides), quote=True)}">
       <input type="hidden" name="series_visibility_present" value="1">
@@ -2267,9 +2292,10 @@ def _render_app_page(
           <section class="control-page" data-page="data">
             <div class="data-actions">
               <a class="button" data-icon="upload" href="/app">{escape(t('Open data file'))}</a>
-              <a class="button" href="/app?{urlencode([('sid', sid), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
+              <a class="button" href="/app?{urlencode([('sid', sid), ('analysis_id', uid), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
             </div>
 
+            {workflow.tools(session or {}, uid)}
             <fieldset class="control-section"><legend>X</legend>
               <div class="field-row"><label>{escape(t('Column'))}</label><select name="x_col">{_options(cols, spec.x_col)}</select></div>
               <div class="field-row pro-only"><label>{escape(t('Function'))}</label><select name="x_transform">{_options(list(AXIS_TRANSFORMS), spec.x_transform)}</select></div>
@@ -2498,7 +2524,7 @@ def _render_app_page(
         <div class="workspace-pane-grid" id="workspace-pane-grid">
           <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>
           {extra_figure_panes}
-          <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
+          <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{workflow.table_html(sheet, session["analysis_note"]) if uid and session else _data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
           <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div class="all-results">
               <div data-part="regression">{regression}</div>
@@ -2536,6 +2562,7 @@ def _render_app_page(
         <button type="button" class="pro-only" data-phone-view="results" data-phone-icon="results">{escape(t('Results'))}</button>
       </nav>
     </form>
+    {workflow.dialogs(sheet, spec, _first(query, 'practice_operation'))}
     <dialog class="studio-dialog" id="reading" aria-labelledby="reading-heading">
       <header><h2 id="reading-heading">Inspect figure</h2><button data-dismiss type="button" data-phone-icon="close" aria-label="Close"></button></header>
       <div id="reading-content" aria-live="polite"></div>
@@ -2674,6 +2701,12 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_code(query)
             elif parsed.path == "/stats.csv":
                 self._handle_stats(query)
+            elif parsed.path == "/analysis.csv":
+                context, _, _ = self._session_spec(query)
+                if not workflow.key(query):
+                    raise ValueError("Open a linked table first.")
+                self._send_bytes(context["df"].to_csv(index=False, float_format="%.15g").encode("utf-8-sig"),
+                                 "text/csv; charset=utf-8", "processed.csv")
             elif parsed.path == "/project.json":
                 self._handle_project_json(query)
             elif parsed.path == "/sitemap.xml":
@@ -2700,7 +2733,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     self._send_bytes(asset[0], asset[1], cache_control="public, max-age=3600")
             elif parsed.path.startswith("/examples/") and parsed.path.endswith(".csv"):
                 slug = parsed.path[10:-4]
-                if slug not in LABS:
+                if slug not in LABS and slug not in PRACTICE:
                     self.send_error(HTTPStatus.NOT_FOUND)
                 else:
                     self._send_bytes(lab_csv(slug), "text/csv; charset=utf-8", slug + ".csv")
@@ -2789,7 +2822,9 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     f"{request_limit // (1024 * 1024)} MB."
                 )
             body = self.rfile.read(content_length)
-            if parsed.path == "/inspect":
+            if parsed.path == "/analysis":
+                self._send_bytes(workflow.request(body, SESSIONS), "application/json")
+            elif parsed.path == "/inspect":
                 self._send_bytes(_inspect_figure(body), "application/json; charset=utf-8")
             elif parsed.path == "/feedback":
                 self._send_bytes(feedback.record(body, self.headers.get("Sec-Fetch-Site")), "application/json")
@@ -2820,7 +2855,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            if parsed.path in {"/project/restore", "/table/autosave", "/inspect", "/feedback"}:
+            if parsed.path in {"/project/restore", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
                 self._send_bytes(
                     json.dumps({"error": _friendly_error(exc)}).encode("utf-8"),
                     "application/json; charset=utf-8",
@@ -2900,6 +2935,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             if action == "remove_all"
             else query.get("selected_outlier_rows", [])
         )
+        workflow.editable(query)
         _remove_outlier_rows(session, rows)
         self._redirect(_outlier_action_location(query))
 
@@ -2910,6 +2946,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             raise ValueError("The data session has expired. Open the data file again.")
         action = _first(query, "outlier_action", "restore_selected")
         rows = None if action == "restore_all" else set(query.get("restore_outlier_rows", []))
+        workflow.editable(query)
         _restore_outlier_rows(session, rows)
         self._redirect(_outlier_action_location(query))
 
@@ -2945,6 +2982,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         session = SESSIONS.get(sid)
         if not session:
             raise ValueError("The data session has expired. Open the data file again.")
+        session = workflow.view(session, query)
         spec = _spec_from_query(session["df"], query, session.get("filename"))
         return {**session, "df": _plot_rows(session["df"], query)}, spec, _settings_from_query(query, session)
 
@@ -2975,12 +3013,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
 
     def _handle_code(self, query: dict[str, list[str]]) -> None:
         session, spec, _ = self._session_spec(query)
-        source = generate_matplotlib_script(
-            None,
-            spec,
-            embedded_csv=session["df"].to_csv(index=False),
-            row_labels=session["df"].index.map(str).tolist(),
-        ).encode("utf-8")
+        source = workflow.code(session, spec)
         self._send_bytes(source, "text/x-python; charset=utf-8", f"figurecheck-v{WEB_VERSION}-plot.py")
 
     def _handle_stats(self, query: dict[str, list[str]]) -> None:

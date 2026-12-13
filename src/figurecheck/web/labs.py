@@ -214,7 +214,62 @@ EXPERIMENTS = (
 LABS = {lab.slug: lab for lab in EXPERIMENTS}
 
 
+PRACTICE = {
+    "position-velocity-displacement": ("derivative", "Velocity from position"),
+    "interpolating-measurements": ("interpolate", "Reconstruct a cooling curve"),
+    "baseline-correction-normalization": ("baseline", "Signal above a blank"),
+    "lomb-scargle-phase-folding": ("periodogram", "A variable star with gaps in the record"),
+    "bootstrap-a-slope": ("bootstrap", "Slope uncertainty from paired resampling"),
+    "repeated-trials-by-column": ("repeats", "Three timings at each pendulum length"),
+}
+
+
+def practice_frame(slug):
+    op, _ = PRACTICE[slug]
+    if op == "repeats":
+        return pd.DataFrame({
+            "Length (m)": [.2, .3, .4, .5, .6, .7, .8],
+            "Trial 1 (s)": [9.02, 10.94, 12.72, 14.1, 15.61, 16.74, 17.98],
+            "Trial 2 (s)": [8.89, 10.99, 12.68, 14.2, 15.48, 16.86, 17.91],
+            "Trial 3 (s)": [8.97, 11.07, 12.63, 14.3, 15.51, 16.82, 17.89],
+        })
+    if op == "interpolate":
+        return pd.DataFrame({"Time (min)": [0, 2, 5, 9, 14, 18],
+                             "Temperature (°C)": [78, 68, 56, 45, 36, 31]})
+    if op == "periodogram":
+        import numpy as np
+        rng = np.random.default_rng(219)
+        t = np.round(np.sort(rng.uniform(0, 44, 90)), 5)
+        y = 1 + .035 * np.sin(2*np.pi*t/3.7) + rng.normal(0, .006, len(t))
+        return pd.DataFrame({"Time (days)": t, "Relative flux": y.round(6)})
+    if op == "baseline":
+        return pd.DataFrame({"Wavelength (nm)": list(range(400, 701, 20)),
+                             "Absorbance": [.021, .020, .019, .041, .093, .22, .397, .62,
+                                             .721, .665, .479, .288, .131, .069, .029, .021]})
+    if op == "bootstrap":
+        return pd.DataFrame({"Length (cm)": [12, 18, 21, 29, 31, 34, 41, 47, 50, 61, 62, 68],
+                             "Mass (g)": [5.1, 6.8, 8.2, 11.4, 11.5, 13.9, 16.1, 17.8, 20.5, 23.1, 24.6, 26.9]})
+    return LABS["free-fall-acceleration"].frame()[0]
+
+
+def practice_recipe(slug):
+    op, _ = PRACTICE[slug]
+    cols = practice_frame(slug).columns
+    options = {"periodogram": {"min_period": "2", "max_period": "8", "count": "1000"},
+               "baseline": {"from": "400", "to": "440", "method": "range"},
+               "repeats": {"trials": list(cols[2:])},
+               "interpolate": {"method": "linear", "count": "19"},
+               "bootstrap": {"count": "2000", "seed": "1741"}}
+    return {"op": op, "x": cols[0], "y": cols[1], **options.get(op, {})}
+
+
 def analysis_example(slug):
+    if slug in PRACTICE:
+        frame = practice_frame(slug)
+        x, y = frame.columns[:2]
+        return frame, {}, {"x_col": x, "y_col": y, "x_label": x, "y_label": y, "workspace": "figure",
+                           "fit_model": "Linear" if PRACTICE[slug][0] == "bootstrap" else "None",
+                           "title": PRACTICE[slug][1], "active_tab": "data", "practice_operation": slug}
     if slug in {"confidence-vs-prediction", "validation-rmse", "uncertainty-both-axes"}:
         frame, formulas, settings = example_sheet(LABS["ohms-law-resistance"])
         settings["title"] = "Voltage versus current"
@@ -242,9 +297,10 @@ def analysis_example(slug):
     return None
 
 
-@lru_cache(maxsize=len(LABS))
+@lru_cache(maxsize=len(LABS) + len(PRACTICE))
 def lab_csv(slug):
-    return LABS[slug].frame()[0].to_csv(index=False, float_format="%.15g").encode("utf-8-sig")
+    source = practice_frame(slug) if slug in PRACTICE else LABS[slug].frame()[0]
+    return source.to_csv(index=False, float_format="%.15g").encode("utf-8-sig")
 
 
 def measurements(lab, raw):

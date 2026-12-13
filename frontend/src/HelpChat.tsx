@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { ArrowUp, BookOpen, ChartSpline, Check, ChevronRight, Copy, Globe, ListChecks, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Reply, type Turn } from './assistant';
+import { askAssistant, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
 
 const prompts: Record<string, string[]> = {
   home: ['Make my first plot', 'Import an Excel file', 'Open a saved project'],
@@ -117,6 +117,23 @@ function Chat({dialog, active, view, show}: {
   const [share, setShare] = useState(restored.share);
   const [agent, setAgent] = useState(restored.turns.at(-1)?.intent === 'agent');
   const [approval, setApproval] = useState<Approval>();
+  const [proposal, setProposal] = useState<(Proposal & {decide: (value: boolean) => void}) | null>(null);
+  function review(change: Proposal, signal: AbortSignal) {
+    return new Promise<boolean>(resolve => {
+      if (signal.aborted) { resolve(false); return; }
+      let answered = false;
+      function abort() { decide(false); }
+      function decide(value:boolean) {
+        if (answered) return;
+        answered=true;
+        signal.removeEventListener('abort',abort);
+        setProposal(null);
+        resolve(value);
+      }
+      signal.addEventListener('abort',abort,{once:true});
+      setProposal({...change,decide});
+    });
+  }
   const building = active === 'builder' && !sid;
   const activeAgent = enabledForPlot() && agent;
   function enabledForPlot() { return !!sid && !!window.figurecheckPlot; }
@@ -143,6 +160,8 @@ function Chat({dialog, active, view, show}: {
     if (activeAgent && !['undo', 'redo'].includes(intent)) return 'agent';
     if (enabledForPlot() && share && table && turns.at(-1)?.intent === 'agent' && !file &&
         /^(yes|go ahead|please do|do it|go all the way)\b/i.test(text.trim())) return 'agent';
+    if (enabledForPlot() && share && table && intent === 'ask' && !file &&
+        /\b(analy[sz]e|interpret|intercept|residuals?|slope|coefficient|outliers?|model|fit|correlation|mean|median|uncertaint\w*|extrapolat\w*|test|statistic\w*|confidence)\b/i.test(text)) return 'agent';
     if (enabledForPlot() && share && table && intent === 'plot' &&
         /\b(gradients?|calculated column|derived column|new column|reference (line|curve)|shade[dh]?|threshold|series|both|another (curve|line)|second (curve|line))\b/i.test(text)) return 'agent';
     if (intent === 'research' && search === false) return 'ask';
@@ -220,7 +239,8 @@ function Chat({dialog, active, view, show}: {
         action === 'agent' ? 'Checking your data...' : action === 'plot' ? 'Building your graph...' : 'Thinking...');
       try {
         reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
-          !undoing && share, sid, action, request.signal, setStatus, preset);
+          !undoing && share, sid, action, request.signal, setStatus, preset,
+          change => review(change, request.signal));
         if (!request.signal.aborted && reply.agent && window.figurecheckPlot && !reply.warning) {
           const cells = reply.agent.cells && window.figurecheckCells?.preview(reply.agent.cells);
           setApproval({stamp:window.figurecheckPlot.stamp(), cells});
@@ -396,14 +416,21 @@ function Chat({dialog, active, view, show}: {
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
         <small>{activeAgent ? !share ? 'Enable Use current table for Agent Mode.' :
-          'OpenAI receives the conversation, table, settings and attachments.' :
+          'OpenAI receives the conversation, table, settings and attachments. Changes need your approval.' :
           web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
           ['local', 'undo', 'redo'].includes(intent) && !file && draft ? 'Handled in FigureCheck.' :
           'For edits and extra help, OpenAI receives your question' +
           (turns.length ? ', chat history' : '') + (table && share ? ', full table' : '') +
           (file ? ', attached file' : '') + (table ? ' and plot settings' : '') + '. No upload until you send.'}</small>
         {!status && draft.trim() && !web && readOnlyQuestion(draft) && <span className="help-readonly">Read only</span>}
-        {!!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
+        {proposal ? <section className="help-plan" role="region" aria-live="polite" aria-label="Pending approval">
+          <strong>{proposal.title}</strong>
+          <dl tabIndex={0}>{proposal.changes.map(([term,value],i)=><React.Fragment key={i}>
+             <dt>{term}</dt><dd>{value}</dd>
+          </React.Fragment>)}</dl>
+          <button type="button" onClick={()=>proposal.decide(true)}><Check size={16}/>Approve</button>
+          <button type="button" autoFocus onClick={()=>proposal.decide(false)}>Cancel</button>
+        </section> : !!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <div className="help-compose" role="group" aria-label="Message">
         <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={building ? "Describe your graph..." : activeAgent ? "Describe a task..." : "Ask about FigureCheck..."}

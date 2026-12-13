@@ -13,6 +13,14 @@ type Topic = Answer & { match: RegExp };
 // Specific operations come before broad topics. Only link to a chapter when it
 // demonstrates the answer; the other controls have short, stand-alone replies.
 const topics: Topic[] = [
+  { match: /\b(analysis history|processed (table|data)|linked (results?|table)|process data)\b/,
+    answer: 'Data > Process data previews a calculation. Choose Create linked table and plot to keep the source intact. Open Data > Analysis history to revisit a result or download the steps.' },
+  { match: /\b(lomb[- ]scargle|periodogram|phase fold\w*|fold by period)\b/,
+    answer: 'In Data > Process data, choose Lomb–Scargle periodogram for uneven time samples. Use the candidate period in Fold by period on the original time and signal, not the power spectrum.' },
+  { match: /\b(bootstrap|resampl\w*|cumulative integral|differentiat\w*|interpolat\w*|normalize|normalise|baseline subtraction|repeated trials)\b/,
+    answer: 'Choose Data > Process data. Select the operation and the source X and Y columns, then Preview calculation. Worked example opens a guide with the assumptions and a check you can reproduce.' },
+  { match: /\b(custom regression|nonlinear regression|parameter bounds|initial estimates?|confidence band|prediction band|aicc|covariance matrix)\b/,
+    answer: 'In Fit, use Custom regression for an equation with unknown coefficients. Set the starting values and optional bounds. Check Regression results. Interval bands distinguish the estimated mean from an individual prediction.' },
   { match: /\b(export|download|save)\b.*\b(csv|stats?|statistics)\b|\bstats? (csv|data)\b/,
     answer: 'To download statistics as a CSV, switch to Pro and choose Export > Export stat data. For an editable project, open Saves instead.',
     lesson: 'exporting', step: 4 },

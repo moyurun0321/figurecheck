@@ -400,3 +400,50 @@ def test_escalate_once_and_never_request_100_cell_confirmations(monkeypatch, ini
     assert calls == [("luna", "plan"), ("sol", "plan")] and budget == [True]
     assert reply["mode"] == "sol" and reply["agent"]["edits"]["y_col"] == "Brightness"
     assert "cells" not in reply["agent"]
+
+
+def test_review_uses_the_engine_and_respects_the_actual_span(monkeypatch):
+    x = np.arange(1., 32.)
+    frame = pd.DataFrame({"x": x, "y": .6*x*x + x})
+    question = "Explain the residuals and the slope."
+    answers = [plan(), {"answer": "The slope is 45672, trust me."}]
+    monkeypatch.setattr(help_chat, "_reserve", lambda _: True)
+    monkeypatch.setattr(help_chat, "_ask", lambda *args, **kwargs: answers.pop(0))
+    reply = help_chat._run_agent(question, [], "luna", "", "", frame, state(fit_model="Linear"))
+    assert "45672" not in json.dumps(reply)
+    steps = {r["name"]: r["detail"] for r in reply["agent"]["steps"]}
+    assert "unit" in steps["Review figure"]
+    assert "extrapolation" in steps["Range check"]
+    assert "curvature" in steps["Residual pattern"]
+    assert "Pearson" in steps["Summarize data"]
+    assert reply["agent"]["readOnly"] and not reply["agent"]["edits"]
+    sliced = agent.execute(plan("review", "outliers"), frame,
+                           state(fit_model="Cubic spline", spline_boundaries="4,10,20,24"))
+    assert any("21 measurements" in s["detail"] for s in sliced["steps"])
+
+
+def test_agent_uses_linked_measurements_without_disclosing_original_columns(monkeypatch):
+    frame = pd.DataFrame({"x": range(10), "y": np.arange(10.)**2, "unused": ["confidential"]*10})
+    key = "ba" * 8
+    sessions = {"sid": {"df": frame, "analyses": {key: {
+        "name": "Rate", "recipe": {"op": "derivative", "x": "x", "y": "y"}, "parent": ""}}}}
+    monkeypatch.setenv("OPENAI_API_KEY", "mock")
+    monkeypatch.setattr(help_chat, "_reserve", lambda _: True)
+    calls = []
+
+    def reply(question, history, lesson, mode, summary, image, *, stage):
+        calls.append(summary)
+        return plan("statistics") if stage == "plan" else {"answer": "Linear."}
+
+    monkeypatch.setattr(help_chat, "_ask", reply)
+    view = state(y_col="d(y) / d(x)", analysis_id=key)
+    body = json.dumps(dict(question="Explain the derivative", intent="agent", workspace="sid", table="sid",
+                           state=view)).encode()
+    status, payload = help_chat.respond(BytesIO(body), str(len(body)), "application/json", "same-origin",
+                                        sessions=sessions, read_table=None, create_session=None)
+    assert status == 200 and len(calls) == 2
+    assert all("confidential" not in message for message in calls)
+    assert "d(y) / d(x)" in calls[0] and "Y mean 9" in payload.decode()
+    with pytest.raises(help_graph.AttachmentError, match="linked"):
+        agent.execute(plan(cells=[{"address": "A1", "value": 1}]), frame, view)
+    assert frame.equals(sessions["sid"]["df"])

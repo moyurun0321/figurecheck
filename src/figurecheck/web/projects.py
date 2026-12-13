@@ -90,6 +90,9 @@ def serialize_web_project(
         "removed_outliers_json": _frame_json(removed),
         "table_formulas": formulas,
         "query": _saved_query(query),
+        "analysis_history": list(session.get("analysis_history", [])),
+        "analyses": session.get("analyses", {}),
+        "table_views": session.get("table_views", {}),
         "reference_png": b64encode(reference).decode("ascii") if reference else None,
     }
     payload["integrity"] = {"algorithm": "sha256", "digest": _project_digest(payload)}

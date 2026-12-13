@@ -40,7 +40,7 @@ test('agent only confirms all series after the preview verifies both curves', as
   }};
   t.mock.method(globalThis, 'fetch', async () => Response.json({answer:'Promised', mode:'local',
     agent:{steps:[], edits:{y_cols:expected.slice(1)}, plotted:expected}}));
-  const ask = () => askAssistant('luna','Show both',[],{},null,true,'current','agent',new AbortController().signal);
+  const ask = () => askAssistant('luna','Show both',[],{},null,true,'current','agent',new AbortController().signal,undefined,undefined,async () => true);
   const first = await ask();
   assert.match(first.warning, /verify all series/);
   assert.ok(!first.applied);
@@ -88,7 +88,7 @@ test('agent respects opt-out and stale revisions, and only applies the graph edi
     return Response.json({answer: 'Results', agent});
   });
   const ask = share => askAssistant('luna', 'Check it', [], {}, null, share, 'current', 'agent',
-    new AbortController().signal);
+    new AbortController().signal,undefined,undefined,async () => true);
   assert.match((await ask(false)).answer, /Use current table/);
   assert.equal(requests.mock.callCount(), 0);
   assert.equal((await ask(true)).agent.cells.B3, '94');
@@ -114,7 +114,7 @@ test('agent opens a standalone curve in the same tab without applying edits to t
   }};
   t.mock.method(globalThis, 'fetch', async () => Response.json({answer: 'Created', mode: 'local', graph}));
   const ask = () => askAssistant('luna', 'Create a graph of y=x^2 from 0 to 10', [], {}, null, true, 'current',
-    'agent', new AbortController().signal);
+    'agent', new AbortController().signal,undefined,undefined,async () => true);
   const reply = await ask();
   assert.deepEqual(reply.graph, graph);
   assert.equal(reply.generated, false);
@@ -217,4 +217,42 @@ test('follow-ups have context and only point to valid video steps', () => {
   assert.match(unknown.answer, /couldn.t match/);
   assert.equal(lessonLink(unknown), null);
   assert.equal(lessonLink(helpAnswer('Next step')), null);
+});
+
+test('approval is explicit, single use and tied to the reviewed workspace', async t => {
+  const old = globalThis.window;
+  t.after(() => { if (old === undefined) delete globalThis.window; else globalThis.window = old; });
+  let stamp = 'current';
+  const applied = [];
+  globalThis.window = { figurecheckPlot: {
+    prepare: async () => ({revision: 1, stamp, state:'x_col=Time', settings:{}}),
+    stamp: () => stamp,
+    apply: async edits => applied.push(edits),
+  }};
+  const edits = {fit_model:'Linear'};
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    const data = JSON.parse(init.body);
+    if (data.intent === 'plot') {
+      assert.equal(data.state,undefined);
+      assert.equal(data.table,undefined);
+      return Response.json({answer:'Change fit',edits});
+    }
+    return Response.json({answer:'Plan',agent:{steps:[],edits,column:{
+      request:{source:'Time',expression:'x^2',name:'Squared'},stamp:'ok'
+    }}});
+  });
+  for (const intent of ['plot','agent']) {
+    const ask = approve => askAssistant('luna', 'Change fit', [], {}, null, intent === 'agent',
+      'current', intent, new AbortController().signal, undefined, undefined, approve);
+    assert.match((await ask()).answer,/No changes/);
+    assert.match((await ask(async proposal=>{
+      assert.deepEqual(proposal.changes.at(-1),['Fit','Linear']);
+      if (intent==='agent') assert.equal(proposal.changes[0][1],'Squared = x^2 (x = Time)');
+      return false;
+    })).answer,/No changes/);
+    assert.match((await ask(async()=>{ stamp+='+'; return true; })).answer,/workspace changed/);
+    assert.equal(applied.length,0);
+    assert.ok((await ask(async()=>true)).applied);
+    assert.deepEqual(applied.splice(0),[edits]);
+  }
 });

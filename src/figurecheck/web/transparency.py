@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("1.19.0", "Linked measurements and analysis history", "Process experimental data, preview each calculation and reopen linked results. Download a dated history. AI proposals need approval; FigureCheck reports the calculated values."),
     ("1.18.0", "Compare models and propagate errors", "Use held-out RMSE, residual overlays, mean and prediction intervals, asymmetric errors on both axes, straight-line orthogonal regression and Monte Carlo propagation."),
     ("1.17.0", "Custom regression", "Fit your own equation with bounded and fixed parameters. Inspect coefficient intervals, covariance and convergence. Export the solver and the fitted statistics."),
     ("1.16.0", "First plots and reproducible checks", "Edit the example, paste a table, explore science labs and inspect a plotted point. The exponential fit now tries both growth and decay on the scale of the measurements."),
@@ -74,6 +75,7 @@ def changelog_html():
     <div class="article-copy">{entries}<section id="known-issues"><h2>Known limitations</h2>
     <ul><li>The Windows online launcher is unsigned and requires internet access.</li>
     <li>Temporary server sessions can expire after deployment. Reopen a saved copy from Saves.</li>
+    <li>Linked tables are recalculated from the original. Periodogram peaks are candidates, not significance tests. Bootstrap intervals assume independent rows.</li>
     <li>Image transcription may misread digits or units. Compare the table with the original before fitting.</li>
     <li>High-degree polynomials and extrapolation can be unstable outside the observed range.</li></ul>
     <a href="/validation">Check the numerical results</a></section></div>"""

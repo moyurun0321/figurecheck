@@ -14,6 +14,7 @@ from figurecheck.core.models import FigureSpec, RegressionReport
 def generate_matplotlib_script(
     csv_path: str | None, spec: FigureSpec, embedded_csv: str | None = None,
     row_labels: list[str] | None = None,
+    recipes: list[dict] | None = None, analysis_rows: list | None = None,
 ) -> str:
     """Generate a reproducible Python script for the current figure."""
     yerr_line = "None" if not spec.yerr_col else repr(spec.yerr_col)
@@ -69,6 +70,13 @@ def generate_matplotlib_script(
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path, sep='\\t')"
         else:
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path)"
+    prepare = ""
+    if recipes:
+        from figurecheck.core.processing import python_prelude
+        prepare = python_prelude(recipes)
+        if analysis_rows is not None:
+            prepare += f"df = df.loc[{analysis_rows!r}].copy()"
+        prepare = prepare.replace("\n", "\n        ")
     support = []
     if spec.show_gradient_bounds:
         support.extend([GradientUncertainty, _linear_fit, gradient_uncertainty])
@@ -136,6 +144,7 @@ def generate_matplotlib_script(
 
         {data_loader}
         {f"df.index = {row_labels!r}" if row_labels is not None else ""}
+        {prepare}
 
         x_col = {spec.x_col!r}
         y_col = {spec.y_col!r}

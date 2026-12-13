@@ -124,8 +124,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.18.0",
-        "build": "20261213-150318",
+        "version": "1.19.0",
+        "build": "20261213-153050",
     }
 
 
@@ -626,7 +626,7 @@ def test_landing_page_and_workspace_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.18.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.19.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -852,7 +852,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.18.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.19.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -1090,3 +1090,35 @@ def test_production_project_restore_returns_json_error():
     assert status == "400 Bad Request"
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert "valid JSON" in json.loads(payload)["error"]
+
+
+def test_processing_guides_open_the_documented_calculation_and_share_source():
+    from figurecheck.web.labs import PRACTICE, practice_recipe
+    from figurecheck.core.processing import run
+    from figurecheck.web.app import SESSIONS
+    from urllib.parse import urlsplit, parse_qs
+    import pandas as pd
+
+    sitemap = _request("/sitemap.xml")[2].decode()
+    for slug in PRACTICE:
+        assert "/science/" + slug in sitemap
+        assert f"process-{slug}.png" in sitemap
+        assert _request(f"/static/examples/process-{slug}.png")[2].startswith(b"\x89PNG")
+        status, _, csv = _request(f"/examples/{slug}.csv")
+        assert status == "200 OK"
+        status, headers, _ = _request("/tutorial/start", method="POST", body=urlencode({"slug":slug}).encode())
+        location = headers["Location"]
+        query = parse_qs(urlsplit(location).query)
+        key = query["sid"][0]
+        try:
+            assert query["practice_operation"] == [slug]
+            first = SESSIONS[key]["df"]
+            pd.testing.assert_frame_equal(pd.read_csv(BytesIO(csv)), first, check_dtype=False)
+            settings = practice_recipe(slug)
+            expected, note = run(first, settings)
+            status, _, payload = _request("/analysis", method="POST", content_type="application/json",
+                body=json.dumps(dict(action="preview", recipe=settings, query=urlsplit(location).query)).encode())
+            assert status == "200 OK" and json.loads(payload)["n"] == len(expected)
+            assert json.loads(payload)["note"] == note
+        finally:
+            SESSIONS.pop(key)

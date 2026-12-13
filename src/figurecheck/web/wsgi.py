@@ -10,7 +10,6 @@ import json
 
 from matplotlib import pyplot as plt
 
-from figurecheck.core.codegen import generate_matplotlib_script
 from figurecheck.core.formulas import SpreadsheetFormulaError
 from figurecheck.core.plotting import create_figure
 from figurecheck.web.app import (
@@ -45,9 +44,9 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
-from figurecheck.web import help_chat, home, releases, transparency, feedback
+from figurecheck.web import help_chat, home, releases, transparency, feedback, workflow
 from figurecheck.web.lessons import MEDIA_PATH, media_response
-from figurecheck.web.labs import LABS, calculate_lab, lab_csv
+from figurecheck.web.labs import LABS, PRACTICE, calculate_lab, lab_csv
 from figurecheck.web.projects import serialize_web_project
 from figurecheck.web.science_guides import (
     render_about_page,
@@ -148,6 +147,7 @@ def _session_spec(query: dict[str, list[str]]):
     session = SESSIONS.get(sid)
     if not session:
         raise ValueError("The data session has expired. Open the data file again.")
+    session = workflow.view(session, query)
     spec = _spec_from_query(session["df"], query, session.get("filename"))
     return {**session, "df": _plot_rows(session["df"], query)}, spec, _settings_from_query(query, session)
 
@@ -223,7 +223,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
 
     if path.startswith("/examples/") and path.endswith(".csv"):
         slug = path[10:-4]
-        if slug not in LABS:
+        if slug not in LABS and slug not in PRACTICE:
             return _response(start_response, b"Not found.", "text/plain", status=HTTPStatus.NOT_FOUND)
         return _response(start_response, lab_csv(slug), "text/csv; charset=utf-8", filename=slug + ".csv")
 
@@ -346,14 +346,16 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             filename=filename if path == "/download" else None,
         )
 
+    if path == "/analysis.csv":
+        session, _, _ = _session_spec(query)
+        if not workflow.key(query):
+            raise ValueError("Open a linked table first.")
+        return _response(start_response, session["df"].to_csv(index=False, float_format="%.15g").encode("utf-8-sig"),
+                         "text/csv; charset=utf-8", filename="processed.csv")
+
     if path == "/code":
         session, spec, _ = _session_spec(query)
-        source = generate_matplotlib_script(
-            None,
-            spec,
-            embedded_csv=session["df"].to_csv(index=False),
-            row_labels=session["df"].index.map(str).tolist(),
-        ).encode("utf-8")
+        source = workflow.code(session, spec)
         return _response(
             start_response,
             source,
@@ -404,6 +406,8 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         _max_project_bytes() if path == "/project/restore" else None,
     )
 
+    if path == "/analysis":
+        return _response(start_response, workflow.request(body, SESSIONS), "application/json")
     if path == "/feedback":
         return _response(start_response, feedback.record(body, environ.get("HTTP_SEC_FETCH_SITE")), "application/json")
     if path == "/inspect":
@@ -488,6 +492,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
             if action == "remove_all"
             else query.get("selected_outlier_rows", [])
         )
+        workflow.editable(query)
         _remove_outlier_rows(session, rows)
         return _redirect(start_response, _outlier_action_location(query))
 
@@ -498,6 +503,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
             raise ValueError("The data session has expired. Open the data file again.")
         action = _first(query, "outlier_action", "restore_selected")
         rows = None if action == "restore_all" else set(query.get("restore_outlier_rows", []))
+        workflow.editable(query)
         _restore_outlier_rows(session, rows)
         return _redirect(start_response, _outlier_action_location(query))
 
@@ -547,7 +553,7 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
                 "text/plain; charset=utf-8",
                 status=HTTPStatus.BAD_REQUEST,
             )
-        if method == "POST" and path in {"/project/restore", "/table/autosave", "/inspect", "/feedback"}:
+        if method == "POST" and path in {"/project/restore", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
             payload = json.dumps({"error": _friendly_error(exc)}).encode("utf-8")
             return _response(
                 start_response,
