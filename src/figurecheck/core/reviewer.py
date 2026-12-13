@@ -68,7 +68,7 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
             )
         )
 
-    if spec.graph_type != "Error bar" and not spec.yerr_col:
+    if spec.graph_type != "Error bar" and not spec.yerr_col and not spec.series_errors:
         guesses = likely_uncertainty_columns(df, spec.y_col)
         if guesses:
             findings.append(
@@ -92,7 +92,7 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
 
     if spec.fit_model != "None":
         analysis_y_col = spec.analysis_y_col or spec.y_col
-        analysis_yerr_col = spec.yerr_col if analysis_y_col == spec.y_col else None
+        analysis_yerr_col = spec.error_for(analysis_y_col)
         selected_xy = clean_combined_xy(
             df,
             spec.x_col,
@@ -159,7 +159,7 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
 
     if spec.fit_model in {"Polynomial", "Fourier"}:
         analysis_y_col = spec.analysis_y_col or spec.y_col
-        analysis_yerr_col = spec.yerr_col if analysis_y_col == spec.y_col else None
+        analysis_yerr_col = spec.error_for(analysis_y_col)
         selected_xy = clean_combined_xy(
             df,
             spec.x_col,

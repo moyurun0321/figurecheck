@@ -63,7 +63,21 @@
 .agent-switch button { border-radius:7px; flex:1; min-height:32px; font-size:14px; }
 .help-chat .agent-switch button[aria-pressed=true] { background:#1067b6; color:white; }
 .agent-result { font-size:14px; margin:14px 0; text-align:left; }
-.agent-result > strong { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+.agent-details summary { display:flex; align-items:center; gap:7px; color:var(--accent); font-weight:600; cursor:pointer; min-height:30px; }
+.agent-details summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin-left:2px; }
+.agent-details[open] summary::after { transform:rotate(225deg); }
+.help-applied, .help-readonly { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; }
+.help-applied > svg { color:var(--accent); }
+.help-applied button { margin-left:auto; font-size:13px; min-height:32px; }
+.help-readonly { font-weight:600; color:var(--accent); margin-bottom:6px; }
+.help-chat.help-builder { inset:0; margin:auto; width:min(510px, calc(100vw - 32px)); height:min(610px, calc(100dvh - 42px)); }
+.builder-start h3 { margin:20px 0 10px; font-size:13px; color:var(--muted); }
+.builder-start button { gap:12px; font-weight:500; }
+.builder-start button span { flex:1; color:var(--text); min-width:0; overflow-wrap:anywhere; }
+.builder-start .builder-file { min-height:64px; background:var(--accent-soft); border-color:var(--line-strong); font-weight:600; }
+.help-builder .help-compose { border-color:var(--accent); }
+.upload-page .startup .button.startup-ai { width:100%; min-height:50px; margin:0 0 16px; font-size:16px; font-weight:600; }
+.upload-page .startup .startup-ai svg { width:19px; height:19px; }
 .agent-step { padding:7px 0; border-top:1px solid var(--line); display:flex; gap:8px; }
 .agent-step svg { color:var(--accent); margin-top:3px; }
 .agent-step b { display:block; color:var(--text); }
@@ -95,7 +109,7 @@
 .help-chat .help-compose button:hover:not(:disabled) { background: #064c91; }
 .help-footer { display: flex; justify-content: space-between; align-items:center; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin: 4px 5px 0; }
 @media (max-width: 600px), (max-height: 520px) {
-  .help-chat, .help-chat:has(.agent-switch) { inset: var(--chat-top,0) 0 auto; width: 100%; height: var(--chat-height,100dvh); border: 0; border-radius: 0; }
+  .help-chat, .help-chat.help-builder, .help-chat:has(.agent-switch) { margin:0; inset: var(--chat-top,0) 0 auto; width: 100%; height: var(--chat-height,100dvh); border: 0; border-radius: 0; }
   .help-chat header { padding: max(6px,env(safe-area-inset-top)) 12px 6px; gap:2px; }
   .help-chat header strong { font-size:16px; }
   .help-chat header > svg { display:none; }

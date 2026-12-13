@@ -268,6 +268,79 @@ def test_planner_add_series_preserves_hidden_columns_and_rejects_x():
     assert agent.series_request("Show both", frame, current) is None
 
 
+def test_calculation_preview_and_undo_preserve_source_and_formulas(monkeypatch):
+    frame = pd.DataFrame({"x": np.arange(401), "y": np.arange(401) ** 2})
+    session = {"df": frame, "table_formulas": {("0", "x"): "=0"}, "filename": "Values.csv"}
+    monkeypatch.setitem(app.SESSIONS, "large", session)
+    request = {"name": "Double", "source": "y", "expression": "2*x"}
+    _, stamp = derive(frame, request)
+    change = {"sid": "large", "append_calculation": json.dumps(request), "source_stamp": stamp}
+    query = parse_qs(urlencode(change))
+    preview = json.loads(app._refresh_figure(urlencode({**change, "x_col": "x", "y_col": "Double"}).encode()))
+    assert preview["plotted"] == ["Double"] and session["df"] is frame
+    result = json.loads(app._save_sheet(query))
+    assert session["df"]["Double"].iloc[-1] == 320000 and result["undo"]
+    undo = {"sid": ["large"], "undo_calculation": [result["undo"]]}
+    with pytest.raises(ValueError, match="protect"):
+        app._save_sheet({**undo, "undo_calculation": ["made-up"]})
+    assert "Double" in session["df"]
+    json.loads(app._save_sheet(undo))
+    pd.testing.assert_frame_equal(frame, session["df"])
+    assert session["table_formulas"] == {("0", "x"): "=0"}
+    again = json.loads(app._save_sheet(query))
+    assert again["undo"] != result["undo"]
+    with pytest.raises(ValueError, match="protect"):
+        app._save_sheet(undo)
+    app._save_sheet({"sid": ["large"], "table_column": ["x", "y", "Double"], "table_row_position": ["0"],
+                     "table_cell": ["0", "0", "123"]})
+    with pytest.raises(ValueError, match="protect"):
+        app._save_sheet({**undo, "undo_calculation": [again["undo"]]})
+    assert session["df"]["Double"].iloc[0] == 123
+
+
+def test_read_only_agent_cannot_mutate_session_or_force_new_graph(monkeypatch):
+    frame = pd.DataFrame({"x": range(12), "y": np.arange(12)**2})
+    outputs = [plan("apply_best", "publication", edits=[{"field": "title", "value": "Surprise"}],
+                    curve={"lower": 0, "upper": 10, "expression": "x^3"}, cells=[{"address":"A1", "value": 45}],
+                    calculate={"name":"Double","source":"x","expression":"2*x","axis":"y"}, export="PDF"),
+               {"answer": "Quadratic."}]
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **k: outputs.pop(0))
+    monkeypatch.setattr(help_chat, "_reserve", lambda _: True)
+    result = help_chat._run_agent("Compare fits, but don't change my graph.", [], "luna", "", "", frame, state())
+    report = result["agent"]
+    assert report["readOnly"] and report["scores"][0]["label"] == "Quadratic"
+    assert not report["edits"] and not report["export"] and "column" not in report and "cells" not in report
+    assert "graph" not in result
+    assert help_chat._read_only("Use my table to explain the slope and intercept.")
+    assert not help_chat._read_only("Explain this and then plot the best fit.")
+
+
+def test_each_y_has_its_own_uncertainty_and_gradient_bounds():
+    frame = pd.DataFrame({"x": [0, 1, 2], "y": [1, 3, 5], "y2": [2, 5, 8],
+                          "a": [.1]*3, "b": [.4]*3})
+    query = parse_qs(state(y_cols="y2", graph_type="Error bar", analysis_y_col="y2",
+                           yerr_col="a", show_gradient_bounds=1, **{"yerr_for:y2": "b"}))
+    spec = app._spec_from_query(frame, query)
+    assert spec.error_for("y") == "a" and spec.error_for("y2") == "b"
+    fig, _ = create_figure(frame, spec)
+    assert len(fig.axes[0].containers) == 2
+    first, second = fig.axes[0].containers
+    np.testing.assert_allclose(first.lines[2][0].get_segments()[0][:, 1], [.9, 1.1])
+    np.testing.assert_allclose(second.lines[2][0].get_segments()[0][:, 1], [1.6, 2.4])
+    clean = app._clean_series(frame, spec, "y2", None)
+    gradient, _ = app._gradient_uncertainty_result(clean, spec, "y2")
+    assert gradient.absolute_uncertainty == pytest.approx(.4)
+    exported = parse_qs(app._query_from_spec("test", spec))
+    project = app.serialize_web_project({"df": frame}, exported)
+    data, _, _, _, restored, _ = app.restore_web_project(project)
+    assert app._spec_from_query(data, restored).series_errors == (("y2", "b"),)
+    assert b'name="yerr_for:y2"' in app._render_app_page("test", data, restored, "test.csv")
+    script = generate_matplotlib_script(None, spec, embedded_csv=frame.to_csv(index=False))
+    compile(script, "plot.py", "exec")
+    assert "series_errors = {'y2': 'b'}" in script
+    assert "series_errors.get(analysis_y_col)" in script
+
+
 def test_agent_gradients_agree_with_figure_and_refuse_impossible_bounds():
     frame = pd.DataFrame({"x": [0, 1, 2], "y": [1, 3, 5], "Error": [.1, .1, .1]})
     report = agent.execute(plan("gradients"), frame, state())

@@ -25,6 +25,9 @@ EXPORTS = ("", "PNG", "PDF", "JPEG", "SVG", "Statistics CSV", "Python")
 PLAN = help_graph._object({
     "answer": {"type": "string"},
     "needs_sol": {"type": "boolean"},
+    "error_bars": {"type": "array", "items": help_graph._object({
+        "series": {"type": "string"}, "column": {"type": "string"},
+    })},
     "curve": {"anyOf": [help_graph._CURVE, {"type": "null"}]},
     "calculate": {"anyOf": [{"type": "null"}, help_graph._object({
         "source": {"type": "string"}, "name": {"type": "string"}, "expression": {"type": "string"},
@@ -78,8 +81,10 @@ and a math expression with x denoting the source cell (e.g. 10^(-0.4*x) for rela
 from magnitude). Use explicit * multiplication, ^, pi, e, sin, cos, exp, sqrt, log, log10.
 Use axis y or x to REPLACE that axis; series to add a Y; "" only for table-only requests.
 You may combine calculate with graph edits, fits and other tools. Never use cells for formulas.
+For errors use error_bars=[{series: exact Y column, column: exact uncertainty column}] for each
+requested series. Use [] if not requested, column="" to clear. Do not replace the Y axis.
 gradients draws and calculates automatic maximum and minimum gradient lines from symmetric
-Y error bars. Set yerr_col if an appropriate column is clear. Never invent uncertainty or
+Y error bars for the active series. Never invent uncertainty or
 substitute made-up lines. For hiding use show_gradient_bounds=false. For a custom graph, add
 up to four guides: kind x or y for a vertical or horizontal line, x_band or y_band for a shaded
 interval (numeric value and end), curve for an expression of x over the data range. Use "" for
@@ -228,6 +233,7 @@ def context(frame, state):
     return (f"Active series: {selected.label} (X={spec.x_col}, Y={selected.y_col}). "
             f"Primary Y: {spec.y_col}. Additional Y columns: {spec.y_cols}. "
             f"Visible series: {[c.label[:120] for c in choices[:80]]}. "
+            f"Y error columns: {[(c, spec.error_for(c)) for c in (spec.y_col, *spec.y_cols)]}. "
             f"Excluded from fit: {len(spec.excluded_fit_rows)} points. Reference layers: {spec.guides}. "
             "Use only the visible selection for tools; CSV includes the original rows.")
 
@@ -237,7 +243,7 @@ def _add_gradients(spec, training, selected, patch, step):
 
     result, note = _gradient_uncertainty_result(training, spec, selected.y_col)
     if not result or result.absolute_uncertainty is None:
-        if not spec.yerr_col:
+        if not spec.error_for(selected.y_col):
             patch.pop("graph_type", None)
         patch.pop("show_gradient_bounds", None)
         patch.pop("gradient_mode", None)
@@ -348,7 +354,7 @@ def execute(plan, frame, state):
         raise ValueError("Unsupported action.")
     cells = _cell_changes(plan["cells"], frame)
     if cells:
-        if tools or plan["edits"] or plan["export"] or plan.get("calculate") or plan.get("guides"):
+        if tools or plan["edits"] or plan["export"] or plan.get("calculate") or plan.get("guides") or plan.get("error_bars"):
             raise ValueError("Confirm cell edits separately before running analysis.")
         return {"cells": cells, "steps": [{"name": "Review cell edits", "detail": "No values changed yet."}]}
     query = parse_qs(state, keep_blank_values=True, max_num_fields=4000)
@@ -399,17 +405,36 @@ def execute(plan, frame, state):
         guides = [tuple(g[k] for k in ("kind", "value", "end", "label", "color")) for g in plan.get("guides", [])]
         patch["guides"] = help_graph.guide_value([*existing, *guides])
         help_graph.read_guides(patch["guides"])
+    if plan.get("error_bars"):
+        primary = patch.get("y_col", query.get("y_col", [""])[0])
+        extras = patch.get("y_cols", query.get("y_cols", []))
+        numeric = set(numeric_columns(frame))
+        for item in plan["error_bars"]:
+            col, err = item["series"], item["column"]
+            if col not in (primary, *extras) or (err and (err not in numeric or err == col)):
+                raise ValueError("Choose a plotted Y column and an existing numeric uncertainty column.")
+            patch["yerr_col" if col == primary else "yerr_for:" + col] = err
+            if err:
+                patch["graph_type"] = "Error bar"
     gradients = "gradients" in tools or patch.get("show_gradient_bounds") == "true"
     if gradients:
         patch.update(show_gradient_bounds="true", gradient_mode="Automatic")
-        if not query.get("yerr_col", [""])[0] and "yerr_col" not in patch:
+        from figurecheck.web.app import _decode_series_choice
+        choice = _decode_series_choice(query.get("analysis_series", [""])[0])
+        analysis = choice[0] if choice else query.get("analysis_y_col", [""])[0]
+        extra = analysis in query.get("y_cols", [])
+        if not extra and not query.get("yerr_col", [""])[0] and "yerr_col" not in patch:
             # A single explicitly named uncertainty is unambiguous. Never pick among several.
             errors = [c for c in numeric_columns(frame) if re.fullmatch(
                 r"(?:y[_ -]?)?(?:err(?:or)?|unc(?:ertainty)?|sigma)", c.strip(), re.I
             ) and c not in (query.get("x_col", [""])[0], query.get("y_col", [""])[0])]
             if len(errors) == 1:
                 patch["yerr_col"] = errors[0]
-        if patch.get("yerr_col", query.get("yerr_col", [""])[0]):
+        if extra and "yerr_col" in patch and not plan.get("error_bars"):
+            patch["yerr_for:" + analysis] = patch.pop("yerr_col")
+        if extra and patch.get("yerr_for:" + analysis, query.get("yerr_for:" + analysis, [""])[0]):
+            patch["graph_type"] = "Error bar"
+        elif not extra and patch.get("yerr_col", query.get("yerr_col", [""])[0]):
             patch["graph_type"] = "Error bar"
     if "publication" in tools:
         patch = {"font_size": "18", "width_px": "2000", "height_px": "1250", "legend_location": "best", **patch}

@@ -14,6 +14,28 @@ from figurecheck.desktop.translations import LANGUAGES, TRANSLATIONS, translate
 from figurecheck.core.models import FigureSpec
 
 
+def test_extra_y_uncertainty_selector():
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    try:
+        window._set_loaded_dataframe(pd.DataFrame({"x":[0, 1, 2], "y":[1, 2, 3], "other":[2, 4, 6],
+                                                   "dy":[.1]*3, "dother":[.2]*3}), "series.csv")
+        window.x_combo.setCurrentText("x")
+        window.y_combo.setCurrentText("y")
+        window.yerr_combo.setCurrentText("dy")
+        window.graph_combo.setCurrentText("Scatter")
+        item = window.y_series_list.findItems("other", Qt.MatchFlag.MatchExactly)[0]
+        item.setCheckState(Qt.CheckState.Checked)
+        window.series_error_combos["other"].setCurrentText("dother")
+        spec = window.make_spec()
+        assert spec.error_for("y") == "dy"
+        assert spec.error_for("other") == "dother"
+        assert spec.graph_type == "Error bar"
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def test_workspace_chooser_returns_selected_mode() -> None:
     app = QApplication.instance() or QApplication([])
     dialog = WorkspaceModeDialog()

@@ -1,10 +1,10 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowUp, BookOpen, Check, ChevronRight, Copy, Globe, ListChecks, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
+import { ArrowUp, BookOpen, ChartSpline, Check, ChevronRight, Copy, Globe, ListChecks, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, conversationText, isTable, pastedFile, replyText, route, type Intent, type Mode, type Preset, type Reply, type Turn } from './assistant';
+import { askAssistant, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Reply, type Turn } from './assistant';
 
 const prompts: Record<string, string[]> = {
   home: ['Make my first plot', 'Import an Excel file', 'Open a saved project'],
@@ -21,6 +21,7 @@ const tasks: [Preset, string, string][] = [
   ['gradients', 'Draw min and max gradients', 'Calculate and show minimum and maximum gradients using my Y error bars.'],
   ['publish', 'Prepare a publication PDF', 'Prepare a publication figure, review the labels and offer a PDF export.'],
 ];
+const graphExamples = ['Plot y = x^2 from -5 to 5', 'Draw y = sin(x) from 0 to 12', 'Plot (0, 1), (1, 3), (2, 5) and fit a straight line'];
 const chatKey = 'figurecheck.help.conversation.v1';
 
 function transcript(sid: string) {
@@ -116,6 +117,7 @@ function Chat({dialog, active, view, show}: {
   const [share, setShare] = useState(restored.share);
   const [agent, setAgent] = useState(restored.turns.at(-1)?.intent === 'agent');
   const [approval, setApproval] = useState<Approval>();
+  const building = active === 'builder' && !sid;
   const activeAgent = enabledForPlot() && agent;
   function enabledForPlot() { return !!sid && !!window.figurecheckPlot; }
   const [search, setSearch] = useState<boolean | null>(null);
@@ -136,6 +138,8 @@ function Chat({dialog, active, view, show}: {
     if (!enabled || !text.trim()) return 'local';
     if (search && !file) return 'research';
     const intent = route(text, helpAnswer(text, last), file, turns.at(-1));
+    if (building && !readOnlyQuestion(text)) return 'plot';
+    if (file && !share && !isTable(file)) return intent === 'plot' ? 'plot' : 'ask';
     if (activeAgent && !['undo', 'redo'].includes(intent)) return 'agent';
     if (enabledForPlot() && share && table && turns.at(-1)?.intent === 'agent' && !file &&
         /^(yes|go ahead|please do|do it|go all the way)\b/i.test(text.trim())) return 'agent';
@@ -197,7 +201,10 @@ function Chat({dialog, active, view, show}: {
     }
   }, [view]);
   async function ask(text: string, action: Intent = routing(text), preset?: Preset) {
-    const question = text.trim();
+    const question = text.trim() || (file ? 'Make this a graph' : '');
+    if (file && (!text.trim() || /^(?:i only have|use|from) (?:this|the) (?:image|photo|screenshot)[.!]?$/i.test(question))) {
+      action = 'plot';
+    }
     if (!question || busy || controller.current) return;
     setApproval(undefined);
     setEdit(null);
@@ -209,7 +216,8 @@ function Chat({dialog, active, view, show}: {
       const request = new AbortController();
       controller.current = request;
       setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' :
-        action === 'agent' ? 'Planning and checking your data...' : 'Working...');
+        file && action !== 'ask' ? 'Reading your file...' :
+        action === 'agent' ? 'Checking your data...' : action === 'plot' ? 'Building your graph...' : 'Thinking...');
       try {
         reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
           !undoing && share, sid, action, request.signal, setStatus, preset);
@@ -237,6 +245,7 @@ function Chat({dialog, active, view, show}: {
       // Persist the final exchange before leaving for the new editable dataset.
       const destination = new URL(graph.url, window.location.origin);
       if (reply.generated) destination.searchParams.set('generated_by', reply.usedModel ?? mode);
+      if (['Image transcription','Chart estimate'].includes(graph.source)) destination.searchParams.set('from_image', '1');
       if (record(destination.searchParams.get('sid')!, updated, share)) {
         window.location.assign(destination.href);
         return;
@@ -270,12 +279,12 @@ function Chat({dialog, active, view, show}: {
         <MessageSquare size={23} aria-hidden/>
       </button>, document.body)}
     <header>
-      <MessageCircleQuestion size={23} aria-hidden/>
-      <strong id="help-title">{activeAgent ? 'FigureCheck Agent' : 'FigureCheck help'}</strong>
+      {building ? <Sparkles size={21} aria-hidden/> : <MessageCircleQuestion size={23} aria-hidden/>}
+      <strong id="help-title">{building ? 'Build graph with AI' : activeAgent ? 'FigureCheck Agent' : 'FigureCheck help'}</strong>
       {enabled && (history?.undo || history?.redo) && <>
-        <button type="button" aria-label="Undo graph change" title="Undo graph change" disabled={busy || !history.undo}
+        <button type="button" aria-label="Undo graph change" title={history.undoColumn ? 'Undo graph and remove ' + history.undoColumn : 'Undo graph change'} disabled={busy || !history.undo}
           onClick={() => ask('Undo', 'undo')}><Undo2 size={18}/></button>
-        <button type="button" aria-label="Redo graph change" title="Redo graph change" disabled={busy || !history.redo}
+        <button type="button" aria-label="Redo graph change" title={history.redoColumn ? 'Redo graph and restore ' + history.redoColumn : 'Redo graph change'} disabled={busy || !history.redo}
           onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
       </>}
       <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file)}
@@ -294,7 +303,17 @@ function Chat({dialog, active, view, show}: {
         {tasks.map(([preset, name, task]) => <button key={name} type="button" disabled={busy || !share || !!file}
           onClick={() => ask(task, 'agent', preset)}>{name}<ChevronRight size={17} aria-hidden/></button>)}
       </div>}
-      {!activeAgent && turns.length === 0 && <div className="help-welcome">
+      {building && !turns.length && <div className="help-welcome builder-start">
+        <h2>What would you like to plot?</h2>
+        <button type="button" className="builder-file" disabled={busy} onClick={() => picker.current?.click()}>
+          <Paperclip size={18}/><span>{file ? file.name : 'Choose an image or data file'}</span><ChevronRight size={17}/>
+        </button>
+        <h3>Example prompts</h3>
+        {graphExamples.map(text => <button type="button" key={text} disabled={busy} onClick={() => {
+          setDraft(text); input.current?.focus();
+        }}><ChartSpline size={17}/><span>{text}</span><ChevronRight size={16}/></button>)}
+      </div>}
+      {!activeAgent && !building && turns.length === 0 && <div className="help-welcome">
         <h2>What are you working on?</h2>
         {suggestions.map(text => <button key={text} type="button" disabled={busy} onClick={() => ask(text, 'local')}>
           {text}<ChevronRight size={17} aria-hidden/>
@@ -326,8 +345,12 @@ function Chat({dialog, active, view, show}: {
           <AnswerText reply={reply}/>
           {reply.agent && <AgentResult report={reply.agent}
             approval={!status && i === turns.length - 1 ? approval : undefined} onBusy={setApproving} onFinish={finishApproval}/>}
-          {reply.addedColumn && <small>Added column: {reply.addedColumn}</small>}
-          {reply.applied && reply.agent && <small>Plot changes applied · Undo available</small>}
+          {reply.applied && reply.agent && <div className="help-applied"><Check size={15}/>
+            <span>{reply.addedColumn ? 'Added ' + reply.addedColumn : 'Graph updated'}</span>
+            {i === turns.length - 1 && history?.undo && <button type="button" disabled={busy}
+              title={history.undoColumn ? 'Remove ' + history.undoColumn + ' and restore the graph' : 'Undo graph change'}
+              onClick={() => ask('Undo','undo')}><Undo2 size={15}/>Undo</button>}
+          </div>}
           {reply.graph && <a href={reply.graph.url} onClick={() => {
             const destination = new URL(reply.graph!.url, window.location.origin);
             record(destination.searchParams.get('sid')!, turns, share);
@@ -339,7 +362,7 @@ function Chat({dialog, active, view, show}: {
           </div>
           {!busy && i === turns.length - 1 && <div className="help-next">
             {reply.applied && <button type="button" onClick={() => show('minimized')}>View figure</button>}
-            {enabled && source !== 'terra' && (!reply.applied || source === 'luna') && !reply.warning && <button type="button" onClick={() => {
+            {enabled && source !== 'terra' && !reply.applied && !reply.warning && <button type="button" onClick={() => {
               setRetry(source === 'luna' ? 'terra' : 'luna'); setDraft(question);
               setFile(lastFile.current); setSearch(!!reply.sources); input.current?.focus();
             }}>{source === 'luna' ? 'Try with Terra' : 'Ask for more detail'}</button>}
@@ -373,16 +396,17 @@ function Chat({dialog, active, view, show}: {
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
         <small>{activeAgent ? !share ? 'Enable Use current table for Agent Mode.' :
-          'OpenAI receives chat, table, attachments and settings. Plots and new columns apply directly. Existing cells require approval.' :
+          'OpenAI receives the conversation, table, settings and attachments.' :
           web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
           ['local', 'undo', 'redo'].includes(intent) && !file && draft ? 'Handled in FigureCheck.' :
           'For edits and extra help, OpenAI receives your question' +
           (turns.length ? ', chat history' : '') + (table && share ? ', full table' : '') +
           (file ? ', attached file' : '') + (table ? ' and plot settings' : '') + '. No upload until you send.'}</small>
+        {!status && draft.trim() && !web && readOnlyQuestion(draft) && <span className="help-readonly">Read only</span>}
         {!!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <div className="help-compose" role="group" aria-label="Message">
-        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={activeAgent ? "Describe a task..." : "Ask about FigureCheck..."}
+        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={building ? "Describe your graph..." : activeAgent ? "Describe a task..." : "Ask about FigureCheck..."}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -390,7 +414,7 @@ function Chat({dialog, active, view, show}: {
             }
           }}
           value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
-        <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || !draft.trim() || (activeAgent && !share)}><ArrowUp size={22}/></button>
+        <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || (!draft.trim() && !file) || (activeAgent && !share)}><ArrowUp size={22}/></button>
       </div>
       <div className="help-footer">
         <a href="/tutorial" target="_blank" rel="noopener noreferrer"><BookOpen size={15} aria-hidden/>All tutorials</a>
@@ -405,7 +429,9 @@ export function installHelpChat() {
   const generated = new URLSearchParams(location.search).get('generated_by');
   const status = document.getElementById('preview-state');
   if (status && (generated === 'luna' || generated === 'terra' || generated === 'sol')) {
-    status.textContent = 'Graph generated by OpenAI · ' + labels[generated] + '. Verify the data and fit.';
+    const image = new URLSearchParams(location.search).has('from_image');
+    status.textContent = image ? 'AI transcription · ' + labels[generated] + ' by OpenAI. Check the values in Data table.'
+      : 'Graph generated by OpenAI · ' + labels[generated] + '. Verify the data and fit.';
     status.hidden = false;
     setTimeout(() => { if (status.textContent?.startsWith('Graph generated')) status.hidden = true; }, 8000);
   }
@@ -458,7 +484,9 @@ export function installHelpChat() {
       }
       if (next === 'closed') opener?.focus({preventScroll:true});
     }
-    const active = document.querySelector<HTMLElement>('.tab-button.active')?.dataset.tab || 'home';
+    const active = opener?.hasAttribute('data-build-graph') ? 'builder' :
+      document.querySelector<HTMLElement>('.tab-button.active')?.dataset.tab || 'home';
+    element.classList.toggle('help-builder', active === 'builder');
     root.render(<Chat dialog={element} active={active} view={view} show={show}/>);
     if (element.open) requestAnimationFrame(() => {
       if (element?.open) element.querySelector<HTMLTextAreaElement>('.help-compose textarea')?.focus({preventScroll:true});

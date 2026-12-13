@@ -108,8 +108,11 @@ def generate_matplotlib_script(
         x_cols = {list(x_cols)!r}
         y_cols = {list(y_cols)!r}
         yerr_col = {yerr_line}
+        series_errors = {dict(spec.series_errors)!r}
+        if yerr_col:
+            series_errors[y_col] = yerr_col
 
-        cols = list(dict.fromkeys([x_col] + x_cols + y_cols + [col for col in [x_calc_col, y_calc_col, yerr_col, group_col] if col]))
+        cols = list(dict.fromkeys([x_col] + x_cols + y_cols + [col for col in [x_calc_col, y_calc_col, *series_errors.values(), group_col] if col]))
         data = df[cols].copy()
         for col in cols:
             data[col] = pd.to_numeric(data[col], errors="coerce")
@@ -208,13 +211,13 @@ def generate_matplotlib_script(
                 combined = combined[combined["yerr"].isna() | (combined["yerr"] >= 0)]
             return combined.sort_values("x")
 
-        combined_data = clean_combined_data(analysis_y_col, yerr_col if analysis_y_col == y_col else None)
+        combined_data = clean_combined_data(analysis_y_col, series_errors.get(analysis_y_col))
         if analysis_group is not None and "group" in combined_data.columns:
             combined_data = combined_data[combined_data["group"].astype(str) == analysis_group]
         combined_data = combined_data.loc[~combined_data["row_label"].astype(str).isin(excluded_fit_rows)]
         x = combined_data["x"].to_numpy(dtype=float)
         y = combined_data["y"].to_numpy(dtype=float)
-        yerr = combined_data["yerr"].to_numpy(dtype=float) if yerr_col else None
+        yerr = combined_data["yerr"].to_numpy(dtype=float) if series_errors.get(analysis_y_col) else None
         data_color = {spec.data_color!r}
         fit_color_override = {spec.fit_color!r}
         outlier_color = {spec.outlier_color!r}
@@ -363,7 +366,7 @@ def generate_matplotlib_script(
         plot_index = 0
         table_highlight_label_used = False
         for series_index, series_col in enumerate(y_cols):
-            series_data = clean_combined_data(series_col, yerr_col if series_col == y_col else None)
+            series_data = clean_combined_data(series_col, series_errors.get(series_col))
             if group_col and group_col in data.columns:
                 grouped = [(str(group), group_data) for group, group_data in series_data.groupby("group", sort=True, dropna=False)]
             else:
@@ -373,7 +376,7 @@ def generate_matplotlib_script(
                 group_data = group_data.loc[~group_data["row_label"].astype(str).isin(excluded_fit_rows)]
                 series_x = group_data["x"].to_numpy(dtype=float)
                 series_y = group_data["y"].to_numpy(dtype=float)
-                series_yerr = group_data["yerr"].to_numpy(dtype=float) if series_col == y_col and yerr_col else None
+                series_yerr = group_data["yerr"].to_numpy(dtype=float) if series_errors.get(series_col) else None
                 display_label = f"{{series_col}}: {{label}}" if group_col and len(y_cols) > 1 else label
                 if display_label in hidden_series or series_col in hidden_series:
                     continue
@@ -768,8 +771,7 @@ def generate_matplotlib_script(
 
         if {(
             spec.show_gradient_bounds
-            and bool(spec.yerr_col)
-            and analysis_y_col == spec.y_col
+            and bool(spec.error_for(analysis_y_col))
             and spec.y_transform == "None"
             and spec.y_calc_op == "None"
         )!r} and yerr is not None:

@@ -45,10 +45,12 @@ export function AgentResult({ report, approval, onBusy, onFinish }: Props) {
   }
   if (!report.steps.length && !report.export) return null;
   return <section className="agent-result" aria-label="FigureCheck results">
-    <strong><ListChecks size={17}/> FigureCheck results</strong>
-    {report.steps.map((item, i) => <div className="agent-step" key={i}>
-      <Check size={15} aria-hidden/><div><b>{item.name}</b><div>{item.detail}</div></div>
-    </div>)}
+    {report.steps.length > 0 && <details className="agent-details">
+      <summary><ListChecks size={17}/>Calculation details</summary>
+      {report.steps.map((item, i) => <div className="agent-step" key={i}>
+        <Check size={15} aria-hidden/><div><b>{item.name}</b><div>{item.detail}</div></div>
+      </div>)}
+    </details>}
     {!!report.scores?.length && <table aria-label="Fit comparison">
       <thead><tr><th>Model</th><th>Validation RMSE</th></tr></thead>
       <tbody>{report.scores.map(s => <tr key={s.label}><td>{s.label}</td><td>{Number(s.rmse.toPrecision(5))}</td></tr>)}</tbody>

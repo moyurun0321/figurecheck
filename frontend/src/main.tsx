@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ChartScatter, CircleHelp, Columns2, Download, FilePlus2, Files,
-  FolderOpen, Highlighter, Redo2, Settings, TableColumnsSplit, TableRowsSplit,
+  FolderOpen, Highlighter, Redo2, Settings, Sparkles, TableColumnsSplit, TableRowsSplit,
   ChartNoAxesColumn, Ellipsis, Image, Minus, Plus, SlidersHorizontal, SquareDashedMousePointer, Table2,
   Undo2, X, type LucideIcon } from 'lucide-react';
 import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
@@ -112,7 +112,7 @@ const icons: Record<string, LucideIcon> = {
   'saves-button': Files, 'startup-saves-button': FolderOpen, 'settings-button': Settings,
   'settings-back': ArrowLeft, 'workspace-add-pane': Columns2, 'close-saves-button': X,
   'workspace-pane-dialog-close': X, tutorials: CircleHelp, download: Download,
-  new: FilePlus2, row: TableRowsSplit, column: TableColumnsSplit,
+  sparkles: Sparkles, new: FilePlus2, row: TableRowsSplit, column: TableColumnsSplit,
   chart: ChartScatter, highlight: Highlighter, undo: Undo2, redo: Redo2,
   minus: Minus, plus: Plus, more: Ellipsis, sheet: Table2, controls: SlidersHorizontal,
   results: ChartNoAxesColumn, reference: Image, range: SquareDashedMousePointer,

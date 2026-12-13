@@ -9,6 +9,7 @@ export type AgentReport = {
   plotted?: string[];
   seriesLabels?: string[];
   canExclude?: boolean;
+  readOnly?: boolean;
   column?: Calculation;
   steps: { name: string; detail: string }[];
   scores?: { label: string; rmse: number }[];
@@ -59,24 +60,30 @@ export function conversation(turns: Turn[], web: boolean) {
     }));
 }
 
-export type History = { undo: boolean; redo: boolean };
+export type History = { undo: boolean; redo: boolean; undoColumn?: string; redoColumn?: string };
 type Plot = {
   history: () => History;
   stamp: () => string;
   download: (format: string) => Promise<void>;
   prepare: (share: boolean) => Promise<{ revision: number; stamp: string; state: string; settings: Record<string, string | boolean> }>;
-  apply: (change: Action | PlotEdits, revision: number, signal: AbortSignal, exclude?: string[], expected?: string[]) =>
+  apply: (change: Action | PlotEdits, revision: number, signal: AbortSignal, exclude?: string[], expected?: string[], column?: Calculation) =>
     Promise<History & {plotted?: string[]}>;
 };
 declare global {
   interface Window {
     figurecheckPlot?: Plot;
     figurecheckCells?: {
-      append: (column: Calculation) => Promise<void>;
       preview: (changes: Record<string, string>) => CellChange[];
       commit: (changes: CellChange[]) => Promise<void>;
     };
   }
+}
+
+export function readOnlyQuestion(question: string): boolean {
+  const q = question.toLowerCase().trim().replace(/’/g, "'").replace(/\s+/g, ' ');
+  if (/\b(?:read[- ]only|(?:do not|don't|never|without|no) (?:making |make |any )?(?:edit\w*|chang\w*|modif\w*|alter\w*|updat\w*|touch\w*)|leave .{0,45} unchanged)\b/.test(q)) return true;
+  return /^(?:(?:please|can you|could you) )?(?:use .{1,60} to |using .{1,60}, )?(?:explain|interpret|describe|why|what|how (?:does|do|can i|would|to))\b/.test(q)
+    && !/\b(?:and|then|also) (?:please )?(?:add|apply|plot|draw|change|set|fit|update|make)\b/.test(q);
 }
 
 export function route(question: string, local: Answer, file: File | null, prior?: Turn): Intent {
@@ -89,6 +96,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
   const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
   const personal = /\b(my|our|this|these|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b/.test(q);
   if (!file && research && !/\b(my|our|attached) (table|dataset|file|data)\b/.test(q)) return 'research';
+  if (readOnlyQuestion(q) && (personal || file || /^(use |using |do not |don't |read.only)/.test(q)) && !tutorial) return 'ask';
   const curve = previous?.outcome?.startsWith('Theoretical curve:');
   const inChat = previous?.generated || previous?.applied || curve;
   const plotThread = inChat && (prior?.intent === 'plot' || previous?.applied || curve);
@@ -156,8 +164,10 @@ async function attachment(file: File) {
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
-    blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) :
-      reject(new Error('Try a smaller image.')), 'image/jpeg', 0.8));
+    if (kind !== 'png' || scale !== 1 || file.size > 1048576) {
+      blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) :
+        reject(new Error('Try a smaller image.')), 'image/jpeg', 0.92));
+    }
   } else if (!['csv', 'tsv', 'xlsx', 'pdf'].includes(kind)) throw new Error('Select a CSV, TSV, XLSX, PDF or chart image.');
   if (!blob.size || blob.size > 1048576) throw new Error('Choose a nonempty file under 1 MB after resizing.');
   const base64 = await new Promise<string>((resolve, reject) => {
@@ -166,7 +176,7 @@ async function attachment(file: File) {
     reader.onerror = () => reject(new Error('Could not read this file.'));
     reader.readAsDataURL(blob);
   });
-  return { kind: image ? 'jpeg' : kind, base64 };
+  return { kind: image ? (blob === file ? 'png' : 'jpeg') : kind, base64 };
 }
 
 export async function askAssistant(mode: Exclude<Mode, 'local'>, question: string, turns: Turn[],
@@ -181,15 +191,21 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   const prepared = current && plot ? await plot.prepare(share) : undefined;
   if (intent === 'undo' || intent === 'redo') {
     if (!plot || !prepared || !plot.history()[intent]) return { answer: 'No graph changes to ' + intent + '.' };
+    const column = intent === 'undo' ? plot.history().undoColumn : plot.history().redoColumn;
     await plot.apply(intent, prepared.revision, signal);
+    if (column) return {answer: intent === 'undo' ? 'Restored the previous graph and removed ' + column + '.'
+      : 'Restored ' + column + ' and its graph settings.', applied: true};
     return { answer: intent === 'undo' ? 'Reverted the last graph change.' : 'Reapplied the graph change.', applied: true };
   }
   const upload = file && !web ? await attachment(file) : undefined;
+  const startupForm = !current && !web ? document.querySelector<HTMLFormElement>('#upload-form') : null;
+  const startup = startupForm && new FormData(startupForm);
   const response = await fetch('/help/ask', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
     body: JSON.stringify({ mode, question, intent, preset, history: conversation(turns, web), ...(!web && {
       lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
       settings: prepared && JSON.stringify(prepared.settings), state: intent === 'agent' ? prepared?.state : undefined,
+      startup: startup ? JSON.stringify(Object.fromEntries(['workspace_mode','language','theme'].map(k=>[k,startup.get(k)]))) : undefined,
     }) }),
   });
   if (response.status === 429) return { ...local, warning: 'Request limit reached. No changes made.' };
@@ -206,18 +222,24 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     const evidence = report.steps.map(s => s.name + ': ' + s.detail);
     if (report.scores) evidence.push(...report.scores.map(s => s.label + ' RMSE ' + s.rmse.toPrecision(5)));
     if (report.points?.length) evidence.push(report.points.map(p => 'Row ' + p.position + ': x=' + p.x + ', y=' + p.y).join('; '));
-    if (report.column) {
-      if (!window.figurecheckCells) return {answer: 'The spreadsheet is not available.'};
-      progress?.('Calculating the full column...');
-      await window.figurecheckCells.append(report.column);
-      reply.addedColumn = report.column.request.name;
-      delete report.column;
-      evidence.push('Added column: ' + reply.addedColumn);
+    const column = report.column;
+    delete report.column;
+    if (report.readOnly || readOnlyQuestion(question)) {
+      delete report.cells;
+      report.edits = {};
+      report.canExclude = false;
+      report.readOnly = true;
+      reply.outcome = evidence.join('\n');
+      return reply;
     }
-    if (report.edits && Object.keys(report.edits).length) {
-      progress?.('Verifying the updated figure...');
+    if (column || (report.edits && Object.keys(report.edits).length)) {
+      progress?.(column ? 'Checking the calculation and graph...' : 'Verifying the updated figure...');
       try {
-        const result = await plot.apply(report.edits, prepared.revision, signal, [], report.plotted);
+        const result = await plot.apply(report.edits ?? {}, prepared.revision, signal, [], report.plotted, column);
+        if (column) {
+          reply.addedColumn = column.request.name;
+          evidence.push('Added column: ' + reply.addedColumn);
+        }
         if (report.plotted?.length) {
           if (!report.plotted.every(name => result?.plotted?.includes(name))) {
             throw new Error('Could not verify all series. Refresh the page and try again.');
@@ -239,7 +261,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       }
     }
     reply.outcome = reply.warning ? [reply.addedColumn, reply.warning].filter(Boolean).join(' ') : evidence.join('\n');
-  } else if (intent === 'plot' && data.edits && prepared && plot) {
+  } else if (intent === 'plot' && data.edits && prepared && plot && !readOnlyQuestion(question)) {
     if (prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Ask for the edit again.'};
     try {
       await plot.apply(data.edits, prepared.revision, signal);
@@ -249,7 +271,9 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       reply.warning = 'No changes applied. ' + (error instanceof Error ? error.message : 'Please try again.');
     }
   } else if ((intent === 'plot' || intent === 'agent') &&
-      ((!current && intent === 'plot') || data.graph?.source === 'Theoretical curve') &&
+      !readOnlyQuestion(question) &&
+      ((!current && intent === 'plot') || data.graph?.source === 'Theoretical curve' ||
+       (!!upload && ['Image transcription','Chart estimate'].includes(data.graph?.source))) &&
       /^\/\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
     if (prepared && plot && prepared.stamp !== plot.stamp()) {
       return {answer: 'The workspace changed. Ask for the graph again.'};

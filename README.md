@@ -1,4 +1,4 @@
-# FigureCheck v1.13.2
+# FigureCheck v1.14.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -107,9 +107,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.13.2-windows\FigureCheck.exe
-output\FigureCheck-v1.13.2-windows.zip
-output\FigureCheck-v1.13.2-windows.zip.sha256.txt
+output\FigureCheck-v1.14.0-windows\FigureCheck.exe
+output\FigureCheck-v1.14.0-windows.zip
+output\FigureCheck-v1.14.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -175,6 +175,13 @@ separate project. Process-wide caps: 10 attempts per minute,
 200 per rolling day, including at most 30 Terra and Sol attempts combined. These reset at restart,
 so also monitor provider billing. Remove the key and redeploy to disable AI.
 
+**Build graph with AI** on the start screen accepts prompts, tables and images.
+For a legible numeric table, attach it and ask "make this a graph". Check the
+transcription against the source in Data table. Repeated trials are retained,
+with an editable mean formula when the graph uses their average. A stated
+instrument precision is not automatically treated as the error on a mean.
+Each additional Y column has its own Error bars selector under Data > Series.
+
 **Agent Mode** is opt-in under **? > Agent** in an open web workspace with AI
 and table sharing enabled. Minimize the chat to a floating icon or dock it with
 **Add pane > Chat**. The four shortcuts run fixed FigureCheck tasks and send
@@ -185,7 +192,10 @@ The agent cannot run arbitrary code. It can review the active series, change
 graph settings, compare two visible independent samples, and prepare downloads.
 It can also draw gradient limits from Y uncertainties, add reference lines,
 bands and curves, and calculate a new column from an existing one across all
-rows. The new column is a snapshot: undoing the graph edit leaves it in the table.
+rows. The new column is a snapshot. In the same page session, Agent Undo removes
+an untouched calculated column and restores the graph; Redo recreates it. Editing
+the sheet invalidates column removal to protect new work. Explicit read-only
+questions can use analysis tools but cannot apply edits.
 Excluding flagged points from a fit or changing numeric cells requires review.
 Cell changes use spreadsheet Undo, not graph Undo. Downloads require a click.
 
@@ -195,7 +205,7 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The public web build keeps the FigureCheck v1.13.2 interface and runs behind
+The public web build keeps the FigureCheck v1.14.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

@@ -1937,7 +1937,13 @@ APP_JS = r"""
             updateAxisText("x", x, nextX);
             updateAxisText("y", y, nextY);
             updateAutomaticTitle(x, y, nextX, nextY);
-            form.querySelectorAll("select[name$='_col'] option, input[name='x_cols'], input[name='y_cols']").forEach(function (option) {
+            form.querySelectorAll("select[data-error-series]").forEach(select => {
+                if (Object.hasOwn(renames, select.dataset.errorSeries)) {
+                    select.dataset.errorSeries = renames[select.dataset.errorSeries];
+                    select.name = "yerr_for:" + select.dataset.errorSeries;
+                }
+            });
+            form.querySelectorAll("select[name$='_col'] option, select[data-error-series] option, input[name='x_cols'], input[name='y_cols']").forEach(function (option) {
                 const replacement = Object.hasOwn(renames, option.value) ? renames[option.value] : null;
                 if (!replacement) return;
                 const old = option.value;
@@ -2090,34 +2096,49 @@ APP_JS = r"""
         };
         window.figurecheckCells = {
             revision: () => editRevision,
-            async append({request, stamp}) {
+            async changeColumn({request, stamp, token}, removing) {
                 if (savedRevision !== editRevision || savePromise || !table || !grid.length) {
                     throw new Error("Save pending table edits and try again.");
                 }
-                const col = savedColumns;
-                if (!grow(grid.length, col + 1, true) || columnName(col) || grid.some(row => raw(row[col]).trim())) {
+                const col = savedColumns - (removing ? 1 : 0);
+                if (removing) {
+                    if (!token || columnName(col) !== request.name) throw new Error("The table changed. Undo stopped.");
+                } else if (!grow(grid.length, col + 1, true) || columnName(col) || grid.some(row => raw(row[col]).trim())) {
                     throw new Error("An empty column is not available.");
                 }
-                const payload = new URLSearchParams({
-                    sid: workspaceSessionId, append_calculation: JSON.stringify(request), source_stamp: stamp,
-                });
+                const payload = new URLSearchParams({sid:workspaceSessionId});
+                calculationParams(payload, {request, stamp, token}, removing);
                 // Nothing from the preview grid is posted: the server calculates the full column.
                 editor.inert = true;
                 try {
                     const response = await fetch("/table/autosave", {method:"POST", body:payload});
                     const result = await response.json();
-                    if (!response.ok || !result.ok || result.columns?.[col] !== request.name) {
+                    if (!response.ok || !result.ok || (removing ? result.columns?.length !== col : result.columns?.[col] !== request.name)) {
                         throw new Error(result.error || "Table changed. Reopen the sheet before retrying.");
                     }
-                    result.values.forEach((value, row) => {
-                        const cell = cellAt(row, col);
-                        setCellValue(cell, value);
-                        lastValue.set(cell, value);
+                    if (removing) {
+                        const header = headers[col];
+                        header.dataset.columnName = "";
+                        header.classList.add("sheet-new-column");
+                        header.querySelector("button").setAttribute("aria-label", "Select column " + spreadsheetColumnName(col));
+                        fieldAt(col).value = "";
+                        lastValue.set(fieldAt(col), "");
+                        for (const select of form.querySelectorAll("select[name$='_col']")) {
+                            for (const option of Array.from(select.options)) {
+                                if (option.value === request.name) option.remove();
+                            }
+                        }
+                    }
+                    grid.forEach((line, row) => {
+                        const cell = line[col];
+                        setCellValue(cell, result.values[row] ?? "");
+                        if (removing) cell.setAttribute("aria-label", "Row " + (row + 1) + ", " + spreadsheetColumnName(col));
+                        lastValue.set(cell, cell.value);
                     });
                     syncSavedSheet(result);
                     grow(grid.length, col + 2, true);
                     savedRevision = ++editRevision;
-                    document.dispatchEvent(new CustomEvent("figurecheck-project-changed"));
+                    return result.undo;
                 } finally {
                     editor.inert = false;
                 }
@@ -3022,7 +3043,8 @@ APP_JS = r"""
         const roles = [
             ["X", [params.get("x_col"), ...params.getAll("x_cols")]],
             ["Y", [params.get("y_col"), ...params.getAll("y_cols")]],
-            ["Uncertainty", [params.get("yerr_col")]], ["Group", [params.get("group_col")]],
+            ["Uncertainty", [params.get("yerr_col"), ...params.getAll("y_cols").map(y => params.get("yerr_for:" + y))]],
+            ["Group", [params.get("group_col")]],
         ];
         for (const header of form.querySelectorAll("[data-sheet-column-header]")) {
             const name = header.dataset.columnName;
@@ -3110,8 +3132,15 @@ APP_JS = r"""
         return {result, image};
     }
 
-    // Only graph controls may be patched. Undo stores affected settings, never a
-    // spreadsheet snapshot, so it cannot roll back unrelated user edits.
+    function calculationParams(params, column, removing) {
+        if (removing) params.set("undo_calculation", column.token);
+        else {
+            params.set("append_calculation", JSON.stringify(column.request));
+            params.set("source_stamp", column.stamp);
+        }
+    }
+
+    // Undo stores only affected settings and a receipt for an untouched generated column.
     if (form) {
         const back = [], forward = [];
         const graphFields = new Set([
@@ -3127,7 +3156,8 @@ APP_JS = r"""
         ]);
         const inputs = key => Array.from(form.querySelectorAll("[name='" + key + "']"));
         const snapshot = (values, keys) => new Map(Array.from(keys, key => [key, values.getAll(key)]));
-        const history = () => ({undo: !!back.length, redo: !!forward.length});
+        const history = () => ({undo: !!back.length, redo: !!forward.length,
+            undoColumn:back.at(-1)?.column?.request.name, redoColumn:forward.at(-1)?.column?.request.name});
         const stamp = () => updateRevision + ":" + (window.figurecheckCells?.revision() || 0);
         window.figurecheckPlot = {
             history, stamp,
@@ -3155,7 +3185,7 @@ APP_JS = r"""
                 values.delete("sid");
                 return {settings, revision:updateRevision, state:values.toString(), stamp:stamp()};
             },
-            async apply(action, revision, signal, exclude = [], expected = []) {
+            async apply(action, revision, signal, exclude = [], expected = [], column = null) {
                 const initialStamp = stamp();
                 const stale = () => revision !== updateRevision || initialStamp !== stamp() || signal.aborted;
                 const waitUntil = Date.now() + 15000;
@@ -3171,6 +3201,7 @@ APP_JS = r"""
                 if (restoring) {
                     const entry = stack.at(-1);
                     if (!entry) throw new Error("There are no more changes to " + action + ".");
+                    column = entry.column;
                     for (const [key, previous] of entry.before) {
                         if (JSON.stringify(values.getAll(key)) !== JSON.stringify(entry.after.get(key))) {
                             throw new Error("A setting changed since this edit. Ask for a new change instead.");
@@ -3199,7 +3230,8 @@ APP_JS = r"""
                         }
                     }
                     if (Array.isArray(action.y_cols)) {
-                        for (const key of ["y_range_min", "y_range_max", "series_visibility_present", "analysis_series"]) {
+                        for (const key of ["y_range_min", "y_range_max", "series_visibility_present", "analysis_series",
+                            ...Array.from(values.keys()).filter(k => k.startsWith("yerr_for:"))]) {
                             keys.add(key);
                         }
                         values.delete("y_range_min");
@@ -3216,9 +3248,19 @@ APP_JS = r"""
                             for (const item of value) values.append(key, item);
                             continue;
                         }
+                        if (key.startsWith("yerr_for:") && typeof value === "string") {
+                            if (!values.getAll("y_cols").includes(key.slice(9)) ||
+                                (value && !Array.from(inputs("yerr_col")[0].options).some(o => o.value === value))) {
+                                throw new Error("Choose a plotted series and a valid uncertainty column.");
+                            }
+                            keys.add(key);
+                            values.set(key, value);
+                            continue;
+                        }
                         if (!graphFields.has(key) || typeof value !== "string") throw new Error("Unsupported change.");
                         const control = inputs(key)[0];
-                        if (!control || (control.options && !Array.from(control.options).some(o => o.value === value))) {
+                        const addedAxis = column && key.endsWith("_col") && value === column.request.name;
+                        if (!control || (!addedAxis && control.options && !Array.from(control.options).some(o => o.value === value))) {
                             throw new Error("That option isn't available for this graph.");
                         }
                         keys.add(key);
@@ -3228,6 +3270,15 @@ APP_JS = r"""
                         } else values.set(key, value);
                     }
                 }
+                const removing = action === "undo" && !!column;
+                if (column) {
+                    if (removing && ["x_col","y_col","x_cols","y_cols","yerr_col","group_col","x_calc_col","y_calc_col",
+                        ...Array.from(values.keys()).filter(k => k.startsWith("yerr_for:"))]
+                        .some(key => values.getAll(key).includes(column.request.name))) {
+                        throw new Error("That column is in use. Undo stopped to protect the current graph.");
+                    }
+                    calculationParams(values, column, removing);
+                }
                 const {result, image} = await renderPreview(values, signal);
                 if (stale()) throw new Error("The plot changed. Try again.");
                 if (expected.some(name => !result.plotted?.includes(name))) {
@@ -3235,6 +3286,10 @@ APP_JS = r"""
                 }
                 if ((keys.has("fit_model") || keys.has("excluded_fit_rows")) && values.get("fit_model") !== "None" && !result.copy) {
                     throw new Error("That fit could not be calculated with these values.");
+                }
+                if (column) {
+                    const token = await window.figurecheckCells.changeColumn(column, removing);
+                    column = {...column, token};
                 }
                 for (const key of keys) {
                     if (!graphFields.has(key) && !["group_label", "facet_by_group"].includes(key)) continue;
@@ -3251,7 +3306,7 @@ APP_JS = r"""
                 if (restoring) stack.pop();
                 else forward.length = 0;
                 const target = action === "undo" ? forward : back;
-                target.push({before:snapshot(initial, keys), after:snapshot(figureValues(), keys)});
+                target.push({before:snapshot(initial, keys), after:snapshot(figureValues(), keys), column});
                 if (target.length > 20) target.shift();
                 previewStatus("");
                 showTools(false);
@@ -3602,7 +3657,7 @@ APP_JS = r"""
             if (target.matches("select[name='fit_model']")) syncFitComplexityControl();
             if (target.matches("input[name='force_fit_point']")) syncFitComplexityControl();
             if (target.matches("input[name='force_fit_slope']")) syncFitComplexityControl();
-            if (target.matches("select[name='yerr_col']") && target.value) {
+            if (target.matches("select[name='yerr_col'], select[data-error-series]") && target.value) {
                 const graphType = form.querySelector("select[name='graph_type']");
                 if (graphType) {
                     graphType.value = "Error bar";

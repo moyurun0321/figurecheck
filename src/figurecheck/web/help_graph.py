@@ -98,12 +98,12 @@ def attachment(data: dict, sessions: dict, read_table) -> tuple[pd.DataFrame | N
                 if not content.startswith(b"%PDF-") or b"%%EOF" not in content[-1024:]:
                     raise AttachmentError("Choose a readable PDF document.")
                 image = "data:application/pdf;base64," + file["base64"]
-            elif kind == "jpeg":
-                with Image.open(BytesIO(content), formats=["JPEG"]) as img:
+            elif kind in ("jpeg", "png"):
+                with Image.open(BytesIO(content), formats=[kind.upper()]) as img:
                     if max(img.size) > 1600:
                         raise AttachmentError("Resize the image to 1600 pixels or less.")
                     img.verify()
-                image = "data:image/jpeg;base64," + file["base64"]
+                image = f"data:image/{kind};base64," + file["base64"]
             elif kind in ("csv", "tsv", "xlsx") and frame is None:
                 if kind == "xlsx":
                     with ZipFile(BytesIO(content)) as workbook:
@@ -273,7 +273,8 @@ def theoretical_curve(curve: dict, create_session, settings: dict | None = None)
             "domain": [lower, upper]}
 
 
-def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_session, *, current=False) -> dict:
+def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_session, *,
+             current=False, preferences=None) -> dict:
     """Accept only known plot settings. Never accept an action, URL or code from a model."""
     if not isinstance(graph, dict) or graph.keys() != _GRAPH["properties"].keys():
         raise ValueError
@@ -329,7 +330,7 @@ def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_se
         return {"edits": {"x_col": x, "y_col": y, "yerr_col": error, "x_label": x, "y_label": y,
                           "title": title or f"{y} vs {x}", "graph_type": kind, "fit_model": fit,
                           **({"degree": str(degree)} if fit == "Polynomial" else {})}}
-    sid, _ = create_session(frame.copy(), "FigureCheck draft.csv", {})
+    sid, _ = create_session(frame.copy(), "FigureCheck draft.csv", preferences or {})
     query = urlencode({
         "sid": sid, "workspace": "figure", "settings_present": 1,
         "graph_type": kind, "x_col": x, "y_col": y, "yerr_col": error, "group_col": "",

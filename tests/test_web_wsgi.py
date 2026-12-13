@@ -107,8 +107,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.13.2",
-        "build": "20261213-095307",
+        "version": "1.14.0",
+        "build": "20261213-102542",
     }
 
 
@@ -252,8 +252,15 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
         assert calls[-1]["text"]["format"]["strict"] and "tools" not in calls[-1]
     part["text"] = json.dumps({"answer": "Document", "graph": None, "edits": []})
     for kind, content in (("pdf", b"%PDF-1.4\n%%EOF"), ("jpeg", jpg.getvalue())):
-        ask(file={"kind": kind, "base64": b64encode(content).decode()})
+        ask(question="Describe this document", intent="ask", file={"kind": kind, "base64": b64encode(content).decode()})
         assert calls[-1]["input"][0]["content"][-1]["type"] == ("input_file" if kind == "pdf" else "input_image")
+        part["text"] = json.dumps({"source": "table", "mode": "series", "title": "Test", "headers": ["X", "Y"],
+                                  "x": 0, "y": [1], "rows": [[0, 1], [1, 2]]})
+        imported = ask(file={"kind": kind, "base64": b64encode(content).decode()})
+        assert calls[-1]["text"]["format"]["name"] == "visual_data"
+        assert imported["graph"]["source"] == "Image transcription"
+        SESSIONS.pop(parse_qs(urlparse(imported["graph"]["url"]).query)["sid"][0])
+        part["text"] = json.dumps({"answer": "Document", "graph": None, "edits": []})
     turns = [{"question": f"question {i}", "answer": f"answer {i}", "web": False} for i in range(40)]
     turns.append({"question": "I want a quadratic figure",
                   "answer": "Please provide the paired X and Y values.", "web": False})
@@ -558,7 +565,7 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.13.2-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.14.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -784,7 +791,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.13.2-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.14.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

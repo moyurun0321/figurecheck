@@ -51,6 +51,25 @@ test('agent only confirms all series after the preview verifies both curves', as
   assert.equal(route('i wanted both though',{},null),'plot');
 });
 
+test('an explanation about a table is not permission to edit it', async t => {
+  const prompt = 'Use my table to explain the slope and intercept. Do not edit my graph.';
+  assert.equal(route(prompt, {}, null), 'ask');
+  assert.equal(route('Use my table to explain the slope.', {}, null), 'ask');
+  assert.equal(route('Use my table to plot height against time.', {}, null), 'plot');
+  const original = globalThis.window;
+  t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
+  globalThis.window = {figurecheckPlot: {
+    prepare:async()=>({stamp:'ok',state:'x_col=x',settings:{}}), stamp:()=> 'ok',
+    apply:()=>assert.fail('Read-only request must not apply edits'),
+  }};
+  t.mock.method(globalThis, 'fetch', async () => Response.json({answer:'Result', agent:{
+    steps:[], edits:{title:'Bad'}, cells:{B1:'999'}, column:{request:{name:'New'}}}}));
+  const result = await askAssistant('luna',prompt,[],{},null,true,'current','agent',new AbortController().signal);
+  assert.equal(result.agent.readOnly,true);
+  assert.equal(result.agent.cells,undefined);
+  assert.equal(result.agent.column,undefined);
+});
+
 test('agent respects opt-out and stale revisions, and only applies the graph edits', async t => {
   const original = globalThis.window;
   t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });

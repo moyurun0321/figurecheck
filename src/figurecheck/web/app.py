@@ -474,6 +474,11 @@ def _clean_table_query(
     ):
         if key in cleaned:
             cleaned[key] = [rename_map.get(value, value) for value in cleaned[key]]
+    for key in list(cleaned):
+        if key.startswith("yerr_for:"):
+            col = key.removeprefix("yerr_for:")
+            values = cleaned.pop(key)
+            cleaned["yerr_for:" + rename_map.get(col, col)] = [rename_map.get(v, v) for v in values]
     old_x, old_y = _first(query, "x_col"), _first(query, "y_col")
     new_x, new_y = _first(cleaned, "x_col"), _first(cleaned, "y_col")
     if old_x and old_y and (old_x, old_y) != (new_x, new_y):
@@ -505,6 +510,7 @@ def _apply_table_query(
         removed=session.get("removed_outliers"),
     )
     session["df"] = updated
+    session.pop("agent_columns", None)
     session["table_formulas"] = formulas
     session["filename"] = session.get("filename") or "Untitled table"
     clean_query = _clean_table_query(query, rename_map)
@@ -514,21 +520,37 @@ def _apply_table_query(
     return session, clean_query, location, rename_map
 
 
+def _calculation_change(session, query):
+    """Preview and commit use the same guarded, last-column-only operation."""
+    original = session["df"]
+    history = session.get("agent_columns", [])
+    if "undo_calculation" in query:
+        if (not history or history[-1][0] != _first(query, "undo_calculation")
+                or original.columns[-1] != history[-1][1]):
+            raise ValueError("The table changed. Undo stopped to protect your edits.")
+        return original.iloc[:, :-1].copy(deep=False), history[:-1]
+    request = json.loads(_first(query, "append_calculation"))
+    updated, digest = derive(original, request)
+    if digest != _first(query, "source_stamp"):
+        raise ValueError("The table changed. Run the calculation again.")
+    return updated, [*history[-19:], (uuid.uuid4().hex, request["name"])]
+
+
 def _save_sheet(query: dict[str, list[str]]) -> bytes:
-    if "append_calculation" in query:
+    if "append_calculation" in query or "undo_calculation" in query:
         session = SESSIONS.get(_first(query, "sid"))
         if not session:
             raise ValueError("Reopen your table to calculate a column.")
         original = session["df"]
-        request = json.loads(_first(query, "append_calculation"))
-        updated, digest = derive(original, request)
-        if digest != _first(query, "source_stamp") or session["df"] is not original:
+        updated, history = _calculation_change(session, query)
+        preview = []
+        if "undo_calculation" not in query:
+            preview = ["" if pd.isna(v) else str(v) for v in updated.iloc[:TABLE_PREVIEW_ROWS, -1]]
+        if session["df"] is not original:
             raise ValueError("The table changed. Run the calculation again.")
-        name = request["name"]
-        preview = ["" if pd.isna(value) else str(value) for value in updated[name].iloc[:TABLE_PREVIEW_ROWS]]
-        session["df"] = updated
+        session.update(df=updated, agent_columns=history)
         return json.dumps({"ok": True, "columns": list(updated.columns), "numeric": numeric_columns(updated),
-                           "rows": len(updated), "values": preview}).encode()
+                           "undo": history[-1][0] if preview else "", "rows": len(updated), "values": preview}).encode()
     session, _, location, renames = _apply_table_query(query, preserve_blank_rows=True)
     df = session["df"]
     # Send only computed values, never a replacement for the focused editor.
@@ -600,6 +622,7 @@ def _remove_outlier_rows(session: dict[str, Any], row_labels: set[str]) -> int:
         history = pd.DataFrame(columns=df.columns)
     session["removed_outliers"] = pd.concat([history, removed], axis=0)
     session["df"] = df.loc[~mask].copy()
+    session.pop("agent_columns", None)
     return len(removed)
 
 
@@ -617,6 +640,7 @@ def _restore_outlier_rows(session: dict[str, Any], row_labels: set[str] | None) 
     except (TypeError, ValueError):
         pass
     session["df"] = combined
+    session.pop("agent_columns", None)
     session["removed_outliers"] = history.loc[~mask].copy()
     return len(restored)
 
@@ -869,6 +893,8 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         x_transform=x_transform,  # type: ignore[arg-type]
         y_transform=y_transform,  # type: ignore[arg-type]
         yerr_col=yerr_col or None,
+        series_errors=tuple((col, error) for col in y_cols
+                            if (error := _first(query, "yerr_for:" + col)) in cols and error != col),
         graph_type=_choice(_first(query, "graph_type", default_spec.graph_type), GRAPH_TYPES, "Scatter"),  # type: ignore[arg-type]
         fit_model=_choice(_first(query, "fit_model", "None"), FIT_MODELS, "None"),  # type: ignore[arg-type]
         polynomial_degree=_int_value(query, "degree", default_spec.polynomial_degree, 1, 999),
@@ -1043,6 +1069,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         pairs.append(("guides", help_graph.guide_value(spec.guides)))
     pairs.extend(("x_cols", col) for col in spec.x_cols)
     pairs.extend(("y_cols", col) for col in spec.y_cols)
+    pairs.extend(("yerr_for:" + col, error) for col, error in spec.series_errors)
     pairs.extend(("group_values", value) for value in spec.group_values)
     pairs.extend(
         ("group_merge_rules", _format_group_merge_rule(label, values))
@@ -1134,7 +1161,7 @@ def _clean_series(df: pd.DataFrame, spec: FigureSpec, y_col: str, group: str | N
         spec.x_col,
         y_col,
         x_cols=spec.x_cols,
-        yerr_col=spec.yerr_col if y_col == spec.y_col else None,
+        yerr_col=spec.error_for(y_col),
         group_col=spec.group_col,
         group_values=spec.group_values,
         group_label=spec.group_label,
@@ -1243,10 +1270,8 @@ def _gradient_uncertainty_result(
     spec: FigureSpec,
     analysis_y_col: str,
 ) -> tuple[GradientUncertainty | None, str]:
-    if not spec.yerr_col:
+    if not spec.error_for(analysis_y_col):
         return None, "Choose a Y-error column to calculate gradient uncertainty."
-    if analysis_y_col != spec.y_col:
-        return None, "The selected Y-error column is available only for the primary Y series."
     if spec.y_transform != "None" or spec.y_calc_op != "None":
         return None, (
             "Create a propagated uncertainty column before calculating gradient bounds for a "
@@ -1731,7 +1756,7 @@ def _data_table_html(
             roles.append("X")
         if column_name == spec.y_col or column_name in spec.y_cols:
             roles.append("Y")
-        if column_name == spec.yerr_col:
+        if column_name == spec.yerr_col or column_name in dict(spec.series_errors).values():
             roles.append("Uncertainty")
         if column_name == spec.group_col:
             roles.append("Group")
@@ -1842,6 +1867,11 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
         return translate(text, language)
 
     error_html = f"<div class='alert'>{escape(error)}</div>" if error else ""
+    build_ai = (
+        '<button type="button" class="button primary startup-ai" data-help-chat data-build-graph '
+        'data-icon="sparkles" data-analytics-event="homepage_build_graph">Build graph with AI</button>'
+        if help_chat.enabled() else ""
+    )
     body = f"""
     <main class="upload-page">
       <section class="startup">
@@ -1855,13 +1885,14 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
               <label class="mode-choice"><input type="radio" name="mode_choice" value="Simple"{_checked_attr(mode == 'Simple')}><span><strong>{escape(t('Simple'))}</strong><small>{escape(t('Core plotting and export'))}</small></span></label>
               <label class="mode-choice"><input type="radio" name="mode_choice" value="Pro"{_checked_attr(mode == 'Pro')}><span><strong>{escape(t('Pro'))}</strong><small>{escape(t('All tools and statistics'))}</small></span></label>
             </div>
+            {build_ai}
             <div class="startup-grid">
               <div class="stack-field"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), language)}</select></div>
               <div class="stack-field"><label>{escape(t('Theme'))}</label><select name="theme" id="startup-theme">{_options(list(THEMES), theme)}</select></div>
             </div>
             <div class="startup-upload">
               <input type="file" name="datafile" aria-label="CSV, TSV or Excel file" accept=".csv,.tsv,.tab,.xlsx" required>
-              <button class="button primary" type="submit" data-analytics-event="homepage_upload">{escape(t('Open data file'))}</button>
+              <button class="button{'' if build_ai else ' primary'}" type="submit" data-analytics-event="homepage_upload">{escape(t('Open data file'))}</button>
             </div>
             <div class="startup-save-actions">
               <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-icon="new" data-analytics-event="homepage_blank_table">{escape(t('Start with blank table'))}</button>
@@ -1924,6 +1955,9 @@ def _refresh_figure(body: bytes) -> bytes:
     if not session:
         return json.dumps({"error": "Session expired. Reopen your saved project."}).encode()
     try:
+        if "append_calculation" in query or "undo_calculation" in query:
+            candidate, _ = _calculation_change(session, query)
+            session = {**session, "df": candidate}
         return _render_app_page(sid, session["df"], query, session.get("filename"), session, refresh=True)
     except ValueError as exc:
         return json.dumps({"error": str(exc)}).encode()
@@ -2065,7 +2099,15 @@ def _render_app_page(
         f"<span>{escape(choice.label)}</span></label>"
         for choice in _series_choices(df, replace(spec, hidden_series=()), visible_only=False)
     ) or "<p class='muted'>No plotted series.</p>"
-    x_columns = _checkboxes("x_cols", cols, spec.x_cols, {spec.x_col, spec.y_col, spec.yerr_col or "", *spec.y_cols})
+    errors = dict(spec.series_errors)
+    x_columns = _checkboxes("x_cols", cols, spec.x_cols,
+                            {spec.x_col, spec.y_col, spec.yerr_col or "", *spec.y_cols, *errors.values()})
+    error_rows = "".join(
+        f'<div class="field-row"><label for="series-error-{i}">{escape(t("Error bars"))}: {escape(col)}</label>'
+        f'<select id="series-error-{i}" name="yerr_for:{escape(col, quote=True)}" data-error-series="{escape(col, quote=True)}">'
+        f'{_options([c for c in cols if c != col], errors.get(col, ""), True)}</select></div>'
+        for i, col in enumerate(spec.y_cols)
+    )
     y_columns = _checkboxes("y_cols", cols, spec.y_cols, {spec.x_col, *spec.x_cols, spec.y_col})
     if refresh:
         # Only send the new plot and its dependent results. The user's editor stays mounted.
@@ -2096,6 +2138,7 @@ def _render_app_page(
             "parts": {
                 "fit": fit_summary, "group-values": _group_value_checkboxes(df, spec),
                 "x-columns": x_columns, "y-columns": y_columns, "visibility": series_visibility,
+                "series-errors": error_rows,
                 "overview": stats_overview, "candidates": outlier_candidates, "excluded": _excluded_fit_html(df, spec),
                 "comparison": comparison, "review": findings_html, "bounds": x_range_control + y_range_control,
                 "filter": row_filter,
@@ -2165,6 +2208,7 @@ def _render_app_page(
 
             <fieldset class="control-section" id="series-editor"><legend>{escape(t('Series'))}</legend>
               <div id="extra-series-list"></div>
+              <div data-part="series-errors">{error_rows}</div>
               <button type="button" class="button" id="add-series" data-icon="plus" aria-expanded="false" aria-controls="series-choices">Add series</button>
               <div id="series-choices" hidden>
                 <h3>More Y columns</h3>

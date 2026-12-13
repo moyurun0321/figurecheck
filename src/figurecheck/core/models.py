@@ -119,6 +119,10 @@ class FigureSpec:
     selected_outlier_color: str = "#ff9f1c"
     # (kind, expression or lower bound, upper bound, label, color)
     guides: tuple[tuple[str, str, str, str, str], ...] = ()
+    series_errors: tuple[tuple[str, str], ...] = ()
+
+    def error_for(self, y_col: str) -> str | None:
+        return self.yerr_col if y_col == self.y_col else dict(self.series_errors).get(y_col)
 
     def gradient_options(self) -> dict:
         return {

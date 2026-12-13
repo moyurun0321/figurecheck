@@ -1623,7 +1623,7 @@ class FigureExportWorker(QObject):
 
 
 def _clean_series_xy(df: object, spec: object, y_col: str, group: str | None, *, for_fit: bool = False) -> object:
-    yerr_col = spec.yerr_col if y_col == spec.y_col else None
+    yerr_col = spec.error_for(y_col)
     series_xy = clean_combined_xy(
         df,
         spec.x_col,
@@ -2120,6 +2120,7 @@ class MainWindow(QMainWindow):
         self.x_combo = ButtonComboBox()
         self.y_combo = ButtonComboBox()
         self.yerr_combo = ButtonComboBox()
+        self.series_error_combos: dict[str, ButtonComboBox] = {}
         self.group_combo = ButtonComboBox()
         self.group_label_edit = QLineEdit()
         self.group_label_edit.setPlaceholderText("Example: Animals")
@@ -3147,6 +3148,8 @@ class MainWindow(QMainWindow):
         self.y_series_list.hide()
         data_layout.addWidget(self.add_series_button)
         data_layout.addWidget(self.y_series_list)
+        self.series_error_form = self._build_form_layout()
+        data_layout.addLayout(self.series_error_form)
 
         series_group = QGroupBox("Group series")
         series_layout = QVBoxLayout(series_group)
@@ -4731,6 +4734,7 @@ class MainWindow(QMainWindow):
         self.df = df
         self.csv_path = source_path
         self._table_formulas = {}
+        self._sync_series_errors({})
         cols = numeric_columns(self.df)
 
         if len(cols) < 2:
@@ -4820,6 +4824,8 @@ class MainWindow(QMainWindow):
                 (str(label), tuple(str(value) for value in values))
                 for label, values in (cleaned["group_merge_rules"] or ())
             )
+        if "series_errors" in cleaned:
+            cleaned["series_errors"] = tuple((str(y), str(err)) for y, err in (cleaned["series_errors"] or ()))
         if "series_colors" in cleaned:
             cleaned["series_colors"] = tuple(
                 (str(series), str(color))
@@ -5247,7 +5253,29 @@ class MainWindow(QMainWindow):
             label = f"{label} ({spec.polynomial_degree})"
         return pooled_baseline[:split_at], pooled_baseline[split_at:], label
 
+    def _sync_series_errors(self, saved: dict[str, str] | None = None) -> None:
+        columns = [self.yerr_combo.itemText(i) for i in range(self.yerr_combo.count())]
+        extras = self._checked_y_series()
+        key = (tuple(columns), tuple(extras))
+        if saved is None and key == getattr(self, "_error_layout_key", None):
+            return
+        self._error_layout_key = key
+        if saved is None:
+            saved = {col: combo.currentText() for col, combo in self.series_error_combos.items()}
+        while self.series_error_form.rowCount():
+            self.series_error_form.removeRow(0)
+        self.series_error_combos.clear()
+        for col in extras:
+            combo = ButtonComboBox()
+            combo.addItems([c for c in columns if c != col])
+            combo.setCurrentText(saved.get(col, ""))
+            combo.currentTextChanged.connect(self._select_error_bar_plot)
+            combo.currentTextChanged.connect(self.update_figure)
+            self.series_error_form.addRow("Error bars: " + col, combo)
+            self.series_error_combos[col] = combo
+
     def populate_analysis_series_combos(self) -> None:
+        self._sync_series_errors()
         current = self.fit_series_combo.currentData() if hasattr(self, "fit_series_combo") else None
         if current is None:
             current = self._series_selection_token(self.y_combo.currentText())
@@ -6059,6 +6087,7 @@ class MainWindow(QMainWindow):
                 item.setCheckState(Qt.CheckState.Checked)
         self._set_checked_list_values(self.x_series_list, spec.x_cols)
         self._set_checked_list_values(self.y_series_list, spec.y_cols)
+        self._sync_series_errors(dict(spec.series_errors))
         self.populate_analysis_series_combos()
         self._restore_analysis_combo_value(
             self.fit_series_combo,
@@ -6226,6 +6255,8 @@ class MainWindow(QMainWindow):
             x_transform=self.x_transform_combo.currentText(),
             y_transform=self.y_transform_combo.currentText(),
             yerr_col=self.yerr_combo.currentText() or None,
+            series_errors=tuple((col, combo.currentText()) for col, combo in self.series_error_combos.items()
+                                if combo.currentText()),
             graph_type=self.graph_combo.currentText(),
             fit_model=self.fit_combo.currentText(),
             polynomial_degree=self.degree_spin.value(),
@@ -6634,10 +6665,8 @@ class MainWindow(QMainWindow):
         spec: FigureSpec,
         analysis_y_col: str,
     ) -> tuple[object | None, str]:
-        if not spec.yerr_col:
+        if not spec.error_for(analysis_y_col):
             return None, "Choose a Y-error column to calculate gradient uncertainty."
-        if analysis_y_col != spec.y_col:
-            return None, "The selected Y-error column is available only for the primary Y series."
         if spec.y_transform != "None" or spec.y_calc_op != "None":
             return None, (
                 "Create a propagated uncertainty column before calculating gradient bounds for "

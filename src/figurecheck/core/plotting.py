@@ -173,7 +173,7 @@ def _plot_data_points(ax, data: pd.DataFrame, spec: FigureSpec, color: str, labe
             legend_label = "Excluded from fit" if "Excluded from fit" not in ax.get_legend_handles_labels()[1] else "_nolegend_"
         x = points[COMBINED_X_COL].to_numpy(dtype=float)
         y = points[COMBINED_Y_COL].to_numpy(dtype=float)
-        if spec.graph_type == "Error bar" and spec.yerr_col and series_col == spec.y_col and COMBINED_YERR_COL in points.columns:
+        if spec.graph_type == "Error bar" and spec.error_for(series_col) and COMBINED_YERR_COL in points.columns:
             artist = ax.errorbar(
                 x, y, yerr=points[COMBINED_YERR_COL].to_numpy(dtype=float),
                 fmt="x" if excluded else "o", color=point_color, ecolor=point_color,
@@ -206,7 +206,7 @@ def _create_group_panel_figure(
         spec.x_col,
         series_col,
         x_cols=spec.x_cols,
-        yerr_col=spec.yerr_col if series_col == spec.y_col else None,
+        yerr_col=spec.error_for(series_col),
         group_col=spec.group_col,
         group_values=spec.group_values,
         group_label=spec.group_label,
@@ -253,7 +253,7 @@ def _create_group_panel_figure(
         y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
         yerr = (
             group_data[COMBINED_YERR_COL].to_numpy(dtype=float)
-            if spec.yerr_col and COMBINED_YERR_COL in group_data.columns
+            if spec.error_for(series_col) and COMBINED_YERR_COL in group_data.columns
             else None
         )
         color = _series_color(spec, label, panel_index)
@@ -346,7 +346,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
 
     analysis_y_col = spec.analysis_y_col or spec.y_col
     analysis_group = spec.analysis_group
-    analysis_yerr_col = spec.yerr_col if analysis_y_col == spec.y_col else None
+    analysis_yerr_col = spec.error_for(analysis_y_col)
     clean = clean_combined_xy(
         df,
         spec.x_col,
@@ -416,7 +416,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
             spec.x_col,
             series_col,
             x_cols=spec.x_cols,
-            yerr_col=spec.yerr_col if series_col == spec.y_col else None,
+            yerr_col=spec.error_for(series_col),
             group_col=spec.group_col,
             group_values=spec.group_values,
             group_label=spec.group_label,
@@ -512,8 +512,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
 
     can_show_gradient_bounds = (
         spec.show_gradient_bounds
-        and bool(spec.yerr_col)
-        and analysis_y_col == spec.y_col
+        and bool(analysis_yerr_col)
         and spec.y_transform == "None"
         and spec.y_calc_op == "None"
         and COMBINED_YERR_COL in clean.columns
