@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image, UnidentifiedImageError
 
-from figurecheck.core.data import numeric_columns
+from figurecheck.core.data import AXIS_TRANSFORMS, numeric_columns
 from figurecheck.core.fitting import evaluate_manual_function
 
 
@@ -40,9 +40,10 @@ _CURVE = _object({"expression": _TEXT, "lower": {"type": "number"}, "upper": {"t
 _BOOL = {
     "show_gradient_bounds", "highlight_outliers", "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
     "force_fit_point", "show_fit_point", "force_fit_slope", "show_sd", "show_95",
+    "confidence_band", "prediction_band",
 }
 _NUMERIC = {
-    "degree": (1, 20), "font_size": (8, 48), "scale": (0.5, 3),
+    "outlier_iqr_multiplier": (0.5, 5), "degree": (1, 20), "font_size": (8, 48), "scale": (0.5, 3),
     "width_px": (400, 8000), "height_px": (300, 8000),
     **{key: (-1e100, 1e100) for key in (
         "fit_point_x", "fit_point_y", "fit_slope", "x_range_min", "x_range_max", "y_range_min", "y_range_max",
@@ -51,6 +52,8 @@ _NUMERIC = {
 _CHOICES = {
     "fit_model": (*FITS, "Gaussian", "Sine", "Fourier", "Cubic spline"),
     "gradient_mode": ("Automatic", "Manual"),
+    "x_transform": AXIS_TRANSFORMS, "y_transform": AXIS_TRANSFORMS,
+    "regression_method": ("Ordinary", "Weighted", "Orthogonal"),
     "graph_type": KINDS,
     "stats_trend": ("Linear trend", "Selected fit model"),
     "outlier_method": ("Residual 1.5 IQR", "Residual 3 z-score", "Mahalanobis 97.5%", "Cook's distance"),
@@ -58,8 +61,8 @@ _CHOICES = {
                         "center right", "center left", "upper center", "lower center"),
 }
 _COLORS = {"data_color", "fit_color", "outlier_color", "excluded_fit_color"}
-_COLUMNS = {"x_col", "y_col", "yerr_col", "group_col"}
-_LABELS = {"title", "x_label", "y_label", "fit_label", "data_label"}
+_COLUMNS = {"x_col", "y_col", "yerr_col", "xerr_col", "group_col"}
+_LABELS = {"title", "x_label", "y_label", "fit_label", "data_label", "spline_boundaries"}
 FIELDS = _BOOL | _COLORS | _COLUMNS | _LABELS | _NUMERIC.keys() | _CHOICES.keys()
 _EDIT = _object({"field": {"type": "string", "enum": sorted(FIELDS)}, "value": _TEXT})
 FORMAT = {
@@ -170,6 +173,12 @@ def guide_value(guides) -> str:
     return json.dumps(guides, ensure_ascii=False, separators=(",", ":")) if guides else ""
 
 
+def edit_catalog() -> dict:
+    """Describe precisely the same fields and limits the validator accepts."""
+    return {"options": _CHOICES, "true/false": sorted(_BOOL), "limits": _NUMERIC,
+            "columns": sorted(_COLUMNS), "text": sorted(_LABELS), "#RRGGBB": sorted(_COLORS)}
+
+
 def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
     """Validate the whole change, never partially apply a malformed response."""
     if not isinstance(edits, list) or not 1 <= len(edits) <= len(FIELDS):
@@ -188,7 +197,7 @@ def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
         if key in _COLORS and not re.fullmatch("#[0-9a-fA-F]{6}", value):
             raise ValueError
         if key in _CHOICES and value not in _CHOICES[key]:
-            raise ValueError
+            raise ValueError(f"Choose an available option for {key}.")
         if key in _NUMERIC:
             lower, upper = _NUMERIC[key]
             if not lower <= float(value) <= upper:
@@ -197,7 +206,7 @@ def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
                 value = str(int(value))
         if key in _COLUMNS and (value or key in ("x_col", "y_col")):
             if value not in (frame.columns if key == "group_col" else numeric_columns(frame)):
-                raise ValueError
+                raise ValueError(f"Select an existing column for {key}.")
         patch[key] = value
     for axis in ("x", "y"):
         if {axis + "_range_min", axis + "_range_max"} <= patch.keys():

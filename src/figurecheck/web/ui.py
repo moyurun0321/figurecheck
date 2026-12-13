@@ -3250,6 +3250,7 @@ APP_JS = r"""
             "x_col", "y_col", "yerr_col", "xerr_col", "group_col", "graph_type", "fit_model", "degree",
             "fit_point_x", "fit_point_y", "fit_slope", "force_fit_point", "force_fit_slope",
             "highlight_outliers", "stats_trend", "outlier_method", "gradient_mode", "show_gradient_bounds",
+            "confidence_band", "prediction_band", "spline_boundaries", "outlier_iqr_multiplier",
             "x_transform", "y_transform", "x_calc_op", "y_calc_op", "guides", "custom_regression", "regression_method",
             "show_fit_point", "show_legend", "show_data_legend", "show_residuals", "show_sd", "show_95",
             "log_x", "log_y", "invert_y_axis", "width_px", "height_px", "font_size", "scale",
@@ -3277,9 +3278,10 @@ APP_JS = r"""
                 const values = figureValues();
                 const settings = {};
                 for (const key of graphFields) {
-                    if (["guides","custom_regression","regression_method","xerr_col"].includes(key) || key.endsWith("_transform") || key.endsWith("_calc_op")) continue;
+                    if (["guides","custom_regression"].includes(key) || key.endsWith("_calc_op")) continue;
                     if (!share && (key.endsWith("_col") || key.endsWith("_label") || key === "title"
-                        || key.includes("_range_") || key.startsWith("fit_point_") || key === "fit_slope")) continue;
+                        || key.includes("_range_") || key.startsWith("fit_point_") || key === "fit_slope"
+                        || key === "spline_boundaries")) continue;
                     const control = inputs(key)[0];
                     if (control?.type === "checkbox") settings[key] = control.checked;
                     else if (values.has(key)) settings[key] = values.get(key).slice(0, 180);
@@ -3371,6 +3373,10 @@ APP_JS = r"""
                             values.set(key, value);
                             continue;
                         }
+                        if (key === "analysis_series") {
+                            if (!keys.has(key) || values.get(key) !== value) throw new Error("Check the target series.");
+                            continue;
+                        }
                         if (!graphFields.has(key) || typeof value !== "string") throw new Error("Unsupported change.");
                         const control = inputs(key)[0];
                         const addedAxis = column && key.endsWith("_col") && value === column.request.name;
@@ -3397,6 +3403,26 @@ APP_JS = r"""
                 if (stale()) throw new Error("The plot changed. Try again.");
                 if (expected.some(name => !result.plotted?.includes(name))) {
                     throw new Error("Some series have no visible points. Check your ranges and series selections.");
+                }
+                if (!restoring) {
+                    const rendered = new URLSearchParams(result.query);
+                    for (const [key, value] of Object.entries(action)) {
+                        if (key === "analysis_series") {
+                            const target = JSON.stringify([rendered.get("analysis_y_col"), rendered.get("analysis_group") || null]);
+                            if (target !== value) throw new Error("The fit would affect a different series.");
+                            continue;
+                        }
+                        if (Array.isArray(value) || key === "guides") continue;
+                        const control = graphFields.has(key) ? inputs(key)[0] : null;
+                        const actual = rendered.get(key) ?? "";
+                        const matches = control?.type === "checkbox" ? rendered.has(key) === (value === "true")
+                            : ["range", "number"].includes(control?.type) || key.includes("_range_")
+                            ? actual !== "" && Number(actual) === Number(value)
+                            : control?.type === "color" ? actual.toLowerCase() === value.toLowerCase()
+                            : actual === value;
+                        if (!matches) throw new Error("The preview did not keep the requested " +
+                            key.replaceAll("_", " ") + ". Check the series and settings.");
+                    }
                 }
                 if ((keys.has("fit_model") || keys.has("excluded_fit_rows")) && values.get("fit_model") !== "None" && !result.copy) {
                     throw new Error("That fit could not be calculated with these values.");

@@ -113,7 +113,10 @@ See [OFFLINE.md](OFFLINE.md).
   locally, and the website can revoke it remotely. The browser never gets the
   backend capability held by the Windows process.
 - Shared per-user limits: 6 attempts per minute and 36 per rolling day, including
-  follow-up explanations or retries. Advanced calls have additional limits of
+  follow-up explanations or retries. Workspace requests can use up to three
+  provider calls total: inspection, decision and at most one correction, or
+  a plan with an explanation. Trial changes are discarded; the final proposal
+  is checked against the original graph before review. Advanced calls have additional limits of
   2 per minute and 6 per day. Global attempt limits are 10 per minute and 200 per
   day, including at most 30 advanced calls. Local help remains available.
   One Gunicorn worker owns this state. Restarting resets quotas and pairings.

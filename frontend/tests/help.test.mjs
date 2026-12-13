@@ -409,3 +409,44 @@ test('publication, error bars and a second PDF only affect the reviewed graph an
   assert.match(failed.answer,/retry/);
   assert.equal(failed.agent.export,'PDF');
 });
+
+
+test('a matching help topic does not intercept an open-ended request or correction', () => {
+  const dispatch = (question, prior) => workspaceIntent(question,route(question,helpAnswer(question),null,prior),true,null);
+  assert.equal(dispatch('Get this comparison series ready for the exhibition'),'agent');
+  assert.equal(dispatch('A version for the lab wall, please'),'agent');
+  assert.equal(dispatch('Actually, the other one please',{intent:'agent',reply:{generated:true,answer:'Which run?'}}),'agent');
+  assert.equal(dispatch('How do I compare series?'),'local');
+  assert.equal(dispatch('Look up the latest papers on diffusion'),'research');
+  assert.equal(dispatch('Help with the lost connection'),'ask');
+  assert.equal(dispatch('Thanks!'),'ask');
+});
+
+test('a named target is shown in the single proposal and history records only the outcome', async t => {
+  const old = globalThis.window;
+  t.after(()=>{ if (old === undefined) delete globalThis.window; else globalThis.window = old; });
+  const edits = {analysis_series:'["Pressure","Run B"]',fit_model:'Linear',xerr_col:'Clock error'};
+  const writes = [];
+  globalThis.window = {figurecheckPlot:{
+    prepare:async()=>({stamp:'same',state:'x_col=Time',settings:{},revision:1}),
+    stamp:()=>'same', apply:async edit=>writes.push(edit)
+  }};
+  t.mock.method(globalThis,'fetch',async()=>Response.json({mode:'luna',answer:'Review this fit.',
+    agent:{steps:[],edits,export:'PDF'}}));
+  const ask = ok => askAssistant('luna','Use the other run',[],{},null,true,'current','agent',
+    new AbortController().signal,undefined,undefined,async proposal=>{
+      assert.deepEqual(proposal.changes[0],['Active series','Pressure / Run B']);
+      assert.deepEqual(proposal.changes.at(-1),['Download option','PDF after applying']);
+      return ok;
+    });
+  const rejected=await ask(false);
+  assert.deepEqual(writes,[]);
+  const accepted=await ask(true);
+  assert.deepEqual(writes,[edits]);
+  const turns=[rejected,accepted].map(reply=>({question:'Other run',tableContext:true,reply}));
+  assert.deepEqual(conversation(turns,false,false),[]);
+  const history=conversation(turns,false,true);
+  assert.doesNotMatch(history[0].answer,/verified: applied/);
+  assert.match(history[1].answer,/verified: applied/);
+  assert.match(history[1].answer,/Offered download: PDF/);
+});

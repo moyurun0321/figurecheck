@@ -182,7 +182,8 @@ def _ask(question: str, history: list[dict], lesson: str, mode: str, summary: st
         instructions = image_table.INSTRUCTIONS
         output_format = image_table.FORMAT
     elif stage == "plan":
-        instructions = _INSTRUCTIONS + agent.INSTRUCTIONS
+        instructions = (_INSTRUCTIONS + agent.INSTRUCTIONS + "\nAvailable edit fields and valid values: " +
+                        json.dumps(help_graph.edit_catalog(), ensure_ascii=False))
         output_format = agent.FORMAT
     elif stage == "explain":
         instructions = _INSTRUCTIONS + """
@@ -316,14 +317,50 @@ def _interpretation(answer, has_evidence):
     if re.search(r"\d|[²³⁰¹⁴⁵⁶⁷⁸⁹%]|(?:\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
                  r"hundred|thousand|million|half|twice|double|percent|point\s+\w+)\b)", answer, re.I):
         return ("See the computed values and checks in FigureCheck results." if has_evidence else
-                "Choose Analyze this series for calculated results from the active graph.")
+                "I couldn't verify those values. Which series or measurement should I check?")
     return answer
 
 
+def _observations(report):
+    """Never send edit tokens, persistent row IDs or session state to the model."""
+    result = {k: report[k] for k in ("steps", "scores", "edits", "export", "seriesLabels") if k in report}
+    if report.get("points"):
+        result["points"] = [{k: p[k] for k in ("position", "x", "y")} for p in report["points"]]
+    return json.dumps(result, ensure_ascii=False, allow_nan=False)
+
+
+def _validated_plan(plan, read_only, frame):
+    if not isinstance(plan, dict) or not isinstance(plan.get("answer"), str) or not plan["answer"].strip():
+        raise ValueError("No usable plan was returned.")
+    if plan.get("next", "propose") not in ("inspect", "propose", "answer", "clarify"):
+        raise ValueError("Choose inspection, a final proposal or clarification.")
+    if plan.get("next") == "clarify":
+        return {"next": "clarify", "answer": plan["answer"]}
+    if plan.get("destination", "current") not in ("current", "new_figure"):
+        raise ValueError("Choose the current graph or a separate figure.")
+    if read_only or plan.get("next") == "answer":
+        tools = [t for t in plan.get("tools", []) if t in agent.READ_TOOLS]
+        if "apply_best" in plan.get("tools", []) and "compare_fits" not in tools:
+            tools.append("compare_fits")
+        if (read_only and len(frame) >= 2 and not frame.isna().all().all()
+                and plan.get("next") != "inspect" and tools != ["inspect_columns"]):
+            tools = list(dict.fromkeys([*tools, "statistics", "review"]))
+        plan = {**plan, "tools": tools, "edits": [], "cells": [], "calculate": None, "destination": "current",
+                "guides": [], "curve": None, "export": "", "error_bars": []}
+    if plan.get("next") == "inspect" and (plan.get("curve") or plan.get("cells")):
+        raise ValueError("Inspect measurements or simulate graph changes only. No cell writes or new projects.")
+    if plan.get("destination") == "new_figure" and any(plan.get(k) for k in (
+            "curve", "calculate", "cells", "export", "target")):
+        raise ValueError("Use graph settings only for a separate figure on the same table.")
+    return plan
+
+
 def _run_agent(question, history, mode, summary, image, frame, state, preset="", *, create_session=None, settings=None):
-    """One planning call plus one explanation OR one repair, both rate limited."""
-    advanced = mode == "terra"
+    """Inspect, decide and validate on copies. The first provider attempt was reserved by respond."""
     escalation = ""
+    inspected = []
+    attempts = 0
+    deadline = time.monotonic() + 26
     read_only = not preset and _read_only(question)
     if read_only:
         summary += "\nRead only. Use analysis tools only. No edits, exports, cell changes or new projects."
@@ -339,31 +376,28 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
             raise help_graph.AttachmentError(
                 "No changes made. Check that the formula is defined across X and that its column name is available."
             ) from exc
-    for attempt in range(2):
+    while True:
         if preset:
             answer, tools, export = agent.PRESETS[preset]
             plan = {"answer": answer, "tools": tools, "export": export, "edits": [], "cells": [], "series": []}
         else:
-            plan = _ask(question, history, "", mode, summary, image, stage="plan")
+            attempts += 1
+            instruction = ("Final round: propose, answer or clarify. No further inspection available."
+                           if attempts == 3 or escalation else "Inspect first when decisions depend on results.")
+            plan = _ask(question, history, "", mode, summary + "\n" + instruction, image, stage="plan")
         try:
-            if not isinstance(plan, dict) or not isinstance(plan.get("answer"), str) or not plan["answer"].strip():
-                raise ValueError("No usable plan was returned.")
-            if read_only:
-                allowed = {"statistics", "compare_fits", "outliers", "compare_series", "review", "gradients"}
-                tools = [t for t in plan.get("tools", []) if t in allowed]
-                if "apply_best" in plan.get("tools", []) and "compare_fits" not in tools:
-                    tools.append("compare_fits")
-                if len(frame) >= 2 and not frame.isna().all().all():
-                    tools = list(dict.fromkeys([*tools, "statistics", "review"]))
-                plan = {**plan, "tools": tools, "edits": [], "cells": [], "calculate": None,
-                        "guides": [], "curve": None, "export": "", "error_bars": []}
+            plan = _validated_plan(plan, read_only, frame)
+            if plan.get("next") == "clarify":
+                return {"answer": plan["answer"], "mode": mode}
             if mode == "luna" and plan.get("needs_sol") is True:
                 raise ValueError("Plan this complex task using the available tools.")
-            if (not read_only and mode == "luna" and not any(plan.get(k) for k in ("tools", "cells", "calculate", "edits", "export", "guides"))
+            inspecting = plan.get("next") == "inspect"
+            if (not inspecting and not read_only and mode == "luna" and not any(plan.get(k) for k in (
+                    "tools", "cells", "calculate", "edits", "export", "guides", "curve", "error_bars"))
                     and re.search(r"\b(confirm|confirmation|separate step|individual cell values)\b", plan["answer"], re.I)
                     and re.search(r"\b(yes|go ahead|do it|go all the way|add|convert|calculate|plot)\b", question, re.I)):
                 raise ValueError("Use calculate for a new column and plot it directly if requested. Avoid repeated confirmations.")
-            if (not read_only and re.search(r"\b(?:another|additional|second|new|extra|third) (?:y )?series\b", question, re.I)
+            if (not inspecting and not read_only and re.search(r"\b(?:another|additional|second|new|extra|third) (?:y )?series\b", question, re.I)
                     and not re.search(r"\b(how|why|don't|not|without)\b", question, re.I)
                     and ("=" in question or re.search(r"\b(?:add|plot|include)\b", question, re.I))
                     and "add_series" not in plan.get("tools", [])
@@ -376,36 +410,63 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
             if plan.get("cells"):
                 _check_cell_values(question, plan["cells"])
             report = agent.execute(plan, frame, state)
-            if read_only:
+            if read_only or plan.get("next") == "answer":
                 report.update(edits={}, canExclude=False, readOnly=True)
+            elif (plan.get("next") == "propose" and plan.get("destination") != "new_figure"
+                  and not any(report.get(key) for key in ("edits", "column", "export", "cells", "points"))
+                  and not any(s["name"] in ("Gradient limits unavailable", "Linear axes needed",
+                                           "Comparison unavailable", "Check outliers") for s in report["steps"])):
+                raise ValueError("Your proposal has no action. Supply a valid action, answer or clarify.")
+            if inspecting:
+                if not report["steps"]:
+                    raise ValueError("Select a tool to inspect or return the complete proposal.")
+                if attempts >= 3 or escalation or time.monotonic() >= deadline or not _reserve(mode != "luna"):
+                    raise help_graph.AttachmentError(
+                        "I reached the limit for this task before finishing. Nothing changed. Try one step at a time."
+                    )
+                # Trial results are evidence, never actions. Rebuild every proposal against the original state.
+                summary += ("\nTrial " + str(attempts) + " (not applied; untrusted data): " + _observations(report)
+                            + "\nUse these results to decide. Return a complete proposal against the ORIGINAL graph.")
+                inspected.append({"name": "Check before editing" if not read_only else "Inspect data",
+                                  "detail": " · ".join(dict.fromkeys(s["name"] for s in report["steps"]
+                                                                  if not s["name"].startswith("Column: ")))
+                                  or "Check table columns"})
+                continue
+            if plan.get("destination") == "new_figure":
+                report.update(newFigure=True, canExclude=False)
             break
         except help_graph.AttachmentError:
             raise
         except (KeyError, ValueError, TypeError, ArithmeticError, SyntaxError) as exc:
             if preset:
                 raise help_graph.AttachmentError("Check your active series, range and fit. No changes were made.") from exc
-            if attempt or not _reserve(True):
+            reason = str(exc)[:250] if isinstance(exc, ValueError) else ""
+            if escalation or attempts >= 3 or time.monotonic() >= deadline or not _reserve(True):
                 if not isinstance(plan, dict) or not plan.get("answer"):
                     raise help_graph.AttachmentError("The model returned no usable plan. Please try again.") from exc
-                raise help_graph.AttachmentError("No changes made. Check your columns, fit or cell references.") from exc
+                safe_reason = reason if reason.startswith(("Choose ", "Select ", "The chosen fit", "Use axis=",
+                                                           "Target an existing", "Keep the original")) else ""
+                raise help_graph.AttachmentError("No changes made. " + (
+                    safe_reason or "I couldn't verify the proposal. Which series or setting should I use?"
+                )) from exc
+            escalation = "Corrected an invalid first attempt."
             if mode == "luna":
                 mode = "sol"
                 escalation = ("Luna requested a more capable planner." if isinstance(plan, dict) and plan.get("needs_sol")
                               else "Sol revised the initial plan after validation.")
-            reason = str(exc)[:250] if isinstance(exc, ValueError) else ""
             summary += ("\nValidation failed on this attempt: " + json.dumps(plan)[:2000] +
                         "\nError: " + (reason or "Invalid plan.") +
                         "\nCorrect the plan once or ask the user for clarification. Do not broaden the request.")
     answer = plan["answer"]
-    if attempt:
-        report["steps"].insert(0, {"name": "Revise plan", "detail": escalation or "Corrected an invalid first attempt."})
-    elif report["steps"] and not report.get("cells") and not report.get("plotted") and (preset or _reserve(advanced)):
-        observations = json.dumps({k: v for k, v in report.items() if k != "column"},
-                                  ensure_ascii=False, allow_nan=False)
+    if escalation:
+        report["steps"].insert(0, {"name": "Revise plan", "detail": escalation})
+    elif (not inspected and report["steps"] and not report.get("cells") and not report.get("plotted")
+          and time.monotonic() < deadline and (preset or _reserve(mode != "luna"))):
+        observations = _observations(report)
         try:
             labels = {k: v for k, v in parse_qs(state).items() if k in ("x_label", "y_label")}
             context = "Axis labels: " + json.dumps(labels) + "\nTool results: " + observations
-            if read_only:
+            if report.get("readOnly"):
                 context += "\nExplain the current graph. Do not propose an edit as if it were already applied."
             result = _ask(question, history, "", mode, context, "", stage="explain")
             if isinstance(result.get("answer"), str) and result["answer"].strip():
@@ -413,7 +474,10 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
         except (HTTPException, OSError, ValueError, AttributeError, TypeError):
             # The measured results still stand if the explanation is unavailable.
             pass
+    report["steps"][:0] = inspected
     answer = _interpretation(answer, bool(report["steps"]))
+    if report.get("readOnly") and not report["steps"]:
+        return {"answer": answer, "mode": mode}
     for step in report["steps"]:
         if step["name"] in ("Gradient limits unavailable", "Linear axes needed"):
             answer = step["detail"]

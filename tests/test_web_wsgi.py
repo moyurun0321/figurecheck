@@ -124,8 +124,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "2.0.1",
-        "build": "20261213-213606",
+        "version": "2.1.0",
+        "build": "20261213-221759",
     }
 
 
@@ -633,7 +633,7 @@ def test_landing_page_and_workspace_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v2.0.1-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v2.1.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -859,7 +859,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v2.0.1-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v2.1.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -1175,8 +1175,8 @@ def test_offline_archive_is_optional_verified_and_separate(monkeypatch):
     monkeypatch.setenv("FIGURECHECK_OFFLINE_WINDOWS_SHA256", "FE" * 32)
     manifest = json.loads(_request("/release.json")[2])
     assert manifest["offline_windows"] == {"url": url, "sha256": "fe" * 32}
-    monkeypatch.setenv(key, url.replace("v2.zip", "v2.0.1-20261213-213606-r5.zip"))
-    assert json.loads(_request("/release.json")[2])["offline_windows"]["version"] == "2.0.1"
+    monkeypatch.setenv(key, url.replace("v2.zip", "v2.1.0-20261213-221759-r5.zip"))
+    assert json.loads(_request("/release.json")[2])["offline_windows"]["version"] == "2.1.0"
     monkeypatch.setenv(key, url)
     monkeypatch.setenv("FIGURECHECK_OFFLINE_WINDOWS_VERSION", "1.9.3")
     assert json.loads(_request("/release.json")[2])["offline_windows"]["version"] == "1.9.3"

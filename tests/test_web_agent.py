@@ -510,3 +510,131 @@ def test_plain_y_error_edit_switches_graph_type_and_renders_the_selected_values(
         np.testing.assert_allclose(np.asarray(bars)[:, :, 1], np.column_stack([frame.y - .02, frame.y + .02]))
     finally:
         fig.clear()
+
+
+def test_agent_can_use_trial_results_to_decide_before_proposing_one_edit(monkeypatch):
+    frame = pd.DataFrame({"x": range(1, 20), "y": np.arange(1, 20)**2,
+                          "sensor spread": [.2]*19, "clock": [.1]*19})
+    original = frame.copy()
+    calls, limits = [], []
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: limits.append(advanced) or True)
+
+    def simulate(question, history, lesson, mode, summary, image, *, stage):
+        assert stage == "plan" and mode == "luna"
+        calls.append(summary)
+        if len(calls) == 1:
+            return plan("inspect_columns", "compare_fits", "review", next="inspect",
+                        edits=[{"field": "title", "value": "Trial only"}])
+        assert "Trial 1" in summary and "sensor spread" in summary and "Quadratic" in summary
+        return plan("publication", "apply_best", next="propose", export="PDF",
+                    edits=[{"field":"xerr_col", "value":"clock"}],
+                    error_bars=[{"series":"y", "column":"sensor spread"}])
+
+    monkeypatch.setattr(help_chat, "_ask", simulate)
+    result = help_chat._run_agent("Get it ready for my lab handout with the best model and errors.",
+                                  [], "luna", "", "", frame, state())
+    assert limits == [False] and len(calls) == 2
+    report = result["agent"]
+    assert report["export"] == "PDF" and report["steps"][0]["name"] == "Check before editing"
+    assert "title" not in report["edits"]
+    assert report["edits"].items() >= dict(fit_model="Polynomial", degree="2", xerr_col="clock",
+                                         yerr_col="sensor spread", graph_type="Error bar").items()
+    pd.testing.assert_frame_equal(frame, original)
+
+
+def test_followup_repair_after_inspecting_keeps_scope_and_attempt_budget(monkeypatch):
+    frame = pd.DataFrame({"x": range(10), "y": range(10), "z": np.arange(10)**2})
+    calls = []
+    limits = []
+    history = [{"role": "user", "content": "The other line please."}]
+
+    def simulate(question, previous, lesson, mode, summary, image, *, stage):
+        assert previous == history and stage == "plan"
+        calls.append(mode)
+        if len(calls) == 1:
+            return plan("statistics", target="z", next="inspect")
+        if len(calls) == 2:
+            assert "Inspect z" in summary
+            return plan("apply_best", target="invisible")
+        assert "Validation failed" in summary and "visible series" in summary
+        return plan("apply_best", target="z")
+
+    monkeypatch.setattr(help_chat, "_ask", simulate)
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: limits.append(advanced) or True)
+    original = state(y_cols="z", series_fits="[]", fit_model="Linear")
+    result = help_chat._run_agent("Pick the most predictive option for that one", history, "luna",
+                                  "", "", frame, original)
+    assert calls == ["luna", "luna", "sol"] and limits == [False, True]
+    assert result["agent"]["edits"] == {"analysis_series":'["z",null]', "fit_model":"Polynomial", "degree":"2"}
+    assert app._spec_from_query(frame, parse_qs(original)).fit_model == "Linear"
+
+
+def test_trial_budget_and_clarification_cannot_commit_provisional_edits(monkeypatch):
+    frame = pd.DataFrame({"x": range(10), "y": range(10)})
+    calls = []
+
+    def repeat(*args, **kwargs):
+        calls.append(args[3])
+        return plan("publication", next="inspect", export="PDF")
+
+    monkeypatch.setattr(help_chat, "_ask", repeat)
+    for allow, count in ((False, 1), (True, 3)):
+        calls.clear()
+        monkeypatch.setattr(help_chat, "_reserve", lambda advanced: allow)
+        with pytest.raises(help_graph.AttachmentError, match="Nothing changed"):
+            help_chat._run_agent("Optimize this", [], "luna", "", "", frame, state())
+        assert calls == ["luna"]*count
+
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: plan(
+        "publication", next="clarify", destination="new_figure", answer="Which of the two runs?", export="PDF"))
+    reply = help_chat._run_agent("The other run", [], "luna", "", "", frame, state())
+    assert reply == {"answer":"Which of the two runs?", "mode":"luna"}
+
+
+def test_agent_targets_visible_groups_and_handles_read_only_trial(monkeypatch):
+    frame = pd.DataFrame({"x": np.tile(np.arange(1, 20), 2),
+                          "y": np.r_[np.arange(1, 20), np.arange(1, 20)**2], "run": ["A"]*19+["B"]*19})
+    data = state(group_col="run", analysis_series='["y","A"]', fit_model="Linear", series_fits="[]")
+    result = agent.execute(plan("apply_best", target="B"), frame, data)
+    assert result["edits"]["analysis_series"] == '["y","B"]'
+    assert result["edits"]["fit_model"] == "Polynomial"
+    assert 'Inspect B' in result["steps"][0]["name"]
+    with pytest.raises(ValueError, match="visible series"):
+        agent.execute(plan("apply_best", target="B"), frame, data+"&series_visibility_present=1&visible_series=A")
+
+    def simulate(question, previous, lesson, mode, summary, image, *, stage):
+        if "Trial 1" not in summary:
+            return plan("apply_best", target="B", next="inspect", destination="new_figure")
+        assert "Compare fits" in summary and '"edits": {}' in summary
+        return plan("apply_best", target="B", next="propose", export="PDF", destination="new_figure")
+
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: True)
+    monkeypatch.setattr(help_chat, "_ask", simulate)
+    report = help_chat._run_agent("Which model is better for B?", [], "luna", "", "", frame, data)["agent"]
+    assert report["readOnly"] and report["scores"][0]["label"] == "Quadratic"
+    assert not report["edits"] and not report.get("newFigure") and not report["export"]
+
+
+def test_model_and_validator_use_the_same_control_catalog():
+    catalog = help_graph.edit_catalog()
+    assert {key for group in catalog.values() for key in group} == help_graph.FIELDS
+    assert set(agent.PLAN["properties"]["tools"]["items"]["enum"]) == set(agent.TOOLS)
+    assert "Weighted" in catalog["options"]["regression_method"]
+    assert "log10(x)" in catalog["options"]["x_transform"]
+    assert "xerr_col" in catalog["columns"]
+
+
+def test_promises_need_an_action_and_answers_cannot_edit(monkeypatch):
+    frame = pd.DataFrame({"x": range(10), "y": range(10)})
+    outputs = [
+        plan(next="propose", answer="I will prepare the graph."),
+        plan(next="propose", destination="new_figure", edits=[{"field":"fit_model","value":"Linear"}]),
+        plan(next="answer", answer="That was only a suggestion.", edits=[{"field":"title","value":"Ignored"}]),
+    ]
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: True)
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **k: outputs.pop(0))
+    result = help_chat._run_agent("Keep a separate version with the line", [], "luna", "", "", frame, state())
+    assert result["agent"]["newFigure"] and result["agent"]["edits"] == {"fit_model":"Linear"}
+    assert result["agent"]["steps"][0]["name"] == "Revise plan"
+    assert "agent" not in help_chat._run_agent("Oh?", [], "luna", "", "", frame, state())
+    assert not outputs

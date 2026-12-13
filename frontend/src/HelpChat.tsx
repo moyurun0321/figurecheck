@@ -193,8 +193,9 @@ function Chat({dialog, active, view, show}: {
     if (building && !readOnlyQuestion(text)) return 'plot';
     if (intent === 'research' && search === false) intent='ask';
     if (intent === 'local' && retry !== 'local') intent='ask';
-    if (enabledForPlot() && !file && turns.length && !turns.at(-1)?.reply.sources &&
-        /^(?:(?:can|could|would) you (?:do|apply) (?:that|this|it)|yes|go ahead|please do|do it|go all the way|(?:no,? )?(?:as in|i meant?))\b/i.test(text.trim())) return 'agent';
+    // A continuing task should not switch to public search just because a column has a science name.
+    if (enabledForPlot() && !file && search === null && turns.at(-1)?.tableContext &&
+        intent === 'research' && !/\b(?:research|search|sources?|references?|citations?|look up|literature)\b/i.test(text)) intent='ask';
     return workspaceIntent(text,intent,enabledForPlot(),file);
   };
   const intent = routing(draft);
@@ -273,7 +274,7 @@ function Chat({dialog, active, view, show}: {
       controller.current = request;
       setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' :
         file && action !== 'ask' ? 'Reading your file...' :
-        action === 'agent' ? 'Checking your data...' : action === 'plot' ? 'Building your graph...' : 'Thinking...');
+        action === 'agent' ? 'Checking the graph and testing options...' : action === 'plot' ? 'Building your graph...' : 'Thinking...');
       try {
         const approve = (change:Proposal) => review(change, request.signal);
         if (task) {

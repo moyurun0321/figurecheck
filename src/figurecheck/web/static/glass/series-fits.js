@@ -58,9 +58,15 @@
     const {params, action, keys} = event.detail;
     const column = (action.group_col ?? split) || null;
     const changedY = "y_col" in action && action.y_col !== params.get("y_col");
-    if (!changedY && column === split) return;
+    const requested = action.analysis_series;
+    if (requested && (changedY || column !== split || !Array.from(selectors[0].options)
+        .some(o => o.value === requested && o.value.startsWith("[")))) {
+      event.detail.error = "This series is no longer available. Choose a visible series.";
+      return;
+    }
+    if (!changedY && column === split && (!requested || requested === active)) return;
     for (const key of ["series_fits", "analysis_series", ...Object.keys(defaults)]) keys.add(key);
-    if (column) {
+    if (column && !requested) {
       if (Object.keys(defaults).some(key => key in action)) {
         event.detail.error = "Choose a group in Fit before changing its curve.";
         return;
@@ -68,7 +74,7 @@
       if (column !== split) params.set("fit_source_group", split || "");
       return;
     }
-    const next = JSON.stringify([action.y_col || params.get("y_col"), null]);
+    const next = requested || JSON.stringify([action.y_col || params.get("y_col"), null]);
     if (next === active && !split) return;
     const {fits, values} = exchange(next, column);
     params.set("analysis_series", next);

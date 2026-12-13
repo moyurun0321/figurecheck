@@ -8,6 +8,7 @@ type Calculation = {request: {source:string; name:string; expression:string}; st
 type PlotEdits = Record<string, string | string[]>;
 export type AgentReport = {
   plotted?: string[];
+  newFigure?: boolean;
   seriesLabels?: string[];
   canExclude?: boolean;
   readOnly?: boolean;
@@ -67,7 +68,11 @@ export function conversation(turns: Turn[], web: boolean, share = false) {
   })
     .map(({question, reply, intent}) => ({
       question, web: intent === 'research' && !!reply.sources?.length,
-      answer: [reply.answer, reply.warning, reply.outcome].filter(Boolean).join('\n'),
+      answer: [reply.answer, reply.warning, reply.outcome,
+        share && reply.applied && 'FigureCheck verified: applied.',
+        share && reply.downloaded && 'FigureCheck: download started.',
+        share && !reply.downloaded && reply.agent?.export && 'Offered download: '+reply.agent.export,
+      ].filter(Boolean).join('\n'),
     }));
 }
 
@@ -145,7 +150,8 @@ export function route(question: string, local: Answer, file: File | null, prior?
   const general = /^(what (is|are|causes|does)|why |how (does|do |is )|explain |compare |who discovered|define )/.test(q);
   if (!personal && (science || (general && (local.unmatched || /\b(variance|residuals?|regression|correlation|pearson|overfitting|underfitting|power law|r squared|r²)\b/.test(q))))) return 'research';
   if (inChat || local.unmatched || /\b(doesn.t work|didn.t help|not helpful|still stuck|wrong|confused|more detail|don.t understand)\b/.test(q)) return 'ask';
-  return 'local';
+  // A matching help topic alone does not establish that the user wants a tutorial.
+  return tutorial || /^(next|next step|previous step|help|tips|tutorials?)$/.test(q) ? 'local' : 'ask';
 }
 
 export function isTable(file: File) {
@@ -216,10 +222,18 @@ function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
     const { name, expression, source } = column.request;
     changes.push(["Add column", name + " = " + expression + " (x = " + source + ")"]);
   }
-  const labels: Record<string,string> = { y_cols:'Additional Y series', yerr_col:'Y error', x_col:'X', y_col:'Y',
+  const labels: Record<string,string> = { xerr_col:'X error', regression_method:'How to weight points',
+    x_transform:'X function',y_transform:'Y function',spline_boundaries:'Spline regions',
+    outlier_iqr_multiplier:'Outlier distance (IQR)', confidence_band:'Confidence band for the mean',
+    prediction_band:'Prediction band for a new point', y_cols:'Additional Y series', yerr_col:'Y error', x_col:'X', y_col:'Y',
     visible_series:'Visible series', fit_model:'Fit', graph_type:'Graph type', force_fit_point:'Require point',
     title:'Graph title', x_label:'X-axis title', y_label:'Y-axis title', fit_label:'Fit label', degree:'Degree / terms' };
   for (const [key, value] of Object.entries(edits)) {
+    if (key === 'analysis_series') {
+      const [column, group] = JSON.parse(String(value));
+      changes.unshift(['Active series',group ? column+' / '+group : column]);
+      continue;
+    }
     if (key === 'guides' && value) {
       const guides = JSON.parse(String(value));
       for (const [kind,start,end,label] of guides)
@@ -235,6 +249,7 @@ function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
 
 export function needsMeasurements(text:string, intent:Intent, file:File | null) {
   if (file || typedRows(text) || typedCell(text) || ['research','local','undo','redo'].includes(intent)) return false;
+  if (intent === 'agent') return true;
   if (/\b(?:password|sign[- ]?in|pairing code|log[- ]?in|billing|offline mode|internet|connection|connectivity|network)\b/i.test(text)
       && !/\b(?:plot|fit|add|graph|column|analy[sz]e)\b/i.test(text)) return false;
   if (/^(?:how (?:do|can|would|should) i|show me how|where|which button|what is a)\b/i.test(text.trim())) return false;
@@ -243,13 +258,19 @@ export function needsMeasurements(text:string, intent:Intent, file:File | null) 
       && !/\b(analy[sz]e|fit|points|slope|residuals?)\b/i.test(text)) return false;
   if (/\b(?:y|f\s*\(\s*x\s*\))\s*=.+(?:from|between)\b/i.test(text)
       && !/\b(another|second|series|add|existing)\b/i.test(text)) return false;
-  return intent === 'agent' || intent === 'plot' ||
+  return intent === 'plot' ||
     /\b(my|this|our|these|table|data|cell|row|column|points?|outliers?|fit|slope|residuals?|correlation|series|compare)\b/i.test(text);
 }
 
 export function workspaceIntent(text:string, base:Intent, existing:boolean, file:File|null): Intent {
   if (!existing || file || ['undo','redo','local','research'].includes(base)) return base;
   if (needsMeasurements(text,base,file)) return 'agent';
+  // Unmatched requests can still describe a goal or correct a previous proposal.
+  // Do not send a table for support, tutorials or settings-only edits.
+  if (base === 'ask' && text.trim() &&
+      !/^(?:hi|hey|hello|thanks|thank you|good (?:morning|evening))[.! ]*$/i.test(text.trim()) &&
+      !/^(?:how (?:do|can|should|would) i|where|which button|what is a|show me how)\b/i.test(text.trim()) &&
+      !/\b(?:password|sign[- ]?in|pairing code|log[- ]?in|billing|offline mode|internet|connection|connectivity|network)\b/i.test(text)) return 'agent';
   return base;
 }
 
@@ -371,15 +392,18 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       reply.outcome = evidence.join('\n');
       return reply;
     }
-    if(newFigureIntent(question) && (report.cells || column)){
+    const separate = report.newFigure ?? newFigureIntent(question);
+    if(separate && (report.cells || column)){
       return {answer:'Review the data change separately, then ask for a new figure. Nothing changed.'};
     }
-    if (newFigureIntent(question) && !report.cells && !column && (Object.keys(report.edits??{}).length ||
+    if (separate && !report.cells && !column && (report.newFigure || Object.keys(report.edits??{}).length ||
         /\b(?:copy|duplicate|identical|same)\b/i.test(question))) {
       return proposeFigure(report.edits ?? {});
     }
     if (column || (report.edits && Object.keys(report.edits).length)) {
-      if (!await approve?.(previewEdits(report.edits ?? {},column))) return declined;
+      const proposal = previewEdits(report.edits ?? {},column);
+      if (report.export) proposal.changes.push(['Download option',report.export+' after applying']);
+      if (!await approve?.(proposal)) return declined;
       if (signal.aborted || prepared.stamp !== plot.stamp()) return stale;
       progress?.(column ? 'Checking the calculation and graph...' : 'Verifying the updated figure...');
       try {

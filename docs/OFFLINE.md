@@ -44,6 +44,10 @@ error-bar requests run locally. Never share personal or confidential data.
 Web search uses your query and earlier search exchanges, not the current table.
 No OpenAI key or cloud account token is needed in the application.
 
+Online AI can check the table and test options before proposing an edit.
+For example, ask "Compare the fits for Run B and use the one that predicts
+held-out points best." A task can use up to three requests, including retries.
+
 Review each proposal. Check readings against the original, especially
 approximate graph coordinates. Choose Apply or Cancel. Undo is available for
 the latest applied change while it is safe to restore. Offline calculations,
