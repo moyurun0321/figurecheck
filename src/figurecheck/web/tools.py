@@ -35,7 +35,7 @@ def _header() -> str:
         <a class="button compact" href="/tools">Free tools</a>
         <a class="button compact" href="/science">Science guides</a>
         <a class="button compact" href="/tutorial">Tutorials</a>
-        <a class="button primary compact" href="/" data-analytics-event="open_app">Open app</a>
+        <a class="button primary compact" href="/app" data-analytics-event="open_app">Open app</a>
       </nav>
     </header>"""
 

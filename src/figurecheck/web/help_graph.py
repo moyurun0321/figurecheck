@@ -268,7 +268,7 @@ def theoretical_curve(curve: dict, create_session, settings: dict | None = None)
         "title": title, "x_label": "x", "y_label": "y", "fit_model": "None",
         "legend_settings_present": 1, "data_label": title,
     })
-    return {"url": "/?" + query, "title": title, "source": "Theoretical curve",
+    return {"url": "/app?" + query, "title": title, "source": "Theoretical curve",
             "rows": len(x), "x": "x", "y": "y", "kind": "Line", "fit": "None",
             "domain": [lower, upper]}
 
@@ -337,5 +337,5 @@ def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_se
         "title": title or f"{y} vs {x}", "x_label": x, "y_label": y,
         "fit_model": fit, "degree": degree if fit == "Polynomial" else 2,
     })
-    return {"url": "/?" + query, "title": title or f"{y} vs {x}", "source": caption,
+    return {"url": "/app?" + query, "title": title or f"{y} vs {x}", "source": caption,
             "rows": len(frame), "x": x, "y": y, "kind": kind, "fit": fit}

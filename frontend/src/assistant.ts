@@ -274,7 +274,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       !readOnlyQuestion(question) &&
       ((!current && intent === 'plot') || data.graph?.source === 'Theoretical curve' ||
        (!!upload && ['Image transcription','Chart estimate'].includes(data.graph?.source))) &&
-      /^\/\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
+      /^\/(?:app)?\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
     if (prepared && plot && prepared.stamp !== plot.stamp()) {
       return {answer: 'The workspace changed. Ask for the graph again.'};
     }

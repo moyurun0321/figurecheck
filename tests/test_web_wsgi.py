@@ -107,8 +107,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.14.1",
-        "build": "20261213-103528",
+        "version": "1.15.0",
+        "build": "20261213-105412",
     }
 
 
@@ -511,11 +511,11 @@ def test_production_sitemap_lists_only_stable_public_pages():
     modified = [node.text for node in root.findall("sm:url/sm:lastmod", namespace)]
     assert locations == [
         "https://figurecheck.app/",
+        "https://figurecheck.app/app",
         "https://figurecheck.app/tutorial",
         "https://figurecheck.app/tools",
         "https://figurecheck.app/science",
         "https://figurecheck.app/about",
-        "https://figurecheck.app/windows",
         *(f"https://figurecheck.app/tutorial/{slug}" for slug in tutorial_slugs()),
         *(f"https://figurecheck.app/tools/{slug}" for slug in tool_slugs()),
         *(f"https://figurecheck.app/science/{slug}" for slug in science_guide_slugs()),
@@ -564,8 +564,50 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
         assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
+def test_windows_file_and_release_information(monkeypatch):
+    from hashlib import sha256
+    monkeypatch.delenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", raising=False)
+    status, _, manifest = _request("/release.json")
+    assert status == "200 OK"
+    info = json.loads(manifest)["windows"]
+    status, headers, data = _request("/windows")
+    assert status == "200 OK" and data.startswith(b"MZ")
+    assert headers["Content-Type"] == "application/octet-stream"
+    filename = f"FigureCheck-v{info['version']}.exe"
+    assert filename in headers["Content-Disposition"]
+    assert sha256(data).hexdigest() == info["sha256"]
+    assert _request("/windows.sha256")[2].decode().split() == [info["sha256"], filename]
+
+
+def test_promotional_example_uses_same_wave_fit_in_editor_and_preserves_tutorial():
+    from figurecheck.web import home
+    from figurecheck.web.app import _create_tutorial_session
+
+    wave = home.examples()[0]
+    assert max(wave["curve"]) - min(wave["curve"]) > 1.9
+    for demo, expected in ((True, "2"), (False, "1")):
+        sid, location = _create_tutorial_session(wave["slug"], example=demo)
+        try:
+            assert urlparse(location).path == "/app"
+            assert parse_qs(urlparse(location).query)["degree"] == [expected]
+        finally:
+            SESSIONS.pop(sid, None)
+
+
+def test_landing_page_and_workspace_paths():
+    home = _request("/?utm_source=example")[2]
+    assert b'id="live-example"' in home and b'id="upload-form"' not in home
+    assert b'href="/app"' in home
+    for url in ("/app", "/app/", "/?sid=old", "/auth/callback"):
+        status, _, html = _request(url)
+        assert status == "200 OK"
+        assert b'id="upload-form"' in html and b'id="release-notice"' in html
+        assert b'link rel="canonical" href="https://figurecheck.app/app"' in html
+    assert b'id="live-example"' not in _request("/app?build=ai")[2]
+
+
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.14.1-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.15.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -791,7 +833,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.14.1-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.15.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

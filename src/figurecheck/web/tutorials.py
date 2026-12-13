@@ -1924,7 +1924,7 @@ def render_tutorial_index() -> bytes:
         <div class="tutorial-header-inner">
           <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
           <span class="version-badge">v{escape(__version__)}</span>
-          <div class="tutorial-header-actions"><a class="button compact" href="/tutorial" data-help-chat>Help chat</a><a class="button compact" href="/science">Science guides</a><a class="button compact" href="/tools">Free tools</a><a class="button compact" href="/">Open app</a></div>
+          <div class="tutorial-header-actions"><a class="button compact" href="/tutorial" data-help-chat>Help chat</a><a class="button compact" href="/science">Science guides</a><a class="button compact" href="/tools">Free tools</a><a class="button compact" href="/app">Open app</a></div>
         </div>
       </header>
       <div class="tutorial-layout">
@@ -1993,7 +1993,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
         f'<a class="button primary compact" href="/tutorial/{escape(next_tutorial.slug, quote=True)}">'
         f"Next: {escape(next_tutorial.eyebrow)}</a>"
         if next_tutorial is not None
-        else '<a class="button primary compact" href="/">Open FigureCheck</a>'
+        else '<a class="button primary compact" href="/app">Open FigureCheck</a>'
     )
     image_path = tutorial_image_paths().get(tutorial.slug)
     practice = tutorial_practice(tutorial.slug)
@@ -2101,7 +2101,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
             <a class="button compact" href="/tutorial" data-help-chat>Help chat</a>
             <a class="button compact" href="/science">Science guides</a>
             <a class="button compact" href="/tools">Free tools</a>
-            <a class="button compact" href="/">Open app</a>
+            <a class="button compact" href="/app">Open app</a>
           </div>
         </div>
       </header>

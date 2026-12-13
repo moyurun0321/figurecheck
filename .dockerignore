@@ -11,5 +11,7 @@ output
 tests
 sample_data
 *.png
+!src/figurecheck/web/static/favicon.png
+!src/figurecheck/web/static/examples/*.png
 *.pdf
 *.svg

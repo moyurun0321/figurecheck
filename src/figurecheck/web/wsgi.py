@@ -44,7 +44,7 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
-from figurecheck.web import help_chat
+from figurecheck.web import help_chat, home, releases
 from figurecheck.web.lessons import MEDIA_PATH, media_response
 from figurecheck.web.projects import serialize_web_project
 from figurecheck.web.science_guides import (
@@ -200,17 +200,17 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
         ).encode("utf-8")
         return _response(start_response, payload, "application/json; charset=utf-8")
 
-    if path == "/windows":
+    if path == "/release.json":
+        return _response(start_response, releases.release_info(), "application/json; charset=utf-8")
+
+    if path in {"/windows", "/windows.sha256"}:
+        checksum = path == "/windows.sha256"
         download_url = _windows_download_url()
         if not download_url:
-            return _response(
-                start_response,
-                _render_upload_page(
-                    "The Windows download is being prepared. Please use the web app for now."
-                ),
-                "text/html; charset=utf-8",
-                status=HTTPStatus.SERVICE_UNAVAILABLE,
-            )
+            payload, mime, filename = releases.download(checksum)
+            return _response(start_response, payload, mime, filename=filename)
+        if checksum:
+            download_url += ".sha256.txt"
         return _response(
             start_response,
             b"",
@@ -271,7 +271,10 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
     if path == "/about":
         return _response(start_response, render_about_page(), "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
 
-    if path in {"/", "/auth/callback"}:
+    if path == "/" and home.is_home(query):
+        return _response(start_response, home.render(), "text/html; charset=utf-8")
+
+    if path in {"/", "/app", "/app/", "/auth/callback"}:
         sid = _first(query, "sid")
         session = SESSIONS.get(sid)
         if not session:
@@ -409,7 +412,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
 
     if path == "/tutorial/start":
         fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        _, location = _create_tutorial_session(_first(fields, "slug"))
+        _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1")
         return _redirect(start_response, location)
 
     if path == "/project/restore":
@@ -493,6 +496,9 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
             result = media_response(path, environ.get("HTTP_RANGE", ""))
             start_response(f"{result.status.value} {result.status.phrase}", list(result.headers.items()))
             return [] if method == "HEAD" else result.chunks()
+        if method == "HEAD" and path in {"/", "/app", "/windows", "/windows.sha256", "/release.json"}:
+            _get(environ, start_response)
+            return []
         if method == "GET":
             return _get(environ, start_response)
         if method == "POST":

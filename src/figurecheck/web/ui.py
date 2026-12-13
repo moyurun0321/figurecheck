@@ -2889,7 +2889,7 @@ APP_JS = r"""
         setFigureContextStatus("Freezing figure...");
         try {
             let dataUrl = preview.src;
-            const location = preview.dataset.liveSrc?.replace(/^\/plot\?/, "/?") || window.location.href;
+            const location = preview.dataset.liveSrc?.replace(/^\/plot\?/, "/app?") || window.location.href;
             if (!dataUrl.startsWith("data:image/")) {
                 const response = await fetch(dataUrl, { credentials: "same-origin" });
                 if (!response.ok) throw new Error("Figure image could not be read.");
@@ -3154,7 +3154,7 @@ APP_JS = r"""
             preview.dataset.liveSrc = "/plot" + search;
             if (!preview.closest(".figure-frozen")) preview.src = liveImage;
         }
-        window.history.replaceState(null, "", "/" + search);
+        window.history.replaceState(null, "", "/app" + search);
         document.dispatchEvent(new CustomEvent("figurecheck-project-changed"));
     }
 
@@ -3922,6 +3922,10 @@ APP_JS = r"""
         });
     });
     document.getElementById("startup-theme")?.addEventListener("change", function (event) { setTheme(event.target.value); });
+    const chooser = document.getElementById("file-select");
+    chooser?.addEventListener("change", () => {
+        if (chooser.files.length) chooser.form.requestSubmit();
+    });
     document.getElementById("upload-form")?.addEventListener("submit", function (event) {
         const blank = event.submitter instanceof HTMLElement && event.submitter.dataset.startBlank === "true";
         showBusy(blank ? "Creating blank table..." : "Opening data file...");
@@ -4003,6 +4007,10 @@ def page(
         footer = f"<script>{PUBLIC_JS}</script>"
     else:
         footer = f"""{save_manager_html()}
+<aside id="release-notice" hidden role="status">
+  <span></span><a rel="noopener"></a><button type="button" aria-label="Dismiss update">&times;</button>
+</aside>
+<script src="/static/glass/updates.js?v={__version__}" data-web="{__version__}" defer></script>
 <div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
   <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
 </div>

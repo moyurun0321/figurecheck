@@ -1,0 +1,86 @@
+(() => {
+  const plots = JSON.parse(document.querySelector('#example-data').textContent);
+  const canvas = document.getElementById('live-example');
+  const ctx = canvas.getContext('2d');
+  const tip = document.getElementById('example-value');
+  const buttons = document.querySelectorAll('[data-example]');
+  const menu = document.querySelector('[aria-controls="site-links"]');
+  menu.onclick = () => menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') menu.setAttribute('aria-expanded','false');
+  });
+  document.addEventListener('click', e => {
+    if (!menu.contains(e.target)) menu.setAttribute('aria-expanded','false');
+  });
+  let plot = plots[0], index = -1;
+  const media = matchMedia('(prefers-color-scheme: dark)');
+  function draw() {
+    const { width, height } = canvas.getBoundingClientRect();
+    const ratio = Math.min(2, devicePixelRatio);
+    if (!width || !height) return;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    ctx.scale(ratio, ratio);
+    const css = getComputedStyle(canvas);
+    const color = name => css.getPropertyValue('--' + name).trim();
+    const {curve,points} = plot;
+    const values = curve.concat(points.map(p => p[1]));
+    const high = Math.max(...values), low = Math.min(...values);
+    const x = fraction => width * (.035 + fraction * .93);
+    const y = v => 24 + (high - v) * (height - 48) / (high - low);
+    const grid = width < 700 ? 28 : 44;
+    ctx.fillStyle = color('grid');
+    for (let i=width/2%grid; i<width; i+=grid) {
+      for (let j=10; j<height; j+=grid) ctx.fillRect(i,j,2,2);
+    }
+    ctx.beginPath();
+    ctx.strokeStyle = color('curve');
+    ctx.lineWidth = width < 700 ? 3 : 4;
+    ctx.lineJoin = ctx.lineCap = 'round';
+    curve.forEach((v,i) => ctx.lineTo(x(i/(curve.length-1)),y(v)));
+    ctx.stroke();
+    const x0 = points[0][0], dx = points.at(-1)[0] - x0;
+    points.forEach(([a,b],i) => {
+      const px = x((a-x0)/dx), py = y(b);
+      const radius = (width < 700 ? 4.6 : 6.5) + (index===i ? 3 : 0);
+      ctx.beginPath();
+      ctx.arc(px,py,radius,0,2*Math.PI);
+      ctx.fillStyle = color('point');
+      ctx.fill();
+      ctx.strokeStyle = color('paper');
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      if (i === index) {
+        tip.textContent = plot.x + ': ' + a + '  ' + plot.y + ': ' + b;
+        tip.style.top = (py < 54 ? py + 17 : py - 49) + 'px';
+        tip.style.left = Math.max(5, Math.min(width-tip.offsetWidth-5, px-tip.offsetWidth/2)) + 'px';
+      }
+    });
+    if (index < 0) tip.textContent = '';
+  }
+  function activate(i) {
+    plot = plots[i];
+    buttons.forEach((button,n) => button.setAttribute('aria-pressed', String(i===n)));
+    document.getElementById('example-slug').value = plot.slug;
+    canvas.setAttribute('aria-label', plot.label + ' fit of ' + plot.y + ' against ' + plot.x + '. Use arrow keys to inspect points.');
+    index = -1;
+    draw();
+  }
+  function select(i) {
+    if (index !== i) { index = i; draw(); }
+  }
+  buttons.forEach((b,i) => b.onclick = () => activate(i));
+  canvas.onpointermove = canvas.onpointerdown = event => {
+    const fraction = (event.offsetX / canvas.clientWidth - .035) / .93;
+    select(Math.min(plot.points.length-1,Math.max(0,Math.round(fraction*(plot.points.length-1)))));
+  };
+  canvas.onpointerleave = canvas.onblur = () => select(-1);
+  canvas.onkeydown = event => {
+    if (event.key === 'ArrowRight') select((index + 1) % plot.points.length);
+    if (event.key === 'ArrowLeft') select(index < 1 ? plot.points.length - 1 : index - 1);
+    if (event.key === 'Escape') select(-1);
+  };
+  activate(0);
+  new ResizeObserver(draw).observe(canvas);
+  media.addEventListener('change',draw);
+})();

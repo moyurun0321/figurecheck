@@ -1,4 +1,4 @@
 """FigureCheck: no-code scientific plotting with figure-quality review."""
 
-__version__ = "1.14.1"
-__build_timestamp__ = "20261213-103528"
+__version__ = "1.15.0"
+__build_timestamp__ = "20261213-105412"

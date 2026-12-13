@@ -83,13 +83,21 @@ the upload/plot workflow has been tested.
 
 ## 4. Connect the Windows download
 
-The large Windows build should be stored as a GitHub Release asset or another HTTPS download,
-not inside the web container. Once the v1.3.1 Windows package is published, add this environment
-variable in **Render > Environment**:
+The home page at `/` links to the workspace at `/app`. A small Windows launcher opens
+the same workspace with the browser's normal profile and web storage. It does not sync
+unsaved browser data between different browsers. Keep the separate offline PySide
+distribution out of the web container.
 
-```text
-FIGURECHECK_WINDOWS_DOWNLOAD_URL=https://your-download-host/FigureCheck-v1.3.1-windows.zip
-```
+For a launcher release, bump the version and timestamp first, then run
+`./scripts/build_web_windows.ps1 -PublishAssets` on Windows with .NET Framework 4.x.
+Commit the resulting `static/windows/FigureCheck.exe` and `release.json` together.
+Only rebuild when the launcher changes. The workspace checks `/release.json` on
+launch from the EXE and periodically while visible. Notices are dismissible; no
+forced navigation, binary replacement, or changes to user projects.
+The file is unsigned. If signing it in the future, update the hash **after** signing.
+Check `/windows` and `/windows.sha256` against that hash after deployment. Leave
+`FIGURECHECK_WINDOWS_DOWNLOAD_URL` unset unless mirroring that same file with
+a corresponding `.sha256.txt` sidecar on an HTTPS host.
 
 For Google Search Console ownership verification, add only the token from Google's meta tag:
 
@@ -99,11 +107,6 @@ FIGURECHECK_GOOGLE_SITE_VERIFICATION=your-verification-token
 
 The web page inserts the matching verification meta tag automatically. Submit
 `https://figurecheck.app/sitemap.xml` in Search Console after verification.
-
-The startup-screen button says **Download for Windows (.exe)**. The recommended release asset is
-a ZIP containing `FigureCheck.exe` and its required support files because the current reliable
-PyInstaller build uses folder mode. Until the variable is configured, the button displays a
-polished availability message instead of a broken link.
 
 ## 5. Updating the site
 

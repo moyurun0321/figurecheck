@@ -84,5 +84,5 @@ def build(result, create_session, sessions, preferences, model):
         "legend_settings_present": 1, "show_data_legend": 1, **({"show_legend": 1} if len(y_names) > 1 else {}),
     }, doseq=True)
     return {"answer": (answer + " " + note).strip(), "mode": model,
-            "graph": {"url": "/?" + query, "title": title, "source": source, "rows": len(rows),
+            "graph": {"url": "/app?" + query, "title": title, "source": source, "rows": len(rows),
                       "x": x_name, "y": y_names[0], "kind": "Scatter", "fit": "None"}}

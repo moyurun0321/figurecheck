@@ -1,8 +1,11 @@
-# FigureCheck v1.14.1
+# FigureCheck v1.15.0
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
-This starter repo is structured as a real project, not a single prototype file.
+Visit [FigureCheck](https://figurecheck.app/) or go straight to the [workspace](https://figurecheck.app/app).
+The [portable Windows launcher](https://figurecheck.app/windows) opens that same online
+workspace in an Edge or Chrome app window, falling back to your default browser.
+It needs an internet connection. The unsigned binary may cause a Windows publisher warning.
 
 ## What is included
 
@@ -96,7 +99,13 @@ Or use:
 ./run_dev.sh
 ```
 
-## Build a Windows executable
+## Build the Windows launcher
+
+Run `./scripts/build_web_windows.ps1 -PublishAssets` from PowerShell on Windows.
+It compiles the portable launcher, packages the brand icon, and records a SHA-256
+checksum in the release manifest. See the [deployment notes](docs/WEB_DEPLOYMENT.md).
+
+## Build the separate offline desktop app
 
 Run this on Windows, not inside WSL:
 
@@ -107,9 +116,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.14.1-windows\FigureCheck.exe
-output\FigureCheck-v1.14.1-windows.zip
-output\FigureCheck-v1.14.1-windows.zip.sha256.txt
+output\FigureCheck-v1.15.0-windows\FigureCheck.exe
+output\FigureCheck-v1.15.0-windows.zip
+output\FigureCheck-v1.15.0-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -205,14 +214,12 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The public web build keeps the FigureCheck v1.14.1 interface and runs behind
+The public web build keeps the FigureCheck v1.15.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
 See [`docs/WEB_DEPLOYMENT.md`](docs/WEB_DEPLOYMENT.md) for the complete Render and
-`figurecheck.app` DNS procedure. The Windows button on the startup screen uses the
-`FIGURECHECK_WINDOWS_DOWNLOAD_URL` environment variable, so the large desktop release
-can be hosted separately from the web service.
+`figurecheck.app` DNS procedure. The Windows button downloads the portable launcher.
 
 Browser autosave needs no account. See [`docs/CLOUD_SAVES.md`](docs/CLOUD_SAVES.md) for the
 Supabase row-level-security migration and optional Google sign-in setup used by private

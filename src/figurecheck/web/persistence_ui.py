@@ -184,13 +184,13 @@ PERSISTENCE_JS = r"""
 
     function safeAuthReturnUrl() {
         try {
-            const stored = sessionStorage.getItem(AUTH_RETURN_KEY) || "/";
+            const stored = sessionStorage.getItem(AUTH_RETURN_KEY) || "/app";
             const destination = new URL(stored, window.location.origin);
-            if (destination.origin !== window.location.origin || destination.pathname === AUTH_CALLBACK_PATH) return "/";
+            if (destination.origin !== window.location.origin || destination.pathname === AUTH_CALLBACK_PATH) return "/app";
             destination.hash = "";
             return destination.pathname + destination.search;
         } catch (_) {
-            return "/";
+            return "/app";
         }
     }
 
@@ -207,7 +207,7 @@ PERSISTENCE_JS = r"""
         try {
             const existing = sessionStorage.getItem(AUTH_RETURN_KEY);
             if (current.pathname !== AUTH_CALLBACK_PATH || !existing) {
-                const destination = current.pathname === AUTH_CALLBACK_PATH ? "/" : current.pathname + current.search;
+                const destination = current.pathname === AUTH_CALLBACK_PATH ? "/app" : current.pathname + current.search;
                 sessionStorage.setItem(AUTH_RETURN_KEY, destination);
             }
             sessionStorage.setItem(AUTH_REOPEN_KEY, "1");

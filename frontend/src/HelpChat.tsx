@@ -511,4 +511,7 @@ export function installHelpChat() {
       show(view === 'docked' ? 'docked' : 'floating');
     });
   }
+  if (new URLSearchParams(location.search).get('build') === 'ai') {
+    document.querySelector<HTMLButtonElement>('[data-build-graph]')?.click();
+  }
 }

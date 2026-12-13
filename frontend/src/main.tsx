@@ -1,10 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ChartScatter, CircleHelp, Columns2, Download, FilePlus2, Files,
+import { ArrowLeft, ArrowRight, ArrowUpRight, Menu, ChartScatter, CircleHelp, Columns2, Download, FilePlus2, Files,
   FolderOpen, Highlighter, Redo2, Settings, Sparkles, TableColumnsSplit, TableRowsSplit,
   ChartNoAxesColumn, Ellipsis, Image, Minus, Plus, SlidersHorizontal, SquareDashedMousePointer, Table2,
-  Undo2, X, type LucideIcon } from 'lucide-react';
+  Undo2, Upload, X, type LucideIcon } from 'lucide-react';
 import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
 import { GlassLens } from '../vendor/liquid-glass/glass-lens';
 import { getGlassEngine } from '../vendor/liquid-glass/engine';
@@ -109,6 +109,7 @@ function NativeText({ input }: { input: HTMLInputElement }) {
 }
 
 const icons: Record<string, LucideIcon> = {
+  arrow: ArrowRight, open: ArrowUpRight, menu: Menu, upload: Upload,
   'saves-button': Files, 'startup-saves-button': FolderOpen, 'settings-button': Settings,
   'settings-back': ArrowLeft, 'workspace-add-pane': Columns2, 'close-saves-button': X,
   'workspace-pane-dialog-close': X, tutorials: CircleHelp, download: Download,

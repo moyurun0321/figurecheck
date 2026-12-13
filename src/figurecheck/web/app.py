@@ -23,6 +23,7 @@ import pandas as pd
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web import help_chat, help_graph
+from figurecheck.web import releases, home
 from figurecheck.web.calculated import derive
 from figurecheck.core.classification_study import compare_series_distributions
 from figurecheck.core.codegen import generate_matplotlib_script
@@ -227,7 +228,7 @@ def _create_web_session(
         "settings": {"workspace_mode": mode, "language": language, "theme": theme},
         "removed_outliers": pd.DataFrame(columns=df.columns),
     }
-    location = "/?" + urlencode(
+    location = "/app?" + urlencode(
         {
             "sid": sid,
             "workspace_mode": mode,
@@ -239,7 +240,7 @@ def _create_web_session(
     return sid, location
 
 
-def _create_tutorial_session(slug: str) -> tuple[str, str]:
+def _create_tutorial_session(slug: str, *, example: bool = False) -> tuple[str, str]:
     practice = tutorial_practice(slug)
     if practice is None:
         raise ValueError("That tutorial practice could not be found.")
@@ -249,16 +250,17 @@ def _create_tutorial_session(slug: str) -> tuple[str, str]:
         f"FigureCheck tutorial - {slug}",
         {"workspace_mode": practice.mode, "language": "English", "theme": "System"},
     )
-    SESSIONS[sid]["tutorial_slug"] = slug
+    if not example:
+        SESSIONS[sid]["tutorial_slug"] = slug
     pairs = [
         ("sid", sid),
         ("settings_present", "1"),
         ("workspace_mode", practice.mode),
         ("language", "English"),
         ("theme", "System"),
-        *practice.query,
+        *(home.example_settings(slug).items() if example else practice.query),
     ]
-    return sid, "/?" + urlencode(pairs)
+    return sid, "/app?" + urlencode(pairs)
 
 
 def _restore_web_session(payload: object) -> tuple[str, str]:
@@ -277,7 +279,7 @@ def _restore_web_session(payload: object) -> tuple[str, str]:
         session["reference"] = reference
     query["sid"] = [sid]
     query.setdefault("workspace", ["figure"])
-    location = "/?" + urlencode(
+    location = "/app?" + urlencode(
         [(key, value) for key, values in query.items() for value in values]
     )
     return sid, location
@@ -514,7 +516,7 @@ def _apply_table_query(
     session["table_formulas"] = formulas
     session["filename"] = session.get("filename") or "Untitled table"
     clean_query = _clean_table_query(query, rename_map)
-    location = "/?" + urlencode(
+    location = "/app?" + urlencode(
         [(key, value) for key, values in clean_query.items() for value in values]
     )
     return session, clean_query, location, rename_map
@@ -572,7 +574,7 @@ def _table_error_location(
 ) -> str:
     cleaned = _clean_table_query(query, {})
     cleaned["table_error"] = [str(error)]
-    return "/?" + urlencode(
+    return "/app?" + urlencode(
         [(key, value) for key, values in cleaned.items() for value in values]
     )
 
@@ -588,7 +590,7 @@ def _outlier_action_location(query: dict[str, list[str]]) -> str:
     ):
         cleaned.pop(key, None)
     cleaned["active_tab"] = ["stats"]
-    return "/?" + urlencode(
+    return "/app?" + urlencode(
         [(key, value) for key, values in cleaned.items() for value in values]
     )
 
@@ -1875,7 +1877,10 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
     body = f"""
     <main class="upload-page">
       <section class="startup">
-        <div class="startup-brand"><span class="brand-title"><img class="brand-mark" src="/favicon.png?v={escape(WEB_VERSION, quote=True)}" alt="" aria-hidden="true">FigureCheck</span><span class="version-badge">v{escape(WEB_VERSION)}</span></div>
+        <div class="startup-brand">
+          <a href="/" class="brand-title"><img class="brand-mark" src="/favicon.png?v={escape(WEB_VERSION, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
+          <a href="/tutorial" data-help-chat data-icon="tutorials" class="button compact">Help chat</a>
+        </div>
         <div class="startup-card">
           <h1>{escape(t('Choose your workspace'))}</h1>
           {error_html}
@@ -1886,29 +1891,31 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
               <label class="mode-choice"><input type="radio" name="mode_choice" value="Pro"{_checked_attr(mode == 'Pro')}><span><strong>{escape(t('Pro'))}</strong><small>{escape(t('All tools and statistics'))}</small></span></label>
             </div>
             {build_ai}
-            <div class="startup-grid">
-              <div class="stack-field"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), language)}</select></div>
-              <div class="stack-field"><label>{escape(t('Theme'))}</label><select name="theme" id="startup-theme">{_options(list(THEMES), theme)}</select></div>
-            </div>
             <div class="startup-upload">
-              <input type="file" name="datafile" aria-label="CSV, TSV or Excel file" accept=".csv,.tsv,.tab,.xlsx" required>
-              <button class="button{'' if build_ai else ' primary'}" type="submit" data-analytics-event="homepage_upload">{escape(t('Open data file'))}</button>
+              <label for="file-select">
+                <span data-phone-icon="upload"></span>
+                <strong>{escape(t('Open data file'))}</strong>
+                <small>CSV, TSV, XLSX</small>
+                <input id="file-select" type="file" name="datafile" aria-label="CSV, TSV or Excel file" accept=".csv,.tsv,.tab,.xlsx" required data-analytics-event="homepage_upload">
+              </label>
+              <noscript><button type="submit">{escape(t('Open data file'))}</button></noscript>
             </div>
             <div class="startup-save-actions">
               <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-icon="new" data-analytics-event="homepage_blank_table">{escape(t('Start with blank table'))}</button>
               <button class="button" id="startup-saves-button" type="button">Open saved work</button>
             </div>
+            <details class="workspace-options">
+              <summary>{escape(t('Language'))} &amp; {escape(t('Theme'))}</summary>
+              <div class="startup-grid">
+                <div class="stack-field"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), language)}</select></div>
+                <div class="stack-field"><label>{escape(t('Theme'))}</label><select name="theme" id="startup-theme">{_options(list(THEMES), theme)}</select></div>
+              </div>
+            </details>
           </form>
           <nav class="startup-resources" aria-label="Resources">
-            <a href="/tutorial" data-help-chat>Help chat</a>
             <a href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
-            <a href="/tools" data-analytics-event="homepage_tools">Explore free tools</a>
-            <a href="/science" data-analytics-event="homepage_science">Read science guides</a>
+            <a href="/#windows">FigureCheck for Windows</a>
           </nav>
-          <div class="download-panel">
-            <div><strong>{escape(t('FigureCheck for Windows'))}</strong><small>{escape(t('Use the desktop app without installing Python.'))}</small></div>
-            <a class="button download-button" href="/windows" data-icon="download">{escape(t('Download for Windows (.exe)'))}</a>
-          </div>
         </div>
         <p class="build-note">FigureCheck Web {escape(build_label())}</p>
       </section>
@@ -1923,7 +1930,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             "Create publication-ready scientific graphs online from CSV, TSV, XLSX, or a "
             "built-in spreadsheet, with curve fitting, statistics, and reproducible exports."
         ),
-        canonical_path="/",
+        canonical_path="/app",
         image_path="/static/examples/scientific-scatter-plot-with-error-bars.png",
         og_type="website",
         structured_data={
@@ -1932,7 +1939,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             "name": "FigureCheck",
             "applicationCategory": "EducationalApplication",
             "operatingSystem": "Web, Windows, macOS",
-            "url": "https://figurecheck.app/",
+            "url": "https://figurecheck.app/app",
             "description": (
                 "No-code scientific plotting with fitting, statistics, figure review, and "
                 "reproducible export tools."
@@ -2160,7 +2167,7 @@ def _render_app_page(
     )
 
     body = f"""
-    <form class="app-shell" id="figure-form" method="get" action="/">
+    <form class="app-shell" id="figure-form" method="get" action="/app">
       <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
       <input type="hidden" name="settings_present" value="1">
       <input type="hidden" name="guides" value="{escape(help_graph.guide_value(spec.guides), quote=True)}">
@@ -2188,10 +2195,10 @@ def _render_app_page(
           </div>
           <div data-part="filter">{row_filter}</div>
           <section class="control-page" data-page="data">
-            <a class="button primary" href="/">{escape(t('Open data file'))}</a>
-            <button class="button pro-only" id="reference-button" type="button">{escape(t('Open reference graph PNG'))}</button>
-            <input id="reference-file" type="file" accept=".png,image/png" hidden data-no-auto="true">
-            <a class="button" href="/?{urlencode([('sid', sid), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
+            <div class="data-actions">
+              <a class="button" data-icon="upload" href="/app">{escape(t('Open data file'))}</a>
+              <a class="button" href="/app?{urlencode([('sid', sid), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
+            </div>
 
             <fieldset class="control-section"><legend>X</legend>
               <div class="field-row"><label>{escape(t('Column'))}</label><select name="x_col">{_options(cols, spec.x_col)}</select></div>
@@ -2222,7 +2229,9 @@ def _render_app_page(
               </div>
               <details class="pro-only"><summary>{escape(t('Additional x columns'))}</summary><div class="checks" data-part="x-columns">{x_columns}</div></details>
             </fieldset>
-            <button class="button" type="button" data-open-workspace="data">{escape(t('Open data table'))}</button>
+            <button class="button" data-icon="sheet" type="button" data-open-workspace="data">{escape(t('Open data table'))}</button>
+            <button class="button pro-only" data-icon="reference" id="reference-button" type="button">{escape(t('Open reference graph PNG'))}</button>
+            <input id="reference-file" type="file" accept=".png,image/png" hidden data-no-auto="true">
           </section>
 
           <section class="control-page" data-page="graph">
@@ -2568,8 +2577,10 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 )
             elif parsed.path == "/reference-image":
                 self._handle_reference_image(query)
-            elif parsed.path == "/windows":
-                self._handle_windows_download()
+            elif parsed.path == "/release.json":
+                self._send_bytes(releases.release_info(), "application/json; charset=utf-8")
+            elif parsed.path in {"/windows", "/windows.sha256"}:
+                self._handle_windows_download(parsed.path == "/windows.sha256")
             elif parsed.path.startswith("/static/glass/"):
                 asset = load_glass_asset(parsed.path.removeprefix("/static/glass/"))
                 if asset is None:
@@ -2619,7 +2630,9 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     ).encode("utf-8"),
                     "application/json; charset=utf-8",
                 )
-            elif parsed.path in {"/", "/auth/callback"}:
+            elif parsed.path == "/" and home.is_home(query):
+                self._send_html(home.render())
+            elif parsed.path in {"/", "/app", "/app/", "/auth/callback"}:
                 self._handle_index(query)
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
@@ -2705,7 +2718,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
 
     def _handle_tutorial_start(self, body: bytes) -> None:
         fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        _, location = _create_tutorial_session(_first(fields, "slug"))
+        _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1")
         self._redirect(location)
 
     def _handle_project_restore(self, body: bytes) -> None:
@@ -2864,18 +2877,13 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             return
         self._send_bytes(session["reference"], "image/png")
 
-    def _handle_windows_download(self) -> None:
+    def _handle_windows_download(self, checksum: bool = False) -> None:
         download_url = _windows_download_url()
         if not download_url:
-            self._send_html(
-                _render_upload_page(
-                    "The Windows download is being prepared. Please use the web app for now."
-                ),
-                HTTPStatus.SERVICE_UNAVAILABLE,
-            )
+            self._send_bytes(*releases.download(checksum))
             return
         self.send_response(HTTPStatus.FOUND)
-        self.send_header("Location", download_url)
+        self.send_header("Location", download_url + ".sha256.txt" if checksum else download_url)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 

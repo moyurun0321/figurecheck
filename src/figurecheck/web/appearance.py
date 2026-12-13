@@ -9,6 +9,9 @@ def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
 
         return (PUBLIC_CSS + GLASS_CSS).encode(), "text/css; charset=utf-8"
     types = {
+        "home.css": "text/css; charset=utf-8",
+        "home.js": "text/javascript; charset=utf-8",
+        "updates.js": "text/javascript; charset=utf-8",
         "glass.js": "text/javascript; charset=utf-8",
         "glass.css": "text/css; charset=utf-8",
         "glass.js.LEGAL.txt": "text/plain; charset=utf-8",
@@ -145,6 +148,12 @@ html[data-theme="dark"] .brand-mark { background: #eef6ff; }
 .field-row { gap: 12px; margin-bottom: 10px; }
 .field-row > label, .stack-field > label { font-size: clamp(13px, .93em, 19px); color: var(--text); }
 .field-row:focus-within > label { color: var(--accent); }
+.data-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+.data-actions .button { min-width:0; flex:1 1 145px; height:auto; margin:0; text-align:center; overflow-wrap:anywhere; }
+.app-shell:has(.workspace-page.active[data-workspace-page="data"]) [data-open-workspace="data"] { display:none; }
+.controls [data-page=data] > .control-section { padding-block:10px; margin-bottom:14px; border-bottom:1px solid var(--line); }
+.controls [data-page=data] > .control-section legend { color:var(--accent); font-size:15px; }
+.controls [data-page=data] .field-row:last-child { margin-bottom:0; }
 .control-page, .control-section, .field-row > *, .stack-field, .stats-subpage, .metric, .checks {
     min-width: 0; overflow-wrap: anywhere;
 }
@@ -433,8 +442,9 @@ GLASS_CSS += r"""
 .save-entry, .workspace-pane-choices > button { border-radius: 8px; background: var(--panel-soft); }
 .workspace-pane-choices > button:hover { background: var(--accent-soft); border-color: var(--accent); }
 .upload-page { height: 100dvh; min-height: 0; padding: 24px; overflow-x: hidden; background: transparent; }
-.startup { width: min(740px,100%); margin-top: clamp(0px, 5vh, 52px); }
-.startup-brand { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.startup { width: min(600px,100%); margin-top: clamp(0px, 5vh, 52px); }
+.startup-brand { justify-content:space-between; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.startup-brand .button { width:auto; margin:0; }
 .startup-brand .brand-title { font-size: 28px; }
 .startup-brand .brand-mark { width: 42px; height: 42px; flex-basis: 42px; }
 .startup-card { padding: 12px 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
@@ -453,6 +463,19 @@ GLASS_CSS += r"""
 .startup-resources { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 22px; margin: 22px 0; }
 .startup-resources a { color: var(--accent); text-decoration: none; font-weight: 600; }
 .startup-resources a:hover { text-decoration: underline; }
+.upload-page .startup-upload { display:block; padding:0; border:0; background:none; }
+.startup-upload label { position:relative; background:var(--accent-soft); min-height:124px; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:6px; color:var(--accent); border:1px dashed var(--accent); border-radius:8px; }
+.startup-upload label:focus-within,.startup-upload label:hover { outline:2px solid var(--accent); }
+.startup-upload label input { position:absolute; inset:0; cursor:pointer; height:100%; opacity:0; }
+.startup-upload label small { color:var(--muted); font-size:13px; }
+.startup .workspace-options { margin:22px 0 0; }
+.workspace-options summary { width:fit-content; color:var(--muted); font-size:14px; cursor:pointer; margin:auto; }
+.workspace-options .startup-grid { margin-top:16px; }
+.startup .startup-card h1 { font-size:25px; line-height:1.25; margin:0 0 18px; }
+.startup .build-note { margin-top:0; }
+#release-notice:not([hidden]) { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:12px; width:max-content; max-width:94%; z-index:95; color:var(--text); background:var(--panel); border:1px solid var(--line); padding:10px 14px; border-radius:8px; box-shadow:var(--shadow); font-size:14px; }
+#release-notice a { color:var(--accent); font-weight:600; }
+#release-notice button { border:0; color:inherit; background:none; font-size:22px; cursor:pointer; min-width:32px; }
 .download-panel { background: var(--surface); }
 .mode-choice span { border-radius: 8px; background: var(--panel); box-shadow: none; }
 .mode-choice input:checked + span { background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 0 1px 0 var(--glass-edge); }

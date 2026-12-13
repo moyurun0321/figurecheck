@@ -1,0 +1,126 @@
+"""Public entrance. These examples use the same observations and fitter as the workspace."""
+from functools import lru_cache
+import json
+
+from figurecheck import __version__
+from figurecheck.core.fitting import fit_curve
+from figurecheck.web import help_chat
+from figurecheck.web.releases import windows_release
+from figurecheck.web.tutorials import tutorial_practice
+from figurecheck.web.ui import page
+
+
+def is_home(query: dict) -> bool:
+    # Previous releases put project links and sign-in redirects at /.
+    return not query.keys() & {"sid", "code", "error", "workspace_mode", "theme", "language"}
+
+
+def example_settings(slug: str) -> dict:
+    settings = dict(tutorial_practice(slug).query)
+    # The Fourier lesson deliberately starts underfit. This example spans two cycles.
+    if settings.get("fit_model") == "Fourier":
+        settings["degree"] = "2"
+    settings.pop("show_residuals", None)
+    return settings
+
+
+@lru_cache(maxsize=1)
+def examples() -> list[dict]:
+    plots = []
+    for slug, label in (
+        ("fourier-curve-fitting-periodic-data", "Wave"),
+        ("gaussian-peak", "Peak"),
+        ("linear-fit-slope", "Linear"),
+    ):
+        practice = tutorial_practice(slug)
+        settings = example_settings(slug)
+        xs, ys = zip(*(row[:2] for row in practice.rows))
+        fit = fit_curve(xs, ys, settings["fit_model"], int(settings.get("degree", 2)))
+        plots.append({
+            "slug": slug, "label": label, "x": settings["x_col"], "y": settings["y_col"],
+            "points": list(zip(xs, ys)), "curve": [round(y, 5) for y in fit.curve_y],
+        })
+    return plots
+
+
+def render() -> bytes:
+    plots = examples()
+    choices = "".join(
+        f'<button type="button" data-example="{i}" aria-pressed="{"true" if not i else "false"}">{p["label"]}</button>'
+        for i, p in enumerate(plots)
+    )
+    ai = (
+        '<a class="home-ai" href="/app?build=ai"><span data-phone-icon="sparkles"></span>Build graph with AI</a>'
+        if help_chat.enabled() else ""
+    )
+    version = windows_release()["version"]
+    body = f"""
+    <link rel="stylesheet" href="/static/glass/home.css?v={__version__}">
+    <header class="site-head">
+      <a class="site-name" href="/"><img src="/favicon.png?v={__version__}" alt="">FigureCheck</a>
+      <nav id="site-links" aria-label="Main">
+        <a href="/tutorial">Tutorials</a><a href="/tools">Free tools</a>
+        <a href="/science">Science guides</a><a href="/about">About</a>
+      </nav>
+      <a href="/app" class="home-open">Open app <span data-phone-icon="arrow"></span></a>
+      <button type="button" aria-label="Navigation" aria-expanded="false" aria-controls="site-links" data-phone-icon="menu"></button>
+    </header>
+    <main class="home">
+      <section class="home-hero" aria-label="Scientific graph maker">
+        <div class="hero-copy">
+          <h1>Scientific graphs,<br><em>made simple.</em></h1>
+          <p>Plot your data, fit curves, and check uncertainty. <br>Export a figure ready for your lab report.</p>
+          <div class="hero-actions">
+            <a href="/app" class="home-primary" data-analytics-event="open_app">Start graphing <span data-phone-icon="arrow"></span></a>
+            <a href="/windows" class="home-download" data-analytics-event="download_windows" title="Download for Windows (.exe)">
+              <span data-phone-icon="download"></span>Download for Windows</a>
+          </div>
+          {ai}
+        </div>
+        <figure class="home-plot">
+          <div class="plot-area">
+            <canvas id="live-example" tabindex="0" aria-describedby="example-value"></canvas>
+            <output id="example-value" aria-live="polite"></output>
+          </div>
+          <figcaption>
+            <div role="group" aria-label="Example dataset">{choices}</div>
+            <form action="/tutorial/start" method="post">
+              <input type="hidden" name="example" value="1">
+              <input id="example-slug" type="hidden" name="slug" value="{plots[0]['slug']}">
+              <button type="submit">Open this example <span data-phone-icon="open"></span></button>
+            </form>
+          </figcaption>
+        </figure>
+      </section>
+      <section class="home-learn">
+        <div><h2>From data to a figure</h2><a href="/tutorial">View tutorials <span data-phone-icon="arrow"></span></a></div>
+        <div class="home-guides">
+          <a href="/tutorial/csv-to-scatter-plot"><img src="/static/lessons/csv-to-scatter-plot.jpg" alt="" loading="lazy">
+            <strong>Plot your first dataset</strong><span>Start with a spreadsheet or a blank table.</span></a>
+          <a href="/tutorial/choosing-a-curve-fit"><img src="/static/lessons/choosing-a-curve-fit.jpg" alt="" loading="lazy">
+            <strong>Find a curve that fits</strong><span>Compare models and look for patterns in the residuals.</span></a>
+          <a href="/tutorial/ib-gradient-uncertainty"><img src="/static/lessons/ib-gradient-uncertainty.jpg" alt="" loading="lazy">
+            <strong>Show uncertainty</strong><span>Use error bars to estimate a range of plausible slopes.</span></a>
+        </div>
+      </section>
+      <section class="home-windows" id="windows">
+        <div><h2>FigureCheck for Windows</h2>
+        <p>Launch the same online workspace in a dedicated Edge or Chrome window. An internet connection is required.</p>
+        <p>Portable .exe &middot; v{version} &middot; Unsigned, so Windows may show a publisher warning.
+        <a href="/windows.sha256">SHA-256 checksum</a></p></div>
+        <a class="home-primary" href="/windows"><span data-phone-icon="download"></span>Download for Windows (.exe)</a>
+      </section>
+    </main>
+    <footer class="site-foot"><strong>FigureCheck</strong><a href="/app">Open app</a>
+      <a href="/science">Read science guides</a><a href="/tutorial" data-help-chat>Help chat</a><a href="/about">About</a></footer>
+    <script type="application/json" id="example-data">{json.dumps(plots, separators=(',', ':'))}</script>
+    <script defer src="/static/glass/home.js?v={__version__}"></script>
+    """
+    return page(
+        "FigureCheck | Free Scientific Graph Maker and Curve Fitting Tool", body,
+        canonical_path="/", og_type="website", lightweight=True,
+        image_path="/static/examples/scientific-scatter-plot-with-error-bars.png",
+        description="Make scientific graphs online or on Windows. Plot spreadsheets, fit curves, add error bars and export publication-ready figures with FigureCheck.",
+        structured_data={"@context": "https://schema.org", "@type": "WebSite",
+                         "name": "FigureCheck", "url": "https://figurecheck.app/"},
+    ).encode("utf-8")
