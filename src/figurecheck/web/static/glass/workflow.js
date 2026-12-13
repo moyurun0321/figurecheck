@@ -103,7 +103,10 @@
   }
   function transition(data) {
     const next=new URL(data.location,location.origin);
-    if(next.origin===location.origin && next.pathname==="/app")location.assign(next.href);
+    if(next.origin===location.origin && next.pathname==="/app"){
+      window.figurecheckLeaving?.();
+      location.assign(next.href);
+    }
     else throw Error("This view could not be opened.");
   }
   function readRecipe(){
@@ -192,7 +195,8 @@
   }
   document.querySelectorAll("[data-source-open]").forEach(b=>b.onclick=()=>switchTo(""));
   document.querySelectorAll("[data-download-table]").forEach(b=>b.onclick=()=>{
-    location.assign("/analysis.csv?"+query());
+    const params=new URLSearchParams(location.search);
+    location.assign("/analysis.csv?"+new URLSearchParams({sid:params.get("sid"),analysis_id:studio.values().get("analysis_id")}));
   });
   dialog.querySelector("#download-log").onclick=()=>{
     if(!events)return;

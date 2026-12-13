@@ -89,6 +89,23 @@
     }
     if (custom && !config.value) persist();
   }
+  const start = form.querySelector("[data-compare-start]");
+  if (start) {
+    const choices = [...form.querySelectorAll("[name=comparison_models]")];
+    function syncCompare() { start.hidden = choices.some(el => el.checked); }
+    start.addEventListener("click", () => {
+      for (const el of choices) {
+        if (el.value !== "Linear" && el.value !== "Quadratic") continue;
+        el.checked = true;
+        el.dispatchEvent(new Event("change", {bubbles:true}));
+      }
+      choices[0]?.focus({preventScroll:true});
+    });
+    for (const el of choices) el.addEventListener("change", syncCompare);
+    syncCompare();
+  }
+  const report = document.querySelector(".all-results .coefficient-report");
+  if (report) report.open = true;
   form.addEventListener("change",event=>{
     if (event.target===input) render(snapshot());
     if(event.target===model || event.target===method) {
@@ -108,6 +125,7 @@
     });
   });
   config.addEventListener('input',restore);
+  form.addEventListener("figurecheck-series-selected", sync);
   document.addEventListener("figurecheck-rendered",sync);
   restore();sync();
 })();

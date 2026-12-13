@@ -77,17 +77,32 @@ def generate_matplotlib_script(
         if analysis_rows is not None:
             prepare += f"df = df.loc[{analysis_rows!r}].copy()"
         prepare = prepare.replace("\n", "\n        ")
+    additional = {
+        (entry.column, entry.group): dict(entry.settings)
+        for entry in spec.other_fits or ()
+        if entry.column in y_cols and entry.split_by == spec.group_col
+        and (entry.column, entry.group) != (analysis_y_col, spec.analysis_group)
+    }
+    manual_expressions = "\n                    ".join(
+        f"if key == {key!r}: return {manual_function_python_expression(values['manual_function'])}"
+        for key, values in additional.items() if values.get("fit_model") == "Manual function"
+    )
+    models = {spec.fit_model, *(o.get("fit_model") for o in additional.values())}
     support = []
+    if "Custom regression" in models:
+        support.append(custom_solver)
+    if "Exponential" in models and not spec.comparison_models:
+        support.append(exponential_parameters)
     if spec.show_gradient_bounds:
         support.extend([GradientUncertainty, _linear_fit, gradient_uncertainty])
     if spec.comparison_models:
         support.extend([exponential_parameters, compare_models, plot_comparison])
     if spec.simulate_measurements:
         support.append(propagate_measurements)
-    if spec.regression_method == "Orthogonal":
+    if spec.regression_method == "Orthogonal" or any(o.get("regression_method") == "Orthogonal" for o in additional.values()):
         support.append(orthogonal_line)
     show_bands = (spec.confidence_band or spec.prediction_band) and not spec.force_fit_point
-    if show_bands:
+    if show_bands or any(o.get("confidence_band") or o.get("prediction_band") for o in additional.values()):
         support.extend([RegressionReport, summarize, plot_bands])
     helpers = "\n\n".join(getsource(obj).strip() for obj in support).replace("\n", "\n        ")
     gradient_source = ""
@@ -111,22 +126,7 @@ def generate_matplotlib_script(
     if spec.simulate_measurements:
         extra_analysis.append("""samples = propagate_measurements(x, y, x_errors, y_errors)
         print("Slope and intercept, central 95%:", np.percentile(samples, [2.5, 50, 97.5], axis=0))""")
-    if show_bands and spec.fit_model in {"Linear", "Polynomial", "Custom regression"}:
-        extra_analysis.append(f"""if fit_model == "Custom regression":
-            band_fit = solution
-        else:
-            terms = np.array([m, b]) if fit_model == "Linear" else coeffs
-            count = len(terms)
-            band_fit = dict(names=[str(i) for i in range(count)], params=terms,
-                            free=range(count), design=np.vander(corrected if orthogonal else x, count),
-                            grid=np.vander(curve_x, count), curve=np.polyval(terms, curve_x))
-        if len(band_fit["params"]) <= 21:
-            report = summarize(y, baseline_y, band_fit, sigma=effective if orthogonal else yerr if weighted else None)
-            plot_bands(ax, curve_x, band_fit["curve"], report.mean_band, report.prediction_band,
-                       {spec.confidence_band!r}, {spec.prediction_band!r})""")
     extra_source = "\n        ".join(extra_analysis)
-    custom_source = getsource(custom_solver).strip().replace("\n", "\n            ") if spec.fit_model == "Custom regression" else "pass"
-    exponential_source = getsource(exponential_parameters).strip().replace("\n", "\n            ") if spec.fit_model == "Exponential" else "pass"
     return dedent(
         f'''
         from io import StringIO
@@ -393,6 +393,8 @@ def generate_matplotlib_script(
         ax, residual_ax = axes if draw_residuals else (axes, None)
         graph_type = {spec.graph_type!r}
         plot_index = 0
+        other_options = {additional!r}
+        other_series = []
         table_highlight_label_used = False
         for series_index, series_col in enumerate(y_cols):
             series_data = clean_combined_data(series_col, series_errors.get(series_col))
@@ -401,8 +403,12 @@ def generate_matplotlib_script(
             else:
                 grouped = [(data_label if len(y_cols) == 1 else series_col, series_data)]
             for label, group_data in grouped:
-                excluded_points = group_data.loc[group_data["row_label"].astype(str).isin(excluded_fit_rows)]
-                group_data = group_data.loc[~group_data["row_label"].astype(str).isin(excluded_fit_rows)]
+                series_key = (series_col, label if group_col else None)
+                current = series_key == (analysis_y_col, analysis_group)
+                options = other_options.get(series_key, {{}})
+                omit = excluded_fit_rows if current or {spec.other_fits is None!r} else options.get("excluded_fit_rows", ())
+                excluded_points = group_data.loc[group_data["row_label"].astype(str).isin(omit)]
+                group_data = group_data.loc[~group_data["row_label"].astype(str).isin(omit)]
                 series_x = group_data["x"].to_numpy(dtype=float)
                 series_y = group_data["y"].to_numpy(dtype=float)
                 series_yerr = error_pair(group_data, series_errors.get(series_col), upper_errors.get(series_col))
@@ -412,6 +418,10 @@ def generate_matplotlib_script(
                     continue
                 color = series_color(display_label, plot_index)
                 plot_index += 1
+                if current:
+                    fit_color = fit_color_override or color
+                elif options.get("fit_model", "None") != "None":
+                    other_series.append((series_key, group_data, color, display_label, options))
                 legend_label = display_label if show_data_legend else "_nolegend_"
                 if show_data_legend and not group_col and series_col == y_col and data_label != "Data":
                     legend_label = data_label
@@ -442,346 +452,393 @@ def generate_matplotlib_script(
                     )
                     table_highlight_label_used = True
 
-        fit_model = {spec.fit_model!r}
-        fit_label = {spec.fit_label.strip()!r}
-        force_fit_point = {spec.force_fit_point!r}
-        fit_point_x = {spec.fit_point_x!r}
-        fit_point_y = {spec.fit_point_y!r}
-        force_fit_slope = {bool(spec.force_fit_point and spec.force_fit_slope)!r}
-        fit_slope = {spec.fit_slope!r}
-        show_fit_point = {spec.show_fit_point!r}
-        baseline_y = None
-        residual_label = "Trend"
-        curve_x = np.linspace(float(np.min(x)), float(np.max(x)), max(400, min(1200, len(x) * 30)))
-        if force_fit_point:
-            curve_x = np.linspace(
-                min(float(np.min(x)), fit_point_x),
-                max(float(np.max(x)), fit_point_x),
-                max(400, min(1200, len(x) * 30)),
-            )
+        # Calculate other visible curves first; leave the selected fit in scope for diagnostics.
+        for key, points, series_ink, display, options in other_series + [
+                ((analysis_y_col, analysis_group), combined_data, fit_color, "", None)]:
+            x = points["x"].to_numpy(dtype=float)
+            y = points["y"].to_numpy(dtype=float)
+            x_errors = error_pair(points, x_error, x_plus)
+            y_errors = error_pair(points, series_errors.get(key[0]), upper_errors.get(key[0]))
+            yerr = y_errors[0] if y_errors is not None else None
+            if options is None:
+                fit_color = series_ink
+                fit_model = {spec.fit_model!r}
+                fit_label = {spec.fit_label.strip()!r}
+                force_fit_point = {spec.force_fit_point!r}
+                fit_point_x = {spec.fit_point_x!r}
+                fit_point_y = {spec.fit_point_y!r}
+                force_fit_slope = {bool(spec.force_fit_point and spec.force_fit_slope)!r}
+                fit_slope = {spec.fit_slope!r}
+                show_fit_point = {spec.show_fit_point!r}
+                polynomial_degree = {spec.polynomial_degree}
+                boundary_text = {spec.spline_boundaries!r}
+                method = {spec.regression_method!r}
+                custom_config = {spec.custom_regression!r}
+                mean_band, prediction_band = {spec.confidence_band!r}, {spec.prediction_band!r}
+            else:
+                fit_model = options["fit_model"]
+                fit_label = options.get("fit_label") or display + ": " + fit_model
+                fit_color = options.get("fit_color") or series_ink
+                force_fit_point = options.get("force_fit_point", False)
+                fit_point_x, fit_point_y = options.get("fit_point_x", 0), options.get("fit_point_y", 0)
+                force_fit_slope = force_fit_point and options.get("force_fit_slope", False)
+                fit_slope = options.get("fit_slope", 0)
+                show_fit_point = options.get("show_fit_point", True)
+                polynomial_degree = options.get("polynomial_degree", 2)
+                boundary_text = options.get("spline_boundaries", "")
+                method = options.get("regression_method", "Ordinary")
+                custom_config = options.get("custom_regression", "")
+                mean_band = options.get("confidence_band", False)
+                prediction_band = options.get("prediction_band", False)
+            draw_bands = (mean_band or prediction_band) and not force_fit_point
+            if not len(x):
+                if options is not None:
+                    continue
+                raise ValueError("The selected series has no points in this range.")
+            baseline_y = None
+            residual_label = "Trend"
+            curve_x = np.linspace(float(np.min(x)), float(np.max(x)), max(400, min(1200, len(x) * 30)))
+            if force_fit_point:
+                curve_x = np.linspace(
+                    min(float(np.min(x)), fit_point_x),
+                    max(float(np.max(x)), fit_point_x),
+                    max(400, min(1200, len(x) * 30)),
+                )
 
-        def constrained_lstsq(design, values, constraint_row, constraint_value):
-            constraints = np.atleast_2d(np.asarray(constraint_row, dtype=float))
-            targets = np.atleast_1d(np.asarray(constraint_value, dtype=float))
-            particular, *_ = np.linalg.lstsq(constraints, targets, rcond=None)
-            _, singular_values, vh = np.linalg.svd(constraints, full_matrices=True)
-            tolerance = np.finfo(float).eps * max(constraints.shape) * singular_values[0]
-            rank = int(np.sum(singular_values > tolerance))
-            null_basis = vh[rank:].T
-            if null_basis.shape[1]:
-                reduced, *_ = np.linalg.lstsq(
-                    np.asarray(design) @ null_basis,
-                    np.asarray(values) - np.asarray(design) @ particular,
-                    rcond=None,
+            def constrained_lstsq(design, values, constraint_row, constraint_value):
+                constraints = np.atleast_2d(np.asarray(constraint_row, dtype=float))
+                targets = np.atleast_1d(np.asarray(constraint_value, dtype=float))
+                particular, *_ = np.linalg.lstsq(constraints, targets, rcond=None)
+                _, singular_values, vh = np.linalg.svd(constraints, full_matrices=True)
+                tolerance = np.finfo(float).eps * max(constraints.shape) * singular_values[0]
+                rank = int(np.sum(singular_values > tolerance))
+                null_basis = vh[rank:].T
+                if null_basis.shape[1]:
+                    reduced, *_ = np.linalg.lstsq(
+                        np.asarray(design) @ null_basis,
+                        np.asarray(values) - np.asarray(design) @ particular,
+                        rcond=None,
+                    )
+                    result = particular + null_basis @ reduced
+                else:
+                    result = particular
+                correction, *_ = np.linalg.lstsq(
+                    constraints, targets - constraints @ result, rcond=None
                 )
-                result = particular + null_basis @ reduced
-            else:
-                result = particular
-            correction, *_ = np.linalg.lstsq(
-                constraints, targets - constraints @ result, rcond=None
-            )
-            return result + correction
+                return result + correction
 
-        weighted = {spec.regression_method == "Weighted" and spec.fit_model in ("Linear", "Polynomial", "Custom regression")!r}
-        if weighted and (yerr is None or np.any(yerr <= 0) or not np.isfinite(yerr).all() or force_fit_point):
-            raise ValueError("Weighted fits need positive, known Y uncertainties and no forced point.")
-        orthogonal = {spec.regression_method == "Orthogonal" and spec.fit_model == "Linear"!r}
-        if (weighted or orthogonal) and (y_errors is None or not np.array_equal(y_errors[0], y_errors[1])):
-            raise ValueError("Use symmetric Y errors for weighting.")
-        weights = 1 / yerr if weighted else None
-        if fit_model == "Custom regression":
-            {custom_source}
-            solution = custom_solver(x, y, curve_x, {spec.custom_regression!r}, yerr if weighted else None)
-            baseline_y = solution["fitted"]
-            params = solution["params"]
-            ax.plot(curve_x, solution["curve"], color=fit_color, linewidth=fit_line_width, label=fit_label or solution["expression"])
-        elif fit_model == "Linear":
-            if orthogonal:
-                if x_errors is None or not np.array_equal(x_errors[0], x_errors[1]) or force_fit_point:
-                    raise ValueError("Orthogonal regression requires symmetric X errors and no forced point.")
-                m, b, corrected, effective = orthogonal_line(x, y, x_errors[0], yerr)
-            elif force_fit_point:
-                constraint_rows = [[fit_point_x, 1.0]]
-                constraint_values = [fit_point_y]
-                if force_fit_slope:
-                    constraint_rows.append([1.0, 0.0])
-                    constraint_values.append(fit_slope)
-                m, b = constrained_lstsq(
-                    np.column_stack((x, np.ones_like(x))), y,
-                    constraint_rows, constraint_values
+            weighted = method == "Weighted" and fit_model in ("Linear", "Polynomial", "Custom regression")
+            if weighted and (yerr is None or np.any(yerr <= 0) or not np.isfinite(yerr).all() or force_fit_point):
+                raise ValueError("Weighted fits need positive, known Y uncertainties and no forced point.")
+            orthogonal = method == "Orthogonal" and fit_model == "Linear"
+            if (weighted or orthogonal) and (y_errors is None or not np.array_equal(y_errors[0], y_errors[1])):
+                raise ValueError("Use symmetric Y errors for weighting.")
+            weights = 1 / yerr if weighted else None
+            if fit_model == "Custom regression":
+                solution = custom_solver(x, y, curve_x, custom_config, yerr if weighted else None)
+                baseline_y = solution["fitted"]
+                params = solution["params"]
+                ax.plot(curve_x, solution["curve"], color=fit_color, linewidth=fit_line_width, label=fit_label or solution["expression"])
+            elif fit_model == "Linear":
+                if orthogonal:
+                    if x_errors is None or not np.array_equal(x_errors[0], x_errors[1]) or force_fit_point:
+                        raise ValueError("Orthogonal regression requires symmetric X errors and no forced point.")
+                    m, b, corrected, effective = orthogonal_line(x, y, x_errors[0], yerr)
+                elif force_fit_point:
+                    constraint_rows = [[fit_point_x, 1.0]]
+                    constraint_values = [fit_point_y]
+                    if force_fit_slope:
+                        constraint_rows.append([1.0, 0.0])
+                        constraint_values.append(fit_slope)
+                    m, b = constrained_lstsq(
+                        np.column_stack((x, np.ones_like(x))), y,
+                        constraint_rows, constraint_values
+                    )
+                else:
+                    m, b = np.polyfit(x, y, 1, w=weights)
+                y_fit = m * x + b
+                baseline_y = y_fit
+                residual_label = "Fit"
+                ax.plot(curve_x, m * curve_x + b, color=fit_color, linewidth=fit_line_width, label=fit_label or f"y = {{m:.4g}}x {{'-' if b < 0 else '+'}} {{abs(b):.4g}}")
+            elif fit_model == "Polynomial":
+                degree = max(2, min(polynomial_degree, len(x) - 1))
+                if force_fit_point:
+                    center = float((np.min(x) + np.max(x)) / 2)
+                    x_scale = float((np.max(x) - np.min(x)) / 2) or 1.0
+                    normalized_x = (x - center) / x_scale
+                    normalized_point = (fit_point_x - center) / x_scale
+                    constraint_rows = [np.vander(np.asarray([normalized_point]), degree + 1)[0]]
+                    constraint_values = [fit_point_y]
+                    if force_fit_slope:
+                        powers = np.arange(degree, -1, -1)
+                        constraint_rows.append(np.where(
+                            powers > 0,
+                            powers * normalized_point ** np.maximum(powers - 1, 0) / x_scale,
+                            0.0,
+                        ))
+                        constraint_values.append(fit_slope)
+                    normalized_coeffs = constrained_lstsq(
+                        np.vander(normalized_x, degree + 1),
+                        y,
+                        np.vstack(constraint_rows),
+                        np.asarray(constraint_values),
+                    )
+                    normalized_polynomial = np.polynomial.Polynomial(normalized_coeffs[::-1])
+                    x_transform = np.polynomial.Polynomial([-center / x_scale, 1.0 / x_scale])
+                    coeffs = np.asarray(normalized_polynomial(x_transform).coef[::-1], dtype=float)
+                else:
+                    coeffs = np.polyfit(x, y, degree, w=weights)
+                y_fit = np.polyval(coeffs, x)
+                baseline_y = y_fit
+                residual_label = "Fit"
+                ax.plot(curve_x, np.polyval(coeffs, curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or f"Polynomial degree {{degree}}")
+            elif fit_model == "Exponential":
+                def exponential(x, a, b, c):
+                    return a * np.exp(b * x) + c
+                params = exponential_parameters(x, y, (fit_point_x, fit_point_y) if force_fit_point else None)
+                baseline_y = exponential(x, *params)
+                residual_label = "Fit"
+                ax.plot(curve_x, exponential(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Exponential fit")
+            elif fit_model == "Logarithmic" and np.all(x > 0):
+                def logarithmic(x, a, b):
+                    return a * np.log(x) + b
+                if force_fit_point:
+                    if fit_point_x <= 0:
+                        raise ValueError("A logarithmic fit requires a positive required X value")
+                    params = constrained_lstsq(
+                        np.column_stack((np.log(x), np.ones_like(x))),
+                        y,
+                        [np.log(fit_point_x), 1.0],
+                        fit_point_y,
+                    )
+                else:
+                    params, _ = curve_fit(logarithmic, x, y, p0=(1.0, float(np.mean(y))), maxfev=20000)
+                baseline_y = logarithmic(x, *params)
+                residual_label = "Fit"
+                ax.plot(curve_x, logarithmic(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Logarithmic fit")
+            elif fit_model == "Log-log linear" and np.all(x > 0) and np.all(y > 0):
+                log_x = np.log10(x)
+                log_y = np.log10(y)
+                design = np.column_stack((log_x, np.ones_like(log_x)))
+                if force_fit_point:
+                    if fit_point_x <= 0 or fit_point_y <= 0:
+                        raise ValueError("A log-log linear fit requires positive required X and Y values")
+                    m, c = constrained_lstsq(
+                        design,
+                        log_y,
+                        [np.log10(fit_point_x), 1.0],
+                        np.log10(fit_point_y),
+                    )
+                else:
+                    m, c = np.linalg.lstsq(design, log_y, rcond=None)[0]
+                baseline_y = np.power(10.0, c) * np.power(x, m)
+                residual_label = "Fit"
+                ax.plot(
+                    curve_x,
+                    np.power(10.0, c) * np.power(curve_x, m),
+                    color=fit_color,
+                    linewidth=fit_line_width,
+                    label=fit_label or f"log₁₀(y) = {{m:.4g}} log₁₀(x) + {{c:.4g}}",
                 )
-            else:
-                m, b = np.polyfit(x, y, 1, w=weights)
-            y_fit = m * x + b
-            baseline_y = y_fit
-            residual_label = "Fit"
-            ax.plot(curve_x, m * curve_x + b, color=fit_color, linewidth=fit_line_width, label=fit_label or f"y = {{m:.4g}}x + {{b:.4g}}")
-        elif fit_model == "Polynomial":
-            degree = max(2, min({spec.polynomial_degree}, len(x) - 1))
-            if force_fit_point:
-                center = float((np.min(x) + np.max(x)) / 2)
-                x_scale = float((np.max(x) - np.min(x)) / 2) or 1.0
-                normalized_x = (x - center) / x_scale
-                normalized_point = (fit_point_x - center) / x_scale
-                constraint_rows = [np.vander(np.asarray([normalized_point]), degree + 1)[0]]
-                constraint_values = [fit_point_y]
-                if force_fit_slope:
-                    powers = np.arange(degree, -1, -1)
-                    constraint_rows.append(np.where(
-                        powers > 0,
-                        powers * normalized_point ** np.maximum(powers - 1, 0) / x_scale,
-                        0.0,
-                    ))
-                    constraint_values.append(fit_slope)
-                normalized_coeffs = constrained_lstsq(
-                    np.vander(normalized_x, degree + 1),
-                    y,
-                    np.vstack(constraint_rows),
-                    np.asarray(constraint_values),
-                )
-                normalized_polynomial = np.polynomial.Polynomial(normalized_coeffs[::-1])
-                x_transform = np.polynomial.Polynomial([-center / x_scale, 1.0 / x_scale])
-                coeffs = np.asarray(normalized_polynomial(x_transform).coef[::-1], dtype=float)
-            else:
-                coeffs = np.polyfit(x, y, degree, w=weights)
-            y_fit = np.polyval(coeffs, x)
-            baseline_y = y_fit
-            residual_label = "Fit"
-            ax.plot(curve_x, np.polyval(coeffs, curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or f"Polynomial degree {{degree}}")
-        elif fit_model == "Exponential":
-            def exponential(x, a, b, c):
-                return a * np.exp(b * x) + c
-            {exponential_source}
-            params = exponential_parameters(x, y, (fit_point_x, fit_point_y) if force_fit_point else None)
-            baseline_y = exponential(x, *params)
-            residual_label = "Fit"
-            ax.plot(curve_x, exponential(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Exponential fit")
-        elif fit_model == "Logarithmic" and np.all(x > 0):
-            def logarithmic(x, a, b):
-                return a * np.log(x) + b
-            if force_fit_point:
-                if fit_point_x <= 0:
-                    raise ValueError("A logarithmic fit requires a positive required X value")
-                params = constrained_lstsq(
-                    np.column_stack((np.log(x), np.ones_like(x))),
-                    y,
-                    [np.log(fit_point_x), 1.0],
-                    fit_point_y,
-                )
-            else:
-                params, _ = curve_fit(logarithmic, x, y, p0=(1.0, float(np.mean(y))), maxfev=20000)
-            baseline_y = logarithmic(x, *params)
-            residual_label = "Fit"
-            ax.plot(curve_x, logarithmic(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Logarithmic fit")
-        elif fit_model == "Log-log linear" and np.all(x > 0) and np.all(y > 0):
-            log_x = np.log10(x)
-            log_y = np.log10(y)
-            design = np.column_stack((log_x, np.ones_like(log_x)))
-            if force_fit_point:
-                if fit_point_x <= 0 or fit_point_y <= 0:
-                    raise ValueError("A log-log linear fit requires positive required X and Y values")
-                m, c = constrained_lstsq(
-                    design,
-                    log_y,
-                    [np.log10(fit_point_x), 1.0],
-                    np.log10(fit_point_y),
-                )
-            else:
-                m, c = np.linalg.lstsq(design, log_y, rcond=None)[0]
-            baseline_y = np.power(10.0, c) * np.power(x, m)
-            residual_label = "Fit"
-            ax.plot(
-                curve_x,
-                np.power(10.0, c) * np.power(curve_x, m),
-                color=fit_color,
-                linewidth=fit_line_width,
-                label=fit_label or f"log₁₀(y) = {{m:.4g}} log₁₀(x) + {{c:.4g}}",
-            )
-        elif fit_model == "Power" and np.all(x > 0):
-            def power(x, a, b, c):
-                return a * np.power(x, b) + c
-            p0 = (float(np.max(y) - np.min(y)) or 1.0, 1.0, float(np.min(y)))
-            if force_fit_point:
-                if fit_point_x <= 0:
-                    raise ValueError("A power fit requires a positive required X value")
-                def constrained_power(x, a, b):
-                    return a * (np.power(x, b) - fit_point_x**b) + fit_point_y
-                fitted, _ = curve_fit(constrained_power, x, y, p0=p0[:2], maxfev=20000)
-                a, b = fitted
-                params = np.asarray([a, b, fit_point_y - a * fit_point_x**b])
-            else:
-                params, _ = curve_fit(power, x, y, p0=p0, maxfev=20000)
-            baseline_y = power(x, *params)
-            residual_label = "Fit"
-            ax.plot(curve_x, power(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Power fit")
-        elif fit_model == "Gaussian":
-            def gaussian(x, a, mu, sigma, c):
-                sigma = max(abs(float(sigma)), 1e-9)
-                return a * np.exp(-0.5 * ((x - mu) / sigma) ** 2) + c
-            p0 = (
-                float(np.max(y) - np.min(y)) or 1.0,
-                float(x[int(np.argmax(y))]),
-                (float(np.max(x) - np.min(x)) or 1.0) / 4,
-                float(np.min(y)),
-            )
-            if force_fit_point:
-                def constrained_gaussian(x, a, mu, sigma):
+            elif fit_model == "Power" and np.all(x > 0):
+                def power(x, a, b, c):
+                    return a * np.power(x, b) + c
+                p0 = (float(np.max(y) - np.min(y)) or 1.0, 1.0, float(np.min(y)))
+                if force_fit_point:
+                    if fit_point_x <= 0:
+                        raise ValueError("A power fit requires a positive required X value")
+                    def constrained_power(x, a, b):
+                        return a * (np.power(x, b) - fit_point_x**b) + fit_point_y
+                    fitted, _ = curve_fit(constrained_power, x, y, p0=p0[:2], maxfev=20000)
+                    a, b = fitted
+                    params = np.asarray([a, b, fit_point_y - a * fit_point_x**b])
+                else:
+                    params, _ = curve_fit(power, x, y, p0=p0, maxfev=20000)
+                baseline_y = power(x, *params)
+                residual_label = "Fit"
+                ax.plot(curve_x, power(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Power fit")
+            elif fit_model == "Gaussian":
+                def gaussian(x, a, mu, sigma, c):
                     sigma = max(abs(float(sigma)), 1e-9)
-                    profile = np.exp(-0.5 * ((x - mu) / sigma) ** 2)
-                    required_profile = np.exp(-0.5 * ((fit_point_x - mu) / sigma) ** 2)
-                    return a * (profile - required_profile) + fit_point_y
-                fitted, _ = curve_fit(constrained_gaussian, x, y, p0=p0[:3], maxfev=20000)
-                a, mu, sigma = fitted
-                required_profile = np.exp(-0.5 * ((fit_point_x - mu) / max(abs(float(sigma)), 1e-9)) ** 2)
-                params = np.asarray([a, mu, sigma, fit_point_y - a * required_profile])
-            else:
-                params, _ = curve_fit(gaussian, x, y, p0=p0, maxfev=20000)
-            baseline_y = gaussian(x, *params)
-            residual_label = "Fit"
-            ax.plot(curve_x, gaussian(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Gaussian fit")
-        elif fit_model == "Sine":
-            def sine(x, a, f, phi, c):
-                return a * np.sin(2 * np.pi * f * x + phi) + c
-            p0 = ((float(np.max(y) - np.min(y)) / 2) or 1.0, 1.0 / (float(np.max(x) - np.min(x)) or 1.0), 0.0, float(np.mean(y)))
-            if force_fit_point:
-                def constrained_sine(x, a, frequency, phase):
-                    profile = np.sin(2 * np.pi * frequency * x + phase)
-                    required_profile = np.sin(2 * np.pi * frequency * fit_point_x + phase)
-                    return a * (profile - required_profile) + fit_point_y
-                fitted, _ = curve_fit(constrained_sine, x, y, p0=p0[:3], maxfev=20000)
-                a, frequency, phase = fitted
-                offset = fit_point_y - a * np.sin(2 * np.pi * frequency * fit_point_x + phase)
-                params = np.asarray([a, frequency, phase, offset])
-            else:
-                params, _ = curve_fit(sine, x, y, p0=p0, maxfev=20000)
-            baseline_y = sine(x, *params)
-            residual_label = "Fit"
-            ax.plot(curve_x, sine(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Sine fit")
-        elif fit_model == "Fourier":
-            def fourier_design_matrix(x, terms, origin, span):
-                phase = 2 * np.pi * (x - origin) / span
-                columns = [np.ones_like(x)]
-                for term in range(1, terms + 1):
-                    columns.append(np.sin(term * phase))
-                    columns.append(np.cos(term * phase))
-                return np.column_stack(columns)
-            terms = max(1, min({spec.polynomial_degree}, (len(x) - 2) // 2))
-            origin = float(np.min(x))
-            span = float(np.max(x) - np.min(x)) or 1.0
-            design = fourier_design_matrix(x, terms, origin, span)
-            if force_fit_point:
-                constraint_rows = [fourier_design_matrix(
-                    np.asarray([fit_point_x]), terms, origin, span
-                )[0]]
-                constraint_values = [fit_point_y]
-                if force_fit_slope:
-                    omega = 2.0 * np.pi / span
-                    phase = omega * (fit_point_x - origin)
-                    derivative_row = [0.0]
+                    return a * np.exp(-0.5 * ((x - mu) / sigma) ** 2) + c
+                p0 = (
+                    float(np.max(y) - np.min(y)) or 1.0,
+                    float(x[int(np.argmax(y))]),
+                    (float(np.max(x) - np.min(x)) or 1.0) / 4,
+                    float(np.min(y)),
+                )
+                if force_fit_point:
+                    def constrained_gaussian(x, a, mu, sigma):
+                        sigma = max(abs(float(sigma)), 1e-9)
+                        profile = np.exp(-0.5 * ((x - mu) / sigma) ** 2)
+                        required_profile = np.exp(-0.5 * ((fit_point_x - mu) / sigma) ** 2)
+                        return a * (profile - required_profile) + fit_point_y
+                    fitted, _ = curve_fit(constrained_gaussian, x, y, p0=p0[:3], maxfev=20000)
+                    a, mu, sigma = fitted
+                    required_profile = np.exp(-0.5 * ((fit_point_x - mu) / max(abs(float(sigma)), 1e-9)) ** 2)
+                    params = np.asarray([a, mu, sigma, fit_point_y - a * required_profile])
+                else:
+                    params, _ = curve_fit(gaussian, x, y, p0=p0, maxfev=20000)
+                baseline_y = gaussian(x, *params)
+                residual_label = "Fit"
+                ax.plot(curve_x, gaussian(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Gaussian fit")
+            elif fit_model == "Sine":
+                def sine(x, a, f, phi, c):
+                    return a * np.sin(2 * np.pi * f * x + phi) + c
+                p0 = ((float(np.max(y) - np.min(y)) / 2) or 1.0, 1.0 / (float(np.max(x) - np.min(x)) or 1.0), 0.0, float(np.mean(y)))
+                if force_fit_point:
+                    def constrained_sine(x, a, frequency, phase):
+                        profile = np.sin(2 * np.pi * frequency * x + phase)
+                        required_profile = np.sin(2 * np.pi * frequency * fit_point_x + phase)
+                        return a * (profile - required_profile) + fit_point_y
+                    fitted, _ = curve_fit(constrained_sine, x, y, p0=p0[:3], maxfev=20000)
+                    a, frequency, phase = fitted
+                    offset = fit_point_y - a * np.sin(2 * np.pi * frequency * fit_point_x + phase)
+                    params = np.asarray([a, frequency, phase, offset])
+                else:
+                    params, _ = curve_fit(sine, x, y, p0=p0, maxfev=20000)
+                baseline_y = sine(x, *params)
+                residual_label = "Fit"
+                ax.plot(curve_x, sine(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Sine fit")
+            elif fit_model == "Fourier":
+                def fourier_design_matrix(x, terms, origin, span):
+                    phase = 2 * np.pi * (x - origin) / span
+                    columns = [np.ones_like(x)]
                     for term in range(1, terms + 1):
-                        derivative_row.extend([
-                            term * omega * np.cos(term * phase),
-                            -term * omega * np.sin(term * phase),
-                        ])
-                    constraint_rows.append(np.asarray(derivative_row))
-                    constraint_values.append(fit_slope)
-                params = constrained_lstsq(
-                    design, y, np.vstack(constraint_rows), np.asarray(constraint_values)
-                )
-            else:
-                params, *_ = np.linalg.lstsq(design, y, rcond=None)
-            baseline_y = design @ params
-            residual_label = "Fit"
-            ax.plot(curve_x, fourier_design_matrix(curve_x, terms, origin, span) @ params, color=fit_color, linewidth=fit_line_width, label=fit_label or f"Fourier series ({{terms}} terms)")
-        elif fit_model == "Cubic spline":
-            unique_x, inverse = np.unique(x, return_inverse=True)
-            unique_y = np.bincount(inverse, weights=y) / np.bincount(inverse)
-            boundary_text = {spec.spline_boundaries!r}.strip()
-            if boundary_text:
-                boundaries = [float(value) for value in re.split(r"[,;\\s]+", boundary_text) if value]
-            else:
-                segment_count = min(4, max(1, len(unique_x) // 4))
-                positions = np.linspace(0, len(unique_x) - 1, segment_count + 1)
-                boundaries = list(dict.fromkeys(float(unique_x[int(round(position))]) for position in positions))
-            start, end = boundaries[0], boundaries[-1]
-            selected = (unique_x >= start) & (unique_x <= end)
-            x = unique_x[selected]
-            y = unique_y[selected]
-            interior = list(boundaries[1:-1])
-            for region_index, (left, right) in enumerate(zip(boundaries, boundaries[1:])):
-                include_right = region_index == len(boundaries) - 2
-                region_x = x[(x >= left) & ((x <= right) if include_right else (x < right))]
-                support_count = min(4, max(0, (len(region_x) - 2) // 2))
-                if support_count:
-                    positions = np.linspace(0, len(region_x) - 1, support_count + 2)[1:-1]
-                    interior.extend(float(region_x[int(round(position))]) for position in positions)
-            interior = sorted({{value for value in interior if start < value < end}})
-            knots = np.asarray([start] * 4 + interior + [end] * 4, dtype=float)
-            coefficient_count = len(knots) - 4
-            if len(x) < coefficient_count:
-                raise ValueError("Too many spline regions for the available data points")
-            basis_coefficients = np.eye(coefficient_count)
-            design = np.column_stack([
-                BSpline(knots, basis_coefficients[index], 3)(x)
-                for index in range(coefficient_count)
-            ])
-            region_indices = np.searchsorted(np.asarray(boundaries[1:-1]), x, side="right")
-            region_counts = np.bincount(region_indices, minlength=len(boundaries) - 1)
-            weights = 1.0 / np.sqrt(region_counts[region_indices])
-            weights /= np.sqrt(float(np.mean(weights ** 2)))
-            weighted_design = design * weights[:, np.newaxis]
-            weighted_y = y * weights
-            if force_fit_point:
-                if not start <= fit_point_x <= end:
-                    raise ValueError("The required point must be inside the cubic spline span")
-                constraint_rows = [np.asarray([
-                    BSpline(knots, basis_coefficients[index], 3)(fit_point_x)
+                        columns.append(np.sin(term * phase))
+                        columns.append(np.cos(term * phase))
+                    return np.column_stack(columns)
+                terms = max(1, min(polynomial_degree, (len(x) - 2) // 2))
+                origin = float(np.min(x))
+                span = float(np.max(x) - np.min(x)) or 1.0
+                design = fourier_design_matrix(x, terms, origin, span)
+                if force_fit_point:
+                    constraint_rows = [fourier_design_matrix(
+                        np.asarray([fit_point_x]), terms, origin, span
+                    )[0]]
+                    constraint_values = [fit_point_y]
+                    if force_fit_slope:
+                        omega = 2.0 * np.pi / span
+                        phase = omega * (fit_point_x - origin)
+                        derivative_row = [0.0]
+                        for term in range(1, terms + 1):
+                            derivative_row.extend([
+                                term * omega * np.cos(term * phase),
+                                -term * omega * np.sin(term * phase),
+                            ])
+                        constraint_rows.append(np.asarray(derivative_row))
+                        constraint_values.append(fit_slope)
+                    params = constrained_lstsq(
+                        design, y, np.vstack(constraint_rows), np.asarray(constraint_values)
+                    )
+                else:
+                    params, *_ = np.linalg.lstsq(design, y, rcond=None)
+                baseline_y = design @ params
+                residual_label = "Fit"
+                ax.plot(curve_x, fourier_design_matrix(curve_x, terms, origin, span) @ params, color=fit_color, linewidth=fit_line_width, label=fit_label or f"Fourier series ({{terms}} terms)")
+            elif fit_model == "Cubic spline":
+                unique_x, inverse = np.unique(x, return_inverse=True)
+                unique_y = np.bincount(inverse, weights=y) / np.bincount(inverse)
+                boundary_text = boundary_text.strip()
+                if boundary_text:
+                    boundaries = [float(value) for value in re.split(r"[,;\\s]+", boundary_text) if value]
+                else:
+                    segment_count = min(4, max(1, len(unique_x) // 4))
+                    positions = np.linspace(0, len(unique_x) - 1, segment_count + 1)
+                    boundaries = list(dict.fromkeys(float(unique_x[int(round(position))]) for position in positions))
+                start, end = boundaries[0], boundaries[-1]
+                selected = (unique_x >= start) & (unique_x <= end)
+                x = unique_x[selected]
+                y = unique_y[selected]
+                interior = list(boundaries[1:-1])
+                for region_index, (left, right) in enumerate(zip(boundaries, boundaries[1:])):
+                    include_right = region_index == len(boundaries) - 2
+                    region_x = x[(x >= left) & ((x <= right) if include_right else (x < right))]
+                    support_count = min(4, max(0, (len(region_x) - 2) // 2))
+                    if support_count:
+                        positions = np.linspace(0, len(region_x) - 1, support_count + 2)[1:-1]
+                        interior.extend(float(region_x[int(round(position))]) for position in positions)
+                interior = sorted({{value for value in interior if start < value < end}})
+                knots = np.asarray([start] * 4 + interior + [end] * 4, dtype=float)
+                coefficient_count = len(knots) - 4
+                if len(x) < coefficient_count:
+                    raise ValueError("Too many spline regions for the available data points")
+                basis_coefficients = np.eye(coefficient_count)
+                design = np.column_stack([
+                    BSpline(knots, basis_coefficients[index], 3)(x)
                     for index in range(coefficient_count)
-                ])]
-                constraint_values = [fit_point_y]
-                if force_fit_slope:
-                    constraint_rows.append(np.asarray([
-                        BSpline(knots, basis_coefficients[index], 3)(fit_point_x, nu=1)
+                ])
+                region_indices = np.searchsorted(np.asarray(boundaries[1:-1]), x, side="right")
+                region_counts = np.bincount(region_indices, minlength=len(boundaries) - 1)
+                weights = 1.0 / np.sqrt(region_counts[region_indices])
+                weights /= np.sqrt(float(np.mean(weights ** 2)))
+                weighted_design = design * weights[:, np.newaxis]
+                weighted_y = y * weights
+                if force_fit_point:
+                    if not start <= fit_point_x <= end:
+                        raise ValueError("The required point must be inside the cubic spline span")
+                    constraint_rows = [np.asarray([
+                        BSpline(knots, basis_coefficients[index], 3)(fit_point_x)
                         for index in range(coefficient_count)
-                    ]))
-                    constraint_values.append(fit_slope)
-                coefficients = constrained_lstsq(
-                    weighted_design, weighted_y,
-                    np.vstack(constraint_rows), np.asarray(constraint_values)
-                )
-            else:
-                coefficients, *_ = np.linalg.lstsq(weighted_design, weighted_y, rcond=None)
-            spline = BSpline(knots, coefficients, 3)
-            baseline_y = spline(x)
-            curve_x = np.linspace(start, end, max(400, min(1200, len(x) * 40)))
-            residual_label = "Fit"
-            ax.plot(curve_x, spline(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or f"Cubic B-spline ({{len(boundaries) - 1}} regions)")
-        elif fit_model == "Manual function":
-            def manual_fitted_y(x):
-                return {manual_expression}
-            if force_fit_point and not np.isclose(
-                float(np.asarray(manual_fitted_y(np.asarray([fit_point_x])))[0]),
-                fit_point_y,
-                rtol=0.0,
-                atol=1e-9 * max(1.0, abs(fit_point_y)),
-            ):
-                raise ValueError("The manual function does not pass through the required point")
-            baseline_y = np.asarray(manual_fitted_y(x), dtype=float)
-            residual_label = "Function"
-            ax.plot(curve_x, manual_fitted_y(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or {('y = ' + spec.manual_function.strip())!r})
+                    ])]
+                    constraint_values = [fit_point_y]
+                    if force_fit_slope:
+                        constraint_rows.append(np.asarray([
+                            BSpline(knots, basis_coefficients[index], 3)(fit_point_x, nu=1)
+                            for index in range(coefficient_count)
+                        ]))
+                        constraint_values.append(fit_slope)
+                    coefficients = constrained_lstsq(
+                        weighted_design, weighted_y,
+                        np.vstack(constraint_rows), np.asarray(constraint_values)
+                    )
+                else:
+                    coefficients, *_ = np.linalg.lstsq(weighted_design, weighted_y, rcond=None)
+                spline = BSpline(knots, coefficients, 3)
+                baseline_y = spline(x)
+                curve_x = np.linspace(start, end, max(400, min(1200, len(x) * 40)))
+                residual_label = "Fit"
+                ax.plot(curve_x, spline(curve_x), color=fit_color, linewidth=fit_line_width, label=fit_label or f"Cubic B-spline ({{len(boundaries) - 1}} regions)")
+            elif fit_model == "Manual function":
+                def manual_fitted_y(x):
+                    {manual_expressions}
+                    return {manual_expression}
+                if force_fit_point and not np.isclose(
+                    float(np.asarray(manual_fitted_y(np.asarray([fit_point_x])))[0]),
+                    fit_point_y,
+                    rtol=0.0,
+                    atol=1e-9 * max(1.0, abs(fit_point_y)),
+                ):
+                    raise ValueError("The manual function does not pass through the required point")
+                baseline_y = np.broadcast_to(manual_fitted_y(x), x.shape).astype(float)
+                residual_label = "Function"
+                ax.plot(curve_x, np.broadcast_to(manual_fitted_y(curve_x), curve_x.shape), color=fit_color, linewidth=fit_line_width, label=fit_label or {('y = ' + spec.manual_function.strip())!r})
 
-        if force_fit_point and show_fit_point and baseline_y is not None:
-            ax.scatter(
-                [fit_point_x],
-                [fit_point_y],
-                marker="X",
-                s=max(scatter_size * 1.8, 52),
-                color=fit_color,
-                edgecolors="#ffffff",
-                linewidths=max(line_width, 1.0),
-                label=f"Required fit point ({{fit_point_x:.4g}}, {{fit_point_y:.4g}})",
-                zorder=7,
-            )
+            if force_fit_point and show_fit_point and baseline_y is not None:
+                ax.scatter(
+                    [fit_point_x],
+                    [fit_point_y],
+                    marker="X",
+                    s=max(scatter_size * 1.8, 52),
+                    color=fit_color,
+                    edgecolors="#ffffff",
+                    linewidths=max(line_width, 1.0),
+                    label=f"Required fit point ({{fit_point_x:.4g}}, {{fit_point_y:.4g}})",
+                    zorder=7,
+                )
+            if draw_bands and baseline_y is not None and fit_model in ("Linear", "Polynomial", "Custom regression"):
+                if fit_model == "Custom regression":
+                    band_fit = solution
+                else:
+                    terms = np.array([m, b]) if fit_model == "Linear" else coeffs
+                    count = len(terms)
+                    band_fit = dict(names=[str(i) for i in range(count)], params=terms,
+                                    free=range(count), design=np.vander(corrected if orthogonal else x, count),
+                                    grid=np.vander(curve_x, count), curve=np.polyval(terms, curve_x))
+                if len(band_fit["params"]) <= 21:
+                    report = summarize(y, baseline_y, band_fit, sigma=effective if orthogonal else yerr if weighted else None)
+                    plot_bands(ax, curve_x, band_fit["curve"], report.mean_band, report.prediction_band,
+                               mean_band, prediction_band)
 
         if {spec.show_standard_deviation_band!r}:
             band = residual_band(x, y, "sd", baseline_y)

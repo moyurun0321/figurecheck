@@ -447,3 +447,27 @@ def test_agent_uses_linked_measurements_without_disclosing_original_columns(monk
     with pytest.raises(help_graph.AttachmentError, match="linked"):
         agent.execute(plan(cells=[{"address": "A1", "value": 1}]), frame, view)
     assert frame.equals(sessions["sid"]["df"])
+
+
+def test_read_only_descriptions_and_proposed_measurements_must_be_grounded(monkeypatch):
+    for text in ("Analyze these measurements", "Compare my fits", "Are these outliers?",
+                 "Check my data", "Calculate the slope of this line", "Is this a good fit?"):
+        assert help_chat._read_only(text)
+    for text in ("Compare fits and apply the best", "Analyze this and make a second figure", "Add a column"):
+        assert not help_chat._read_only(text)
+    frame = pd.DataFrame({"x":range(4), "y":range(4)})
+    change = plan(cells=[{"address":"B2", "value":4.2}])
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **k: change)
+    for question in ("Please fix the table", "set B3 to 4.2", "Set B2 to -4.2", "Set B2 to 4.25"):
+        with pytest.raises(help_graph.AttachmentError, match="Which cells"):
+            help_chat._run_agent(question, [], "luna", "", "", frame, state())
+    reply = help_chat._run_agent("Please change B2 to 4.20", [], "luna", "", "", frame, state())
+    assert reply["agent"]["cells"] == {"B2":"4.2"} and frame.y.iloc[1] == 1
+    pairs = {"source":"provided","points":[{"x":1, "y":3}, {"x":2,"y":4.2}]}
+    messages = [{"role":"assistant", "content":"(1,3)"}, {"role":"user","content":"(2,4.20)"}]
+    help_chat._check_pairs(pairs, messages, "also include (1, 3)")
+    for question in ("plot my results", "include (3,1)", "add (1,3.1)"):
+        with pytest.raises(help_graph.AttachmentError, match="couldn't match"):
+            help_chat._check_pairs(pairs, messages, question)
+    with pytest.raises(help_graph.AttachmentError):
+        help_chat._check_pairs({"source":"example"}, [], "plot my test results")

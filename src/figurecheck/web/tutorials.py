@@ -631,7 +631,22 @@ TUTORIALS = (
         content="""
         <section class="tutorial-section">
           <h2>What a project includes</h2>
-          <p>A saved project contains the working data table, spreadsheet formulas, graph and fit controls, display preferences, and an optional reference PNG. Opening it creates a fresh FigureCheck session, so it does not depend on the original server session still being active.</p>
+          <p>A project contains the working table, formulas, removed rows, optional reference PNG, linked calculations, analysis history and saved figure settings. A figure name identifies a view inside a project. Its plot title is separate.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Compare two figures without losing either</h2>
+          <ol>
+            <li>Open <strong>Figures</strong> above the graph. On a phone, tap the three dots in Figure and choose <strong>Project figures</strong>.</li>
+            <li>Rename the first view, for example “Raw data.” Choose <strong>Duplicate current</strong>, call the copy “Linear fit,” then change the fit on that copy.</li>
+            <li>Choose <strong>Compare</strong> on Raw data to see the two views together. Each remembers its own axes, ranges, fit and exclusions. Changes to their shared data affect both.</li>
+          </ol>
+          <p>Use <strong>New figure</strong> for fresh settings. To put a figure away, first open a different one and then choose <strong>Archive</strong>. Expand Archived figures and choose Restore to bring it back.</p>
+          <p>Data &gt; Process data creates a linked result. Reopen it in Analysis history. Try a <a href="/science/position-velocity-displacement">position, velocity and displacement project</a> to see how changing a measurement affects later calculations.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Move a project to another computer</h2>
+          <p>Open <strong>Saves</strong> and choose <strong>Download .figurecheck</strong>. Keep a second copy with your original measurements. On another computer choose <strong>Open saved work</strong> and <strong>Open .figurecheck</strong>. No login is required. An imported file gets a separate autosave.</p>
+          <p>Project files contain data, not just the graph. They include hidden columns, excluded observations and removed rows. Check the contents before sharing. For the graph alone use Export. If the file fails its integrity check, open an earlier copy rather than editing the checksum.</p>
         </section>
         <section class="tutorial-section">
           <h2>Browser autosave</h2>
@@ -1343,7 +1358,7 @@ TUTORIAL_PRACTICES = {
         tab="export",
     ),
     "saving-work": _practice(
-        "Change the sample table or graph, then open Saves to create a named browser or cloud project.",
+        "Duplicate a figure, change the copy, then save the whole project as a .figurecheck file.",
         "Practice saving a project",
         tab="data",
         workspace="data",
@@ -1569,7 +1584,7 @@ _TUTORIAL_FOCUS_STEPS = {
     ),
     "saving-work": TutorialTourStep(
         "Open saved work",
-        "Use Saves to name the current project. Browser saves work without an account; signing in adds private cross-device saves.",
+        "Open Saves for named projects or Download .figurecheck. Figures keeps different views of your measurements together.",
         "#saves-button",
     ),
     "publication-ready-figures": TutorialTourStep(

@@ -1,5 +1,6 @@
 """Public entrance. These examples use the same observations and fitter as the workspace."""
 from functools import lru_cache
+from html import escape
 import json
 from urllib.parse import parse_qs
 
@@ -7,7 +8,7 @@ from figurecheck import __version__
 from figurecheck.core.fitting import fit_curve
 from figurecheck.web import help_chat
 from figurecheck.web.lessons import COVER, MEDIA_PATH, PORTRAIT, PROMO, promo_metadata
-from figurecheck.web.releases import windows_release
+from figurecheck.web.releases import offline_release, windows_release
 from figurecheck.web.tutorials import tutorial_practice
 from figurecheck.web.ui import page
 
@@ -84,6 +85,17 @@ def render() -> bytes:
         if help_chat.enabled() else ""
     )
     version = windows_release()["version"]
+    offline = offline_release()
+    local_download = f"""
+      <section class="home-windows" id="offline">
+        <div><h2>Work offline on Windows</h2>
+        <p>Extract the ZIP and open FigureCheck Offline.exe. Use a .figurecheck file to move projects between devices.
+        Plots, calculations and lessons work offline. AI is optional and requires internet and sign-in.</p>
+        <p>64-bit Windows &middot; Unsigned &middot; SHA-256: <code>{offline["sha256"]}</code></p></div>
+        <a class="home-primary" href="{escape(offline['url'], quote=True)}" data-analytics-event="download_offline">
+          <span data-phone-icon="download"></span>Download offline ZIP</a>
+      </section>
+    """ if offline else ""
     body = f"""
     <link rel="stylesheet" href="/static/glass/home.css?v={__version__}">
     <header class="site-head">
@@ -179,6 +191,7 @@ def render() -> bytes:
         <a href="/windows.sha256">SHA-256 checksum</a></p></div>
         <a class="home-primary" href="/windows"><span data-phone-icon="download"></span>Download for Windows (.exe)</a>
       </section>
+      {local_download}
     </main>
     <footer class="site-foot"><strong>FigureCheck</strong><a href="/app">Open app</a>
       <a href="/science">Read science guides</a><a href="/tutorial" data-help-chat>Help chat</a><a href="/validation">Validation</a>

@@ -102,11 +102,13 @@ def _flatten_numbers(values: Iterable[object]) -> list[float]:
     return numbers
 
 
-def evaluate_spreadsheet_formulas(df: pd.DataFrame) -> FormulaEvaluation:
+def evaluate_spreadsheet_formulas(
+    df: pd.DataFrame, *, approved: dict[tuple[int, int], str] | None = None,
+) -> FormulaEvaluation:
     """Evaluate supported formulas without executing arbitrary Python code."""
     source = df.copy()
     output = df.astype(object).copy()
-    formulas = {
+    formulas = approved if approved is not None else {
         (row, column): value.strip()
         for row in range(source.shape[0])
         for column in range(source.shape[1])

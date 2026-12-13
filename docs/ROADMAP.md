@@ -1,5 +1,21 @@
 # FigureCheck Roadmap
 
+The [public changelog](https://figurecheck.app/changelog) and
+[release checks](https://figurecheck.app/validation) track the current workspace.
+
+- v1.16: first plot, interactive science labs, contextual tools and validation.
+- v1.17: custom nonlinear regression and coefficient uncertainty.
+- v1.18: compare models, measurement errors on both axes and interval bands.
+- v1.19: linked calculations, history and reviewed AI proposals.
+- v2.0: named figures, individual fits, portable files and offline Windows.
+
+Release checks include synthetic desktop and phone workflows, exact project
+round trips, generated Python and numerical comparisons. Remaining distribution
+work: sign and publicly host a tested offline archive. Any future horizontal
+scaling must be preceded by moving sessions and usage limits to shared storage.
+
+## Historical roadmap
+
 ## v0.1: Starter MVP
 
 Status: included in this repo.

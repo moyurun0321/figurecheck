@@ -14,6 +14,8 @@ import numpy as np
 from figurecheck import __version__, __build_timestamp__
 from figurecheck.core.fitting import fit_curve
 from figurecheck.core.comparison import propagate_measurements
+from figurecheck.core.classification_study import benjamini_hochberg, compare_series_distributions
+from figurecheck.core.processing import run
 from figurecheck.core.overfitting import assess_fit_overfitting
 from figurecheck.core.references import NIST
 from figurecheck.core.statistics import compare_t_test, describe_values, gradient_uncertainty
@@ -65,6 +67,66 @@ def _export_error(name, fit, config=""):
             return float(np.max(np.abs(namespace["baseline_y"] - fit.y_fit)))
         finally:
             plt.close("all")
+
+
+def _multi_curve_export_error():
+    """One excluded value changes only its own line. Compare every drawn sample with the analytical functions."""
+    from unittest.mock import patch
+    import matplotlib.pyplot as plt
+
+    from figurecheck.core.codegen import generate_matplotlib_script
+    from figurecheck.core.models import FigureSpec, SeriesFit
+
+    table = "x,line,curve\n" + "".join(f"{x},{500 if x == 3 else 2*x+1},{x*x-3*x+2}\n" for x in range(9))
+    extra = SeriesFit("line", None, None, (("fit_model", "Linear"), ("excluded_fit_rows", ("3",))))
+    spec = FigureSpec("x", "curve", y_cols=("line",), fit_model="Polynomial", polynomial_degree=2,
+                      other_fits=(extra,))
+    namespace = {}
+    program = generate_matplotlib_script(None, spec, table)
+    with patch.object(plt, "show"):
+        try:
+            exec(compile(program, "<two-series release test>", "exec"), namespace)
+            line, curve = namespace["ax"].lines
+            x = curve.get_xdata()
+            return float(max(np.max(np.abs(line.get_ydata() - (2*line.get_xdata()+1))),
+                             np.max(np.abs(curve.get_ydata() - (x*x-3*x+2)))))
+        finally:
+            plt.close(namespace.get("fig"))
+
+
+def _additional_checks():
+    import pandas as pd
+    from scipy.stats import f_oneway
+
+    # NIST StRD SiRstv, five successive readings for each instrument (columns).
+    values = np.array([
+        [196.3052, 196.3042, 196.1303, 196.2795, 196.2119],
+        [196.1240, 196.3825, 196.2005, 196.1748, 196.1051],
+        [196.1890, 196.1669, 196.2889, 196.1494, 196.1850],
+        [196.2569, 196.3257, 196.0343, 196.1485, 196.0052],
+        [196.3403, 196.0422, 196.1811, 195.9885, 196.2090],
+    ])
+    # For completely separated ranks, only two of C(8, 4) assignments are as extreme.
+    tests = compare_series_distributions([1, 2, 3, 4], [5, 6, 7, 8])
+    ranks = benjamini_hochberg([.01, .04, .03, .001])
+    x = np.array([0., .3, .55, 2., 3., 3.1])
+    frame = pd.DataFrame({"time": x, "position": x*x, "velocity": 2*x})
+    derivative, _ = run(frame, dict(op="derivative", x="time", y="position"))
+    integral, _ = run(frame, dict(op="integral", x="time", y="velocity"))
+    return [
+        Check("SiRstv · SciPy", "one-way ANOVA F", 1.18046237440255,
+              float(f_oneway(*values.T).statistic), 1e-10),
+        Check("Independent samples", "Mann-Whitney U", 0., tests.mann_whitney_u, 1e-12),
+        Check("Independent samples", "two-sided Mann-Whitney p", 2/70., tests.mann_whitney_p, 1e-12),
+        Check("Independent samples", "KS D", 1., tests.ks_statistic, 1e-12),
+        Check("Independent samples", "two-sided KS p", 2/70., tests.ks_p, 1e-12),
+        Check("Multiple comparisons", "max BH adjustment error", 0.,
+              float(np.max(np.abs(np.array(ranks) - [.02, .04, .04, .004]))), 1e-12),
+        Check("Uneven sampling", "max derivative error for t²", 0.,
+              float(np.max(np.abs(derivative.iloc[:, 1] - 2*x))), 1e-12),
+        Check("Uneven sampling", "max integral error for 2t", 0.,
+              float(np.max(np.abs(integral.iloc[:, 1] - x*x))), 1e-12),
+    ]
 
 
 def checks(*, exports=False) -> list[Check]:
@@ -123,6 +185,9 @@ def checks(*, exports=False) -> list[Check]:
         low, high = (assess_fit_overfitting(x, y, "Polynomial", d) for d in (2, 15))
         flagged += int(bool(low and high and high.score > low.score and high.is_concerning))
     rows.append(Check("Fit diagnostic", "higher risk at degree 15", 3, flagged, 0))
+    rows.extend(_additional_checks())
+    if exports:
+        rows.append(Check("Python export", "Two independent fits with exclusion", 0., _multi_curve_export_error(), 1.e-10))
     return rows
 
 

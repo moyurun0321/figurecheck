@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, replace
+from typing import Literal, get_args
 
 GraphType = Literal["Scatter", "Line", "Error bar"]
 OutlierMethod = Literal[
@@ -25,6 +25,7 @@ FitModel = Literal[
     "Manual function",
     "Custom regression",
 ]
+FIT_MODELS = get_args(FitModel)
 Severity = Literal["error", "warning", "info"]
 AxisOperation = Literal["None", "+", "-", "*", "/"]
 AxisTransform = Literal["None", "sin(x)", "cos(x)", "tan(x)", "ln(x)", "log10(x)", "e^x", "sqrt(x)", "x^2", "1/x", "abs(x)"]
@@ -40,6 +41,18 @@ LegendLocation = Literal[
     "upper center",
     "lower center",
 ]
+
+
+@dataclass(frozen=True)
+class SeriesFit:
+    column: str
+    group: str | None
+    split_by: str | None
+    settings: tuple[tuple[str, object], ...]
+
+    @property
+    def key(self):
+        return self.column, self.group, self.split_by
 
 
 @dataclass(frozen=True)
@@ -133,6 +146,23 @@ class FigureSpec:
     compare_show_lines: bool = False
     compare_show_residuals: bool = False
     simulate_measurements: bool = False
+    # None preserves the shared-model semantics of legacy figures. An empty tuple
+    # means the selected series is the only one with an editable fit.
+    other_fits: tuple[SeriesFit, ...] | None = None
+
+    def for_series(self, column: str, group: str | None) -> FigureSpec:
+        if self.other_fits is None or (
+            column == (self.analysis_y_col or self.y_col) and group == self.analysis_group
+        ):
+            return self
+        config = next((item for item in self.other_fits
+                       if item.key == (column, group, self.group_col)), None)
+        options = dict(config.settings) if config else {
+            "fit_model": "None", "excluded_fit_rows": (), "fit_color": "", "fit_label": "",
+            "force_fit_point": False, "regression_method": "Ordinary", "custom_regression": "",
+            "confidence_band": False, "prediction_band": False,
+        }
+        return replace(self, analysis_y_col=column, analysis_group=group, **options)
 
     def error_columns(self, y_col):
         upper = self.yerr_upper if y_col == self.y_col else dict(self.series_upper_errors).get(y_col)

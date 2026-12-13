@@ -67,3 +67,30 @@ def test_startup_ai_entry_only_when_configured(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     page = app._render_upload_page()
     assert page.index(b"Build graph with AI") < page.index(b'data-analytics-event="homepage_upload"')
+
+
+def test_pdf_append_reads_only_the_attached_file_and_does_not_commit(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(help_chat, "_reserve", lambda _: True)
+    source = pd.DataFrame({"Private":[1,2], "Reading":[3,4]})
+    sessions = {"mine":{"df":source}}
+    visual = {"source":"chart", "headers":["Time","Reading"], "rows":[[8,7.2]], "note":"Approximate."}
+    def mocked(question, history, lesson, mode, summary, image, *, stage):
+        assert stage == "image" and image.startswith("data:application/pdf;base64,")
+        assert not history and not summary and "Private" not in question
+        return visual
+    monkeypatch.setattr(help_chat, "_ask", mocked)
+    def post(**items):
+        body = json.dumps({"question":"add these readings to my table", "intent":"plot", "workspace":"mine",
+                           "file":{"kind":"pdf", "base64":b64encode(b"%PDF-1.4\n%%EOF").decode()},
+                           "destination":"append", **items}).encode()
+        code, raw = help_chat.respond(BytesIO(body), str(len(body)), "application/json", "same-origin",
+                                      sessions=sessions, read_table=None, create_session=None)
+        return code, json.loads(raw)
+    status, response = post()
+    assert status == 200 and response["readings"] == visual and "graph" not in response
+    assert post(table="mine")[0] == 400
+    visual.update(source="unclear", rows=[], note="The last digit of row 1 is unclear.")
+    status, response = post()
+    assert status == 400 and "last digit" in response["error"] and "readings" not in response
+    assert list(sessions)==["mine"] and sessions["mine"]["df"] is source

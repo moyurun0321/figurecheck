@@ -231,7 +231,7 @@ def _create_group_panel_figure(
     grouped: list[tuple[str, pd.DataFrame]] = []
     for group, group_data in clean.groupby(COMBINED_GROUP_COL, sort=True, dropna=False):
         label = str(group)
-        display_label = label if series_col == spec.y_col else f"{series_col}: {label}"
+        display_label = f"{series_col}: {label}" if spec.y_cols else label
         if label in hidden or display_label in hidden or series_col in hidden:
             continue
         grouped.append((label, group_data))
@@ -255,29 +255,30 @@ def _create_group_panel_figure(
 
     for panel_index, ((label, group_data), ax) in enumerate(zip(grouped, axes, strict=False)):
         color = _series_color(spec, label, panel_index)
-        _plot_data_points(ax, group_data, spec, color, spec.data_label.strip() or "Data", series_col, label)
-        training = included_fit_rows(group_data, spec.excluded_fit_rows)
+        panel = spec.for_series(series_col, label)
+        _plot_data_points(ax, group_data, panel, color, spec.data_label.strip() or "Data", series_col, label)
+        training = included_fit_rows(group_data, panel.excluded_fit_rows)
         x = training[COMBINED_X_COL].to_numpy(dtype=float)
         y = training[COMBINED_Y_COL].to_numpy(dtype=float)
         xerr, yerr = error_arrays(training)
 
-        panel_fit = fit_series(training, spec, strict=False)
+        panel_fit = fit_series(training, panel, strict=False)
         if panel_fit is not None:
             first_fit = first_fit or panel_fit
             if (spec.analysis_group is None and selected_fit is None) or label == spec.analysis_group:
                 selected_fit = panel_fit
-            fit_color = spec.fit_color or color
+            fit_color = panel.fit_color or color
             curve, = ax.plot(
                 panel_fit.curve_x,
                 panel_fit.curve_y,
                 color=fit_color,
                 linewidth=1.8 * scale,
-                label=spec.fit_label.strip() or "Best fit",
+                label=panel.fit_label.strip() or "Best fit",
             )
             curve._figurecheck_fit = (label, panel_fit)
             if panel_fit.report:
                 plot_bands(ax, panel_fit.curve_x, panel_fit.curve_y, panel_fit.report.mean_band,
-                           panel_fit.report.prediction_band, spec.confidence_band, spec.prediction_band)
+                           panel_fit.report.prediction_band, panel.confidence_band, panel.prediction_band)
             if panel_fit.r_squared is not None:
                 ax.text(
                     0.03,
@@ -320,7 +321,7 @@ def _create_group_panel_figure(
         unused_ax.set_visible(False)
     if spec.title:
         fig.suptitle(spec.title, fontsize=font_size + 3)
-    return fig, selected_fit or first_fit
+    return fig, selected_fit if spec.analysis_group is not None else first_fit
 
 
 def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult | None = None, comparison=None) -> tuple[Figure, FitResult | None]:
@@ -388,7 +389,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
         residual_ax = None
 
     plot_index = 0
-    plotted_series: list[tuple[str, str, pd.DataFrame, str, bool]] = []
+    plotted_series: list[tuple[str, str, pd.DataFrame, str, str | None, FigureSpec]] = []
     for series_index, series_col in enumerate(y_series):
         if series_col not in df.columns:
             continue
@@ -427,16 +428,18 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
                 continue
             color = _series_color(spec, display_label, plot_index)
             plot_index += 1
-            plotted_series.append((series_col, display_label, group_data, color, grouped_by_category))
+            group_key = label if grouped_by_category else None
+            series_spec = spec.for_series(series_col, group_key)
+            plotted_series.append((series_col, display_label, group_data, color, group_key, series_spec))
             legend_label = display_label
             if not grouped_by_category and series_col == spec.y_col and spec.data_label.strip() not in ("", "Data"):
                 legend_label = spec.data_label.strip()
-            _plot_data_points(main_ax, group_data, spec, color, legend_label, series_col, display_label)
+            _plot_data_points(main_ax, group_data, series_spec, color, legend_label, series_col, display_label)
 
     if spec.table_highlight_rows:
         highlighted_rows = set(spec.table_highlight_rows)
         highlight_label_used = False
-        for series_col, display_label, group_data, _color, _grouped in plotted_series:
+        for series_col, display_label, group_data, _color, _group, _spec in plotted_series:
             row_text = group_data[COMBINED_ROW_LABEL_COL].astype(str)
             highlighted = group_data[row_text.isin(highlighted_rows)]
             if highlighted.empty:
@@ -547,46 +550,39 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
     if analysis_group is not None:
         selected_display_label = analysis_group if len(y_series) == 1 else f"{analysis_y_col}: {analysis_group}"
 
-    if spec.fit_model != "None":
-        for series_col, display_label, group_data, color, grouped_by_category in plotted_series:
-            group_data = included_fit_rows(group_data, spec.excluded_fit_rows)
-            current = series_col == analysis_y_col and display_label == selected_display_label
-            series_fit = fit if current else fit_series(group_data, spec, strict=False)
-            if series_fit is None:
-                continue
-            curve, = main_ax.plot(
-                series_fit.curve_x,
-                series_fit.curve_y,
-                color=spec.fit_color if spec.fit_color and display_label == selected_display_label else color,
-                linewidth=fit_line_width,
-                label=_fit_label(
-                    spec,
-                    series_col,
-                    display_label,
-                    grouped_by_category,
-                    series_fit,
-                    analysis_y_col,
-                    selected_display_label,
-                ),
+    for series_col, display_label, group_data, color, group_key, series_spec in plotted_series:
+        if series_spec.fit_model == "None":
+            continue
+        current = series_col == analysis_y_col and group_key == analysis_group
+        group_data = included_fit_rows(group_data, series_spec.excluded_fit_rows)
+        series_fit = fit if current else fit_series(group_data, series_spec, strict=False)
+        if series_fit is None:
+            continue
+        if spec.other_fits is None:
+            legend = _fit_label(spec, series_col, display_label, group_key is not None,
+                                series_fit, analysis_y_col, selected_display_label)
+            line_color = (spec.fit_color if current else "") or color
+        else:
+            legend = series_spec.fit_label.strip() or (
+                series_fit.equation if len(plotted_series) == 1 else f"{display_label}: {series_fit.equation}"
             )
-            curve._figurecheck_fit = (display_label, series_fit)
-        if fit is not None and spec.force_fit_point and spec.show_fit_point:
+            line_color = series_spec.fit_color or color
+        curve, = main_ax.plot(series_fit.curve_x, series_fit.curve_y, color=line_color,
+                              linewidth=fit_line_width, label=legend)
+        curve._figurecheck_fit = (display_label, series_fit)
+        if series_spec.force_fit_point and series_spec.show_fit_point and (current or spec.other_fits is not None):
             main_ax.scatter(
-                [spec.fit_point_x],
-                [spec.fit_point_y],
-                marker="X",
-                s=max(scatter_size * 1.8, 52),
-                color=spec.fit_color or spec.data_color,
-                edgecolors="#ffffff",
-                linewidths=max(line_width, 1.0),
-                label=f"Required fit point ({spec.fit_point_x:.4g}, {spec.fit_point_y:.4g})",
+                [series_spec.fit_point_x], [series_spec.fit_point_y],
+                marker="X", s=max(scatter_size * 1.8, 52), color=line_color,
+                edgecolors="#ffffff", linewidths=max(line_width, 1.0),
+                label=f"Required fit point ({series_spec.fit_point_x:.4g}, {series_spec.fit_point_y:.4g})",
                 zorder=7,
             )
+        if series_fit.report and (current or spec.other_fits is not None):
+            plot_bands(main_ax, series_fit.curve_x, series_fit.curve_y, series_fit.report.mean_band,
+                       series_fit.report.prediction_band, series_spec.confidence_band, series_spec.prediction_band)
 
     _draw_guides(main_ax, x, spec)
-    if fit and fit.report:
-        plot_bands(main_ax, fit.curve_x, fit.curve_y, fit.report.mean_band,
-                   fit.report.prediction_band, spec.confidence_band, spec.prediction_band)
     plot_comparison(main_ax, residual_ax, x, comparison, COLORS, spec.compare_show_lines, comparison_residuals)
     main_ax.set_title(spec.title, fontsize=font_size + 2)
     main_ax.set_xlabel("" if has_residuals else spec.x_label, fontsize=font_size)

@@ -10,7 +10,7 @@ SUPABASE_CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"
 def supabase_browser_config() -> dict[str, str]:
     url = os.getenv("FIGURECHECK_SUPABASE_URL", "").strip().rstrip("/")
     key = os.getenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "").strip()
-    if not url.startswith("https://") or not key:
+    if os.getenv("FIGURECHECK_OFFLINE") == "1" or not url.startswith("https://") or not key:
         return {"url": "", "publishableKey": ""}
     return {"url": url, "publishableKey": key}
 
@@ -23,7 +23,8 @@ def persistence_head_html() -> str:
 
 
 def save_manager_html() -> str:
-    return """
+    offline = os.getenv("FIGURECHECK_OFFLINE") == "1"
+    return ("""
 <div class="save-manager-layer" id="save-manager" hidden>
   <section class="save-manager" role="dialog" aria-modal="true" aria-labelledby="save-manager-title">
     <header class="save-manager-header">
@@ -35,9 +36,24 @@ def save_manager_html() -> str:
       <button class="button compact" id="google-sign-in-button" type="button">Sign in with Google</button>
       <button class="button compact" id="sign-out-button" type="button" hidden>Sign out</button>
     </div>
+    <details id="ai-pairing" hidden>
+      <summary>Connect FigureCheck Offline for Windows</summary>
+      <p>Allow the Windows app to use this account for online AI for 30 minutes. This does not give it access to your cloud saves.
+      Only paste the code in your own FigureCheck app. A new code disconnects the previous app.</p>
+      <button class="button compact" id="ai-pair" type="button">Create one-time code</button>
+      <button class="button compact" id="ai-revoke" type="button">Revoke access</button>
+      <p id="ai-code-status" role="status"></p>
+      <input type="text" readonly hidden autocomplete="off" data-no-auto="true" aria-label="Windows pairing code" id="ai-code">
+    </details>
     <div class="save-create-row">
       <input id="project-save-name" type="text" maxlength="120" placeholder="Project name" aria-label="Saved project name">
       <button class="button primary compact" id="save-project-button" type="button">Save now</button>
+    </div>
+    <div class="portable-row">
+      <div><strong>Project file</strong><small>All rows, including removed points, figures and history</small></div>
+      <input hidden type="file" id="project-file-select" accept=".figurecheck" aria-label="Open FigureCheck project">
+      <button class="button compact" type="button" id="project-file-open">Open .figurecheck</button>
+      <button class="button compact" type="button" id="project-file-download">Download .figurecheck</button>
     </div>
     <p class="save-status" id="save-manager-status" role="status">Changes are saved locally after the figure updates.</p>
     <div class="save-columns">
@@ -47,7 +63,38 @@ def save_manager_html() -> str:
     <p class="save-privacy">Autosaves are kept separately for each project. Before a new FigureCheck version replaces an autosave, the previous version is retained as a recovery copy. Cloud projects are private to the signed-in account. <a href="/tutorial/saving-work">Learn about saves</a>.</p>
   </section>
 </div>
-"""
+""" if not offline else """
+<div class="save-manager-layer" id="save-manager" hidden>
+  <section class="save-manager local-only" role="dialog" aria-modal="true" aria-labelledby="save-manager-title">
+    <header class="save-manager-header">
+      <div><h2 id="save-manager-title">Saved work</h2><p>Offline edition. Saves stay in this browser.</p></div>
+      <button class="icon-button" id="close-saves-button" type="button" aria-label="Close saved work">&#215;</button>
+    </header>
+    <div class="save-create-row">
+      <input id="project-save-name" type="text" maxlength="120" placeholder="Project name" aria-label="Saved project name">
+      <button class="button primary compact" id="save-project-button" type="button">Save now</button>
+    </div>
+    <div class="portable-row">
+      <input hidden type="file" id="project-file-select" accept=".figurecheck" aria-label="Open FigureCheck project">
+      <button class="button compact" type="button" id="project-file-open">Open .figurecheck</button>
+      <button class="button compact" type="button" id="project-file-download">Download .figurecheck</button>
+      <small>Files include all measurements, even removed rows, figures and analysis history.</small>
+    </div>
+    <p class="save-status" id="save-manager-status" role="status">Changes are saved in this browser.</p>
+    <div class="save-columns"><section><h3>Offline projects</h3><div class="save-list" id="local-save-list"></div></section></div>
+    <p class="save-privacy">Download a project file before clearing browser storage or changing devices.</p>
+    <div class="portable-row">
+      <div>
+        <button type="button" class="button compact" id="offline-update">Check online for updates</button>
+        <label class="check-row"><input id="offline-update-auto" type="checkbox">Check daily when open</label>
+        <small>Checks the public release list at figurecheck.app. No project data is sent.</small>
+        <small role="status" id="offline-update-status"></small>
+        <a href="https://figurecheck.app/changelog" rel="noopener noreferrer" target="_blank">Release notes online</a>
+      </div>
+      <button type="button" class="button compact" id="quit-offline">Quit FigureCheck</button>
+    </div>
+  </section>
+</div>""")
 
 
 PERSISTENCE_CSS = r"""
@@ -108,9 +155,29 @@ body.modal-open { overflow: hidden; }
 .save-account-row small { margin-top: 3px; color: var(--muted); }
 .save-account-row .button[hidden] { display: none !important; }
 .save-create-row input { min-width: 0; flex: 1; }
+#ai-pairing { margin: 10px 0; font-size: 14px; }
+#ai-pairing summary { cursor: pointer; color:var(--accent); font-weight:600; }
+#ai-pairing p { line-height:1.45; }
+#ai-pairing input { width:100%; font-family:monospace; }
+#ai-pairing [hidden] { display:none!important; }
+.portable-row { display:flex; flex-wrap:wrap; gap:10px; padding:14px 20px; align-items:center; border-bottom:1px solid var(--line); }
+.portable-row > div { flex:1 1 180px; }
+.portable-row small { display:block; margin-top:4px; color:var(--muted); }
+.portable-row a { color:var(--focus); text-underline-offset:3px; }
+.portable-row a:hover { color:var(--text); }
+#offline-update-status { margin-bottom:6px; }
+#offline-update-status:empty { display:none; }
+.portable-row button { flex:0 1 auto; width:auto; }
+.portable-row [hidden], .save-create-row[hidden] { display:none!important; }
+@media(max-width:600px){
+  .portable-row { padding:12px; }
+  .portable-row > div { flex-basis:100%; }
+  .portable-row .button { width:100%; min-height:42px; }
+}
 .save-status { margin: 0; padding: 9px 20px; background: var(--panel-soft); color: var(--muted); font-size: 12px; }
 .save-status.error { color: var(--danger); }
 .save-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+.local-only .save-columns { grid-template-columns:1fr; }
 .save-columns > section { min-width: 0; padding: 16px 20px 20px; }
 .save-columns > section + section { border-left: 1px solid var(--line); }
 .save-columns h3 { margin-top: 0; color: var(--text); font-size: 14px; }
@@ -175,6 +242,12 @@ PERSISTENCE_JS = r"""
     let cloudClient = null;
     let lastProject = null;
     let projectAutosaveTimer = null;
+    let writing = null, queued = false, leaving = false;
+    window.figurecheckLeaving = function () {
+        leaving = true;
+        window.clearTimeout(projectAutosaveTimer);
+    };
+    window.addEventListener("pageshow", () => { leaving = false; });
 
     function setStatus(message, isError) {
         if (!status) return;
@@ -293,30 +366,41 @@ PERSISTENCE_JS = r"""
         });
     }
 
-    function currentQueryUrl(path) {
-        return path + (window.location.search || "");
-    }
-
     async function fetchCurrentProject() {
         if (!sid) throw new Error("Open a table before saving a project.");
-        const response = await fetch(currentQueryUrl("/project.json"), { credentials: "same-origin" });
-        if (!response.ok) throw new Error((await response.text()).trim() || "FigureCheck could not prepare this save.");
-        return validateProjectData(await response.json());
+        const values = window.figurecheckStudio?.values() || new URLSearchParams(window.location.search);
+        const response = await fetch("/project/snapshot", {
+            method:"POST", credentials:"same-origin", body:values
+        });
+        const project = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(project.error || "FigureCheck could not prepare this save.");
+        return validateProjectData(project);
     }
 
-    async function restoreProject(projectData) {
+    async function flushSheet() {
+        if (window.figurecheckSaveTableOnly && !await window.figurecheckSaveTableOnly()) {
+            throw new Error("Resolve the spreadsheet error first. Your current project is still open.");
+        }
+    }
+
+    async function restoreProject(projectData, asCopy=false) {
+        if (sid) {
+            await flushSheet();
+            if (!await autosaveCurrent()) throw new Error("Could not save your current work. Download a project file before switching.");
+        }
         setStatus("Opening saved project...");
-        const response = await fetch("/project/restore", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(projectData),
+        const response = await fetch(asCopy ? "/project/import" : "/project/restore", {
+            method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+            body: projectData instanceof Blob ? projectData : JSON.stringify(projectData),
         });
         const result = await response.json().catch(function () { return {}; });
         if (!response.ok || !result.location) {
             throw new Error(result.error || "FigureCheck could not open that saved project.");
         }
-        window.location.assign(result.location);
+        const destination=new URL(result.location,window.location.origin);
+        if (destination.origin!==location.origin || destination.pathname!=="/app") throw Error("Invalid project address.");
+        window.figurecheckLeaving();
+        window.location.assign(destination.href);
     }
 
     function formatTime(value) {
@@ -353,7 +437,8 @@ PERSISTENCE_JS = r"""
             open.type = "button";
             open.textContent = "Open";
             open.addEventListener("click", async function () {
-                try { await restoreProject(project.project_data); }
+                const live = project.id === project.project_data?.project_id || project.id === AUTO_PREFIX + project.project_data?.project_id;
+                try { await restoreProject(project.project_data, !live); }
                 catch (error) { setStatus(error instanceof Error ? error.message : String(error), true); }
             });
             const remove = document.createElement("button");
@@ -403,6 +488,7 @@ PERSISTENCE_JS = r"""
             emptyMessage(localList, "Browser storage is unavailable.");
             setStatus(error instanceof Error ? error.message : String(error), true);
         }
+        if (!cloudList) return;
         if (!authSession) {
             emptyMessage(cloudList, cloudClient ? "Sign in to see cloud saves." : "Cloud saves are not configured.");
             return;
@@ -435,7 +521,7 @@ PERSISTENCE_JS = r"""
         if (!cloudClient || !authSession) return false;
         validateProjectData(projectData);
         const serialized = JSON.stringify(projectData);
-        if (serialized.length > CLOUD_LIMIT_BYTES) {
+        if (new Blob([serialized]).size > CLOUD_LIMIT_BYTES) {
             throw new Error("This project is larger than the 8 MB cloud-save limit. It is still saved in this browser.");
         }
         if (preserveUpgrade) await preserveCloudBeforeUpgrade(id, projectData);
@@ -448,9 +534,26 @@ PERSISTENCE_JS = r"""
     }
 
     async function autosaveCurrent() {
-        if (!sid) return;
+        if (!sid || leaving) return false;
+        // Coalesce older writes so slow cloud responses cannot overwrite newer edits.
+        if (writing) { queued=true; return writing; }
+        window.clearTimeout(projectAutosaveTimer);
+        writing = (async () => {
+            let ok = false;
+            do {
+                queued=false;
+                ok=await writeCurrent();
+            } while (queued && !leaving);
+            return ok;
+        })();
+        try { return await writing; }
+        finally { writing=null; }
+    }
+
+    async function writeCurrent() {
         try {
             const projectData = await fetchCurrentProject();
+            if (leaving) return false;
             lastProject = projectData;
             const updatedAt = new Date().toISOString();
             const name = projectData.name || "Recent FigureCheck work";
@@ -470,9 +573,11 @@ PERSISTENCE_JS = r"""
                     );
                 }
             }
+            return true;
         } catch (error) {
             if (autosaveState) autosaveState.textContent = "Save paused";
             setStatus(error instanceof Error ? error.message : String(error), true);
+            return false;
         }
     }
 
@@ -508,7 +613,42 @@ PERSISTENCE_JS = r"""
         }
     }
 
+    const pairing = document.getElementById("ai-pairing");
+    const codeField = document.getElementById("ai-code");
+    const codeStatus = document.getElementById("ai-code-status");
+    let codeTimer;
+    function clearCode() {
+        window.clearTimeout(codeTimer);
+        if (codeField) { codeField.hidden=true; codeField.value=""; codeStatus.textContent=""; }
+    }
+    async function aiToken() {
+        return (await cloudClient?.auth.getSession())?.data?.session?.access_token || "";
+    }
+    window.figurecheckAiIdentity = {token: aiToken, signIn: openManager};
+    async function pairDesktop(revoke) {
+        const token = await aiToken();
+        if (!token) { openManager(); return; }
+        clearCode();
+        const response = await fetch(revoke ? "/help/disconnect" : "/help/pair", {
+            method:"POST", headers:{"Authorization":"Bearer " + token,"Content-Type":"application/json"},
+            body:JSON.stringify({approve:true})
+        });
+        if (!response.ok) throw new Error("Cannot connect right now. Check your sign-in and try again.");
+        if (revoke) {codeStatus.textContent="Access revoked.";return;}
+        const result=await response.json();
+        codeField.hidden=false;
+        codeField.value=result.code;
+        codeField.focus(); codeField.select();
+        codeStatus.textContent="Copy this code into the Windows app within three minutes.";
+        codeTimer=window.setTimeout(clearCode, result.seconds*1000);
+    }
+    document.getElementById("ai-pair")?.addEventListener("click", () => pairDesktop(false)
+        .catch(error=>{codeStatus.textContent=error.message;}));
+    document.getElementById("ai-revoke")?.addEventListener("click", () => pairDesktop(true)
+        .catch(error=>{codeStatus.textContent=error.message;}));
     function updateAccountUi() {
+        if (pairing) pairing.hidden = !authSession || !document.body.hasAttribute("data-ai-help");
+        if (!authSession) clearCode();
         if (authSession) {
             const email = authSession.user.email || "Google account";
             accountName.textContent = email;
@@ -526,6 +666,7 @@ PERSISTENCE_JS = r"""
     }
 
     async function initializeCloud() {
+        if (document.body.hasAttribute("data-offline")) return false;
         const config = window.FIGURECHECK_SUPABASE || {};
         if (!config.url || !config.publishableKey || !window.supabase?.createClient) {
             updateAccountUi();
@@ -545,7 +686,7 @@ PERSISTENCE_JS = r"""
         cloudClient.auth.onAuthStateChange(function (_event, session) {
             authSession = session;
             updateAccountUi();
-            refreshLists();
+            window.setTimeout(refreshLists, 0);
             if (session && sid) window.setTimeout(autosaveCurrent, 300);
         });
         if (window.location.pathname === AUTH_CALLBACK_PATH) {
@@ -609,6 +750,7 @@ PERSISTENCE_JS = r"""
     }
 
     function closeManager() {
+        clearCode();
         modal.hidden = true;
         document.body.classList.remove("modal-open");
         document.querySelector("#saves-button, #startup-saves-button")?.focus({ preventScroll: true });
@@ -621,7 +763,49 @@ PERSISTENCE_JS = r"""
     modal?.addEventListener("click", function (event) { if (event.target === modal) closeManager(); });
     document.addEventListener("keydown", function (event) { if (event.key === "Escape" && !modal?.hidden) closeManager(); });
     saveButton?.addEventListener("click", saveNamedProject);
-    if (saveButton) saveButton.disabled = !sid;
+    document.getElementById("ai-code")?.addEventListener("click",e=>e.target.select());
+    if (saveButton) saveButton.closest(".save-create-row").hidden = !sid;
+    const portableInput = document.getElementById("project-file-select");
+    const downloadFile = document.getElementById("project-file-download");
+    const importFile = document.getElementById("project-file-open");
+    if (downloadFile) downloadFile.hidden=!sid;
+    importFile?.addEventListener("click",()=>portableInput.click());
+    portableInput?.addEventListener("change",()=>{
+        if(portableInput.files[0]) window.figurecheckImport(portableInput.files[0]);
+        portableInput.value="";
+    });
+    window.figurecheckImport = async file => {
+        if (modal?.hidden) openManager();
+        if (importFile.disabled) return;
+        importFile.disabled=true;
+        try {
+            if(!/\.figurecheck$/i.test(file.name)) throw Error("Choose a .figurecheck project file.");
+            if(!file.size || file.size>200*1024*1024) throw Error("The project file is empty or too large.");
+            await restoreProject(file, true);
+        } catch (err) {
+            setStatus(err.message || "Could not open this file. The original is unchanged.",true);
+        } finally { importFile.disabled=false; }
+    };
+    downloadFile?.addEventListener("click",async()=>{
+        downloadFile.disabled=true;
+        setStatus("Preparing your project file...");
+        try {
+            await flushSheet();
+            const data=await fetchCurrentProject();
+            const name=(saveName.value.trim() || data.name || "FigureCheck").replace(/[<>:"/\\|?*\x00-\x1F]/g,"_").slice(0,100);
+            const blob=new Blob([JSON.stringify(data)],{type:"application/octet-stream"});
+            const link=document.createElement("a");
+            link.download=name.replace(/\.figurecheck$/i,"")+".figurecheck";
+            link.href=URL.createObjectURL(blob);
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+            setStatus("Download started. The file includes the entire project, including hidden and removed measurements.");
+            window.figurecheckMetric?.("project_downloaded");
+        } catch(error) { setStatus(error.message || "The project file could not be prepared.",true); }
+        finally {downloadFile.disabled=false;}
+    });
 
     signInButton?.addEventListener("click", async function () {
         if (!cloudClient) {
@@ -629,7 +813,10 @@ PERSISTENCE_JS = r"""
             return;
         }
         try {
-            if (sid) await autosaveCurrent();
+            if (sid) {
+                await flushSheet();
+                if (!await autosaveCurrent()) throw Error("Save this project before signing in.");
+            }
             rememberAuthReturn();
             signInButton.disabled = true;
             signInButton.textContent = "Opening Google...";
@@ -651,6 +838,9 @@ PERSISTENCE_JS = r"""
     });
     signOutButton?.addEventListener("click", async function () {
         if (!cloudClient) return;
+        if (document.body.hasAttribute("data-ai-help")) {
+            try { await pairDesktop(true); } catch { /* Do not prevent local sign-out if offline. */ }
+        }
         const result = await cloudClient.auth.signOut();
         if (result.error) setStatus(result.error.message, true);
         else setStatus("Signed out. Browser saves are still available.");
@@ -666,17 +856,52 @@ PERSISTENCE_JS = r"""
         projectAutosaveTimer = window.setTimeout(autosaveCurrent, 250);
     });
     window.addEventListener("pagehide", savePreferences);
+    document.getElementById("quit-offline")?.addEventListener("click",async()=>{
+        if (!confirm("Save this project and stop the offline editor? This closes the local service for all open windows.")) return;
+        try {
+            if(sid){
+                await flushSheet();
+                if (!await autosaveCurrent()) throw Error("Could not save. Download the project before closing.");
+            }
+            const response = await fetch("/offline/quit",{method:"POST",headers:{"X-FigureCheck":"close"}});
+            if(!response.ok) throw Error("Could not stop the local service.");
+            window.figurecheckLeaving();
+            document.body.replaceChildren();
+            const done=document.createElement("main");
+            done.style.cssText="margin:10vh auto;max-width:34rem;padding:24px;";
+            done.textContent="FigureCheck is closed. To reopen your projects, launch FigureCheck Offline again.";
+            document.body.append(done);
+        } catch(err) {setStatus(err.message,true);}
+    });
 
     loadStartupPreferences();
     initializeCloud().then(async function (callbackHandled) {
         if (callbackHandled) return;
         await refreshLists();
+        const pairingRequested = new URLSearchParams(location.search).get("connect") === "windows";
+        if (pairingRequested || new URLSearchParams(location.search).get("signin") === "ai") {
+            openManager();
+            if (pairingRequested && pairing && authSession) pairing.open = true;
+            if (!authSession) setStatus(pairingRequested ? "Sign in to connect the Windows app to online AI." : "Sign in for online AI.");
+        }
         let reopenAfterAuth = false;
         try {
             reopenAfterAuth = sessionStorage.getItem(AUTH_REOPEN_KEY) === "1";
             if (reopenAfterAuth) sessionStorage.removeItem(AUTH_REOPEN_KEY);
         } catch (_) {}
         if (reopenAfterAuth) {
+            let backToChat = false;
+            try {
+                const pending = JSON.parse(sessionStorage.getItem("fc-ai-signin-draft") || "null");
+                backToChat = !!authSession && !pairingRequested && pending?.sid === sid && pending.until > Date.now();
+            } catch {}
+            if (backToChat) {
+                closeManager();
+                // Auth may finish while the deferred chat bundle is still loading.
+                document.body.setAttribute("data-resume-question", "");
+                document.dispatchEvent(new Event("figurecheck-ai-signed-in"));
+                return;
+            }
             openManager();
             if (authSession) {
                 setStatus("Signed in successfully. Automatic cloud saving is active.");
@@ -690,6 +915,6 @@ PERSISTENCE_JS = r"""
         setStatus("Cloud sign-in could not be initialized: " + (error instanceof Error ? error.message : String(error)), true);
         restoreSignInButton();
     });
-    if (sid) window.setTimeout(autosaveCurrent, 1800);
+    if (sid) projectAutosaveTimer = window.setTimeout(autosaveCurrent, 1800);
 })();
 """

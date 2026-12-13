@@ -6,7 +6,8 @@ import json
 import os
 import re
 import time
-from collections import deque
+from collections import Counter, deque
+from decimal import Decimal, InvalidOperation
 from http import HTTPStatus
 from http.client import HTTPException, HTTPSConnection
 from threading import Lock
@@ -91,10 +92,13 @@ _advanced: deque[float] = deque()
 
 
 def enabled() -> bool:
-    return bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    return os.getenv("FIGURECHECK_OFFLINE") != "1" and bool(os.environ.get("OPENAI_API_KEY", "").strip())
 
 
 def _reserve(advanced: bool) -> bool:
+    from figurecheck.web.ai_access import allow_attempt
+    if not allow_attempt(advanced):
+        return False
     now = time.monotonic()
     for log in (_attempts, _advanced):
         while log and log[0] <= now - 86400:
@@ -261,8 +265,50 @@ def _read_only(question: str) -> bool:
         r"\b(?:read[- ]only|(?:do not|don't|never|without|no) (?:making |make |any )?"
         r"(?:edit\w*|chang\w*|modif\w*|alter\w*|updat\w*|touch\w*)|leave .{0,45} unchanged)\b", q
     ) or (re.search(r"^(?:(?:please|can you|could you) )?(?:use .{1,60} to |using .{1,60}, )?"
-                    r"(?:explain|interpret|describe|why|what|how (?:does|do|can i|would|to))\b", q)
-          and not re.search(r"\b(?:and|then|also) (?:please )?(?:add|apply|plot|draw|change|set|fit|update|make)\b", q)))
+                    r"(?:explain|interpret|describe|review|check|inspect|analy[sz]e|compare|"
+                    r"summari[sz]e|evaluate|assess|why|what|which|is|are|did|does|how (?:does|do|can i|would|to)|"
+                    r"(?:calculate|find|estimate) (?:the )?(?:slope|mean|median|correlation|uncertainty|standard deviation|average|"
+                    r"error|rmse|variance|p[- ]?value|gradient|intercept))\b", q)
+          and not re.search(r"\b(?:and|then|also) (?:please )?(?:add|apply|plot|draw|change|set|fit|update|make|export|create|append|replace|edit|remove|exclude)\b", q)))
+
+
+def _check_cell_values(question, cells):
+    """Model suggestions must be anchored to explicit user-entered cell/value pairs."""
+    pattern = (r"\b([a-z]{1,3}[1-9]\d{0,2})\s*(?:to|with|=|:)\s*("
+               + help_graph._BOUND + r")(?![\w.]|[,+*/^-]\d)")
+    text = question.replace("−", "-")
+    try:
+        requested = [(name.upper(), Decimal(number)) for name, number in re.findall(pattern, text, re.I)]
+        proposed = [(cell["address"], Decimal(str(cell["value"]))) for cell in cells]
+        if (requested and sorted(requested) == sorted(proposed)
+                and re.search(r"\b(?:set|replace|change|update|edit|correct|put|enter)\b", text, re.I)):
+            return
+    except (InvalidOperation, TypeError, KeyError):
+        pass
+    raise help_graph.AttachmentError("Which cells and numbers should I use? For example, type “set B2 to 3.5”.")
+
+
+def _check_pairs(graph, history, question):
+    """An illustrative example must be requested. Never accept assistant text as observations."""
+    source = graph.get("source")
+    if source == "example" and re.search(r"\b(?:example|sample|illustrative|simulated|demo|synthetic|mock)\b", question, re.I):
+        return
+    if source == "provided":
+        number = help_graph._BOUND
+        pattern = rf"(?<![.\w+-])({number})\s*(?:,|;|\t| +)\s*({number})(?![.\w])"
+        provided = Counter()
+        try:
+            for text in [*(item["content"] for item in history if item["role"] == "user"), question]:
+                provided.update((Decimal(x), Decimal(y)) for x, y in re.findall(pattern, text.replace("−", "-"), re.I))
+            proposed = Counter((Decimal(str(p["x"])), Decimal(str(p["y"]))) for p in graph["points"])
+            if proposed and proposed <= provided:
+                return
+        except (InvalidOperation, TypeError, KeyError):
+            pass
+    raise help_graph.AttachmentError(
+        "I couldn't match the points to your measurements. Give X, Y pairs like (1, 3), (2, 4), "
+        "attach a table or ask for an illustrative example."
+    )
 
 
 def _interpretation(answer, has_evidence):
@@ -270,7 +316,7 @@ def _interpretation(answer, has_evidence):
     if re.search(r"\d|[²³⁰¹⁴⁵⁶⁷⁸⁹%]|(?:\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
                  r"hundred|thousand|million|half|twice|double|percent|point\s+\w+)\b)", answer, re.I):
         return ("See the computed values and checks in FigureCheck results." if has_evidence else
-                "Use Inspect in Agent mode for calculated results from the active series.")
+                "Choose Analyze this series for calculated results from the active graph.")
     return answer
 
 
@@ -282,6 +328,8 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
     if read_only:
         summary += "\nRead only. Use analysis tools only. No edits, exports, cell changes or new projects."
     if not preset and not image and not read_only:
+        if re.fullmatch(r"(?:please )?(?:fix|improve|change|update|edit|make better)(?: (?:it|this|my (?:graph|data)))?[.!?]*", question, re.I):
+            return {"answer": "What should change: the axes, the fitted line, labels, or the measurements?", "mode": "local"}
         try:
             direct = agent.series_request(question, frame, state)
             if direct:
@@ -325,6 +373,8 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
                 if any(plan.get(k) for k in ("tools", "cells", "calculate", "edits", "export", "guides", "series", "error_bars")):
                     raise ValueError("Create a standalone curve separately from changes to the current project.")
                 return _curve_reply(plan["curve"], create_session, settings, mode)
+            if plan.get("cells"):
+                _check_cell_values(question, plan["cells"])
             report = agent.execute(plan, frame, state)
             if read_only:
                 report.update(edits={}, canExclude=False, readOnly=True)
@@ -370,7 +420,7 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
 
 def respond(
     stream: BinaryIO, length: str, content_type: str, site: str,
-    *, sessions: dict, read_table, create_session,
+    *, sessions: dict, read_table, create_session, desktop: bool = False,
 ) -> tuple[HTTPStatus, bytes]:
     """Serve the same JSON endpoint in the local web app and on Render."""
     if not enabled():
@@ -389,7 +439,7 @@ def respond(
     mode = data.get("mode", "luna")
     advanced = mode == "terra"
     allowed = {"question", "previous", "history", "lesson", "mode", "file", "table", "workspace", "settings",
-               "intent", "state", "preset", "startup"}
+               "intent", "state", "preset", "startup", "destination"}
     intent = data.get("intent", "ask")
     if intent not in ("ask", "plot", "research", "agent"):
         return HTTPStatus.BAD_REQUEST, b"{}"
@@ -435,21 +485,37 @@ def respond(
                 response = _curve_reply(curve, create_session, preferences, "local")
                 return HTTPStatus.OK, json.dumps(response).encode()
         active = sessions[workspace] if workspace else None
-        if workspace and data.get("state"):
+        if workspace and data.get("state") and not desktop:
             try:
                 active = workflow.view(active, parse_qs(data["state"], max_num_fields=4000))
             except (ValueError, KeyError, ArithmeticError) as exc:
                 raise help_graph.AttachmentError("Reopen the active table before asking for an analysis.") from exc
         frame, image = help_graph.attachment(data, {workspace: active} if workspace else {}, read_table)
+        append = data.get("destination") == "append"
+        if append and (intent != "plot" or not data.get("file") or _read_only(question) or data.get("table")):
+            return HTTPStatus.BAD_REQUEST, b"{}"
+        if append and not image:
+            if frame is None or len(frame) > 250 or len(frame.columns) > 26:
+                raise help_graph.AttachmentError("Append up to 250 rows and 26 columns at a time.")
+            try:
+                values = frame.to_numpy(dtype=float).tolist()
+                readings = image_table.readings({"headers": list(frame.columns), "rows": values, "source": "table"}, single=True)
+            except (TypeError, ValueError, OverflowError):
+                raise help_graph.AttachmentError("Choose a complete block of numeric measurements with headings.") from None
+            return HTTPStatus.OK, json.dumps({"answer": "Review the measurements.", "mode": "local", "readings": readings}).encode()
         if (image and not preset and intent in ("plot", "agent") and not _read_only(question)
-                and (re.search(r"\b(?:graph|plot|visuali[sz]e|chart|draw|extract|transcribe|import)\b", question, re.I)
+                and (append or re.search(r"\b(?:graph|plot|visuali[sz]e|chart|draw|extract|transcribe|import)\b", question, re.I)
                      or re.fullmatch(r"(?:i only have|use|from) (?:this|the) (?:image|photo|screenshot)[.!]?", question, re.I))
                 and not re.search(r"\b(?:style|restyle|match|recolor|colour|color|current graph)\b", question, re.I)):
             # The attachment is the source; do not include an unrelated open table or its history.
-            visual = _ask(question, [], "", mode, "", image, stage="image")
+            visual = _ask(("Append readings. " if append else "") + question, [], "", mode, "", image, stage="image")
             if not visual:
                 raise help_graph.AttachmentError("The image reader didn't respond. Keep the attachment and retry.")
-            response = image_table.build(visual, create_session, sessions, preferences, mode)
+            if append:
+                response = {"answer": "Review the measurements.", "mode": mode,
+                            "readings": image_table.readings(visual, single=True)}
+            else:
+                response = image_table.build(visual, create_session, sessions, preferences, mode)
             return HTTPStatus.OK, json.dumps(response, allow_nan=False).encode()
         attached_table = frame is not None and not data.get("table")
         current = bool(workspace and not attached_table)
@@ -465,7 +531,7 @@ def respond(
             raise help_graph.AttachmentError("Remove secret keys from the data before sharing it.")
         if intent == "agent":
             if not current or frame is None or not data.get("state"):
-                raise help_graph.AttachmentError("Open a graph and enable Use current table for Agent Mode.")
+                raise help_graph.AttachmentError("Open a graph and select Share current table for a calculation.")
             state = data["state"]
             summary += "\n" + agent.context(frame, state)
             if re.search(r"\bsk-[a-zA-Z0-9_-]{12,}", summary):
@@ -486,11 +552,20 @@ def respond(
                 if curve is not None:
                     payload["graph"] = help_graph.theoretical_curve(curve, create_session, preferences)
                 elif current and edits:
-                    payload["edits"] = help_graph.validated_edits(edits, active["df"])
+                    if frame is None and any(item.get("field") in help_graph._COLUMNS for item in edits):
+                        raise ValueError("Select Share current table to change a data column.")
+                    payload["edits"] = help_graph.validated_edits(edits, frame)
                 else:
+                    if frame is None and isinstance(graph, dict):
+                        _check_pairs(graph, history, question)
                     proposal = help_graph.proposal(graph, frame, bool(image), create_session, current=current,
                                                    preferences=preferences)
                     payload.update(proposal if current else {"graph": proposal})
+                    if frame is None and not current:
+                        payload["readings"] = {"headers": [graph["x"], graph["y"]], "source": "table",
+                                               "rows": [[p["x"], p["y"]] for p in graph["points"]]}
+            except help_graph.AttachmentError:
+                raise
             except (ValueError, TypeError, OverflowError, KeyError):
                 payload["warning"] = "Nothing changed. Check the requested columns, settings and fit."
         return HTTPStatus.OK, json.dumps(payload).encode()

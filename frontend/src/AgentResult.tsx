@@ -7,7 +7,7 @@ type Props = {
   report: AgentReport;
   approval?: Approval;
   onBusy: (busy: boolean) => void;
-  onFinish: (message: string, applied: boolean) => void;
+  onFinish: (message: string, applied: boolean, undoCells?: string) => void;
 };
 
 export function AgentResult({ report, approval, onBusy, onFinish }: Props) {
@@ -30,8 +30,8 @@ export function AgentResult({ report, approval, onBusy, onFinish }: Props) {
         await plot.download(report.export);
         setDownloaded(true);
       } else if (action === 'cells' && cells.length && window.figurecheckCells) {
-        await window.figurecheckCells.commit(cells);
-        onFinish('Updated ' + cells.map(c => c.address).join(', ') + '. Undo is available in the data table.', false);
+        const receipt = await window.figurecheckCells.commit(cells);
+        onFinish('Updated ' + cells.map(c => c.address).join(', ') + '.', true, receipt);
       } else if (action === 'exclude' && report.canExclude && selected.length) {
         const { revision, stamp } = await plot.prepare(false);
         if (approval.stamp !== stamp) throw new Error('Data changed. Check the new fit first.');
@@ -75,7 +75,7 @@ export function AgentResult({ report, approval, onBusy, onFinish }: Props) {
         <b>{c.address}</b> · {c.before || 'Empty'} &rarr; {c.after}
       </div>)}</div>
       <button type="button" disabled={busy} onClick={() => run('cells')}>Apply {cells.length} cell {cells.length === 1 ? 'edit' : 'edits'}</button>
-      <button type="button" disabled={busy} onClick={() => onFinish('Discarded cell edits.', false)}>Discard</button>
+      <button type="button" disabled={busy} onClick={() => onFinish('Discarded cell edits.', false)}>Cancel</button>
     </fieldset>}
     {actions && report.export && <button type="button" className="agent-download" disabled={busy}
       onClick={() => run('download')}><Download size={16}/>{downloaded ? 'Download again' : 'Download ' + report.export}</button>}

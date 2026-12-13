@@ -878,6 +878,8 @@ def fit_curve(
     else:
         return None
 
+    if model != "Manual function":
+        equation = equation.replace(" + -", " − ").replace(" - -", " + ")
     if required_point is not None:
         equation = f"{equation}; {_constraint_text(*required_point)}"
         if required_slope is not None:

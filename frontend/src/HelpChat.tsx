@@ -1,10 +1,12 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowUp, BookOpen, ChartSpline, Check, ChevronRight, Copy, Globe, ListChecks, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
+import { ArrowUp, BookOpen, ChartSpline, Check, ChevronRight, Copy, Globe, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
+import { askAssistant, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
+import { useOnlineAI } from './OnlineAI';
+import {typedRows, typedCell} from './projectActions';
 
 const prompts: Record<string, string[]> = {
   home: ['Make my first plot', 'Import an Excel file', 'Open a saved project'],
@@ -17,7 +19,7 @@ const prompts: Record<string, string[]> = {
 };
 const tasks: [Preset, string, string][] = [
   ['inspect', 'Analyze this series', 'Summarize this series, check outliers and review the plot. Do not change the graph.'],
-  ['fit', 'Compare fits and apply the best', 'Compare fits with cross-validation, apply the best one, check for unusual points and review the result.'],
+  ['fit', 'Compare fits and suggest one', 'Compare fits with cross-validation, apply the best one, check for unusual points and review the result.'],
   ['gradients', 'Draw min and max gradients', 'Calculate and show minimum and maximum gradients using my Y error bars.'],
   ['publish', 'Prepare a publication PDF', 'Prepare a publication figure, review the labels and offer a PDF export.'],
 ];
@@ -28,15 +30,15 @@ function transcript(sid: string) {
   try {
     const stored = JSON.parse(sessionStorage.getItem(chatKey) || 'null');
     if (stored?.sid === sid && Array.isArray(stored.turns)) {
-      return { turns: stored.turns as Turn[], share: stored.share !== false };
+      return { turns: stored.turns as Turn[] };
     }
   } catch { /* Private browsing may disable storage. */ }
-  return { turns: [] as Turn[], share: true };
+  return { turns: [] as Turn[] };
 }
 
-function record(sid: string, turns: Turn[], share: boolean) {
+function record(sid: string, turns: Turn[], _share: boolean) {
   try {
-    if (turns.length) sessionStorage.setItem(chatKey, JSON.stringify({sid, turns, share}));
+    if (turns.length) sessionStorage.setItem(chatKey, JSON.stringify({sid, turns}));
     else sessionStorage.removeItem(chatKey);
     return true;
   } catch {
@@ -106,6 +108,19 @@ function Chat({dialog, active, view, show}: {
   const [restored] = useState(() => transcript(sid));
   const [turns, setTurns] = useState<Turn[]>(restored.turns);
   const [draft, setDraft] = useState('');
+  const [returnNote,setReturnNote] = useState('');
+  useLayoutEffect(()=>{
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('fc-ai-signin-draft') || 'null');
+      if (saved?.sid !== sid || !dialog.hasAttribute('data-resume-question'))return;
+      sessionStorage.removeItem('fc-ai-signin-draft');
+      dialog.removeAttribute('data-resume-question');
+      if(saved.until > Date.now() && typeof saved.text==='string') {
+        setDraft(saved.text);
+        setReturnNote(saved.attached?'Signed in. Reattach the file, then review and send.':'Signed in. Your draft is ready to review and send.');
+      }
+    } catch {}
+  },[dialog,sid,view]);
   const [edit, setEdit] = useState<{index:number; text:string} | null>(null);
   useLayoutEffect(() => {
     const field = input.current;
@@ -114,9 +129,10 @@ function Chat({dialog, active, view, show}: {
     field.style.height = field.scrollHeight + 'px';
   }, [draft, view]);
   const [file, setFile] = useState<File | null>(null);
-  const [share, setShare] = useState(restored.share);
-  const [agent, setAgent] = useState(restored.turns.at(-1)?.intent === 'agent');
+  const [share, setShare] = useState(false);
+  const {connected, connectionPanel} = useOnlineAI(setShare);
   const [approval, setApproval] = useState<Approval>();
+  const [destinations, setDestinations] = useState<string[]>([]);
   const [proposal, setProposal] = useState<(Proposal & {decide: (value: boolean) => void}) | null>(null);
   function review(change: Proposal, signal: AbortSignal) {
     return new Promise<boolean>(resolve => {
@@ -130,12 +146,12 @@ function Chat({dialog, active, view, show}: {
         setProposal(null);
         resolve(value);
       }
+      setDestinations(change.destination?.mapping.slice() || []);
       signal.addEventListener('abort',abort,{once:true});
       setProposal({...change,decide});
     });
   }
   const building = active === 'builder' && !sid;
-  const activeAgent = enabledForPlot() && agent;
   function enabledForPlot() { return !!sid && !!window.figurecheckPlot; }
   const [search, setSearch] = useState<boolean | null>(null);
   const lastFile = useRef<File | null>(null);
@@ -145,27 +161,26 @@ function Chat({dialog, active, view, show}: {
   const busy = !!status || approving;
   const controller = useRef<AbortController | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const enabled = document.body.hasAttribute('data-ai-help');
+  const enabled = !!connected || document.body.hasAttribute('data-ai-help');
   const history = window.figurecheckPlot?.history();
   const last = turns.at(-1)?.reply;
   const suggestions = prompts[active] ?? prompts.home;
   const next = last?.lesson && (last.step ?? 1) < 4;
   const table = sid && !(file && isTable(file));
   const routing = (text: string): Intent => {
+    if (enabledForPlot() && (typedRows(text) || typedCell(text))) return 'plot';
+    if ((last?.undoReceipt || last?.undoCells) && /^undo[.!?]?$/i.test(text.trim())) return 'undo';
+    if (/^(?:undo|redo)(?: that| it| last change)?[.!?]?$/i.test(text.trim()) &&
+        (history?.undo || history?.redo)) return /^redo/i.test(text.trim()) ? 'redo' : 'undo';
     if (!enabled || !text.trim()) return 'local';
     if (search && !file) return 'research';
-    const intent = route(text, helpAnswer(text, last), file, turns.at(-1));
+    let intent = route(text, helpAnswer(text, last), file, turns.at(-1));
     if (building && !readOnlyQuestion(text)) return 'plot';
-    if (file && !share && !isTable(file)) return intent === 'plot' ? 'plot' : 'ask';
-    if (activeAgent && !['undo', 'redo'].includes(intent)) return 'agent';
-    if (enabledForPlot() && share && table && turns.at(-1)?.intent === 'agent' && !file &&
+    if (intent === 'research' && search === false) intent='ask';
+    if (intent === 'local' && retry !== 'local') intent='ask';
+    if (enabledForPlot() && !file && turns.at(-1)?.intent === 'agent' &&
         /^(yes|go ahead|please do|do it|go all the way)\b/i.test(text.trim())) return 'agent';
-    if (enabledForPlot() && share && table && intent === 'ask' && !file &&
-        /\b(analy[sz]e|interpret|intercept|residuals?|slope|coefficient|outliers?|model|fit|correlation|mean|median|uncertaint\w*|extrapolat\w*|test|statistic\w*|confidence)\b/i.test(text)) return 'agent';
-    if (enabledForPlot() && share && table && intent === 'plot' &&
-        /\b(gradients?|calculated column|derived column|new column|reference (line|curve)|shade[dh]?|threshold|series|both|another (curve|line)|second (curve|line))\b/i.test(text)) return 'agent';
-    if (intent === 'research' && search === false) return 'ask';
-    return intent === 'local' && retry !== 'local' ? 'ask' : intent;
+    return workspaceIntent(text,intent,enabledForPlot(),file);
   };
   const intent = routing(draft);
   const web = intent === 'research' || (search === true && !file);
@@ -180,7 +195,7 @@ function Chat({dialog, active, view, show}: {
       if (!event.persisted) return;
       const saved = transcript(sid);
       setTurns(saved.turns);
-      setShare(saved.share);
+      setShare(false);
       setApproval(undefined);
       lastFile.current = null;
       setFile(null);
@@ -197,7 +212,6 @@ function Chat({dialog, active, view, show}: {
       if (!pasted) return;
       event.preventDefault();
       event.stopPropagation();
-      if (isTable(pasted)) setAgent(false);
       setFile(pasted);
     }
     dialog.addEventListener('paste', paste);
@@ -225,28 +239,39 @@ function Chat({dialog, active, view, show}: {
       action = 'plot';
     }
     if (!question || busy || controller.current) return;
+    setReturnNote('');
     setApproval(undefined);
     setEdit(null);
     const local = helpAnswer(question, last);
     const undoing = action === 'undo' || action === 'redo';
     const mode = retry === 'terra' ? 'terra' : 'luna';
     let reply: Reply = local;
-    if (enabled && action !== 'local') {
+    let tableContext = false;
+    if ((enabled || undoing || typedRows(question) || typedCell(question)) && action !== 'local') {
       const request = new AbortController();
       controller.current = request;
       setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' :
         file && action !== 'ask' ? 'Reading your file...' :
         action === 'agent' ? 'Checking your data...' : action === 'plot' ? 'Building your graph...' : 'Thinking...');
       try {
+        let shareNow = !!(share && table && !undoing && action!=='research' && !file);
+        if (!shareNow && table && needsMeasurements(question,action,file)) {
+          shareNow = await review({title:'Share this table for one request?', applyLabel:'Share and send',
+            changes:[['Recipient','FigureCheck and OpenAI'],['Sent','All rows in the active table, plot settings and this chat.'],
+            ['Permission','No edits without a separate review.']]},request.signal);
+          if (!shareNow) {cancel();return;}
+        }
+        tableContext = shareNow || !!file || !!typedRows(question) || !!typedCell(question);
         reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
-          !undoing && share, sid, action, request.signal, setStatus, preset,
-          change => review(change, request.signal));
+          shareNow, sid, action, request.signal, setStatus, preset,
+          change => review(change, request.signal),connected);
         if (!request.signal.aborted && reply.agent && window.figurecheckPlot && !reply.warning) {
           const cells = reply.agent.cells && window.figurecheckCells?.preview(reply.agent.cells);
           setApproval({stamp:window.figurecheckPlot.stamp(), cells});
         }
       } catch (error) {
-        reply = { answer: error instanceof Error ? error.message : 'Request failed. Please try again.' };
+        reply = error instanceof TypeError ? {...local,warning:'Online AI could not connect. Showing built-in help.'}
+          : { answer: error instanceof Error ? error.message : 'Request failed. Please try again.' };
       }
       if (request.signal.aborted) return;
       cancel();
@@ -254,9 +279,16 @@ function Chat({dialog, active, view, show}: {
     lastFile.current = reply.generated ? file : null;
     // Keep measurements and scores in the conversation, never pending write permissions.
     if (reply.agent) delete reply.agent.cells;
-    const { graph, ...message } = reply;
-    const turn: Turn = { question, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local', intent: action };
+    const { graph, location:nextView, ...message } = reply;
+    const turn: Turn = { question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local', intent: action };
     const updated = [...turns, turn];
+    if (nextView) {
+      record(sid,updated,false);
+      try {sessionStorage.setItem('fc-open-chat',sid);} catch {}
+      window.figurecheckLeaving?.();
+      window.location.assign(nextView);
+      return;
+    }
     if (graph && !dialog.open) {
       // Do not navigate away from a workspace while the user is editing behind the chat.
       turn.reply = {...message, graph};
@@ -285,8 +317,9 @@ function Chat({dialog, active, view, show}: {
       input.current?.focus({ preventScroll:true });
     }
   }
-  function finishApproval(answer: string, applied: boolean) {
-    const updated: Turn[] = [...turns, {question: 'Review decision', mode:'local', intent:'agent', reply:{ answer, applied }}];
+  function finishApproval(answer: string, applied: boolean, undoCells?:string) {
+    const updated: Turn[] = [...turns, {question: 'Review decision', tableContext:true, mode:'local', intent:'agent',
+      reply:{ answer, applied, undoCells }}];
     setApproval(undefined);
     setTurns(updated);
     record(sid, updated, share);
@@ -299,16 +332,16 @@ function Chat({dialog, active, view, show}: {
         <MessageSquare size={23} aria-hidden/>
       </button>, document.body)}
     <header>
-      {building ? <Sparkles size={21} aria-hidden/> : <MessageCircleQuestion size={23} aria-hidden/>}
-      <strong id="help-title">{building ? 'Build graph with AI' : activeAgent ? 'FigureCheck Agent' : 'FigureCheck help'}</strong>
-      {enabled && (history?.undo || history?.redo) && <>
+      {enabled ? <Sparkles size={21} aria-hidden/> : <MessageCircleQuestion size={23} aria-hidden/>}
+      <strong id="help-title">{enabled ? 'FigureCheck AI' : 'FigureCheck help'}</strong>
+      {(history?.undo || history?.redo) && <>
         <button type="button" aria-label="Undo graph change" title={history.undoColumn ? 'Undo graph and remove ' + history.undoColumn : 'Undo graph change'} disabled={busy || !history.undo}
           onClick={() => ask('Undo', 'undo')}><Undo2 size={18}/></button>
         <button type="button" aria-label="Redo graph change" title={history.redoColumn ? 'Redo graph and restore ' + history.redoColumn : 'Redo graph change'} disabled={busy || !history.redo}
           onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
       </>}
       <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file)}
-        onClick={() => { cancel(); setApproval(undefined); record(sid, [], share); setTurns([]); setDraft(''); setEdit(null); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
+        onClick={() => { cancel(); setReturnNote(''); setApproval(undefined); record(sid, [], share); setTurns([]); setDraft(''); setShare(false); setEdit(null); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
       {window.figurecheckChatPane && <button type="button" className="help-dock-toggle"
         aria-label={docked ? 'Undock chat' : 'Dock chat'} title={docked ? 'Undock chat' : 'Dock chat as a pane'}
         onClick={() => show(docked ? 'floating' : 'docked')}>
@@ -318,23 +351,20 @@ function Chat({dialog, active, view, show}: {
       <button type="button" aria-label="Close help chat" title="Close" onClick={() => show('closed')}><X size={21}/></button>
     </header>
     <div className="help-log" role="log" aria-label="Help conversation" ref={log}>
-      {activeAgent && !turns.length && <div className="help-welcome">
-        <h2>What should I work on?</h2>
-        {tasks.map(([preset, name, task]) => <button key={name} type="button" disabled={busy || !share || !!file}
+      {enabled && enabledForPlot() && !turns.length && <div className="help-welcome">
+        <h2>What would you like to find out?</h2>
+        {tasks.map(([preset, name, task]) => <button key={name} type="button" disabled={busy || !!file}
           onClick={() => ask(task, 'agent', preset)}>{name}<ChevronRight size={17} aria-hidden/></button>)}
       </div>}
       {building && !turns.length && <div className="help-welcome builder-start">
         <h2>What would you like to plot?</h2>
-        <button type="button" className="builder-file" disabled={busy} onClick={() => picker.current?.click()}>
-          <Paperclip size={18}/><span>{file ? file.name : 'Choose an image or data file'}</span><ChevronRight size={17}/>
-        </button>
         <h3>Example prompts</h3>
         {graphExamples.map(text => <button type="button" key={text} disabled={busy} onClick={() => {
           setDraft(text); input.current?.focus();
         }}><ChartSpline size={17}/><span>{text}</span><ChevronRight size={16}/></button>)}
       </div>}
-      {!activeAgent && !building && turns.length === 0 && <div className="help-welcome">
-        <h2>What are you working on?</h2>
+      {!building && turns.length === 0 && <div className="help-welcome">
+        <h2>{enabled && enabledForPlot() ? 'Quick help' : 'What are you working on?'}</h2>
         {suggestions.map(text => <button key={text} type="button" disabled={busy} onClick={() => ask(text, 'local')}>
           {text}<ChevronRight size={17} aria-hidden/>
         </button>)}
@@ -351,7 +381,7 @@ function Chat({dialog, active, view, show}: {
               onChange={event => setEdit({index:i, text:event.target.value})}/>
             <div className="help-next">
               <button type="button" onClick={() => setEdit(null)}>Cancel</button>
-              <button type="button" disabled={!edit.text.trim() || busy || (activeAgent && !share)}
+              <button type="button" disabled={!edit.text.trim() || busy}
                 onClick={() => ask(edit.text)}>Send as new</button>
             </div>
           </div> : <div className="help-question">{question}</div>}
@@ -363,6 +393,14 @@ function Chat({dialog, active, view, show}: {
           {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
           {reply.warning && <strong role="alert">{reply.warning}</strong>}
           <AnswerText reply={reply}/>
+          {reply.signIn && !returnNote && i === turns.length - 1 && <button type="button" onClick={()=>{
+            setDraft(question);show('closed');
+            try {
+              sessionStorage.setItem('fc-ai-signin-draft',JSON.stringify({sid,text:question,attached:!!file || !!lastFile.current,until:Date.now()+600000}));
+            } catch { /* Sign-in is still available if tab storage is disabled. */ }
+            if(window.figurecheckAiIdentity)window.figurecheckAiIdentity.signIn();
+            else window.location.assign('/app?signin=ai');
+          }}>Sign in with Google</button>}
           {reply.agent && <AgentResult report={reply.agent}
             approval={!status && i === turns.length - 1 ? approval : undefined} onBusy={setApproving} onFinish={finishApproval}/>}
           {reply.applied && reply.agent && <div className="help-applied"><Check size={15}/>
@@ -381,8 +419,12 @@ function Chat({dialog, active, view, show}: {
             <CopyButton label="Copy response" value={() => replyText(reply)}/>
           </div>
           {!busy && i === turns.length - 1 && <div className="help-next">
-            {reply.applied && <button type="button" onClick={() => show('minimized')}>View figure</button>}
-            {enabled && source !== 'terra' && !reply.applied && !reply.warning && <button type="button" onClick={() => {
+            {(reply.undoReceipt || reply.undoCells) && <button type="button" onClick={()=>ask('Undo','undo')}><Undo2 size={16}/>Undo</button>}
+            {reply.applied && <button type="button" onClick={() => {
+              window.figurecheckStudio?.selectWorkspace(reply.undoReceipt?.kind==='rows'||reply.undoCells?'data':'figure');
+              show('minimized');
+            }}>{reply.undoReceipt?.kind==='rows'||reply.undoCells?'View table':'View figure'}</button>}
+            {enabled && source !== 'terra' && !reply.signIn && !reply.applied && !reply.warning && <button type="button" onClick={() => {
               setRetry(source === 'luna' ? 'terra' : 'luna'); setDraft(question);
               setFile(lastFile.current); setSearch(!!reply.sources); input.current?.focus();
             }}>{source === 'luna' ? 'Try with Terra' : 'Ask for more detail'}</button>}
@@ -393,47 +435,58 @@ function Chat({dialog, active, view, show}: {
       })}
     </div>
     <footer>
-      {enabled && <>
-        {enabledForPlot() && <div className="agent-switch" role="group" aria-label="Assistant mode">
-          <button type="button" disabled={busy} aria-pressed={!agent} onClick={() => {setAgent(false); setSearch(null);}}>
-            <MessageCircleQuestion size={16}/>Chat</button>
-          <button type="button" disabled={busy || !table} aria-pressed={agent} onClick={() => {setAgent(true); setSearch(null);}}>
-            <ListChecks size={17}/>Agent</button>
-        </div>}
-        <div className="help-share">
+      {returnNote && <small role="status">{returnNote}</small>}
+      {!busy && connectionPanel}
+      {(enabled || !!status || !!proposal) && <>
+        {enabled && <><div className="help-share">
           <button type="button" disabled={busy} title={file ? 'Remove attachment' : 'Attach or paste an image, CSV, TSV, XLSX or PDF'}
             onClick={() => file ? setFile(null) : picker.current?.click()}>
             {file ? <><X size={16}/>{file.name}</> : <><Paperclip size={16}/>Attach file</>}</button>
           <input hidden type="file" accept=".csv,.tsv,.xlsx,.pdf,image/jpeg,image/png,image/webp" ref={picker}
-            onChange={e => { const selected = e.target.files?.[0]; if (selected && isTable(selected)) setAgent(false); if (selected) setFile(selected); e.target.value = ''; }}/>
-          {table && <label><input type="checkbox" disabled={busy || web}
+            onChange={e => { const selected = e.target.files?.[0]; if (selected) setFile(selected); e.target.value = ''; }}/>
+          {table && !file && <label><input type="checkbox" disabled={busy || web}
             checked={share && !web} onChange={e => {
               setShare(e.target.checked);
               if (turns.length) record(sid, turns, e.target.checked);
-            }}/>Use current table</label>}
-          {!file && !activeAgent && <button type="button" disabled={busy} title="Search the web without sharing your table"
+            }}/>Share current table</label>}
+          {!file && <button type="button" disabled={busy} title="Search the web without sharing your table"
             aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
-        <small>{activeAgent ? !share ? 'Enable Use current table for Agent Mode.' :
-          'OpenAI receives the conversation, table, settings and attachments. Changes need your approval.' :
-          web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
-          ['local', 'undo', 'redo'].includes(intent) && !file && draft ? 'Handled in FigureCheck.' :
-          'For edits and extra help, OpenAI receives your question' +
-          (turns.length ? ', chat history' : '') + (table && share ? ', full table' : '') +
-          (file ? ', attached file' : '') + (table ? ' and plot settings' : '') + '. No upload until you send.'}</small>
+        <small>{web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
+          (['local', 'undo', 'redo'].includes(intent) || typedCell(draft) || typedRows(draft)) && !file && draft ? 'Handled in FigureCheck.' :
+          'OpenAI receives your question' + (turns.length ? (share ? ', chat history' : ', chat without table or file results') : '') +
+          (file ? ' and attached file' : table && share ? ', full table and graph settings' : table ? ' and display settings' : '') +
+          '. Review changes before applying.'}</small></>}
         {!status && draft.trim() && !web && readOnlyQuestion(draft) && <span className="help-readonly">Read only</span>}
         {proposal ? <section className="help-plan" role="region" aria-live="polite" aria-label="Pending approval">
           <strong>{proposal.title}</strong>
+          {proposal.destination && <div className="help-destinations">
+            {proposal.destination.headers.map((name,i) => <label key={i}><span>{name}</span>
+              <select value={destinations[i] || ''} aria-label={'Destination for '+name} onChange={e=>{
+                const updated=destinations.slice();updated[i]=e.target.value;setDestinations(updated);
+              }}>
+                <option value="">Choose column</option>
+                {proposal.destination!.columns.map(([col,letter])=><option key={col} value={col}>{letter} · {col}</option>)}
+                {!proposal.destination!.columns.some(([col])=>col===name) && <option value={name}>New column · {name}</option>}
+              </select></label>)}
+            {new Set(destinations.filter(Boolean)).size!==destinations.filter(Boolean).length &&
+              <small role="alert">Choose each column only once.</small>}
+          </div>}
           <dl tabIndex={0}>{proposal.changes.map(([term,value],i)=><React.Fragment key={i}>
              <dt>{term}</dt><dd>{value}</dd>
           </React.Fragment>)}</dl>
-          <button type="button" onClick={()=>proposal.decide(true)}><Check size={16}/>Approve</button>
+          <button type="button" disabled={!!proposal.destination && (destinations.includes('') ||
+            new Set(destinations).size!==destinations.length)}
+            onClick={()=>{
+              if(proposal.destination)proposal.destination.mapping.splice(0,destinations.length,...destinations);
+              proposal.decide(true);
+            }}><Check size={16}/>{proposal.applyLabel || 'Apply'}</button>
           <button type="button" autoFocus onClick={()=>proposal.decide(false)}>Cancel</button>
         </section> : !!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <div className="help-compose" role="group" aria-label="Message">
-        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={building ? "Describe your graph..." : activeAgent ? "Describe a task..." : "Ask about FigureCheck..."}
+        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={building ? "Describe your graph..." : enabled ? "Ask a question or describe a change..." : "Ask about FigureCheck..."}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -441,7 +494,7 @@ function Chat({dialog, active, view, show}: {
             }
           }}
           value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
-        <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || (!draft.trim() && !file) || (activeAgent && !share)}><ArrowUp size={22}/></button>
+        <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || (!draft.trim() && !file)}><ArrowUp size={22}/></button>
       </div>
       <div className="help-footer">
         <a href="/tutorial" target="_blank" rel="noopener noreferrer"><BookOpen size={15} aria-hidden/>All tutorials</a>
@@ -538,6 +591,21 @@ export function installHelpChat() {
       show(view === 'docked' ? 'docked' : 'floating');
     });
   }
+  try {
+    const current = document.querySelector<HTMLInputElement>('#figure-form [name=sid]')?.value;
+    if(current && current === sessionStorage.getItem('fc-open-chat')) {
+      sessionStorage.removeItem('fc-open-chat');
+      show('floating');
+    }
+  } catch {}
+  function resumeDraft() {
+    if (!document.body.hasAttribute('data-resume-question')) return;
+    document.body.removeAttribute('data-resume-question');
+    show('floating');
+    element?.setAttribute('data-resume-question','');
+  }
+  document.addEventListener('figurecheck-ai-signed-in',resumeDraft);
+  resumeDraft();
   if (new URLSearchParams(location.search).get('build') === 'ai') {
     document.querySelector<HTMLButtonElement>('[data-build-graph]')?.click();
   }

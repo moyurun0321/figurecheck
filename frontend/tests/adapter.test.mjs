@@ -480,3 +480,56 @@ test('only edited axis ranges are sent, and switching columns restores auto boun
     assert.deepEqual(bounds(), ['y_range_min', 'y_range_max']);
   } finally { await page.close(); }
 });
+
+test('Fit and Stats switch together without sharing models, colors or exclusions', async () => {
+  const options = `<option value='["y","A"]'>A</option><option value='["y","B"]'>B</option>`;
+  const defaults = { fit_model:'None', degree:2, fit_color:'', fit_label:'', excluded_fit_rows:[] };
+  const saved = [['y','B','source',{fit_model:'Polynomial', degree:4, fit_color:'#442299', excluded_fit_rows:['12']}]];
+  const page = await fixture(`<form id="figure-form">
+    <input type="hidden" name="series_fits" data-fit-defaults='${JSON.stringify(defaults)}' value='${JSON.stringify(saved)}'>
+    <select name="analysis_series" id="fit-series">${options}</select>
+    <select name="analysis_series" id="stats-series">${options}</select>
+    <input name="group_col" value="source">
+    <select name="fit_model"><option>None</option><option selected>Linear</option><option>Polynomial</option></select>
+    <input type="number" name="degree" value="2"><input name="fit_label" value="Standards">
+    <input type="color" name="data_color" value="#336699">
+    <input type="color" name="fit_color" value="#336699" data-auto-color="1">
+    <div data-part="excluded"><input type="hidden" name="excluded_fit_rows" value="7"></div>
+    <button data-copy-fit type="button">Copy</button>
+  </form>`);
+  try {
+    const { document, window } = page;
+    const form = document.querySelector('form');
+    const field = key => form.querySelector('[name="' + key + '"]');
+    window.eval(readFileSync(new URL('../../src/figurecheck/web/static/glass/series-fits.js', import.meta.url), 'utf8'));
+    const select = (id, group) => {
+      const el = document.getElementById(id);
+      el.value = JSON.stringify(['y', group]);
+      el.dispatchEvent(new window.Event('change', {bubbles:true}));
+      assert.equal(document.getElementById('fit-series').value, document.getElementById('stats-series').value);
+    };
+    select('fit-series', 'B');
+    assert.equal(field('fit_model').value, 'Polynomial');
+    assert.equal(field('degree').value, '4');
+    assert.equal(field('fit_color').value, '#442299');
+    assert.equal(field('fit_label').value, '');
+    assert.equal(field('excluded_fit_rows').value, '12');
+    assert.ok(form.querySelector('[data-copy-fit]').disabled);
+    field('degree').value = '3';
+    select('stats-series', 'A');
+    assert.equal(field('fit_model').value, 'Linear');
+    assert.equal(field('fit_color').dataset.autoColor, '1');
+    assert.equal(field('fit_label').value, 'Standards');
+    assert.equal(field('excluded_fit_rows').value, '7');
+    const event = new window.Event('formdata');
+    // happy-dom's FormData.set leaves duplicates. Use the real implementation for serialization.
+    event.formData = new FormData();
+    for (const [key, value] of new window.FormData(form)) event.formData.append(key, value);
+    form.dispatchEvent(event);
+    assert.deepEqual(Array.from(event.formData.getAll('analysis_series')), ['["y","A"]']);
+    assert.ok(!event.formData.has('fit_color'));
+    assert.equal(JSON.parse(event.formData.get('series_fits'))[0][3].degree, 3);
+    select('fit-series', 'B');
+    assert.equal(field('degree').value, '3');
+  } finally { await page.close(); }
+});

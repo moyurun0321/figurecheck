@@ -124,8 +124,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.19.0",
-        "build": "20261213-153050",
+        "version": "2.0.0",
+        "build": "20261213-181619",
     }
 
 
@@ -177,6 +177,8 @@ def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
     assert ask(question)[0] == 503
     monkeypatch.setenv("OPENAI_API_KEY", "mock-only")
     monkeypatch.setattr(help_chat, "_reserve", lambda advanced: True)
+    assert ask(question)[0] == 401
+    monkeypatch.setattr("figurecheck.web.ai_access._web_user", lambda _: "test-edits")
     assert ask(question, "text/plain")[0] == 403
     assert ask({**question, "mode": "unsupported"})[0] == 400
     assert ask({**question, "table": "source"})[0] == 400
@@ -191,6 +193,8 @@ def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
 
     monkeypatch.setattr(help_chat, "_ask", fake)
     current = {**question, "intent": "plot", "table": "source", "workspace": "source"}
+    assert ask(current)[0] == 403
+    current["consent"] = True
     for mode in ("luna", "terra"):
         status, reply = ask({**current, "mode": mode})
         assert status == 200 and "graph" not in reply
@@ -223,6 +227,7 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
     from figurecheck.web import help_chat
 
     monkeypatch.setenv("OPENAI_API_KEY", "mock-only")
+    monkeypatch.setattr("figurecheck.web.ai_access._web_user", lambda _: "test-files")
     monkeypatch.setattr(help_chat, "_reserve", lambda advanced: True)
     calls = []
     output = []
@@ -626,7 +631,7 @@ def test_landing_page_and_workspace_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.19.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v2.0.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -852,7 +857,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.19.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v2.0.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -1052,7 +1057,7 @@ def test_production_project_package_restores_after_original_session_is_gone():
     assert status == "200 OK"
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     project = json.loads(payload)
-    assert project["schema_version"] == 1
+    assert project["schema_version"] == 2
     assert project["project_id"] == SESSIONS[sid]["project_id"]
     assert project["integrity"]["algorithm"] == "sha256"
     assert project["query"]["title"] == ["Saved graph"]
@@ -1122,3 +1127,62 @@ def test_processing_guides_open_the_documented_calculation_and_share_source():
             assert json.loads(payload)["note"] == note
         finally:
             SESSIONS.pop(key)
+
+
+def test_multi_figure_long_project_restores_and_exports_only_requested_data():
+    from figurecheck.web.app import _create_web_session
+    from figurecheck.web.projects import serialize_web_project
+
+    sid, _ = _create_web_session(pd.DataFrame({"t":range(35), "v":range(35)}), "measurements.csv", {})
+    # Deliberately use long but valid labels for mutually independent snapshots.
+    title = "Measurement with a long caption " * 140
+    data = dict(sid=[sid], x_col=["t"], y_col=["v"], fit_model=["Linear"], settings_present=["1"],
+                title=[title], export_format=["PDF"])
+    payload = serialize_web_project(SESSIONS[sid], data)
+    status, _, body = _request("/project/import", method="POST", body=json.dumps(payload).encode(),
+                               content_type="application/json")
+    assert status == "200 OK"
+    url = json.loads(body)["location"]
+    assert len(url) < 150 and "plot_state=" in url
+    query = urlparse(url).query
+    fresh = parse_qs(query)["sid"][0]
+    try:
+        assert SESSIONS[sid]["project_id"] != SESSIONS[fresh]["project_id"]
+        assert json.loads(_request("/project.json?"+query)[2])["query"]["title"] == [title]
+        for path, start in [("plot", b"\x89PNG"), ("download", b"%PDF"), ("stats.csv", b"\xef\xbb\xbf"),
+                            ("code", b"")]:
+            status, _, content = _request("/"+path+"?"+query)
+            assert status == "200 OK" and content.startswith(start) and len(content)>100
+            if path == "code":
+                assert "Linear" in content.decode()
+        post = _request("/project/snapshot", method="POST", body=urlencode({**data, "sid":[fresh]},doseq=True).encode())
+        assert post[0]=="200 OK" and json.loads(post[2])["query"]["title"]==[title]
+        assert _request("/download?"+query.replace(fresh,sid))[0].startswith("400")
+    finally:
+        SESSIONS.pop(sid)
+        SESSIONS.pop(fresh)
+
+
+def test_offline_archive_is_optional_verified_and_separate(monkeypatch):
+    url = "https://downloads.example.org/tools/FigureCheck-Offline-v2.zip"
+    key = "FIGURECHECK_OFFLINE_WINDOWS_URL"
+    monkeypatch.delenv("FIGURECHECK_OFFLINE_WINDOWS_VERSION", raising=False)
+    monkeypatch.setenv(key, url)
+    monkeypatch.delenv("FIGURECHECK_OFFLINE_WINDOWS_SHA256", raising=False)
+    assert "offline_windows" not in json.loads(_request("/release.json")[2])
+    monkeypatch.setenv("FIGURECHECK_OFFLINE_WINDOWS_SHA256", "FE" * 32)
+    manifest = json.loads(_request("/release.json")[2])
+    assert manifest["offline_windows"] == {"url": url, "sha256": "fe" * 32}
+    monkeypatch.setenv(key, url.replace("v2.zip", "v2.0.1-20261213-181619-r5.zip"))
+    assert json.loads(_request("/release.json")[2])["offline_windows"]["version"] == "2.0.1"
+    monkeypatch.setenv(key, url)
+    monkeypatch.setenv("FIGURECHECK_OFFLINE_WINDOWS_VERSION", "1.9.3")
+    assert json.loads(_request("/release.json")[2])["offline_windows"]["version"] == "1.9.3"
+    html = _request("/")[2].decode()
+    assert url in html and "fe" * 32 in html and 'href="/windows"' in html
+    for unsafe in (url + "?key=private", url.replace("https:", "http:"), url.replace("//", "//token@")):
+        monkeypatch.setenv(key, unsafe)
+        assert "offline_windows" not in json.loads(_request("/release.json")[2])
+    monkeypatch.setenv(key, url)
+    monkeypatch.setenv("FIGURECHECK_OFFLINE", "1")
+    assert "offline_windows" not in json.loads(_request("/release.json")[2])

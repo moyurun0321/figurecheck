@@ -3,7 +3,7 @@
   const version = document.currentScript.dataset.web;
   const form = $('#figure-form');
   const studio = window.figurecheckStudio;
-  const query = new URLSearchParams(location.search);
+  const online = !document.body.hasAttribute("data-offline");
   const day = 86400000;
   function metric(event) {
     if (typeof gtag !== "function") return;
@@ -11,19 +11,19 @@
   }
   const progress = {};
   try {
-    const now = Date.now();
+    const now = online && Date.now();
     const first = Number(localStorage.getItem("fc-first-visit"));
-    if (!first) {
+    if (online && !first) {
       localStorage.setItem("fc-first-visit", String(now));
       metric("first_workspace_open");
-    } else if (now-first >= day && now-first < 31*day && !localStorage.getItem("fc-return")) {
+    } else if (online && now-first >= day && now-first <= 30*day && !localStorage.getItem("fc-return")) {
       localStorage.setItem("fc-return","1");
       metric("workspace_return_30d");
     }
   } catch {}
   window.figurecheckMetric = event => {
     if (!progress[event]) { metric(event); progress[event] = true; }
-    if (event === "figure_exported") {
+    if (online && event === "figure_exported") {
       try {
         if (!localStorage.getItem("fc_first_export")) {
           localStorage.setItem("fc_first_export", "1");
@@ -183,12 +183,18 @@
     } finally { if(controller===activeRequest) img.classList.remove('reading-point'); }
   }
   function trackGraph(img) {
-    if (img.closest('.figure-frozen') || !img.naturalWidth || !img.closest('.workspace-page.active')) return;
-    if (!form.querySelector('.linked-view') && !Array.from(form.querySelectorAll('[data-sheet-column="0"]')).some(el=>el.value.trim())) return;
-    window.figurecheckMetric('data_entered');
+    if (form.dataset.hasPoints !== "1" || img.closest('.figure-frozen') || !img.complete ||
+        !img.naturalWidth || !img.closest('.workspace-page.active') || !img.getClientRects().length) return;
     window.figurecheckMetric('first_graph_generated');
     if($('[data-copy-fit]')?.dataset.copyFit) window.figurecheckMetric("fit_performed");
   }
+  function trackWorkspace() {
+    if (form.dataset.hasData === "1") window.figurecheckMetric("data_entered");
+    form.querySelectorAll('.workspace-page.active .plot-preview').forEach(trackGraph);
+  }
+  document.addEventListener("figurecheck-chat-pane", trackWorkspace);
+  document.addEventListener("figurecheck-rendered", trackWorkspace);
+  trackWorkspace();
   form.querySelectorAll('.figure-surface').forEach(surface=>{
     const img=surface.querySelector('img');
     if(!img) return;
@@ -200,7 +206,6 @@
       tap=null;
     });
     img.addEventListener('load',()=>trackGraph(img));
-    trackGraph(img);
   });
   document.addEventListener("figurecheck-rendered",()=>{
     activeRequest?.abort();

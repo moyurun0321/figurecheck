@@ -11,5 +11,7 @@ timeout = int(os.getenv("FIGURECHECK_REQUEST_TIMEOUT", "180"))
 graceful_timeout = 30
 keepalive = 5
 accesslog = "-"
+# Omit query strings and referrers: they can include private figure settings and session IDs.
+access_log_format = "%(m)s %(U)s %(s)s %(L)s"
 errorlog = "-"
 capture_output = True

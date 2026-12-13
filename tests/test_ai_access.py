@@ -1,0 +1,181 @@
+"""No real sign-in, customer information or paid model calls are used in these tests."""
+from collections import deque
+from io import BytesIO
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import pandas as pd
+import pytest
+
+from figurecheck.web import ai_access, app, help_chat, offline_ai, projects
+
+
+@pytest.fixture(autouse=True)
+def isolate(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.delenv("FIGURECHECK_OFFLINE", raising=False)
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: {"answer": "A test.", "edits": [], "graph": None})
+    monkeypatch.setattr(help_chat, "_attempts", deque())
+    monkeypatch.setattr(help_chat, "_advanced", deque())
+    monkeypatch.setattr(app, "SESSIONS", {})
+    for attr in ("_codes", "_sessions", "_limits"):
+        monkeypatch.setattr(ai_access, attr, {})
+    monkeypatch.setattr(offline_ai, "_links", {})
+
+
+def call(path, payload, auth="", site="same-origin"):
+    body = json.dumps(payload).encode()
+    status, raw = ai_access.endpoint(path, BytesIO(body), str(len(body)), "application/json", site, auth,
+                                     sessions=app.SESSIONS, read_table=app._read_table_bytes,
+                                     create_session=app._create_web_session)
+    return int(status), json.loads(raw)
+
+
+def identify(monkeypatch):
+    monkeypatch.setattr(ai_access, "_web_user", lambda value: "person" if value == "Bearer signed" else "")
+
+
+def test_unverified_anonymous_and_malformed_identities_are_denied(monkeypatch):
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", "https://test.supabase.co")
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "public")
+    user = {"role": "authenticated", "id": "a"*32, "email_confirmed_at": "date"}
+    auth = "Bearer test.body.signature"
+
+    class AuthService:
+        status = 200
+
+        def __init__(self, host, timeout):
+            assert host == "test.supabase.co" and timeout <= 10
+
+        def request(self, method, path, headers):
+            assert (method, path) == ("GET", "/auth/v1/user")
+            assert headers == {"Authorization": auth, "apikey": "public", "Accept": "application/json"}
+
+        def getresponse(self):
+            return self
+
+        def read(self, _):
+            return json.dumps(user).encode()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ai_access, "HTTPSConnection", AuthService)
+    assert call("/help/ask", {"question": "test"}, auth)[0] == 200
+    assert call("/help/ask", {"question": "test"}, "Bearer made-up")[0] == 401
+    assert call("/help/ask", {"question": "test"}, auth, "cross-site")[0] == 403
+    for changes in ({"is_anonymous": True}, {"is_anonymous": False, "email_confirmed_at": None},
+                    {"role": "anon", "user_metadata": {"role": "authenticated"}}):
+        user.update(changes)
+        assert call("/help/ask", {"question": "test"}, auth)[0] == 401
+    assert len(help_chat._attempts) == 1
+
+
+def test_connection_is_short_single_use_and_same_account_limit(monkeypatch):
+    identify(monkeypatch)
+    assert call("/help/pair", {"approve": True})[0] == 401
+    assert call("/help/pair", {}, "Bearer signed")[0] == 400
+    now = [10000]
+    monkeypatch.setattr(ai_access, "monotonic", lambda: now[0])
+    def pair():
+        return {"code":call("/help/pair", {"approve": True}, "Bearer signed")[1]["code"]}
+    old = pair()
+    now[0] += 190
+    assert call("/help/connect", old)[0] == 401
+    code = pair()
+    access = "Desktop " + call("/help/connect", code)[1]["access"]
+    assert call("/help/connect", code)[0] == 401
+    assert call("/help/ask", {"question": "ask"}, access)[0] == 401
+    assert call("/help/desktop", {"question": "ask", "workspace": "other"}, access)[0] == 400
+    assert call("/help/desktop", {"question": "ask", "measurements": "{}"}, access)[0] == 403
+    for _ in range(3):
+        assert call("/help/ask", {"question":"test"}, "Bearer signed")[0] == 200
+        assert call("/help/desktop", {"question":"test"}, access)[0] == 200
+    assert call("/help/ask", {"question":"test"}, "Bearer signed")[0] == 429
+    assert call("/help/desktop", {"question":"test"}, access)[0] == 429
+    assert len(help_chat._attempts) == 6
+    now[0] += 1801
+    assert call("/help/desktop", {"question":"test"}, access)[0] == 401
+
+
+def test_desktop_roundtrip_uses_local_data_only_with_consent(monkeypatch):
+    identify(monkeypatch)
+    requests = []
+
+    def network(path, data, access=""):
+        requests.append((path, data))
+        return call(path, data, "Desktop "+access if access else "", "")
+
+    monkeypatch.setattr(offline_ai, "_call", network)
+    code = call("/help/pair", {"approve": True}, "Bearer signed")[1]["code"]
+    linked = offline_ai._request({"action":"connect", "code":code})[1]
+    assert set(linked) == {"seconds","connection"}
+    client = {"connection": linked["connection"], "online": True, "question":"Examine the data"}
+    sid, _ = app._create_web_session(pd.DataFrame({"x": [0,1,2,3], "y":[3,4,8,9]}), "private.csv", {})
+    app.SESSIONS[sid]["reference"] = b"private"
+    app.SESSIONS[sid]["removed_outliers"] = pd.DataFrame({"x":[1000], "y":[1337]})
+    ask = {**client, "table":sid, "workspace":sid, "state":"x_col=x&y_col=y", "intent":"agent", "preset":"inspect"}
+    assert offline_ai._request(ask.copy())[0] == 403
+    status, info = offline_ai._request({"action":"status","connection":linked["connection"]})
+    assert status == 200 and 0 < info["seconds"] <= 1800 and len(requests) == 1
+    status, result = offline_ai._request({**ask, "consent":True})
+    assert status == 200 and result["agent"]["steps"]
+    body = json.dumps(requests[-1][1])
+    assert all(value not in body for value in ("private", "reference", "1337", sid, "project_id", "removed_outliers"))
+    status, _ = offline_ai._request({**client, "workspace":sid})
+    assert status == 200 and "measurements" not in requests[-1][1]
+    status, result = offline_ai._request({**client, "intent":"plot", "question":"Plot y=x^2 from 0 to 10"})
+    assert status == 200
+    target = parse_qs(urlsplit(result["graph"]["url"]).query)["sid"][0]
+    assert target != sid and len(app.SESSIONS[target]["df"]) == 401
+    assert offline_ai._request({**client, "action":"disconnect"})[0] == 200
+    assert offline_ai._request(client.copy())[0] == 401
+    assert "access" not in result and len(app.SESSIONS) == 2
+
+
+def test_online_unavailable_preserves_offline_graph_and_project(monkeypatch):
+    def disconnected(*args):
+        raise OSError("private transport detail")
+    monkeypatch.setattr(offline_ai, "_call", disconnected)
+    request = json.dumps({"action":"connect", "code":"a"*20}).encode()
+    status, raw = offline_ai.respond({"CONTENT_TYPE":"application/json", "CONTENT_LENGTH":str(len(request)),
+                                      "wsgi.input":BytesIO(request)})
+    assert status == 503 and b"private transport detail" not in raw
+    assert not offline_ai._links
+    monkeypatch.setenv("FIGURECHECK_OFFLINE","1")
+    assert not help_chat.enabled()
+    df = pd.DataFrame({"X":[1,2,3], "Y":[1,4,9]})
+    assert projects._read_frame(projects._frame_json(df),2).equals(df)
+    html = app._render_app_page("offline", df, {}, "example").decode()
+    assert "data-offline" in html and "googletagmanager" not in html
+
+
+def test_explicit_browser_consent_and_research_isolation(monkeypatch):
+    identify(monkeypatch)
+    sid,_ = app._create_web_session(pd.DataFrame({"x":[1,2,3],"private":[10,20,30]}),"report.csv",{})
+    calls = []
+    def ask(question, history, lesson, mode, summary, image, **kwargs):
+        calls.append((summary,image,history))
+        return {"answer":"Test","sources":[{"title":"A source","url":"https://example.org/test"}]}
+    monkeypatch.setattr(help_chat, "_ask", ask)
+    body = {"question":"What do these points mean?","table":sid,"workspace":sid,"state":"x_col=x&y_col=private"}
+    for consent in (None, False, "true", 1):
+        assert call("/help/ask",{**body,"consent":consent},"Bearer signed")[0] == 403
+    assert not calls
+    assert call("/help/ask",{**body,"consent":True},"Bearer signed")[0] == 200
+    assert "private" in calls[0][0]
+    assert call("/help/ask",{**body,"intent":"research","consent":True},"Bearer signed")[0] == 200
+    assert calls[1] == ("","",[])
+
+
+def test_revoke_remains_available_at_usage_limit(monkeypatch):
+    identify(monkeypatch)
+    code = call("/help/pair",{"approve":True},"Bearer signed")[1]
+    session = call("/help/connect",{"code":code["code"]})[1]
+    access = "Desktop " + session["access"]
+    assert call("/help/desktop",{"question":"check"} ,access)[0] == 200
+    for _ in range(16):
+        call("/help/ask",{"question":"test"},"Bearer signed")
+    assert call("/help/ask",{"question":"test"},"Bearer signed")[0] == 429
+    assert call("/help/disconnect",{},"Bearer signed")[0] == 200
+    assert call("/help/desktop",{"question":"check"},access)[0] == 401

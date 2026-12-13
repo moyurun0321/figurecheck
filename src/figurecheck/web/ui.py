@@ -888,7 +888,8 @@ APP_JS = r"""
     let submitTimer = null;
     const workspaceSessionId = form?.querySelector("input[name='sid']")?.value || "session";
     const workspacePaneStorageKey = "figurecheck-open-workspace-panes:" + workspaceSessionId;
-    const frozenFigureStorageKey = "figurecheck-frozen-figure:" + workspaceSessionId;
+    const frozenFigureStorageKey = "figurecheck-frozen-figure:" + workspaceSessionId + ":"
+        + (form?.elements.namedItem("figure_id")?.value || "main");
     let openWorkspacePanes = [];
     let focusedWorkspacePane = "figure";
     let contextFigurePane = "figure";
@@ -1984,6 +1985,7 @@ APP_JS = r"""
 
         function applyRenames(renames) {
             if (!renames || !Object.keys(renames).length) return;
+            form.dispatchEvent(new CustomEvent("figurecheck-renames", {detail:renames}));
             const x = selectControl("x_col")?.value, y = selectControl("y_col")?.value;
             const nextX = Object.hasOwn(renames, x) ? renames[x] : x;
             const nextY = Object.hasOwn(renames, y) ? renames[y] : y;
@@ -2105,7 +2107,7 @@ APP_JS = r"""
                 applyRenames(result.renames);
                 if (result.location) {
                     const location = new URL(result.location, window.location.origin);
-                    for (const name of ["x_label", "y_label", "title"]) {
+                    for (const name of location.searchParams.has("plot_state") ? [] : ["x_label", "y_label", "title"]) {
                         const input = form.querySelector("input[name='" + name + "']");
                         if (input) location.searchParams.set(name, input.value);
                     }
@@ -2118,6 +2120,7 @@ APP_JS = r"""
                     editor.classList.remove("dirty");
                     if (saveState) saveState.textContent = "Saved automatically";
                 }
+                if (result.has_data) window.figurecheckMetric?.("data_entered");
                 document.dispatchEvent(new CustomEvent("figurecheck-project-changed"));
                 return true;
             }).catch(function (error) {
@@ -2146,6 +2149,7 @@ APP_JS = r"""
             if (!cell) throw new Error("Cell " + address + " is no longer visible.");
             return cell;
         };
+        let lastAssistedEdit = null;
         window.figurecheckCells = {
             revision: () => editRevision,
             async changeColumn({request, stamp, token}, removing) {
@@ -2198,19 +2202,34 @@ APP_JS = r"""
             preview: changes => Object.entries(changes).map(([address, after]) => ({
                 address, before:raw(atAddress(address)), after,
             })),
+            async undo(receipt) {
+                if (!lastAssistedEdit || lastAssistedEdit.id !== receipt ||
+                    undoStack.at(-1) !== lastAssistedEdit.record || savedRevision !== editRevision) {
+                    throw new Error("The table changed. Use spreadsheet Undo to review newer edits first.");
+                }
+                replay(undoStack, redoStack, "before");
+                lastAssistedEdit = null;
+                if (!await saveTableNow()) throw Error("Check the table. Undo could not be saved.");
+            },
             async commit(changes) {
+                if (!changes.length || !changes.some(item => item.before !== item.after)) {
+                    throw new Error("Those cells already contain the requested values.");
+                }
                 const fields = changes.map(({address, before, after}) => {
                     const field = atAddress(address);
-                    if (raw(field) !== before || !after.trim() || !Number.isFinite(Number(after))) {
+                    if (raw(field) !== before || !after.trim() || !Number.isFinite(Number(after)) || Math.abs(Number(after)) > 1e100) {
                         throw new Error("A cell changed. Ask for a fresh proposal.");
                     }
                     return field;
                 });
                 fields.forEach((field, i) => setCellValue(field, changes[i].after));
                 record(fields);
+                const change = {id:crypto.randomUUID(),record:undoStack.at(-1)};
                 if (!await saveTableNow()) {
                     throw new Error("Save paused. Review the table or use its Undo button.");
                 }
+                lastAssistedEdit=change;
+                return change.id;
             },
         };
         window.figurecheckCommitTable = async function (workspaceName, preservePanes) {
@@ -2981,6 +3000,8 @@ APP_JS = r"""
         const hits = document.getElementById("control-hits");
         if (!search || !hits) return;
         const entries = [
+            ["data", "[data-figures]", "Project figures", "multiple plots graphs duplicate rename archive compare new second graph"],
+            ["fit", "#fit-series", "Fit one series", "switch select groups different lines separate"],
             ["data", "#add-series", "Add series", "more y columns measurements plot"],
             ["data", "[data-work-study=calculate]", "Process data", "trials means sd sem derivative velocity integral interpolation baseline normalize periodogram lomb-scargle phase bootstrap"],
             ["data", "[data-work-study=history]", "Analysis history", "previous calculations linked measurements"],
@@ -3025,6 +3046,10 @@ APP_JS = r"""
                     clear();
                     if (locked) { openSettings(); return; }
                     activateControlTab(tab);
+                    if (selector === "[data-figures]") {
+                        document.querySelector(selector)?.click();
+                        return;
+                    }
                     const target = form.querySelector("[data-page=" + tab + "] " + selector);
                     if (!target) return;
                     const subtab = target.closest("[data-stats-page]")?.dataset.statsPage;
@@ -3101,7 +3126,10 @@ APP_JS = r"""
         const params = new URLSearchParams(result.query);
         params.set("active_tab", document.getElementById("active-tab").value);
         params.set("workspace", document.getElementById("active-workspace").value);
-        const search = "?" + params.toString();
+        const display = new URLSearchParams(result.short_query || result.query);
+        display.set("active_tab",params.get("active_tab"));
+        display.set("workspace",params.get("workspace"));
+        const search = "?" + display.toString();
         const roles = [
             ["X", [params.get("x_col"), ...params.getAll("x_cols")]],
             ["Y", [params.get("y_col"), ...params.getAll("y_cols")]],
@@ -3125,13 +3153,20 @@ APP_JS = r"""
                 select.dispatchEvent(new Event("input", { bubbles:true }));
             });
         }
+        form.dispatchEvent(new CustomEvent("figurecheck-fit-state", {detail:{
+            fits:params.get("series_fits") || "[]", column:params.get("group_col") || null,
+            controls:result.fit_controls,
+        }}));
         for (const [part, html] of Object.entries(result.parts)) {
             if (html === lastParts[part] && !["visibility", "x-columns", "y-columns"].includes(part)) continue;
             form.querySelectorAll("[data-part='" + part + "']").forEach(container => {
                 const top = container.scrollTop;
                 const checked = new Set(Array.from(container.querySelectorAll("input[data-no-auto]:checked"), el => el.value));
                 const focus = container.contains(document.activeElement) ? document.activeElement : null;
+                const expanded = container.querySelector(".coefficient-report")?.open;
                 container.innerHTML = html;
+                const report = container.querySelector(".coefficient-report");
+                if (report) report.open = expanded ?? !!container.closest(".all-results");
                 for (const item of container.querySelectorAll("input")) {
                     if (item.dataset.noAuto && checked.has(item.value)) item.checked = true;
                     if (focus && focus.name === item.name && item.value === focus.value) item.focus({preventScroll:true});
@@ -3144,6 +3179,7 @@ APP_JS = r"""
         form.querySelectorAll("[data-sheet-generated-role]").forEach(input => input.remove());
         form.querySelector("[name=series_visibility_present]").disabled = false;
         syncSeriesEditor();
+        syncFitComplexityControl();
         const check = form.querySelector(".fit-card[data-state]");
         check.dataset.state = result.state;
         check.textContent = result.check;
@@ -3161,6 +3197,8 @@ APP_JS = r"""
                 if (node.nodeType === Node.TEXT_NODE) node.textContent = node.textContent.replace(/(PNG|JPEG|SVG|PDF)$/i, result.export_format);
             }
         }
+        form.dataset.hasData = result.has_data ? "1" : "0";
+        form.dataset.hasPoints = result.has_points ? "1" : "0";
         liveImage = image.src;
         for (const preview of form.querySelectorAll(".plot-preview")) {
             preview.dataset.liveSrc = "/plot" + search;
@@ -3219,6 +3257,7 @@ APP_JS = r"""
             "x_range_min", "x_range_max", "y_range_min", "y_range_max",
         ]);
         const inputs = key => Array.from(form.querySelectorAll("[name='" + key + "']"));
+        const fitKeys = Object.keys(JSON.parse(inputs("series_fits")[0]?.dataset.fitDefaults || "{}"));
         const snapshot = (values, keys) => new Map(Array.from(keys, key => [key, values.getAll(key)]));
         const history = () => ({undo: !!back.length, redo: !!forward.length,
             undoColumn:back.at(-1)?.column?.request.name, redoColumn:forward.at(-1)?.column?.request.name});
@@ -3265,6 +3304,9 @@ APP_JS = r"""
                 if (restoring) {
                     const entry = stack.at(-1);
                     if (!entry) throw new Error("There are no more changes to " + action + ".");
+                    if (entry.series && entry.series !== values.get("analysis_series")) {
+                        throw new Error("Switch back to " + entry.label + " in Fit to " + action + " this edit.");
+                    }
                     column = entry.column;
                     for (const [key, previous] of entry.before) {
                         if (JSON.stringify(values.getAll(key)) !== JSON.stringify(entry.after.get(key))) {
@@ -3275,6 +3317,9 @@ APP_JS = r"""
                         for (const value of previous) values.append(key, value);
                     }
                 } else {
+                    const stage = {params:values, action, keys};
+                    form.dispatchEvent(new CustomEvent("figurecheck-stage-series", {detail:stage}));
+                    if (stage.error) throw new Error(stage.error);
                     if (["x_col", "y_col", "group_col"].some(k => k in action && action[k] !== values.get(k))) {
                         for (const key of ["series_visibility_present", "visible_series", "x_range_min",
                             "x_range_max", "y_range_min", "y_range_max", "x_cols", "y_cols", "analysis_series"]) {
@@ -3358,7 +3403,10 @@ APP_JS = r"""
                 for (const key of keys) {
                     if (!graphFields.has(key) && !["group_label", "facet_by_group"].includes(key)) continue;
                     for (const control of inputs(key)) {
-                        if (control.type === "checkbox") control.checked = values.has(key);
+                        if (key === "fit_color") {
+                            control.dataset.autoColor = values.get(key) ? "0" : "1";
+                            control.value = values.get(key) || values.get("data_color");
+                        } else if (control.type === "checkbox") control.checked = values.has(key);
                         else if (values.has(key)) control.value = values.get(key);
                         else if (key === "group_label" || key === "gradient_mode") control.value = "";
                         control.dispatchEvent(new Event("change"));
@@ -3370,7 +3418,10 @@ APP_JS = r"""
                 if (restoring) stack.pop();
                 else forward.length = 0;
                 const target = action === "undo" ? forward : back;
-                target.push({before:snapshot(initial, keys), after:snapshot(figureValues(), keys), column});
+                const after = figureValues();
+                const series = fitKeys.some(key => keys.has(key)) ? after.get("analysis_series") : null;
+                const label = document.getElementById("fit-series")?.selectedOptions[0]?.text || "the previous series";
+                target.push({before:snapshot(initial, keys), after:snapshot(after, keys), column, series, label});
                 if (target.length > 20) target.shift();
                 previewStatus("");
                 showTools(false);
@@ -3520,6 +3571,28 @@ APP_JS = r"""
         const label = complexity?.querySelector("[data-fit-complexity-label]");
         if (!fitModel || !complexity) return;
         const guide = document.getElementById("fit-guide");
+        const purpose = {
+            "None":"Choose Linear for a straight line or Polynomial, degree 2, for a simple bend.",
+            "Linear":"A straight line. Its slope tells you how much Y changes for each extra unit of X.",
+            "Polynomial":"Degree 2 gives a quadratic with one bend. Higher degrees allow more turns.",
+            "Exponential":"Growth or decay by a constant factor over equal X steps.",
+            "Logarithmic":"Equal ratios in positive X produce equal changes in Y.",
+            "Log-log linear":"A straight line on log-log axes. X and Y must be positive. The slope is the power.",
+            "Power":"Y changes with a power of X. For example, doubling X quadruples Y when the power is 2.",
+            "Gaussian":"One bell-shaped peak. Its center locates the peak and its width describes the spread.",
+            "Sine":"A repeating wave with one period, like a steady oscillation.",
+            "Fourier":"A repeating pattern made of several waves. Start with a few terms.",
+            "Cubic spline":"Smooth sections joined into one curve. Useful when the shape changes along X.",
+            "Manual function":"Draw a known equation. Its numbers stay fixed. Choose Custom regression to estimate them.",
+            "Custom regression":"Fit an equation you choose. FigureCheck estimates the unknown numbers from these points."
+        }[fitModel.value];
+        const series = form.querySelector("#fit-series");
+        document.getElementById("fit-purpose").textContent = (series?.options.length > 1 && series.selectedOptions.length ?
+            "Only " + series.selectedOptions[0].textContent + " changes. " : "") + (purpose || "");
+        const degree = complexity.querySelector("[name=degree]");
+        degree.min = fitModel.value === "Polynomial" ? "2" : "1";
+        if (fitModel.value === "Polynomial" && degree.value === "1") degree.value = "2";
+        complexity.querySelector("[data-high-degree]").hidden = Number(degree.value) <= 6;
         if (guide) {
             const slug = {
                 "Linear": "linear-fit-slope", "Fourier": "fourier-curve-fitting-periodic-data",
@@ -3722,7 +3795,7 @@ APP_JS = r"""
             if (target.matches("input[name='workspace_mode']")) setMode(target.value);
             if (target.matches("select[name='theme']")) setTheme(target.value);
             if (target.matches("input[name='ui_scale']")) setScale(target.value);
-            if (target.matches("select[name='fit_model']")) syncFitComplexityControl();
+            if (target.matches("select[name='fit_model'], input[name='degree']")) syncFitComplexityControl();
             if (target.matches("input[name='force_fit_point']")) syncFitComplexityControl();
             if (target.matches("input[name='force_fit_slope']")) syncFitComplexityControl();
             if (target.matches("select[name='yerr_col'], select[name='xerr_col'], select[data-error-series]") && target.value) {
@@ -3785,6 +3858,7 @@ APP_JS = r"""
             if (row) setTimeout(() => row.removeAttribute("data-found"), 2000);
             (row?.querySelector("button:not([disabled]),input:not(.fc-native-control),textarea") || node)?.focus({preventScroll:true});
         },
+        closeFigureContextMenu,
         values: figureValues,
         pending: () => rendering || updatePending,
         refresh: scheduleSubmit,
@@ -3903,14 +3977,11 @@ APP_JS = r"""
     ["figure", "figure-2", "figure-3", "figure-4"].forEach(syncFrozenFigure);
     setupTutorialTour();
 
-    document.querySelectorAll("select[name='analysis_series']").forEach(function (select) {
-        select.addEventListener("change", function () {
-            document.querySelectorAll("select[name='analysis_series']").forEach(function (other) {
-                if (other === select) return;
-                other.value = select.value;
-                other.dispatchEvent(new Event("input", { bubbles: true }));
-            });
-        });
+    form?.addEventListener("figurecheck-series-selected", () => {
+        delete lastParts.excluded;
+        delete lastParts.candidates;
+        syncFitComplexityControl();
+        updateOutlierRemoveButton();
     });
 
     document.addEventListener("click", event => {
@@ -3959,7 +4030,12 @@ APP_JS = r"""
     document.getElementById("startup-theme")?.addEventListener("change", function (event) { setTheme(event.target.value); });
     const chooser = document.getElementById("file-select");
     chooser?.addEventListener("change", () => {
-        if (chooser.files.length) chooser.form.requestSubmit();
+        const file = chooser.files[0];
+        if (!file) return;
+        if (/\.figurecheck$/i.test(file.name)) {
+            chooser.value="";
+            window.figurecheckImport(file);
+        } else chooser.form.requestSubmit();
     });
     document.getElementById("upload-form")?.addEventListener("submit", function (event) {
         const blank = event.submitter instanceof HTMLElement && event.submitter.dataset.startBlank === "true";
@@ -4037,6 +4113,7 @@ def page(
     public_style = f'<link rel="stylesheet" href="/static/glass/public.css?v={__version__}">' if lightweight else ""
     if lightweight and canonical_path and canonical_path.startswith("/tutorial/"):
         styles += LESSON_CSS
+    offline = os.getenv("FIGURECHECK_OFFLINE") == "1"
     persistence_head = "" if lightweight else persistence_head_html()
     if lightweight:
         footer = f'<script>{PUBLIC_JS}</script><script defer src="/static/glass/learning.js?v={__version__}"></script>'
@@ -4047,8 +4124,10 @@ def page(
 </aside>
 <script src="/static/glass/updates.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/workbench.js?v={__version__}" data-web="{__version__}" defer></script>
+<script src="/static/glass/series-fits.js?v={__version__}" defer></script>
 <script src="/static/glass/regression.js?v={__version__}" defer></script>
 <script src="/static/glass/workflow.js?v={__version__}" defer></script>
+<script src="/static/glass/figures.js?v={__version__}" defer></script>
 <div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
   <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
 </div>
@@ -4057,7 +4136,7 @@ def page(
     return f"""<!doctype html>
 <html lang="en" data-theme="{safe_theme}" style="--ui-scale:{safe_scale / 100:.2f}">
 <head>
-{GOOGLE_TAG}
+{'' if offline else GOOGLE_TAG}
 {THEME_BOOTSTRAP}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -4074,7 +4153,7 @@ def page(
   <script defer src="/static/glass/glass.js?v={escape(__version__, quote=True)}"></script>
   {persistence_head}
 </head>
-<body class="{safe_mode}"{' data-ai-help' if help_chat.enabled() else ''}>
+<body class="{safe_mode}"{' data-offline' if offline else ''}{' data-ai-help' if help_chat.enabled() else ''}>
 {body}
 {footer}
 </body>
@@ -4089,7 +4168,7 @@ def brand_row(
     return f"""
 <div class="brand-row">
   <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
-  <span class="version-badge">v{escape(__version__)}</span>
+  <span class="version-badge">{'Offline' if os.getenv("FIGURECHECK_OFFLINE") == "1" else 'v' + escape(__version__)}</span>
   <span class="brand-spacer"></span>
   <span class="autosave-state" id="autosave-state">Saving locally</span>
   <button class="toolbar-button" id="saves-button" type="button" title="Saves">Saves</button>

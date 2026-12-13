@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.0.0", "One project, multiple figures", 'Name, duplicate, compare and archive figures. Changes to the shared measurements feed linked analyses. Download a portable <a href="/tutorial/saving-work">.figurecheck project</a> or open a copy without signing in. Version 1 web saves still open. Fit now remembers a different model for each visible series and group. One FigureCheck AI conversation can review a table, propose edits and add another figure. Online AI requires sign-in and permission to read your table.'),
     ("1.19.0", "Linked measurements and analysis history", "Process experimental data, preview each calculation and reopen linked results. Download a dated history. AI proposals need approval; FigureCheck reports the calculated values."),
     ("1.18.0", "Compare models and propagate errors", "Use held-out RMSE, residual overlays, mean and prediction intervals, asymmetric errors on both axes, straight-line orthogonal regression and Monte Carlo propagation."),
     ("1.17.0", "Custom regression", "Fit your own equation with bounded and fixed parameters. Inspect coefficient intervals, covariance and convergence. Export the solver and the fitted statistics."),
@@ -36,7 +37,7 @@ def validation_html():
         f'<a href="https://www.itl.nist.gov/div898/strd/{kind}/data/LINKS/DATA/{name}.dat">{name}</a>'
         for name, kind in [("Norris", "lls"), ("Pontius", "lls"), ("Misra1a", "nls"), ("BoxBOD", "nls")]
     )
-    exported = ("The build ran generated Python files for built-in and custom regression and checked their predictions against FigureCheck at every observed X."
+    exported = ("The build ran generated Python files for built-in and custom regression and checked their predictions against FigureCheck at every observed X. It also checked two simultaneous fits (y = 2x + 1 and y = x² − 3x + 2), with one excluded measurement on just the first line."
                 if data["exports"] else "This local report omits the separate Python export check. Run the build command below for that test.")
     return f"""<section class="public-hero"><span class="eyebrow">Numerical validation &middot; v{data['version']}</span>
     <h1>{count} of {len(rows)} checks passed</h1>
@@ -59,6 +60,13 @@ def validation_html():
     The orthogonal test uses an exact line y = 3x + 1 with equal standard uncertainties.
     For x = 0 to 9 and Gaussian Y errors of SD 0.2, the analytical slope SD is 0.2/√82.5.
     The simulation check uses 8,000 draws with seed 1741 and allows 3% Monte Carlo variation.</p>
+    <p>The <a href="https://www.itl.nist.gov/div898/strd/anova/SiRstv_cv.html">SiRstv reference</a> checks the SciPy
+    one-way ANOVA F statistic on <a href="https://www.itl.nist.gov/div898/strd/anova/SiRstvt.dat">five NIST instruments</a>.
+    This is an additional library benchmark, not a multi-group test performed on workspace data.</p>
+    <p>For two groups 1&ndash;4 and 5&ndash;8, two of the 70 equally likely assignments of ranks are completely separated.
+    Both exact two-sided probabilities equal 2/70. Reproduce the multiplicity check with
+    <a href="https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html"><code>p.adjust(c(.01, .04, .03, .001), "BH")</code></a>.
+    The calculus checks compare derivatives of t² and integrals of 2t on six unevenly spaced times starting at zero.</p>
     <h2>What is not covered?</h2>
     <p>The fit diagnostic compares degrees 2 and 15 on three independently generated noisy lines (28 points, Gaussian noise SD 0.12, seeds 202612&ndash;202614).
     It checks that the combined diagnostic flags the more complex model more strongly. This is not a general accuracy score for the classifier.
@@ -71,10 +79,12 @@ def changelog_html():
     entries = "".join(f"<section><h2>v{v} &middot; {title}</h2><p>{description}</p></section>"
                       for v, title, description in CHANGES)
     return f"""<section class="public-hero"><span class="eyebrow">FigureCheck releases</span><h1>What's changed</h1>
-    <p>Recent improvements to the web workspace and Windows launcher.</p></section>
+    <p>Recent improvements to FigureCheck on the web and Windows.</p></section>
     <div class="article-copy">{entries}<section id="known-issues"><h2>Known limitations</h2>
-    <ul><li>The Windows online launcher is unsigned and requires internet access.</li>
-    <li>Temporary server sessions can expire after deployment. Reopen a saved copy from Saves.</li>
+    <ul><li>The Windows online launcher needs internet access. The separate offline edition runs locally, with optional online AI. Both Windows builds are unsigned.</li>
+    <li>AI can make mistakes. Review values and destinations before applying edits. Online usage limits are shared between web and Windows and reset on a server restart.</li>
+    <li>Temporary server sessions can expire after deployment. Reopen a saved copy from Saves. Save locally before changing browser profiles. Unsaved edits cannot be recovered by a server restart.</li>
+    <li>Project files contain hidden columns and removed rows. Browser chat and temporary frozen previews are not part of a project.</li>
     <li>Linked tables are recalculated from the original. Periodogram peaks are candidates, not significance tests. Bootstrap intervals assume independent rows.</li>
     <li>Image transcription may misread digits or units. Compare the table with the original before fitting.</li>
     <li>High-degree polynomials and extrapolation can be unstable outside the observed range.</li></ul>

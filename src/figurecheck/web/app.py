@@ -21,12 +21,14 @@ import webbrowser
 
 import numpy as np
 import pandas as pd
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from figurecheck import __build_timestamp__, __version__
-from figurecheck.web import help_chat, help_graph
-from figurecheck.web import releases, home, transparency, inspect_plot, feedback, research, workflow
+from figurecheck.core import series_fits
+from figurecheck.web import ai_access, help_chat, help_graph
+from figurecheck.web import releases, home, transparency, inspect_plot, feedback, research, workflow, figures
 from figurecheck.web.calculated import derive
-from figurecheck.core.classification_study import compare_series_distributions
+from figurecheck.core.classification_study import benjamini_hochberg, compare_series_distributions
 from figurecheck.core.comparison import CANDIDATES, study
 from figurecheck.core.data import (
     AXIS_OPERATIONS,
@@ -48,12 +50,13 @@ from figurecheck.core.data import (
 from figurecheck.core.fitting import fit_series
 from figurecheck.core.formulas import SpreadsheetFormulaError, evaluate_spreadsheet_formulas
 from figurecheck.core.inference import infer_figure_spec
-from figurecheck.core.models import FigureSpec
+from figurecheck.core.models import FIT_MODELS, FigureSpec
 from figurecheck.core.overfitting import assess_fit_overfitting
 from figurecheck.core.plotting import create_figure
 from figurecheck.core.reviewer import review_figure
 from figurecheck.core.statistics import (
     GradientUncertainty,
+    compare_paired_t_test,
     describe_xy,
     detect_xy_outliers,
     gradient_uncertainty,
@@ -85,21 +88,6 @@ BUILD_TIMESTAMP = __build_timestamp__
 SESSIONS: dict[str, dict[str, Any]] = {}
 
 GRAPH_TYPES = ("Scatter", "Line", "Error bar")
-FIT_MODELS = (
-    "None",
-    "Linear",
-    "Polynomial",
-    "Exponential",
-    "Logarithmic",
-    "Log-log linear",
-    "Power",
-    "Gaussian",
-    "Sine",
-    "Fourier",
-    "Cubic spline",
-    "Manual function",
-    "Custom regression",
-)
 OUTLIER_METHODS = (
     "Residual 1.5 IQR",
     "Residual 3 z-score",
@@ -276,27 +264,49 @@ def _create_tutorial_session(slug: str, *, example: bool = False, edits: str = "
     return sid, "/app?" + urlencode(pairs)
 
 
-def _restore_web_session(payload: object) -> tuple[str, str]:
+def _restore_web_session(payload: object, *, independent: bool = False) -> tuple[str, str]:
     df, filename, formulas, reference, query, removed_outliers = restore_web_project(payload)
-    fields = {key: values[-1] for key, values in query.items() if values}
-    sid, _ = _create_web_session(df, filename, fields)
-    session = SESSIONS[sid]
-    session["table_formulas"] = formulas
-    session["removed_outliers"] = removed_outliers
-    workflow.restore(session, payload)
-    if isinstance(payload, dict) and payload.get("project_id"):
+    pending = {"df": df, "table_formulas": formulas, "removed_outliers": removed_outliers}
+    workflow.restore(pending, payload)
+    figures.restore(pending, payload, query)
+    if not independent and payload.get("project_id"):
         try:
-            session["project_id"] = str(uuid.UUID(str(payload["project_id"])))
+            pending["project_id"] = str(uuid.UUID(str(payload["project_id"])))
         except (ValueError, TypeError, AttributeError):
             pass
     if reference:
-        session["reference"] = reference
+        pending["reference"] = reference
+    # Do not publish a partially restored session. A broken view leaves the source accessible.
+    if workflow.key(query):
+        try:
+            workflow.view(pending, query)
+        except (ValueError, ArithmeticError, KeyError):
+            query = {**pending.get("table_views", {}).get("", {}), "analysis_id": [""],
+                     "table_error": ["This linked view needs attention. Your original measurements are available."]}
+            query.pop("figure_id", None)
+    fields = {key: values[-1] for key, values in query.items() if values}
+    sid, _ = _create_web_session(df, filename, fields)
+    session = SESSIONS[sid]
+    session.update(pending)
     query["sid"] = [sid]
     query.setdefault("workspace", ["figure"])
-    location = "/app?" + urlencode(
-        [(key, value) for key, values in query.items() for value in values]
-    )
-    return sid, location
+    return sid, figures.location(session, query)
+
+
+def _restore_response(body: bytes, *, independent: bool) -> bytes:
+    try:
+        payload = json.loads(body.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("That saved project is not valid JSON.") from exc
+    _, location = _restore_web_session(payload, independent=independent)
+    return json.dumps({"location": location}).encode("utf-8")
+
+
+def _project_snapshot(query):
+    session = SESSIONS.get(_first(query, "sid"))
+    if not session:
+        raise ValueError("The data session has expired. Open a saved project or data file again.")
+    return json.dumps(serialize_web_project(session, query), ensure_ascii=False).encode("utf-8")
 
 
 def _next_row_index(df: pd.DataFrame, removed: pd.DataFrame | None = None) -> int:
@@ -475,7 +485,6 @@ def _clean_table_query(
         "table_action",
         "new_column",
         "table_error",
-        "analysis_series",
         "selected_outlier_rows",
     ):
         cleaned.pop(key, None)
@@ -488,7 +497,7 @@ def _clean_table_query(
         "y_calc_col",
         "x_cols",
         "y_cols",
-        "analysis_y_col",
+        "analysis_y_col", "fit_source_group",
     ):
         if key in cleaned:
             cleaned[key] = [rename_map.get(value, value) for value in cleaned[key]]
@@ -497,6 +506,12 @@ def _clean_table_query(
             kind, col = key.split(":", 1)
             values = cleaned.pop(key)
             cleaned[kind + ":" + rename_map.get(col, col)] = [rename_map.get(v, v) for v in values]
+    for key in ("analysis_series", "study_series_a", "study_series_b"):
+        if chosen := _decode_series_choice(_first(query, key)):
+            column, group = chosen
+            cleaned[key] = [_encode_series_choice(rename_map.get(column, column), group)]
+    if rename_map and "series_fits" in cleaned:
+        cleaned["series_fits"] = [series_fits.encode(series_fits.parse(_first(query, "series_fits"), rename_map))]
     old_x, old_y = _first(query, "x_col"), _first(query, "y_col")
     new_x, new_y = _first(cleaned, "x_col"), _first(cleaned, "y_col")
     if old_x and old_y and (old_x, old_y) != (new_x, new_y):
@@ -509,6 +524,11 @@ def _clean_table_query(
                 cleaned[field] = [current]
     cleaned["workspace"] = ["data"]
     return cleaned
+
+
+def _has_table_data(frame: pd.DataFrame) -> bool:
+    # Blank tables have real rows and columns before the first measurement.
+    return any(column.notna().any() for _, column in frame.items())
 
 
 def _apply_table_query(
@@ -536,9 +556,7 @@ def _apply_table_query(
     session["table_formulas"] = formulas
     session["filename"] = session.get("filename") or "Untitled table"
     clean_query = _clean_table_query(query, rename_map)
-    location = "/app?" + urlencode(
-        [(key, value) for key, values in clean_query.items() for value in values]
-    )
+    location = figures.location(session, clean_query)
     return session, clean_query, location, rename_map
 
 
@@ -587,7 +605,7 @@ def _save_sheet(query: dict[str, list[str]]) -> bytes:
         if key in positions and column in df.columns
     ]
     return json.dumps({
-        "ok": True, "location": location, "renames": renames, "results": results,
+        "ok": True, "location": location, "renames": renames, "results": results, "has_data": _has_table_data(df),
         "columns": df.columns.map(str).tolist(), "numeric": numeric_columns(df), "rows": len(df),
     }).encode("utf-8")
 
@@ -598,9 +616,7 @@ def _table_error_location(
 ) -> str:
     cleaned = _clean_table_query(query, {})
     cleaned["table_error"] = [str(error)]
-    return "/app?" + urlencode(
-        [(key, value) for key, values in cleaned.items() for value in values]
-    )
+    return figures.location(SESSIONS.get(_first(cleaned, "sid")), cleaned)
 
 
 def _outlier_action_location(query: dict[str, list[str]]) -> str:
@@ -614,9 +630,7 @@ def _outlier_action_location(query: dict[str, list[str]]) -> str:
     ):
         cleaned.pop(key, None)
     cleaned["active_tab"] = ["stats"]
-    return "/app?" + urlencode(
-        [(key, value) for key, values in cleaned.items() for value in values]
-    )
+    return figures.location(SESSIONS.get(_first(cleaned, "sid")), cleaned)
 
 
 def _update_fit_exclusions(query: dict[str, list[str]], session: dict[str, Any]) -> bool:
@@ -688,7 +702,7 @@ def _checked(values: dict[str, list[str]], key: str) -> bool:
 def _int_value(values: dict[str, list[str]], key: str, fallback: int, minimum: int, maximum: int) -> int:
     try:
         value = int(float(_first(values, key, str(fallback))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         value = fallback
     return max(minimum, min(maximum, value))
 
@@ -878,6 +892,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
     encoded_analysis = _decode_series_choice(_first(query, "analysis_series"))
     if encoded_analysis is not None:
         analysis_y_col, analysis_group = encoded_analysis
+    previous_column, previous_group = analysis_y_col, analysis_group
     if analysis_y_col not in (y_col, *y_cols):
         analysis_y_col = y_col
         analysis_group = None
@@ -938,6 +953,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         series_errors=tuple((col, error) for col in y_cols
                             if (error := _first(query, "yerr_for:" + col)) in cols and error != col),
         graph_type=_choice(_first(query, "graph_type", default_spec.graph_type), GRAPH_TYPES, "Scatter"),  # type: ignore[arg-type]
+        other_fits=series_fits.parse(_first(query, "series_fits")) if "series_fits" in query else None,
         fit_model=_choice(_first(query, "fit_model", "None"), FIT_MODELS, "None"),  # type: ignore[arg-type]
         polynomial_degree=_int_value(query, "degree", default_spec.polynomial_degree, 1, 999),
         spline_boundaries=_first(query, "spline_boundaries", default_spec.spline_boundaries),
@@ -1025,6 +1041,10 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         hidden_series=tuple(query.get("hidden_series", [])),
         guides=help_graph.read_guides(_first(query, "guides")),
     )
+    if spec.other_fits is not None:
+        previous_split = _first(query, "fit_source_group", group_col) or None
+        if previous_column != analysis_y_col or previous_split != spec.group_col:
+            spec = series_fits.select(spec, analysis_y_col, None, (previous_column, previous_group, previous_split))
     if "series_visibility_present" in query:
         visible = set(query.get("visible_series", []))
         all_series = _plot_series_keys(df, spec)
@@ -1046,6 +1066,11 @@ def _settings_pairs(settings: WebSettings) -> list[tuple[str, str]]:
         ("study_series_a", settings.study_series_a),
         ("study_series_b", settings.study_series_b),
     ] + ([("paired_data", "1")] if settings.paired_data else [])
+
+
+def _draw_preview(fig, buffer: BytesIO) -> None:
+    # print_png runs constrained layout and draws once; savefig pre-draws the same scene.
+    FigureCanvasAgg(fig).print_png(buffer, pil_kwargs={"compress_level": 3})
 
 
 def _preview_spec(spec: FigureSpec, query: dict[str, list[str]]) -> FigureSpec:
@@ -1155,6 +1180,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     ]:
         if enabled:
             pairs.append((key, "1"))
+    if spec.other_fits is not None:
+        pairs.append(("series_fits", series_fits.encode(spec.other_fits)))
     if settings is not None:
         pairs.extend(_settings_pairs(settings))
     return urlencode(pairs, doseq=True)
@@ -1272,7 +1299,9 @@ def _plot_series_keys(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, ...]:
 
 
 def _series_select_options(choices: tuple[SeriesChoice, ...], current: str) -> str:
-    return "".join(
+    missing = current and not any(choice.token == current for choice in choices)
+    placeholder = '<option selected value="missing">Choose a visible series</option>' if missing else ""
+    return placeholder + "".join(
         f"<option value='{escape(choice.token, quote=True)}'{_selected(choice.token, current)}>{escape(choice.label)}</option>"
         for choice in choices
     )
@@ -1283,7 +1312,9 @@ def _current_series_token(spec: FigureSpec) -> str:
 
 
 def _selected_choice(choices: tuple[SeriesChoice, ...], token: str) -> SeriesChoice | None:
-    return next((choice for choice in choices if choice.token == token), choices[0] if choices else None)
+    if not token and choices:
+        return choices[0]
+    return next((choice for choice in choices if choice.token == token), None)
 
 
 def _fit_check_text(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, str]:
@@ -1381,9 +1412,13 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
         if spec.fit_model != "None":
             return "<p><b>Fit unavailable</b><br>Check the model domain and number of distinct points.</p>", None
         return "<p><b>Fit quality</b><br>No fitted line selected.</p>", None
-    quality = "Check residuals before interpreting the fitted trend."
+    if fit.model == "Log-log linear":
+        quality = "These scores compare measured and fitted log Y values."
+    else:
+        quality = "R² describes how closely the curve follows these points. Pearson r compares measured and fitted Y."
     html = (
-        "<p><b>Fit quality</b></p>"
+        f"<p><b>Fit quality</b> · {escape(spec.analysis_y_col or spec.y_col)}"
+        f"{' / ' + escape(spec.analysis_group) if spec.analysis_group else ''} · {len(fit.y_fit)} points</p>"
         f"<p>R<sup>2</sup> = {_fmt(fit.r_squared)} &nbsp;|&nbsp; Pearson r = {_fmt(fit.pearson_r)}</p>"
         f"<p>{escape(quality)}</p>"
     )
@@ -1470,7 +1505,8 @@ def _statistics_html(
       <div class="metric"><b>Spearman rho</b><span>{_fmt(summary.spearman_r)}</span></div>
       <div class="metric"><b>Residual RMSE</b><span>{_fmt(summary.residual_rmse)}</span></div>
     </div>
-    <p class="note">Residual spread is measured relative to the selected fit when available; otherwise a linear trend is used.</p>
+    <p class="note">Pearson measures a straight-line relationship. Spearman measures how consistently Y rises or falls as X increases. Both run from −1 to +1. A value near zero can still hide a curved pattern.</p>
+    <p class="note">Residual RMSE measures vertical gaps from the fit, or from a straight line if there is no fit. It uses the same units as Y.</p>
     <div class="stats-card" id="gradient-uncertainty-card">
       <p><b>Gradient uncertainty</b></p>
       <div class="metric-grid">{gradient_metrics}</div>
@@ -1505,22 +1541,18 @@ def _statistics_html(
     return overview, candidate_html, candidates
 
 
-def _comparison_html(
-    df: pd.DataFrame,
-    spec: FigureSpec,
-    choices: tuple[SeriesChoice, ...],
-    settings: WebSettings,
-) -> str:
+def _comparison_values(df, spec, choices, settings):
     if len(choices) < 2:
-        return "<p class='muted'>At least two visible series are needed.</p>"
+        return [], "At least two visible series are needed."
     choice_a = _selected_choice(choices, settings.study_series_a)
-    choice_b = _selected_choice(choices, settings.study_series_b)
+    choice_b = _selected_choice(choices, settings.study_series_b) if settings.study_series_b else choices[1]
     if choice_a is None or choice_b is None or choice_a.token == choice_b.token:
-        return "<p class='muted'>Choose two different visible series.</p>"
+        return [], "Choose two different visible series."
     clean_a = _clean_series(df, spec, choice_a.y_col, choice_a.group)
     clean_b = _clean_series(df, spec, choice_b.y_col, choice_b.group)
-    paired_a = paired_b = None
     if settings.paired_data:
+        if any(frame[COMBINED_ROW_LABEL_COL].duplicated().any() for frame in (clean_a, clean_b)):
+            return [], "Pairing requires a unique source row for each measurement."
         joined = clean_a[[COMBINED_ROW_LABEL_COL, COMBINED_Y_COL]].merge(
             clean_b[[COMBINED_ROW_LABEL_COL, COMBINED_Y_COL]],
             on=COMBINED_ROW_LABEL_COL,
@@ -1528,45 +1560,73 @@ def _comparison_html(
         )
         paired_a = joined[f"{COMBINED_Y_COL}_a"].to_numpy(dtype=float)
         paired_b = joined[f"{COMBINED_Y_COL}_b"].to_numpy(dtype=float)
-    result = compare_series_distributions(
-        clean_a[COMBINED_Y_COL].to_numpy(dtype=float),
-        clean_b[COMBINED_Y_COL].to_numpy(dtype=float),
-        series_a=choice_a.label,
-        series_b=choice_b.label,
-        x_a_values=clean_a[COMBINED_X_COL].to_numpy(dtype=float),
-        x_b_values=clean_b[COMBINED_X_COL].to_numpy(dtype=float),
-        paired_a_values=paired_a,
-        paired_b_values=paired_b,
-    )
-    significant = [
-        value
-        for value in (result.welch_p, result.mann_whitney_p, result.ks_p, result.residual_welch_p)
-        if value is not None and value < 0.05
-    ]
-    conclusion = (
-        "Several tests find evidence that the selected series differ."
-        if len(significant) >= 2
-        else "The tests do not consistently show a difference between the selected series."
-    )
-    paired_row = ""
-    if settings.paired_data:
-        paired_row = (
-            f"<div class='metric'><b>Matched-row p</b><span>{_fmt(result.paired_p)}</span></div>"
+        if len(joined) < 2:
+            return [], "At least two deliberately matched rows are needed. The series must share source rows."
+        result = compare_paired_t_test(paired_a, paired_b)
+        rows = [
+            ("Mean of paired differences", result.t_statistic, result.p_value,
+             "Paired t: differences are approximately normal and pairs are independent."),
+            ("Direction of change", None, result.sign_p_value,
+             "Sign test: are positive and negative differences equally likely? Ties are omitted."),
+        ]
+        if not result.difference_standard_deviation or (
+            result.t_statistic is not None and not np.isfinite(result.t_statistic)
+        ):
+            rows[0] = ("Mean of paired differences", None, None,
+                       "All differences are identical; there is no variance to estimate a t statistic.")
+        metrics = [("Matched rows", result.count), ("Mean A − B", result.mean_difference),
+                   ("SD of differences", result.difference_standard_deviation)]
+    else:
+        result = compare_series_distributions(
+            clean_a[COMBINED_Y_COL].to_numpy(dtype=float),
+            clean_b[COMBINED_Y_COL].to_numpy(dtype=float),
+            series_a=choice_a.label,
+            series_b=choice_b.label,
+            x_a_values=clean_a[COMBINED_X_COL].to_numpy(dtype=float),
+            x_b_values=clean_b[COMBINED_X_COL].to_numpy(dtype=float),
         )
+        if min(result.count_a, result.count_b) < 2:
+            return [], "Each independent series needs at least two finite measurements."
+        rows = [
+            ("Difference in means", result.welch_t_statistic, result.welch_p,
+             "Welch t: compares group means without assuming equal variance."),
+            ("Ranks", result.mann_whitney_u, result.mann_whitney_p,
+             "Mann-Whitney U: compares ranks. A positive rank effect means A tends to be larger."),
+            ("Distribution", result.ks_statistic, result.ks_p,
+             "KS D: largest gap between the two cumulative distributions. Ties can affect this test."),
+            ("Residual means", None, result.residual_welch_p,
+             "Welch comparison after a common linear trend. Exploratory: the trend is estimated from these data."),
+        ]
+        metrics = [("A observations", result.count_a), ("B observations", result.count_b),
+                   ("Mean A − B", result.mean_difference), ("Hedges’ g", result.hedges_g),
+                   ("95% CI lower", result.mean_difference_ci_low), ("95% CI upper", result.mean_difference_ci_high),
+                   ("Rank effect", result.rank_biserial), ("Residual A − B", result.residual_mean_difference)]
+    adjusted = benjamini_hochberg([row[2] for row in rows])
+    return metrics, [(*row, q) for row, q in zip(rows, adjusted)]
+
+
+def _comparison_html(df, spec, choices, settings):
+    metrics, tests = _comparison_values(df, spec, choices, settings)
+    if not metrics:
+        return f"<p class='muted'>{escape(tests)}</p>"
+    summary = "".join(f"<div class='metric'><b>{label}</b><span>{_fmt(value, 6)}</span></div>"
+                      for label, value in metrics)
+    rows = "".join(f"<tr><th scope='row'>{name}</th><td>{_fmt(stat)}</td><td>{_fmt(p)}</td><td>{_fmt(q)}</td></tr>"
+                   for name, stat, p, _, q in tests)
+    notes = "".join(f"<li>{note}</li>" for _, _, _, note, _ in tests)
+    design = "Matched observations" if settings.paired_data else "Independent observations"
     return f"""
     <div class="stats-card">
-      <p><b>{escape(choice_a.label)} versus {escape(choice_b.label)}</b></p>
-      <p>{escape(conclusion)}</p>
-      <div class="metric-grid">
-        <div class="metric"><b>Welch average p</b><span>{_fmt(result.welch_p)}</span></div>
-        <div class="metric"><b>Mann-Whitney p</b><span>{_fmt(result.mann_whitney_p)}</span></div>
-        <div class="metric"><b>KS distribution p</b><span>{_fmt(result.ks_p)}</span></div>
-        <div class="metric"><b>Trend-adjusted p</b><span>{_fmt(result.residual_welch_p)}</span></div>
-        <div class="metric"><b>Hedges' g</b><span>{_fmt(result.hedges_g)}</span></div>
-        <div class="metric"><b>Rank effect</b><span>{_fmt(result.rank_biserial)}</span></div>
-        {paired_row}
-      </div>
-      <p class="note">These tests describe the loaded data. They do not establish causation, and scientific importance depends on context.</p>
+      <p><b>{design}</b></p><div class="metric-grid">{summary}</div>
+      <div class="table-window" tabindex="0"><table>
+        <thead><tr><th scope="col">Question</th><th scope="col">Statistic</th><th scope="col">p</th><th scope="col">BH q</th></tr></thead>
+        <tbody>{rows}</tbody></table></div>
+      <details><summary>How to read these results</summary>
+        <ul>{notes}</ul>
+        <p>BH q adjusts the available p-values in this table for multiple testing. It does not cover other comparisons in the project. Related tests on the same observations are not independent confirmations.</p>
+        <a href="/tutorial/comparing-two-groups" target="_blank" rel="noopener">Which comparison fits my data?</a>
+      </details>
+      <p class="note">A − B uses the selected order. These comparisons use the visible rows, including points excluded only from a fit.</p>
     </div>
     """
 
@@ -1949,8 +2009,8 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
               <label for="file-select">
                 <span data-phone-icon="upload"></span>
                 <strong>{escape(t('Open data file'))}</strong>
-                <small>CSV, TSV, XLSX</small>
-                <input id="file-select" type="file" name="datafile" aria-label="CSV, TSV or Excel file" accept=".csv,.tsv,.tab,.xlsx" required data-analytics-event="homepage_upload">
+                <small>CSV, TSV, XLSX, .figurecheck</small>
+                <input id="file-select" type="file" name="datafile" aria-label="CSV, TSV or Excel file" accept=".csv,.tsv,.tab,.xlsx,.figurecheck" required data-analytics-event="homepage_upload">
               </label>
               <noscript><button type="submit">{escape(t('Open data file'))}</button></noscript>
             </div>
@@ -1973,7 +2033,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             <a href="/#windows">FigureCheck for Windows</a>
           </nav>
         </div>
-        <p class="build-note">FigureCheck Web {escape(build_label())}</p>
+        <p class="build-note">FigureCheck {'Offline' if os.getenv("FIGURECHECK_OFFLINE") == "1" else 'Web'} {escape(build_label())}</p>
       </section>
       <dialog class="studio-dialog" id="paste-dialog" aria-labelledby="paste-heading">
         <header><h2 id="paste-heading">Paste data</h2><button aria-label="Close" type="button" data-phone-icon="close" data-dismiss></button></header>
@@ -2085,12 +2145,17 @@ def _render_app_page(
     current_token = _current_series_token(spec)
     if choices and current_token not in {choice.token for choice in choices}:
         choice = choices[0]
-        spec = replace(spec, analysis_y_col=choice.y_col, analysis_group=choice.group)
+        if spec.other_fits is None:
+            spec = replace(spec, analysis_y_col=choice.y_col, analysis_group=choice.group)
+        else:
+            spec = series_fits.select(spec, choice.y_col, choice.group)
         current_token = choice.token
+    if spec.other_fits is None:
+        spec = series_fits.migrate(spec, ((c.y_col, c.group) for c in choices))
 
     if choices:
-        default_a = settings.study_series_a if settings.study_series_a in {choice.token for choice in choices} else choices[0].token
-        default_b = settings.study_series_b if settings.study_series_b in {choice.token for choice in choices} else choices[min(1, len(choices) - 1)].token
+        default_a = settings.study_series_a or choices[0].token
+        default_b = settings.study_series_b or choices[min(1, len(choices) - 1)].token
         settings = replace(settings, study_series_a=default_a, study_series_b=default_b)
 
     image_extension = settings.export_format.casefold()
@@ -2112,15 +2177,24 @@ def _render_app_page(
                 row for row in spec.selected_outlier_rows if row in suggested_row_set
             ),
         )
-    query_string = _query_from_spec(sid, spec, settings)
+    figure_id = figures.id_for(query)
+    query_string = _query_from_spec(sid, spec, settings) + "&" + urlencode({"figure_id": figure_id})
     if uid:
         query_string += "&" + urlencode({"analysis_id": uid})
     if row_ids:
         query_string += "&" + urlencode({"plot_rows": _pack_rows(row_ids)})
-    removed_outliers = _removed_outliers_html(session)
+    short_query = figures.compact(original_session, query_string)
+    removed_outliers = "" if refresh else _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
-    train = included_fit_rows(_clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group),
-                               spec.excluded_fit_rows)
+    selected_rows = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    train = included_fit_rows(selected_rows, spec.excluded_fit_rows)
+    has_points = bool(choices) and (
+        not selected_rows.empty or any(
+            not _clean_series(df, spec, choice.y_col, choice.group).empty
+            for choice in choices if choice.token != current_token
+        )
+    )
+    has_data = has_points or _has_table_data(sheet)
     models, simulation = study(train, spec)
     if original_session is not None and "append_calculation" not in query and "undo_calculation" not in query:
         workflow.record_fit(original_session, spec, fit, models, uid)
@@ -2215,7 +2289,7 @@ def _render_app_page(
         fig, _ = create_figure(df, preview, selected_fit=fit, comparison=models)
         buffer = BytesIO()
         try:
-            fig.savefig(buffer, format="png", dpi=preview.dpi)
+            _draw_preview(fig, buffer)
             # Verify the artists in the rendered preview, not just the requested selectors.
             plotted = list(dict.fromkeys(
                 artist._figurecheck_y_column
@@ -2228,8 +2302,9 @@ def _render_app_page(
             session["settings"] = dict(_settings_pairs(settings))
         return json.dumps({
             "png": b64encode(buffer.getvalue()).decode("ascii"),
-            "plotted": plotted,
-            "query": query_string,
+            "plotted": plotted, "has_data": has_data, "has_points": has_points and bool(plotted),
+            "query": query_string, "short_query": short_query,
+            "fit_controls": series_fits.values(spec),
             "selectors": {
                 "analysis_series": _series_select_options(choices, current_token),
                 "study_series_a": _series_select_options(choices, settings.study_series_a),
@@ -2255,14 +2330,18 @@ def _render_app_page(
         f'<button type="button" data-close-workspace-pane="figure-{number}" '
         f'aria-label="Close Figure {number} pane" title="Close pane">&#215;</button></header>'
         f'<div class="figure-surface"><img class="plot-preview" id="plot-preview-{number}" '
-        f'data-live-src="/plot?{query_string}" '
+        f'data-live-src="/plot?{short_query}" '
         f'alt="Figure preview {number}"></div></section>'
         for number in range(2, 5)
     )
 
     body = f"""
-    <form class="app-shell" id="figure-form" method="get" action="/app">
+    <form class="app-shell" id="figure-form" method="get" action="/app"
+          data-has-data="{int(has_data)}" data-has-points="{int(has_points)}">
       <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
+      <input type="hidden" name="figure_id" value="{escape(figure_id)}">
+      <input type="hidden" name="series_fits" value="{escape(series_fits.encode(spec.other_fits), quote=True)}"
+             data-fit-defaults="{escape(json.dumps(series_fits.values(series_fits.DEFAULT)), quote=True)}">
       <input type="hidden" name="analysis_id" value="{escape(uid, quote=True)}">
       <input type="hidden" name="settings_present" value="1">
       <input type="hidden" name="guides" value="{escape(help_graph.guide_value(spec.guides), quote=True)}">
@@ -2292,27 +2371,28 @@ def _render_app_page(
           <section class="control-page" data-page="data">
             <div class="data-actions">
               <a class="button" data-icon="upload" href="/app">{escape(t('Open data file'))}</a>
-              <a class="button" href="/app?{urlencode([('sid', sid), ('analysis_id', uid), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
+              <a class="button" href="/app?{urlencode([('sid', sid), ('analysis_id', uid), ('figure_id', figure_id), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
             </div>
 
             {workflow.tools(session or {}, uid)}
-            <fieldset class="control-section"><legend>X</legend>
+            <fieldset class="control-section"><legend>X <span class="axis-hint">Horizontal axis</span></legend>
               <div class="field-row"><label>{escape(t('Column'))}</label><select name="x_col">{_options(cols, spec.x_col)}</select></div>
               <div class="field-row pro-only"><label>{escape(t('Function'))}</label><select name="x_transform">{_options(list(AXIS_TRANSFORMS), spec.x_transform)}</select></div>
               <div class="field-row pro-only"><label>{escape(t('Combine with'))}</label><div class="color-line"><select name="x_calc_op">{_options(list(AXIS_OPERATIONS), spec.x_calc_op)}</select><select name="x_calc_col">{_options(cols, spec.x_calc_col or '', True)}</select></div></div>
             </fieldset>
 
-            <fieldset class="control-section"><legend>Y</legend>
+            <fieldset class="control-section"><legend>Y <span class="axis-hint">Vertical axis</span></legend>
               <div class="field-row"><label>{escape(t('Column'))}</label><select name="y_col">{_options(cols, spec.y_col)}</select></div>
               <div class="field-row pro-only"><label>{escape(t('Function'))}</label><select name="y_transform">{_options(list(AXIS_TRANSFORMS), spec.y_transform)}</select></div>
               <div class="field-row pro-only"><label>{escape(t('Combine with'))}</label><div class="color-line"><select name="y_calc_op">{_options(list(AXIS_OPERATIONS), spec.y_calc_op)}</select><select name="y_calc_col">{_options(cols, spec.y_calc_col or '', True)}</select></div></div>
               <div class="field-row"><label>{escape(t('Error bars'))}</label><select name="yerr_col">{_options(cols, spec.yerr_col or '', True)}</select></div>
+              <p class="note">Optional: for 12 ± 0.5, choose a column containing 0.5, not 12.5.</p>
               <details class="analysis-fold"{' open' if spec.xerr_col or spec.yerr_upper else ''}>
                 <summary>X and asymmetric errors</summary>
                 <div class="field-row"><label for="xerr">X error (± or −)</label><select name="xerr_col" id="xerr">{_options(cols, spec.xerr_col or '', True)}</select></div>
                 <div class="field-row"><label for="xplus">Upper X error (+)</label><select name="xerr_upper" id="xplus">{_options(cols, spec.xerr_upper or '', True)}</select></div>
                 <div class="field-row"><label for="yplus">Upper Y error (+)</label><select name="yerr_upper" id="yplus">{_options(cols, spec.yerr_upper or '', True)}</select></div>
-                <p class="note">Enter error magnitudes in plotted units, not endpoint coordinates. An upper column replaces the positive half of the matching error bar. X errors apply to all series.</p>
+                <p class="note">For unequal errors such as −0.2 and +0.4, enter 0.2 in the usual error column and 0.4 in the upper one. Use the same units as your plotted values. X errors apply to all series.</p>
               </details>
             </fieldset>
 
@@ -2362,7 +2442,7 @@ def _render_app_page(
             </fieldset>
             <fieldset class="control-section"><legend>{escape(t('Series style'))}</legend>
               <div class="field-row"><label>Data color</label><input type="color" name="data_color" value="{escape(spec.data_color, quote=True)}"></div>
-              <div class="field-row"><label>Fit color</label><input type="color" name="fit_color" value="{escape(spec.fit_color or spec.data_color, quote=True)}"></div>
+              <div class="field-row"><label>Fit color</label><input type="color" name="fit_color" data-auto-color="{int(not spec.fit_color)}" value="{escape(spec.fit_color or spec.data_color, quote=True)}"></div>
               <div class="field-row pro-only"><label>Outlier color</label><input type="color" name="outlier_color" value="{escape(spec.outlier_color, quote=True)}"></div>
               <div class="field-row"><label>Excluded point color</label><input type="color" name="excluded_fit_color" value="{escape(spec.excluded_fit_color, quote=True)}"></div>
             </fieldset>
@@ -2377,11 +2457,12 @@ def _render_app_page(
           </section>
 
           <section class="control-page" data-page="fit">
-            <div class="field-row"><label>{escape(t('Series'))}</label><select name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
-            <div class="field-row"><label>{escape(t('Fit model'))}</label><select name="fit_model">{_options(list(FIT_MODELS), spec.fit_model)}</select></div>
+            <div class="field-row"><label for="fit-series">{escape(t('Series'))}</label><select id="fit-series" name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
+            <div class="field-row"><label for="active-model">{escape(t('Fit model'))}</label><select id="active-model" name="fit_model" aria-describedby="fit-purpose">{_options(list(FIT_MODELS), spec.fit_model)}</select></div>
+            <p class="note" id="fit-purpose"></p>
             <a id="fit-guide" target="_blank" rel="noopener noreferrer" href="/tutorial/choosing-a-curve-fit#watch">Watch: Choose a fit</a>
             <div class="fit-complexity" data-fit-complexity data-polynomial-label="{escape(t('Polynomial degree'), quote=True)}" data-fourier-label="{escape(t('Terms'), quote=True)}"{' hidden' if spec.fit_model not in {'Polynomial', 'Fourier'} else ''}><div class="field-row"><label data-fit-complexity-label>{escape(t('Terms') if spec.fit_model == 'Fourier' else t('Polynomial degree'))}</label><input type="number" name="degree" value="{spec.polynomial_degree}" min="1" max="999"></div>
-            <p class="note">Above 6 is available, but not recommended unless the data strongly justifies it.</p></div>
+            <p class="note" data-high-degree{' hidden' if spec.polynomial_degree <= 6 else ''}>Above 6 is not recommended unless your data supports the extra bends. Compare prediction errors first.</p></div>
             <div class="fit-model-options" data-spline-options{' hidden' if spec.fit_model != 'Cubic spline' else ''}>
               <div class="field-row"><label>Spline region boundaries</label><input type="text" name="spline_boundaries" value="{escape(spec.spline_boundaries, quote=True)}" placeholder="Example: 0, 5, 10, 20"></div>
               <p class="note">Enter ordered X values to balance short and long regions. The first and last values set the fitted span. Leave blank for automatic regions.</p>
@@ -2407,14 +2488,14 @@ def _render_app_page(
             {research.model_tools(spec, model_table)}
             <div data-part="regression">{regression}</div>
             <div class="fit-diagnostics">
-              <p class="note">The machine-learning fit check estimates whether a polynomial or Fourier fit is underfitting or overfitting the selected data.</p>
+              <p class="note">The fit check estimates whether this curve misses the trend or follows noise. It is a warning, not a verdict.</p>
               <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>
             </div>
           </section>
 
           <section class="control-page" data-page="stats">
             <fieldset class="control-section"><legend>{escape(t('Analysis setup'))}</legend>
-              <div class="field-row"><label>{escape(t('Series to inspect'))}</label><select name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
+              <div class="field-row"><label for="stats-series">{escape(t('Series to inspect'))}</label><select id="stats-series" name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
               <div class="field-row pro-only"><label>{escape(t('Trend for residuals'))}</label><select name="stats_trend">{_options(['Linear trend', 'Selected fit model'], settings.stats_trend)}</select></div>
               <p class="note">Only series currently visible on the graph are available.</p>
             </fieldset>
@@ -2426,6 +2507,7 @@ def _render_app_page(
             <div class="stats-subpage active" data-stats-page="overview">
               <details class="analysis-fold pro-only"{' open' if spec.simulate_measurements else ''}>
                 <summary>Monte Carlo uncertainty</summary>
+                <p class="note">How much might the slope change if you took the measurements again? Use standard uncertainties (1σ) in the same units as your data.</p>
                 {research.toggle("simulate_measurements", "Propagate errors through a straight-line fit", spec.simulate_measurements)}
                 <div data-part="simulation">{simulated}</div>
               </details>
@@ -2472,9 +2554,9 @@ def _render_app_page(
           <section class="control-page" data-page="review"><h2>{escape(t('Figure reviewer'))}</h2><div class="review-card"><ul class="review-list" data-part="review">{findings_html}</ul></div></section>
 
           <section class="control-page" data-page="export">
-            <a class="button primary" href="/download?{query_string}" download="{escape(figure_download_name, quote=True)}" data-download-link data-download-name="{escape(figure_download_name, quote=True)}">{escape(t('Export figure'))} {escape(settings.export_format)}</a>
-            <a class="button" href="/code?{query_string}" download="{escape(code_download_name, quote=True)}" data-download-link data-download-name="{escape(code_download_name, quote=True)}">{escape(t('Export Python code'))}</a>
-            <a class="button pro-only" href="/stats.csv?{query_string}" download="{escape(stats_download_name, quote=True)}" data-download-link data-download-name="{escape(stats_download_name, quote=True)}">{escape(t('Export stat data'))}</a>
+            <a class="button primary" href="/download?{short_query}" download="{escape(figure_download_name, quote=True)}" data-download-link data-download-name="{escape(figure_download_name, quote=True)}">{escape(t('Export figure'))} {escape(settings.export_format)}</a>
+            <a class="button" href="/code?{short_query}" download="{escape(code_download_name, quote=True)}" data-download-link data-download-name="{escape(code_download_name, quote=True)}">{escape(t('Export Python code'))}</a>
+            <a class="button pro-only" href="/stats.csv?{short_query}" download="{escape(stats_download_name, quote=True)}" data-download-link data-download-name="{escape(stats_download_name, quote=True)}">{escape(t('Export stat data'))}</a>
             <p class="note" id="download-status" role="status">Downloads are saved by your browser.</p>
           </section>
 
@@ -2512,6 +2594,7 @@ def _render_app_page(
             <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
           </div>
           <span class="workspace-toolbar-spacer"></span>
+          {figures.toolbar(original_session, query)}
           <button class="workspace-add-pane" id="workspace-add-pane" type="button" title="{escape(t('Add pane'))}">{escape(t('Add pane'))}</button>
         </nav>
         <div class="phone-plot-tools" role="toolbar" aria-label="Figure view">
@@ -2522,7 +2605,7 @@ def _render_app_page(
           <button type="button" data-phone-icon="more" data-plot-menu aria-label="Figure options" aria-haspopup="menu" title="Figure options"></button>
         </div>
         <div class="workspace-pane-grid" id="workspace-pane-grid">
-          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" data-live-src="/plot?{query_string}" alt="Figure preview"></div></section>
+          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" data-live-src="/plot?{short_query}" alt="Figure preview"></div></section>
           {extra_figure_panes}
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{workflow.table_html(sheet, session["analysis_note"]) if uid and session else _data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
@@ -2539,7 +2622,7 @@ def _render_app_page(
             <div class="workspace-pane-choices">
               <button type="button" data-add-workspace-pane="figure"><strong>{escape(t('Figure'))}</strong><span>Graph preview and point selection</span></button>
               <button type="button" data-add-workspace-pane="data"><strong>{escape(t('Data table'))}</strong><span>Spreadsheet values and formulas</span></button>
-              <button type="button" data-add-workspace-pane="chat"><strong>Chat</strong><span>Keep help or Agent Mode beside your work</span></button>
+              <button type="button" data-add-workspace-pane="chat"><strong>Chat</strong><span>Keep help and reviewed AI suggestions beside your work</span></button>
               <button class="pro-only" type="button" data-add-workspace-pane="reference"><strong>{escape(t('Reference'))}</strong><span>Uploaded reference graph</span></button>
               <button class="pro-only" type="button" data-add-workspace-pane="results"><strong>{escape(t('Results'))}</strong><span>Advanced comparison results</span></button>
             </div>
@@ -2550,6 +2633,7 @@ def _render_app_page(
           <button type="button" role="menuitem" data-figure-action="freeze">Freeze current figure</button>
           <button type="button" role="menuitem" data-figure-action="revert">Revert settings to frozen figure</button>
           <button type="button" role="menuitem" data-figure-action="follow">Unfreeze and show current settings</button>
+          <button type="button" role="menuitem" data-figures>Project figures</button>
           <button type="button" role="menuitem" data-help-chat>Help chat</button>
           <span id="figure-context-status" role="status"></span>
         </div>
@@ -2562,6 +2646,7 @@ def _render_app_page(
         <button type="button" class="pro-only" data-phone-view="results" data-phone-icon="results">{escape(t('Results'))}</button>
       </nav>
     </form>
+    {figures.DIALOG}
     {workflow.dialogs(sheet, spec, _first(query, 'practice_operation'))}
     <dialog class="studio-dialog" id="reading" aria-labelledby="reading-heading">
       <header><h2 id="reading-heading">Inspect figure</h2><button data-dismiss type="button" data-phone-icon="close" aria-label="Close"></button></header>
@@ -2647,6 +2732,17 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
     writer.writerow(["Workspace mode", settings.workspace_mode])
     research.write_regression(writer, fit)
     research.write_study(writer, *study(clean, spec))
+    choices = _series_choices(df, spec)
+    metrics, tests = _comparison_values(df, spec, choices, settings)
+    if metrics:
+        writer.writerow([])
+        writer.writerow(["Two series", "Matched rows" if settings.paired_data else "Independent observations"])
+        writer.writerow(["A", _selected_choice(choices, settings.study_series_a).label])
+        second = _selected_choice(choices, settings.study_series_b) if settings.study_series_b else choices[1]
+        writer.writerow(["B", second.label])
+        writer.writerows(metrics)
+        writer.writerow(["Question", "Statistic", "p", "BH q", "Method"])
+        writer.writerows((label, stat, p, q, note) for label, stat, p, note, q in tests)
     if fit and fit.report and fit.report.cooks:
         writer.writerow(["X", "Y", "Cook's distance"])
         writer.writerows(zip(fit.x_sorted, clean[COMBINED_Y_COL], fit.report.cooks))
@@ -2690,7 +2786,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         try:
             parsed = urlparse(self.path)
-            query = parse_qs(parsed.query, keep_blank_values=True)
+            query = figures.expand(SESSIONS, parse_qs(parsed.query, keep_blank_values=True))
             if parsed.path.startswith(MEDIA_PATH):
                 self._send_lesson(parsed.path)
             elif parsed.path == "/plot":
@@ -2801,10 +2897,11 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path == help_chat.PATH:
-            status, payload = help_chat.respond(
-                self.rfile, self.headers.get("Content-Length", "0"),
+        if parsed.path in ai_access.PATHS:
+            status, payload = ai_access.endpoint(
+                parsed.path, self.rfile, self.headers.get("Content-Length", "0"),
                 self.headers.get("Content-Type", ""), self.headers.get("Sec-Fetch-Site", ""),
+                self.headers.get("Authorization", ""),
                 sessions=SESSIONS, read_table=_read_table_bytes, create_session=_create_web_session,
             )
             self._send_bytes(payload, "application/json; charset=utf-8", status=status)
@@ -2813,7 +2910,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             content_length = int(self.headers.get("Content-Length", "0"))
             request_limit = (
                 _max_project_bytes()
-                if parsed.path == "/project/restore"
+                if parsed.path in {"/project/restore", "/project/import"}
                 else _max_upload_bytes()
             )
             if content_length > request_limit:
@@ -2850,12 +2947,15 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_remove(body)
             elif parsed.path == "/restore-outliers":
                 self._handle_restore_outliers(body)
-            elif parsed.path == "/project/restore":
-                self._handle_project_restore(body)
+            elif parsed.path in {"/project/restore", "/project/import"}:
+                self._send_bytes(_restore_response(body, independent=parsed.path == "/project/import"), "application/json")
+            elif parsed.path == "/project/snapshot":
+                query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+                self._send_bytes(_project_snapshot(query), "application/json")
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            if parsed.path in {"/project/restore", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
+            if parsed.path in {"/project/restore", "/project/import", "/project/snapshot", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
                 self._send_bytes(
                     json.dumps({"error": _friendly_error(exc)}).encode("utf-8"),
                     "application/json; charset=utf-8",
@@ -2883,17 +2983,6 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1",
                                                edits=_first(fields, "example_y"), inputs=_first(fields, "measurements"))
         self._redirect(location)
-
-    def _handle_project_restore(self, body: bytes) -> None:
-        try:
-            payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("That saved project is not valid JSON.") from exc
-        _, location = _restore_web_session(payload)
-        self._send_bytes(
-            json.dumps({"location": location}).encode("utf-8"),
-            "application/json; charset=utf-8",
-        )
 
     def _handle_table(self, body: bytes) -> None:
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
@@ -3000,8 +3089,13 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         save_options: dict[str, Any] = {"format": matplotlib_format, "dpi": render_spec.dpi}
         if matplotlib_format == "jpeg":
             save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
-        fig.savefig(buffer, **save_options)
-        fig.clear()
+        try:
+            if download:
+                fig.savefig(buffer, **save_options)
+            else:
+                _draw_preview(fig, buffer)
+        finally:
+            fig.clear()
         mime = {
             "png": "image/png",
             "jpeg": "image/jpeg",
@@ -3022,14 +3116,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
         self._send_bytes(payload, "text/csv; charset=utf-8", f"figurecheck-v{WEB_VERSION}-statistics.csv")
 
     def _handle_project_json(self, query: dict[str, list[str]]) -> None:
-        session = SESSIONS.get(_first(query, "sid"))
-        if session is None:
-            raise ValueError("The data session has expired. Open a saved project or data file again.")
-        payload = serialize_web_project(session, query)
-        self._send_bytes(
-            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            "application/json; charset=utf-8",
-        )
+        self._send_bytes(_project_snapshot(query), "application/json; charset=utf-8")
 
     def _handle_reference_image(self, query: dict[str, list[str]]) -> None:
         session = SESSIONS.get(_first(query, "sid"))

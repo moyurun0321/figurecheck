@@ -29,12 +29,14 @@ from figurecheck.web.app import (
     _parse_multipart,
     _plot_rows,
     _preview_spec,
+    _draw_preview,
     _refresh_figure,
     _read_table_bytes,
     _remove_outlier_rows,
     _render_app_page,
     _render_upload_page,
-    _restore_web_session,
+    _restore_response,
+    _project_snapshot,
     _restore_outlier_rows,
     _save_sheet,
     _settings_from_query,
@@ -44,10 +46,9 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
-from figurecheck.web import help_chat, home, releases, transparency, feedback, workflow
+from figurecheck.web import ai_access, home, releases, transparency, feedback, workflow, figures
 from figurecheck.web.lessons import MEDIA_PATH, media_response
 from figurecheck.web.labs import LABS, PRACTICE, calculate_lab, lab_csv
-from figurecheck.web.projects import serialize_web_project
 from figurecheck.web.science_guides import (
     render_about_page,
     render_science_guide,
@@ -154,7 +155,7 @@ def _session_spec(query: dict[str, list[str]]):
 
 def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     path = environ.get("PATH_INFO", "/")
-    query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+    query = figures.expand(SESSIONS, parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True))
 
     if path.startswith("/static/glass/"):
         asset = load_glass_asset(path.removeprefix("/static/glass/"))
@@ -193,14 +194,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
         )
 
     if path == "/project.json":
-        session = SESSIONS.get(_first(query, "sid"))
-        if session is None:
-            raise ValueError("The data session has expired. Open a saved project or data file again.")
-        payload = json.dumps(
-            serialize_web_project(session, query),
-            ensure_ascii=False,
-        ).encode("utf-8")
-        return _response(start_response, payload, "application/json; charset=utf-8")
+        return _response(start_response, _project_snapshot(query), "application/json; charset=utf-8")
 
     if path == "/release.json":
         return _response(start_response, releases.release_info(), "application/json; charset=utf-8")
@@ -329,7 +323,10 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
         if matplotlib_format == "jpeg":
             save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
         try:
-            fig.savefig(buffer, **save_options)
+            if path == "/download":
+                fig.savefig(buffer, **save_options)
+            else:
+                _draw_preview(fig, buffer)
         finally:
             plt.close(fig)
         mime = {
@@ -394,16 +391,17 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
 
 def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     path = environ.get("PATH_INFO", "/")
-    if path == help_chat.PATH:
-        status, payload = help_chat.respond(
-            environ["wsgi.input"], environ.get("CONTENT_LENGTH", "0"),
+    if path in ai_access.PATHS:
+        status, payload = ai_access.endpoint(
+            path, environ["wsgi.input"], environ.get("CONTENT_LENGTH", "0"),
             environ.get("CONTENT_TYPE", ""), environ.get("HTTP_SEC_FETCH_SITE", ""),
+            environ.get("HTTP_AUTHORIZATION", ""),
             sessions=SESSIONS, read_table=_read_table_bytes, create_session=_create_web_session,
         )
         return _response(start_response, payload, "application/json; charset=utf-8", status=status)
     body = _request_body(
         environ,
-        _max_project_bytes() if path == "/project/restore" else None,
+        _max_project_bytes() if path in {"/project/restore", "/project/import"} else None,
     )
 
     if path == "/analysis":
@@ -440,14 +438,12 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
                                                edits=_first(fields, "example_y"), inputs=_first(fields, "measurements"))
         return _redirect(start_response, location)
 
-    if path == "/project/restore":
-        try:
-            payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("That saved project is not valid JSON.") from exc
-        _, location = _restore_web_session(payload)
-        response = json.dumps({"location": location}).encode("utf-8")
+    if path in {"/project/restore", "/project/import"}:
+        response = _restore_response(body, independent=path == "/project/import")
         return _response(start_response, response, "application/json; charset=utf-8")
+    if path == "/project/snapshot":
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        return _response(start_response, _project_snapshot(query), "application/json; charset=utf-8")
 
     if path == "/table":
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
@@ -553,7 +549,7 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
                 "text/plain; charset=utf-8",
                 status=HTTPStatus.BAD_REQUEST,
             )
-        if method == "POST" and path in {"/project/restore", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
+        if method == "POST" and path in {"/project/restore", "/project/import", "/project/snapshot", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
             payload = json.dumps({"error": _friendly_error(exc)}).encode("utf-8")
             return _response(
                 start_response,

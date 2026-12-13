@@ -7,7 +7,7 @@ const { helpAnswer, lessonLink } = await import('data:text/javascript;base64,' +
   Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 
 const assistant = await build({ entryPoints: ['src/assistant.ts'], bundle: true, write: false, format: 'esm' });
-const { route, pastedFile, conversation, askAssistant, replyText, conversationText } = await import('data:text/javascript;base64,' +
+const { route, pastedFile, conversation, askAssistant, replyText, conversationText, readOnlyQuestion, workspaceIntent } = await import('data:text/javascript;base64,' +
   Buffer.from(assistant.outputFiles[0].contents).toString('base64'));
 
 test('copy includes results and citations, not workspace links or internal settings', () => {
@@ -87,11 +87,12 @@ test('agent respects opt-out and stale revisions, and only applies the graph edi
     assert.equal(payload.state, 'x_col=Time');
     return Response.json({answer: 'Results', agent});
   });
-  const ask = share => askAssistant('luna', 'Check it', [], {}, null, share, 'current', 'agent',
+  const ask = (share, prompt='Apply a straight line fit') => askAssistant('luna', prompt, [], {}, null, share, 'current', 'agent',
     new AbortController().signal,undefined,undefined,async () => true);
   assert.match((await ask(false)).answer, /Use current table/);
   assert.equal(requests.mock.callCount(), 0);
-  assert.equal((await ask(true)).agent.cells.B3, '94');
+  assert.equal((await ask(true, 'Check it')).agent.cells, undefined);
+  assert.equal((await ask(true, 'Correct B3 to 94 please')).agent.cells.B3, '94');
   assert.equal(applied.length, 0);
   agent = {steps: [], edits: {fit_model: 'Linear'}};
   stamp = '2:2';
@@ -135,6 +136,8 @@ test('clarifications stay in the active chat instead of matching generic tutoria
     assert.equal(route(question, helpAnswer(question), null, first), 'plot', question);
   }
   assert.equal(route('Why that fit?', helpAnswer('Why that fit?'), null, first), 'ask');
+  const connection='What about the lost connection?';
+  assert.equal(workspaceIntent(connection,route(connection,{},null,first),true,null),'ask');
   const research = {intent: 'research', reply: {generated: true, sources: [{title: 'Study'}]}};
   assert.equal(route('What about at higher temperatures?', {}, null, research), 'research');
   assert.equal(route('What about my data?', {}, null, research), 'ask');
@@ -255,4 +258,78 @@ test('approval is explicit, single use and tied to the reviewed workspace', asyn
     assert.ok((await ask(async()=>true)).applied);
     assert.deepEqual(applied.splice(0),[edits]);
   }
+});
+
+test('questions do not edit plots; only a request to act can produce a change', () => {
+  for (const question of ['Analyze my data','Compare these fits','Check my table','Is this a good fit?',
+      'Calculate the slope of this line', 'Review this image', 'Explain without making changes']) {
+    assert.equal(readOnlyQuestion(question),true,question);
+    assert.equal(route(question,helpAnswer(question),{}),'ask',question);
+  }
+  assert.equal(readOnlyQuestion('Compare fits and apply the best'),false);
+  assert.equal(workspaceIntent('Add a linear fit','plot',true,null),'agent');
+  assert.equal(workspaceIntent('Change title to Light','plot',true,null),'plot');
+  assert.equal(workspaceIntent('How do I show residuals?','local',true,null),'local');
+});
+
+test('offline/local changes do not leak into requests without table consent', () => {
+  const turns = [
+    {question:'Explain fit',reply:{answer:'A line'}},
+    {question:'Set B12 to 4321', reply:{answer:'Applied'}},
+    {question:'Analyze the photo', tableContext:true, reply:{answer:'Reading: 46'}},
+    {question:'What was my slope?',reply:{answer:'Slope',outcome:'22.3',agent:{steps:[]}}},
+    {question:'How do I export?',reply:{answer:'Export tab'}},
+  ];
+  assert.deepEqual(conversation(turns,false).map(t=>t.question),['Explain fit','How do I export?']);
+  assert.equal(conversation(turns,false,true).length,5);
+  assert.equal(conversation(turns,true,true).length,0);
+});
+
+test('specific edits and row previews stay local, can be cancelled and cannot silently invent blanks', async t => {
+  const src = await build({entryPoints:['src/projectActions.ts'],bundle:true,write:false,format:'esm'});
+  const {typedCell,typedRows,appendIntent,newFigureIntent,readingLines}=await import('data:text/javascript;base64,'+
+    Buffer.from(src.outputFiles[0].contents).toString('base64'));
+  assert.deepEqual(typedRows('append rows (1, 2), (3e-2, -4)').rows,[[1,2],[.03,-4]]);
+  for (const command of ['append row (1, ,2)','add rows (1, 2) (3)','add points (1, =SUM(A2))','append row 1,2e340'])
+    assert.equal(typedRows(command),null);
+  assert.deepEqual(typedCell('please set cell C13 to -4.6'), {C13:'-4.6'});
+  for (const command of ['set B1 to =1+2','update B1 to NaN','set B1 to 9007199254740993'])
+    assert.equal(typedCell(command),null);
+  assert.equal(appendIntent('Transcribe this into my current table'),true);
+  assert.equal(newFigureIntent('Add a second figure'),true);
+  assert.equal(newFigureIntent('Change this without creating a new chart'),false);
+  const lines=readingLines({headers:['A','B'],rows:[[1,3]],source:'chart'},9);
+  assert.match(lines[0][1],/Approximate/);
+  assert.deepEqual(lines.at(-1),['Row 9','1 · 3']);
+  const old = globalThis.window;
+  t.after(()=>{if (old === undefined)delete globalThis.window;else globalThis.window=old;});
+  const applied = [];
+  globalThis.window={figurecheckPlot:{prepare:async()=>({stamp:'initial'}),stamp:()=>'initial'},
+    figurecheckCells:{
+      commit:async change=>{applied.push(change);return 'receipt';},
+      preview:change=>[{address:'C13',before:'3',after:change.C13}],
+      undo:async id=>{assert.equal(id,'receipt');applied.pop();},
+    }};
+  t.mock.method(globalThis,'fetch',()=>assert.fail('local cell edits must not use an online service'));
+  const edit = ok=>askAssistant('luna','Set C13 to 42',[],{},null,false,'mine','plot',new AbortController().signal,
+    undefined,undefined,async review=>{assert.deepEqual(review.changes,[['C13','3 → 42']]);return ok;});
+  assert.ok(!(await edit(false)).applied);
+  assert.equal(applied.length,0);
+  const result = await edit(true);
+  assert.equal(applied.length,1);
+  await askAssistant('luna','Undo',[{reply:result}],{},null,false,'mine','undo',new AbortController().signal,
+    undefined,undefined,async()=>true);
+  assert.equal(applied.length,0);
+});
+
+test('first-time users can find project, analysis and connection controls offline',()=>{
+  for (const [question,expected] of [
+    ['How do I add a second figure?',/New figure starts/],
+    ['Can I make another plot?',/Duplicate current/],
+    ['How do I fit different series separately?',/Switch Series/],
+    ['Why weight the points?',/Ordinary/],
+    ['How do I show errors on X and Y using Monte Carlo?',/Monte Carlo/],
+    ['Where do I add rows?',/empty row/],
+    ['Where do I get a pairing code?',/one-time code/]
+  ]) assert.match(helpAnswer(question).answer,expected,question);
 });

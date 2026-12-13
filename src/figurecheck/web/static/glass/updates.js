@@ -33,6 +33,65 @@
     };
     banner.hidden = false;
   }
+  if (document.body.hasAttribute('data-offline')) {
+    const manual = document.getElementById('offline-update');
+    const auto = document.getElementById('offline-update-auto');
+    const status = document.getElementById('offline-update-status');
+    if (!manual || !auto || !status) return;
+    const pref = 'figurecheck-offline-check-daily';
+    const last = 'figurecheck-offline-last-check';
+    const download = 'https://figurecheck.app/#offline';
+    function enabled() {
+      try { return localStorage.getItem(pref) === 'yes'; } catch { return false; }
+    }
+    async function checkOffline(userClick) {
+      if (manual.disabled || document.hidden) return;
+      if (!userClick) {
+        if (!enabled()) return;
+        try { if (Date.now() - Number(localStorage.getItem(last) || 0) < 86400000) return; }
+        catch { return; }
+      }
+      manual.disabled = true;
+      status.textContent = 'Checking for offline updates...';
+      try { localStorage.setItem(last, String(Date.now())); } catch { /* Manual checks still work. */ }
+      try {
+        const response = await fetch('/offline/update', {method:'POST', credentials:'omit',
+          headers:{'X-FigureCheck':'check-version'}});
+        if (!response.ok) throw Error();
+        const {version} = await response.json();
+        const installed = script.dataset.web;
+        if (version === null) {
+          status.textContent = 'Installed: v' + installed + '. No public offline version is listed yet.';
+        } else if (!valid(version)) throw Error();
+        else if (newer(version,installed)) {
+          const note = 'FigureCheck Offline v' + version + ' is available.';
+          const link = document.createElement('a');
+          link.href = download;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = 'View update';
+          status.replaceChildren(note + ' ',link);
+          if (userClick || !document.getElementById('save-manager')?.hidden) return;
+          banner.querySelector('span').textContent = note;
+          banner.querySelector('a').replaceWith(link.cloneNode(true));
+          banner.querySelector('button').onclick = () => { banner.hidden = true; };
+          banner.hidden = false;
+        } else status.textContent = 'Installed: v' + installed + '. No newer offline update is available.';
+      } catch { status.textContent = 'Could not check for updates. You can keep working offline.'; }
+      finally { manual.disabled = false; }
+    }
+    auto.checked = enabled();
+    manual.addEventListener('click', () => checkOffline(true));
+    auto.addEventListener('change', () => {
+      try { localStorage.setItem(pref,auto.checked ? 'yes' : 'no'); }
+      catch { auto.checked = false; status.textContent = 'Use Check online for updates in this browser.'; return; }
+      if (auto.checked) checkOffline(false);
+    });
+    checkOffline(false);
+    document.addEventListener('visibilitychange', () => checkOffline(false));
+    setInterval(() => checkOffline(false), 3600000);
+    return;
+  }
   let lastCheck = 0;
   async function check() {
     if (document.hidden || !banner.hidden || Date.now()-lastCheck < 900000) return;

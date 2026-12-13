@@ -748,8 +748,9 @@ def compare_paired_t_test(
     p_value = None
     sign_p_value = None
     nonzero = differences[differences != 0]
-    if np.isclose(difference_standard_deviation, 0.0, atol=1e-12):
-        if np.isclose(mean_difference, 0.0, atol=1e-12):
+    # An absolute tolerance would change the result after a change of units.
+    if difference_standard_deviation <= 8 * np.finfo(float).eps * abs(mean_difference) or np.ptp(differences) == 0.0:
+        if mean_difference == 0.0:
             t_statistic = 0.0
             p_value = 1.0
         else:

@@ -12,8 +12,10 @@ def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
         "home.css": "text/css; charset=utf-8",
         "home.js": "text/javascript; charset=utf-8",
         "workbench.js": "text/javascript; charset=utf-8",
+        "series-fits.js": "text/javascript; charset=utf-8",
         "regression.js": "text/javascript; charset=utf-8",
         "workflow.js": "text/javascript; charset=utf-8",
+        "figures.js": "text/javascript; charset=utf-8",
         "learning.css": "text/css; charset=utf-8",
         "learning.js": "text/javascript; charset=utf-8",
         "studio.css": "text/css; charset=utf-8",
@@ -108,7 +110,7 @@ html[data-theme="dark"] .brand-mark { background: #eef6ff; }
 .brand-row .version-badge { grid-area: 1 / 2; }
 .brand-row .brand-spacer { display: none; }
 .brand-row .autosave-state { grid-area: 2 / 1 / 3 / 4; display: block; padding-left: 33px; }
-.brand-row #saves-button { grid-area: 1 / 4 / 3 / 5; padding: 4px 10px; font-size: 13px; }
+.brand-row #saves-button { grid-area: 1 / 4 / 3 / 5; padding: 4px 10px; font-size: 13px; white-space:nowrap; }
 .brand-row .icon-button { grid-row: 1 / 3; }
 .brand-row .tutorial-guide-button { grid-area: 2 / 1 / 3 / 4; justify-self: start; font-size: 12px; min-height: 28px; }
 .brand-row .icon-button, .brand-row button.toolbar-button:not(.tutorial-guide-button) { min-height: 36px; height: 36px; }

@@ -24,18 +24,20 @@ def controls(spec):
               <button type="button" data-reg-preset="logistic">Logistic</button>
             </div>
             <div data-parameters></div>
-            <p class="note" data-reg-note>Use * to multiply. Blank bounds are unlimited. Fix holds a coefficient at its starting value.</p>
+            <p class="note" data-reg-note>Try a preset or use * to multiply. Start is a first guess. Leave Min and Max blank for no limits. Fix keeps a number constant.</p>
           </div>
-          <div data-weights{'' if weightable else ' hidden'}>
-            <div class="field-row"><label for="reg-method">Estimation</label>
+          <details class="analysis-fold" data-weights{'' if weightable else ' hidden'}{' open' if spec.regression_method != 'Ordinary' else ''}>
+            <summary>How to weight points</summary>
+            <p class="note">By default each point counts equally. If some measurements are more precise, give them more weight using their uncertainties.</p>
+            <div class="field-row"><label for="reg-method">Method</label>
             <select id="reg-method" name="regression_method">
               <option value="Ordinary">Ordinary least squares</option>
               <option value="Weighted"{' selected' if spec.regression_method == 'Weighted' else ''}>Weighted by Y uncertainty</option>
               <option value="Orthogonal"{' selected' if spec.regression_method == 'Orthogonal' else ''}>Orthogonal (linear, X + Y)</option>
             </select></div>
-            <p class="note" data-weight-note{' hidden' if spec.regression_method != 'Weighted' else ''}>Uses the Y error column as absolute 1σ in plotted units. Weight = 1/σ².</p>
-            <p class="note" data-ortho-note hidden>Linear only. Uses independent symmetric 1σ errors on both axes. Residuals on the plot are vertical.</p>
-          </div>
+            <p class="note" data-weight-note{' hidden' if spec.regression_method != 'Weighted' else ''}>Use the Y error column for the standard uncertainty (1σ) in plotted units. Smaller errors count more: weight = 1/σ².</p>
+            <p class="note" data-ortho-note hidden>For a straight line when both X and Y have independent, symmetric standard uncertainties (1σ). Residuals on the plot are vertical.</p>
+          </details>
         </section>"""
 
 
@@ -53,6 +55,20 @@ def coefficient_rows(report: RegressionReport):
 def metrics(report):
     return [("Residual df", report.dof), ("Training RMSE", report.rmse), ("Residual SD", report.residual_sd),
             ("Reduced χ²", report.reduced_chi2), ("AICc", report.aicc), ("BIC", report.bic)]
+
+
+def interpretation(fit):
+    if fit.model == "Linear":
+        slope, intercept = fit.params
+        direction = "rises" if slope > 0 else "falls"
+        trend = (f"Y {direction} by {number(abs(slope), 4)} for each extra unit of X."
+                 if slope else "Y stays constant as X changes.")
+        return (f"{trend} The line predicts Y = {number(intercept, 4)} at X = 0."
+                + (" This is outside your measured range." if not min(fit.x_sorted) <= 0 <= max(fit.x_sorted) else ""))
+    if fit.report and fit.report.rmse is not None:
+        return (f"On these points, the size of the vertical errors (RMSE) is {number(fit.report.rmse, 4)} "
+                "in Y units. Check the residuals for a pattern.")
+    return "Check the vertical gaps between the measurements and the curve."
 
 
 def results(fit):
@@ -78,18 +94,22 @@ def results(fit):
     error = "known independent Gaussian errors" if r.reduced_chi2 is not None else "independent Gaussian errors with constant variance"
     iterations = f" · {r.evaluations} function evaluations" if r.evaluations else ""
     return f"""<section class="regression-results">
-        <h3>Regression results</h3><p class="note">{escape(r.method)} · {escape(r.stop)}{iterations}</p>
-        {warning}<div class="table-window" tabindex="0">
+        {warning}
+        <p class="fit-reading">{interpretation(fit)}</p>
+        <details class="coefficient-report"><summary>Regression results</summary>
+        <p class="note">{escape(r.method)} · {escape(r.stop)}{iterations}</p>
+        <div class="table-window" tabindex="0">
         <table aria-label="Parameter estimates"><thead><tr><th>Term</th><th>Estimate</th><th>SE</th><th>95% CI</th></tr></thead>
         <tbody>{rows}</tbody></table></div>
         <dl>{summary}</dl>{covariance}
         <details><summary>How to interpret these values</summary>
-        <p>SE is the standard error of a coefficient. Confidence intervals (CI) use a {method} and assume {error}.</p>
+        <p>A coefficient is a number in the equation. Its standard error (SE) measures how precisely it was estimated. The 95% confidence interval (CI) shows values consistent with the data under a {method}, assuming {error}.</p>
+        <p>Training RMSE is the typical vertical error on the points used for fitting, in Y units. A low value alone does not show that the model will predict new values well.</p>
         <p>Residual df is the number of observations minus the free coefficients.
         Compare AICc and BIC only for fits to the same response, rows and error model. Lower values indicate a better trade-off between fit and complexity.</p>
         <p>Design rank {r.rank} of {len(r.free)} · Scaled condition number {number(r.condition, 4)}.
         A large value can indicate nearly redundant coefficients. Convergence does not prove that this is the best solution.</p>
-        </details></section>"""
+        </details></details></section>"""
 
 
 def write_regression(writer, fit):
@@ -125,16 +145,18 @@ def model_tools(spec, table):
         <summary>Interval bands</summary>
         {toggle("confidence_band", "95% confidence band for the mean", spec.confidence_band)}
         {toggle("prediction_band", "95% prediction band for an observation", spec.prediction_band)}
-        <p class="note">Pointwise intervals for linear, polynomial and custom fits. Prediction requires constant unknown noise. <a href="/science/confidence-vs-prediction" target="_blank" rel="noopener">Which band?</a></p>
+        <p class="note">Use confidence for the average trend, prediction for a single new reading. These are 95% intervals at each X, not for the entire curve at once. Prediction assumes constant scatter. <a href="/science/confidence-vs-prediction" target="_blank" rel="noopener">Which band?</a></p>
       </details>
       <details class="pro-only" data-compare-panel{' open' if spec.comparison_models else ''}>
         <summary>Compare models</summary>
-        <p class="note"><a href="/science/validation-rmse" target="_blank" rel="noopener">How to compare fits</a> · Five folds, grouped by X. Compares unconstrained, unweighted models on the selected series and range, without changing your fitted line.</p>
+        <p class="note">Which curve predicts points it hasn’t seen? Try Linear and Quadratic. This check leaves your fitted line alone.</p>
+        <button type="button" class="inline-link" data-compare-start>Compare a line and a quadratic</button>
         <div class="candidate-grid">{choices}</div>
         {toggle("compare_show_lines", "Overlay candidate curves", spec.compare_show_lines)}
         {toggle("compare_show_residuals", "Compare residuals below the plot", spec.compare_show_residuals)}
         <div data-part="model-table">{table}</div>
         <button type="button" data-open-workspace="results" class="button">Open results</button>
+        <a href="/science/validation-rmse" target="_blank" rel="noopener">How to compare fits</a>
       </details></div>"""
 
 
@@ -159,10 +181,18 @@ def model_table(rows, spec):
         best = min(good, key=lambda r: r["rmse"])
         n = len(best["residual"])
         summary = f"<p>{n} points · Lowest validation RMSE: <strong>{escape(best['label'])}</strong></p>" if len(good)>1 else f"<p>{n} points</p>"
+        if len(good) > 1:
+            summary += (f'<p class="note">The smallest error on held-out points was {number(best["rmse"], 4)} '
+                        'in Y units. If two errors are close, consider the simpler curve.</p>')
+        else:
+            summary += '<p class="note">Choose another model to compare its prediction error.</p>'
         summary += f"""<div class="table-window" tabindex="0"><table aria-label="Model comparison"><thead>
         <tr><th>Model</th><th>Validation RMSE</th><th>Train RMSE</th><th>R²</th><th>AICc</th><th>BIC</th></tr>
         </thead><tbody>{data}</tbody></table></div>
-        <p class="note">Errors are in plotted Y units. Folds cycle through sorted X values, not future dates. Validation used for selection is not an independent final test.</p>"""
+        <details><summary>What do these scores mean?</summary>
+        <p>Validation RMSE measures prediction error on hidden points. Train RMSE uses points the model saw. If training error falls while validation error rises, the curve may be following noise.</p>
+        <p>Each curve is fitted without weights or constraints to the same selected series and range. The five groups cycle through sorted X values; equal X values stay together. This is not a forecast or a separate final test.</p>
+        <p>R² describes agreement on the fitted points. Lower AICc or BIC favors a model after accounting for extra parameters. Compare them only when the same error assumptions apply.</p></details>"""
     return summary + "".join(f'<p class="note">{note}</p>' for note in notes)
 
 

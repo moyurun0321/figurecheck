@@ -513,3 +513,48 @@ def test_desktop_legend_and_reversible_fit_exclusions():
     window._update_timer.stop()
     window.close()
     app.processEvents()
+
+
+def test_fit_and_stats_share_the_selection_but_not_other_groups_models():
+    import json
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(initial_workspace_mode="Pro")
+    window.update_figure = lambda: None
+    try:
+        source = pd.DataFrame({"Time": list(range(6))*2, "Reading":[1,3,5,7,9,11,0,1,4,9,16,25],
+                               "Group":["Control"]*6+["Sample"]*6}, index=range(20,32))
+        window._set_loaded_dataframe(source, None)
+        window.group_combo.setCurrentText("Group")
+        assert window.fit_series_combo.count() == 2
+        window.fit_combo.setCurrentText("Linear")
+        window.fit_label_edit.setText("Reference")
+        window.excluded_fit_rows.add("22")
+        window.stats_series_combo.setCurrentIndex(1)
+        assert window.fit_series_combo.currentIndex() == 1
+        assert window.fit_combo.currentText() == "None" and not window.excluded_fit_rows
+        window.fit_combo.setCurrentText("Polynomial")
+        window.degree_spin.setValue(2)
+        spec = window.make_spec()
+        assert spec.analysis_group == "Sample"
+        assert spec.for_series("Reading","Control").fit_label == "Reference"
+        assert spec.for_series("Reading","Control").excluded_fit_rows == ("22",)
+        assert window.fit_color_series_combo.count() == 2
+        payload = json.loads(json.dumps(window._project_payload()))
+        restored = window._figure_spec_from_payload(payload["spec"])
+        window._set_loaded_dataframe(source.reset_index(drop=True), None)
+        window._apply_auto_result(SimpleNamespace(spec=restored))
+        assert window.fit_combo.currentText() == "Polynomial"
+        window.fit_series_combo.setCurrentIndex(0)
+        assert window.fit_combo.currentText() == "Linear"
+        assert window.fit_label_edit.text() == "Reference"
+        assert window.excluded_fit_rows == {"2"}
+        assert window.make_spec().for_series("Reading","Sample").fit_model == "Polynomial"
+        window.fit_combo.setCurrentText("None")
+        window.fit_series_combo.setCurrentIndex(1)
+        assert window.fit_combo.currentText() == "Polynomial"
+        assert window.make_spec().for_series("Reading","Control").fit_model == "None"
+    finally:
+        window.close()
+        app.processEvents()

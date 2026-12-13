@@ -6,7 +6,7 @@ from hashlib import sha256
 from html import escape
 import json
 import re
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 import pandas as pd
@@ -15,6 +15,7 @@ from figurecheck import __version__
 from figurecheck.core.data import COMBINED_ROW_LABEL_COL, included_fit_rows, numeric_columns
 from figurecheck.core.processing import OPERATIONS, run
 from figurecheck.web.projects import _saved_query
+from figurecheck.web import figures
 
 
 _RECIPE_FIELDS = {"op", "x", "y", "method", "offset", "from", "to", "target", "count", "period",
@@ -196,6 +197,11 @@ def request(body, sessions):
         raise ValueError("This session ended. Reopen a saved copy.")
     action = payload.get("action")
     current = key(query)
+    if action in ("plan-rows", "preview-rows", "append-rows", "undo-rows"):
+        from figurecheck.web import append_rows
+        return append_rows.request(session, query, payload)
+    if action == "figures" or (isinstance(action, str) and action.endswith("-figure")):
+        return figures.request(session, query, payload)
     if action == "history":
         return json.dumps({"history": session.get("analysis_history", []),
                            "analyses": session.get("analyses", {})}).encode()
@@ -209,6 +215,8 @@ def request(body, sessions):
                                "rows": json.loads(result.head(8).to_json(orient="values", double_precision=12))}).encode()
         if session["df"] is not original or digest != payload.get("stamp"):
             raise ValueError("The data or settings changed. Preview again before applying.")
+        if len(figures.snapshot(session, query)) >= figures.MAX_FIGURES:
+            raise ValueError("This project is full. Save a portable copy before starting another.")
         if len(session.get("analyses", {})) >= 80:
             raise ValueError("This project already has 80 analyses. Start a new project from the exported table.")
         uid = uuid4().hex[:16]
@@ -229,6 +237,7 @@ def request(body, sessions):
         target = view(session, {"analysis_id": [uid]})
         saved = session.get("table_views", {}).get(uid)
         next_query = dict(saved) if saved else (_default_view(target["df"], session["analyses"][uid]["recipe"]) if uid else {})
+        next_query.pop("figure_id", None)
     else:
         raise ValueError("Unknown analysis action.")
     session.setdefault("table_views", {})[current] = _saved_query(query)
@@ -236,7 +245,8 @@ def request(body, sessions):
         if k in query:
             next_query[k] = query[k]
     next_query.update(sid=[sid], analysis_id=[uid], workspace=["figure"])
-    return json.dumps({"location": "/app?" + urlencode(next_query, doseq=True)}).encode()
+    figures.remember_table(session, query, next_query)
+    return json.dumps({"location": figures.location(session, next_query)}).encode()
 
 
 def table_html(frame, note):
@@ -270,7 +280,8 @@ def dialogs(frame, spec, practice=""):
       <header><h2 id="process-heading">Process data</h2><button type="button" data-phone-icon="close" aria-label="Close" data-dismiss></button></header>
       <section data-processor>
         <form id="process-form" data-preset="{escape(json.dumps(example), quote=True)}">
-          <label>Operation<select name="op">{methods}</select></label>
+          <p class="note">Preview the results before adding them. A linked table updates when you edit the original measurements.</p>
+          <label>Calculation<select name="op">{methods}</select></label>
           <div class="lab-pair">
             <label>X column<select name="x">{options(spec.x_col)}</select></label>
             <label>Y column<select name="y">{options(spec.analysis_y_col or spec.y_col)}</select></label>
@@ -307,6 +318,9 @@ def update_columns(session, renames, columns):
     if not renames:
         return
     from figurecheck.web.app import _clean_table_query
+    for item in session.get("figures", {}).values():
+        if not key(item["query"]):
+            item["query"] = _clean_table_query(item["query"], renames)
     if "" in session.get("table_views", {}):
         session["table_views"][""] = _clean_table_query(session["table_views"][""], renames)
     for item in session.get("analyses", {}).values():

@@ -1970,6 +1970,8 @@ class MainWindow(QMainWindow):
         self.current_figure = None
         self.current_fit = None
         self.excluded_fit_rows: set[str] = set()
+        self._active_fit_key = None
+        self._other_fits = ()
         self.excluded_fit_color = "#d62728"
         self.fit_check_history: list[str] = []
         self._last_fit_history_key: tuple[str, int, str, str, int] | None = None
@@ -2895,7 +2897,7 @@ class MainWindow(QMainWindow):
         current_data_series = self._current_color_series("data")
         current_fit_series = self._current_color_series("fit")
         data_series_cols = self._visible_plot_series_keys()
-        fit_series_cols = self._visible_y_columns()
+        fit_series_cols = data_series_cols
         for combo, current in [
             (self.data_color_series_combo, current_data_series),
             (self.fit_color_series_combo, current_fit_series),
@@ -4732,6 +4734,10 @@ class MainWindow(QMainWindow):
 
     def _set_loaded_dataframe(self, df: object, source_path: str | None) -> None:
         self.df = df
+        self._active_fit_key = None
+        self._other_fits = ()
+        self.fit_color_overrides.clear()
+        self._load_fit_controls(FigureSpec("", ""))
         self.csv_path = source_path
         self._table_formulas = {}
         self._sync_series_errors({})
@@ -4783,7 +4789,6 @@ class MainWindow(QMainWindow):
         self.populate_y_series_list(cols)
         self.refresh_group_values(update=False)
         self.populate_analysis_series_combos()
-        self.populate_analysis_series_combos()
 
         self.auto_detect_button.setEnabled(True)
         self.export_figure_button.setEnabled(True)
@@ -4824,6 +4829,9 @@ class MainWindow(QMainWindow):
                 (str(label), tuple(str(value) for value in values))
                 for label, values in (cleaned["group_merge_rules"] or ())
             )
+        if cleaned.get("other_fits") is not None:
+            from figurecheck.core import series_fits
+            cleaned["other_fits"] = series_fits.parse(json.dumps(cleaned["other_fits"]))
         if "series_errors" in cleaned:
             cleaned["series_errors"] = tuple((str(y), str(err)) for y, err in (cleaned["series_errors"] or ()))
         if "series_colors" in cleaned:
@@ -4841,6 +4849,14 @@ class MainWindow(QMainWindow):
         spec = replace(spec, excluded_fit_rows=tuple(
             str(row_positions[row]) for row in spec.excluded_fit_rows if row in row_positions
         ))
+        from figurecheck.core import series_fits
+        serialized = asdict(spec)
+        entries = json.loads(series_fits.encode(spec.other_fits))
+        for _, _, _, settings in entries:
+            if "excluded_fit_rows" in settings:
+                settings["excluded_fit_rows"] = [str(row_positions[k]) for k in settings["excluded_fit_rows"]
+                                                 if k in row_positions]
+        serialized["other_fits"] = entries
         return {
             "file_type": "FigureCheck project",
             "schema_version": 2,
@@ -4854,7 +4870,7 @@ class MainWindow(QMainWindow):
                 for (row_label, column), formula in self._table_formulas.items()
                 if row_label in row_positions and column in self.df.columns
             ],
-            "spec": asdict(spec),
+            "spec": serialized,
             "settings": {
                 "workspace_mode": self.workspace_mode,
                 "theme": self.theme_combo.currentText(),
@@ -5274,6 +5290,54 @@ class MainWindow(QMainWindow):
             self.series_error_form.addRow("Error bars: " + col, combo)
             self.series_error_combos[col] = combo
 
+    def _load_fit_controls(self, spec: FigureSpec) -> None:
+        # Block individual change notifications: switch all controls before requesting the next render.
+        settings = (
+            (self.fit_combo, spec.fit_model), (self.degree_spin, spec.polynomial_degree),
+            (self.spline_boundaries_edit, spec.spline_boundaries), (self.manual_function_edit, spec.manual_function),
+            (self.force_fit_point_check, spec.force_fit_point), (self.fit_point_x_spin, spec.fit_point_x),
+            (self.fit_point_y_spin, spec.fit_point_y), (self.force_fit_slope_check, spec.force_fit_slope),
+            (self.fit_slope_spin, spec.fit_slope), (self.show_fit_point_check, spec.show_fit_point),
+            (self.fit_label_edit, spec.fit_label),
+        )
+        for widget, value in settings:
+            blocked = widget.blockSignals(True)
+            try:
+                if widget is self.fit_combo:
+                    self._set_combo_text(widget, value)
+                elif isinstance(value, bool):
+                    widget.setChecked(value)
+                elif isinstance(value, str):
+                    widget.setText(value)
+                else:
+                    widget.setValue(value)
+            finally:
+                widget.blockSignals(blocked)
+        self.excluded_fit_rows = set(spec.excluded_fit_rows)
+        self._sync_fit_controls()
+
+    def _switch_fit_controls(self) -> None:
+        if self.df is None or self.fit_combo.signalsBlocked() or self.fit_series_combo.currentData() is None:
+            return
+        column, group = self._parse_series_selection(self.fit_series_combo.currentData())
+        key = (column, group, self.group_combo.currentText() or None)
+        previous = self._active_fit_key
+        if key == previous:
+            return
+        self._active_fit_key = key
+        if previous is None:
+            return
+        from figurecheck.core import series_fits
+        current = self.make_spec()
+        previous_label = self._analysis_display_key(*previous[:2])
+        current = replace(current, fit_color=self.fit_color_overrides.get(previous_label, ""))
+        switched = series_fits.select(current, column, group, previous)
+        self._other_fits = switched.other_fits
+        self._load_fit_controls(switched)
+        self.current_fit = None
+        self.copy_fit_button.setEnabled(False)
+        self.refresh_excluded_fit_list()
+
     def populate_analysis_series_combos(self) -> None:
         self._sync_series_errors()
         current = self.fit_series_combo.currentData() if hasattr(self, "fit_series_combo") else None
@@ -5305,6 +5369,7 @@ class MainWindow(QMainWindow):
         index = self.stats_series_combo.findData(current)
         self.stats_series_combo.setCurrentIndex(index if index >= 0 else 0)
         self.stats_series_combo.blockSignals(False)
+        self._switch_fit_controls()
 
         if hasattr(self, "stats_compare_series_combo"):
             self.stats_compare_series_combo.blockSignals(True)
@@ -5463,6 +5528,7 @@ class MainWindow(QMainWindow):
             if index >= 0:
                 target_combo.setCurrentIndex(index)
             target_combo.blockSignals(False)
+            self._switch_fit_controls()
         self.refresh_data_range()
         self.update_figure()
 
@@ -6102,21 +6168,9 @@ class MainWindow(QMainWindow):
         self.x_calc_check.setChecked(bool(spec.x_calc_col and spec.x_calc_op != "None"))
         self.y_calc_check.setChecked(bool(spec.y_calc_col and spec.y_calc_op != "None"))
         self._set_combo_text(self.graph_combo, spec.graph_type)
-        self._set_combo_text(self.fit_combo, spec.fit_model)
+        self._load_fit_controls(spec)
         self._set_combo_text(self.stats_trend_baseline_combo, "Linear trend")
         self._set_combo_text(self.outlier_method_combo, spec.outlier_method)
-
-        self.degree_spin.setValue(spec.polynomial_degree)
-        self.spline_boundaries_edit.setText(spec.spline_boundaries)
-        self.manual_function_edit.setText(spec.manual_function)
-        self.force_fit_point_check.setChecked(spec.force_fit_point)
-        self.fit_point_x_spin.setValue(spec.fit_point_x)
-        self.fit_point_y_spin.setValue(spec.fit_point_y)
-        self.force_fit_slope_check.setChecked(spec.force_fit_slope)
-        self.fit_slope_spin.setValue(spec.fit_slope)
-        self.show_fit_point_check.setChecked(spec.show_fit_point)
-        self._sync_fit_controls()
-        self.fit_label_edit.setText(spec.fit_label)
         self.residuals_check.setChecked(spec.show_residuals)
         self.log_x_check.setChecked(spec.log_x)
         self.log_y_check.setChecked(spec.log_y)
@@ -6136,7 +6190,6 @@ class MainWindow(QMainWindow):
         self.x_label_edit.setText(spec.x_label)
         self.y_label_edit.setText(spec.y_label)
         self.data_label_edit.setText(spec.data_label)
-        self.excluded_fit_rows = set(spec.excluded_fit_rows)
         self.excluded_fit_color = spec.excluded_fit_color
         self.refresh_excluded_fit_list()
         self.show_legend_check.setChecked(spec.show_legend)
@@ -6150,8 +6203,17 @@ class MainWindow(QMainWindow):
         self.series_colors = dict(spec.series_colors)
         self.table_highlight_row_labels = set(spec.table_highlight_rows)
         self.update_table_selection_actions()
+        self._active_fit_key = (*self._analysis_selection("fit"), self.group_combo.currentText() or None)
+        if spec.other_fits is None:
+            from figurecheck.core import series_fits
+            legacy = replace(spec, analysis_y_col=self._active_fit_key[0], analysis_group=self._active_fit_key[1])
+            options = (self._parse_series_selection(token) for _, token in self._visible_analysis_series_options())
+            spec = series_fits.migrate(legacy, options)
+        self._other_fits = spec.other_fits or ()
+        self.fit_color_overrides = {self._analysis_display_key(item.column, item.group): color
+                                    for item in self._other_fits if (color := dict(item.settings).get("fit_color"))}
         if spec.fit_color:
-            self.fit_color_overrides[spec.analysis_y_col or spec.y_col] = spec.fit_color
+            self.fit_color_overrides[self._analysis_display_key(*self._active_fit_key[:2])] = spec.fit_color
         self.update_color_controls()
         hidden_series = set(spec.hidden_series)
         self.visible_series_list.blockSignals(True)
@@ -6259,6 +6321,11 @@ class MainWindow(QMainWindow):
                                 if combo.currentText()),
             graph_type=self.graph_combo.currentText(),
             fit_model=self.fit_combo.currentText(),
+            other_fits=tuple(replace(item, settings=tuple({
+                **dict(item.settings), "fit_color": self.fit_color_overrides.get(
+                    self._analysis_display_key(item.column, item.group), dict(item.settings).get("fit_color", "")
+                ),
+            }.items())) for item in self._other_fits),
             polynomial_degree=self.degree_spin.value(),
             spline_boundaries=self.spline_boundaries_edit.text(),
             manual_function=self.manual_function_edit.text(),
@@ -7661,7 +7728,8 @@ class MainWindow(QMainWindow):
 
         try:
             self.begin_busy("Exporting Python code...")
-            embedded_csv = None if self.csv_path and not spec.excluded_fit_rows else self.df.to_csv(index=False)
+            embedded_csv = (None if self.csv_path and not spec.excluded_fit_rows and not spec.other_fits
+                            else self.df.to_csv(index=False))
             code = generate_matplotlib_script(
                 self.csv_path, spec, embedded_csv=embedded_csv,
                 row_labels=self.df.index.map(str).tolist() if embedded_csv is not None else None,

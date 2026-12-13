@@ -9,7 +9,10 @@ import pytest
 from figurecheck.core.data import blank_data_table
 from figurecheck.core.models import FigureSpec
 from figurecheck.web.app import (
+    WebSettings,
     _axis_range_limits,
+    _comparison_html,
+    _comparison_values,
     _query_from_spec,
     _read_table_bytes,
     _render_app_page,
@@ -231,10 +234,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=1.19.0">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=1.19.0">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=1.19.0">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=1.19.0" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=2.0.0">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=2.0.0">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=2.0.0">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=2.0.0" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -868,8 +871,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v1.19.0-figure.png" in app_html
-    assert "figurecheck-v1.19.0-plot.py" in app_html
+    assert "figurecheck-v2.0.0-figure.png" in app_html
+    assert "figurecheck-v2.0.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1215,4 +1218,51 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v1.19.0-plot.py"' in python_link
+    assert 'download="figurecheck-v2.0.0-plot.py"' in python_link
+
+
+def test_comparisons_only_use_chosen_series_and_export_adjustments():
+    import csv
+    from io import StringIO
+
+    df = pd.DataFrame({"x": range(6), "a": [5, 4, 7, 5, 4, 9], "b": range(6),
+                       "c": [8, 10, 9, 12, 7, 6]})
+    spec = FigureSpec(x_col="x", y_col="a", y_cols=("b", "c"))
+    choices = _series_choices(df, spec)
+    settings = WebSettings(study_series_a=choices[2].token, study_series_b=choices[0].token)
+    metrics, tests = _comparison_values(df, spec, choices, settings)
+    assert dict(metrics)["Mean A − B"] == pytest.approx((df.c - df.a).mean())
+    assert len(tests) == 4
+    assert all(p <= q <= 1 for _, _, p, _, q in tests if p is not None)
+    exported = list(csv.reader(StringIO(_stats_csv(df, "file.csv", spec, settings).decode("utf-8-sig"))))
+    assert ["A", "c"] in exported and ["B", "a"] in exported
+    ranks = next(row for row in exported if row and row[0] == "Ranks")
+    assert float(ranks[3]) == pytest.approx(tests[1][4])
+    assert "BH q" in _comparison_html(df, spec, choices, settings)
+    assert "different visible" in _comparison_html(df, spec, choices[:2], settings)
+
+
+def test_paired_comparison_is_row_matched_and_invariant_to_units():
+    from scipy.stats import ttest_rel
+
+    df = pd.DataFrame({"x": range(6), "a": [8, 9, np.nan, 6, 1, 2], "b": [3, 8, 1, np.nan, 4, 1]})
+    spec = FigureSpec(x_col="x", y_col="a", y_cols=("b",))
+    settings = WebSettings(paired_data=True)
+    reference = ttest_rel(df.dropna().a, df.dropna().b)
+    for scale in (1, 1e-16):
+        frame = df * scale
+        choices = _series_choices(frame, spec)
+        metrics, tests = _comparison_values(frame, spec, choices, settings)
+        assert dict(metrics)["Matched rows"] == 4
+        assert len(tests) == 2 and tests[0][2] == pytest.approx(reference.pvalue)
+        assert "Welch" not in _comparison_html(frame, spec, choices, settings)
+    constant = df.assign(b=df.a + 1)
+    assert "identical" in _comparison_html(constant, spec, choices, settings)
+
+
+def test_grouped_series_are_not_paired_by_position():
+    df = pd.DataFrame({"x": range(6), "y": [5, 4, 7, 5, 4, 9], "group": ["A", "B"] * 3})
+    spec = FigureSpec(x_col="x", y_col="y", group_col="group")
+    choices = _series_choices(df, spec)
+    assert "share source rows" in _comparison_html(df, spec, choices, WebSettings(paired_data=True))
+    assert "Independent observations" in _comparison_html(df, spec, choices, WebSettings())
