@@ -323,10 +323,10 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Calculate maximum and minimum gradients</h2>
-          <p>FigureCheck finds the smallest and largest slopes of straight lines that intersect every included symmetric Y error bar, not just the two endpoint bars. For a negative relationship, the minimum gradient is the more negative slope.</p>
+          <p>FigureCheck finds the smallest and largest slopes of straight lines that intersect every included Y error bar or X–Y uncertainty rectangle, not just the two endpoint bars. For a negative relationship, the minimum gradient is the more negative slope.</p>
           <p><strong>Gradient uncertainty:</strong> &Delta;m = (m<sub>max</sub> - m<sub>min</sub>) / 2</p>
           <p><strong>Percentage uncertainty:</strong> 100 &times; &Delta;m / |m<sub>best</sub>|</p>
-          <p class="tutorial-note tutorial-warning">This graphical method includes symmetric Y uncertainty only, not a 95% confidence interval. If no line intersects all included bars, FigureCheck reports that no automatic limits exist. Review your uncertainty estimates and model; do not remove points merely to obtain a result. Propagate uncertainties for transformed data; X uncertainty is not included.</p>
+          <p class="tutorial-note tutorial-warning">These are hard graphical limits, not a 95% confidence interval. If no line intersects all included bars, FigureCheck reports that no automatic limits exist. Review your uncertainty estimates and model; do not remove points merely to obtain a result. Propagate uncertainties for transformed data. See <a href="/science/uncertainty-both-axes">X and Y uncertainty</a> for asymmetric errors and measurement propagation.</p>
         </section>
         <section class="tutorial-section">
           <h2>Use the result in FigureCheck</h2>
@@ -381,7 +381,7 @@ TUTORIALS = (
             <li>Calculate &Delta;m = (m<sub>max</sub> - m<sub>min</sub>) / 2.</li>
             <li>Report the result as m = m<sub>best</sub> &plusmn; &Delta;m, including units.</li>
           </ol>
-          <p class="tutorial-note">Automatic mode checks every included symmetric Y error bar. Manual mode lets you edit each slope and intercept (y = mx + c); squares and diamonds identify missed bars. Manual lines require your judgement about the limiting acceptable slopes. If any included bar is missed, no valid gradient uncertainty is reported. Explicitly excluded points stay visible but are not used.</p>
+          <p class="tutorial-note">Automatic mode checks every included error bar or X–Y rectangle. Manual mode lets you edit each slope and intercept (y = mx + c); squares and diamonds identify missed bars. Manual lines require your judgement about the limiting acceptable slopes. If any included bar is missed, no valid gradient uncertainty is reported. Explicitly excluded points stay visible but are not used.</p>
           <p><a href="https://www.ibo.org/globalassets/new-structure/university-admission/pdfs/subject-guides/physics-guide.pdf">Official IB Physics guide</a>: the graphical construction considers all uncertainty bars. If no automatic pair exists, check model suitability and uncertainty estimates; there is no arbitrary percentage of points to discard.</p>
         </section>
         <section class="tutorial-section">

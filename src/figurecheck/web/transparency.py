@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("1.18.0", "Compare models and propagate errors", "Use held-out RMSE, residual overlays, mean and prediction intervals, asymmetric errors on both axes, straight-line orthogonal regression and Monte Carlo propagation."),
     ("1.17.0", "Custom regression", "Fit your own equation with bounded and fixed parameters. Inspect coefficient intervals, covariance and convergence. Export the solver and the fitted statistics."),
     ("1.16.0", "First plots and reproducible checks", "Edit the example, paste a table, explore science labs and inspect a plotted point. The exponential fit now tries both growth and decay on the scale of the measurements."),
     ("1.15.1", "Product demo", "The 28-second demo supports phones, desktop and a transcript."),
@@ -53,6 +54,10 @@ def validation_html():
     <p>For 1, 2, 3 the sample standard deviation is 1 and the standard error is 1/&radic;3.
     The Welch statistic compares those observations with 2, 3, 4 (two-sided, 4 degrees of freedom; reproducible in R with
     <code>t.test(1:3, 2:4)</code>). For y = 2x + 1 at x = 0, 1, 2 with &plusmn;0.2 in Y, the extreme slopes through the bars are 1.8 and 2.2.</p>
+    <p>The X and Y check uses rectangles [−0.1, 0.2] × [0.5, 1.25] and [1.8, 2.3] × [4.7, 5.2].
+    The orthogonal test uses an exact line y = 3x + 1 with equal standard uncertainties.
+    For x = 0 to 9 and Gaussian Y errors of SD 0.2, the analytical slope SD is 0.2/√82.5.
+    The simulation check uses 8,000 draws with seed 1741 and allows 3% Monte Carlo variation.</p>
     <h2>What is not covered?</h2>
     <p>The fit diagnostic compares degrees 2 and 15 on three independently generated noisy lines (28 points, Gaussian noise SD 0.12, seeds 202612&ndash;202614).
     It checks that the combined diagnostic flags the more complex model more strongly. This is not a general accuracy score for the classifier.

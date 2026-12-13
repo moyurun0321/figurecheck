@@ -28,6 +28,7 @@ from figurecheck.web import releases, home, transparency, inspect_plot, feedback
 from figurecheck.web.calculated import derive
 from figurecheck.core.classification_study import compare_series_distributions
 from figurecheck.core.codegen import generate_matplotlib_script
+from figurecheck.core.comparison import CANDIDATES, study
 from figurecheck.core.data import (
     AXIS_OPERATIONS,
     AXIS_TRANSFORMS,
@@ -35,9 +36,9 @@ from figurecheck.core.data import (
     COMBINED_ROW_LABEL_COL,
     COMBINED_X_COL,
     COMBINED_Y_COL,
-    COMBINED_YERR_COL,
     blank_data_table,
     clean_combined_xy,
+    error_arrays,
     included_fit_rows,
     guess_label,
     normalize_edited_table,
@@ -251,7 +252,7 @@ def _create_tutorial_session(slug: str, *, example: bool = False, edits: str = "
         )
         sid, _ = _create_web_session(frame, settings["title"] + ".csv", {"workspace_mode": "Pro"})
         SESSIONS[sid]["table_formulas"] = formulas
-        return sid, "/app?" + urlencode({"sid": sid, "workspace_mode": "Pro", "settings_present": 1, **settings})
+        return sid, "/app?" + urlencode({"sid": sid, "workspace_mode": "Pro", "settings_present": 1, **settings}, doseq=True)
     practice = tutorial_practice(slug)
     if practice is None:
         raise ValueError("That tutorial practice could not be found.")
@@ -908,6 +909,17 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         x_transform=x_transform,  # type: ignore[arg-type]
         y_transform=y_transform,  # type: ignore[arg-type]
         yerr_col=yerr_col or None,
+        xerr_col=_choice(_first(query, "xerr_col"), tuple(cols), "") or None,
+        xerr_upper=_choice(_first(query, "xerr_upper"), tuple(cols), "") or None,
+        yerr_upper=_choice(_first(query, "yerr_upper"), tuple(cols), "") or None,
+        series_upper_errors=tuple((col, up) for col in y_cols
+                                  if (up := _first(query, "yerr_plus:" + col)) in cols and up != col),
+        confidence_band=_checked(query, "confidence_band"),
+        prediction_band=_checked(query, "prediction_band"),
+        comparison_models=tuple(m for m in CANDIDATES if m in query.get("comparison_models", ())),
+        compare_show_lines=_checked(query, "compare_show_lines"),
+        compare_show_residuals=_checked(query, "compare_show_residuals"),
+        simulate_measurements=_checked(query, "simulate_measurements"),
         series_errors=tuple((col, error) for col in y_cols
                             if (error := _first(query, "yerr_for:" + col)) in cols and error != col),
         graph_type=_choice(_first(query, "graph_type", default_spec.graph_type), GRAPH_TYPES, "Scatter"),  # type: ignore[arg-type]
@@ -916,7 +928,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         spline_boundaries=_first(query, "spline_boundaries", default_spec.spline_boundaries),
         manual_function=_first(query, "manual_function", default_spec.manual_function),
         custom_regression=_first(query, "custom_regression", "")[:4096],
-        regression_method=_choice(_first(query, "regression_method", "Ordinary"), ("Ordinary", "Weighted"), "Ordinary"),
+        regression_method=_choice(_first(query, "regression_method", "Ordinary"), ("Ordinary", "Weighted", "Orthogonal"), "Ordinary"),
         force_fit_point=default_spec.force_fit_point if initial_request else (
             _checked(query, "force_fit_point") and _first(query, "fit_model") != "Custom regression"
         ),
@@ -1050,6 +1062,9 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("x_transform", spec.x_transform),
         ("y_transform", spec.y_transform),
         ("yerr_col", spec.yerr_col or ""),
+        ("xerr_col", spec.xerr_col or ""),
+        ("xerr_upper", spec.xerr_upper or ""),
+        ("yerr_upper", spec.yerr_upper or ""),
         ("graph_type", spec.graph_type),
         ("fit_model", spec.fit_model),
         ("degree", str(spec.polynomial_degree)),
@@ -1092,6 +1107,11 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     pairs.extend(("x_cols", col) for col in spec.x_cols)
     pairs.extend(("y_cols", col) for col in spec.y_cols)
     pairs.extend(("yerr_for:" + col, error) for col, error in spec.series_errors)
+    pairs.extend(("yerr_plus:" + col, error) for col, error in spec.series_upper_errors)
+    pairs.extend(("comparison_models", m) for m in spec.comparison_models)
+    for key in ("confidence_band", "prediction_band", "compare_show_lines", "compare_show_residuals", "simulate_measurements"):
+        if getattr(spec, key):
+            pairs.append((key, "1"))
     pairs.extend(("group_values", value) for value in spec.group_values)
     pairs.extend(
         ("group_merge_rules", _format_group_merge_rule(label, values))
@@ -1184,6 +1204,7 @@ def _clean_series(df: pd.DataFrame, spec: FigureSpec, y_col: str, group: str | N
         y_col,
         x_cols=spec.x_cols,
         yerr_col=spec.error_for(y_col),
+        error_columns=spec.error_columns(y_col),
         group_col=spec.group_col,
         group_values=spec.group_values,
         group_label=spec.group_label,
@@ -1299,17 +1320,20 @@ def _gradient_uncertainty_result(
             "Create a propagated uncertainty column before calculating gradient bounds for a "
             "transformed or calculated Y axis."
         )
-    if COMBINED_YERR_COL not in clean.columns:
+    ux, uy = error_arrays(clean)
+    if uy is None:
         return None, "No usable Y uncertainties are available for this series."
+    if not np.isfinite(uy).all() or (ux is not None and not np.isfinite(ux).all()):
+        return None, "Enter complete error magnitudes for all included points."
     result = gradient_uncertainty(
         clean[COMBINED_X_COL].to_numpy(dtype=float),
         clean[COMBINED_Y_COL].to_numpy(dtype=float),
-        pd.to_numeric(clean[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float),
+        uy, x_uncertainties=ux,
         **spec.gradient_options(),
     )
     if result.best_gradient is None:
         return None, "At least two uncertain points with different X values are required."
-    return result, result.message + " Symmetric Y uncertainty only; X uncertainty is not included."
+    return result, result.message + (" Includes independent X and Y ranges." if ux is not None else " Y ranges only.")
 
 
 def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
@@ -1771,7 +1795,9 @@ def _data_table_html(
             roles.append("X")
         if column_name == spec.y_col or column_name in spec.y_cols:
             roles.append("Y")
-        if column_name == spec.yerr_col or column_name in dict(spec.series_errors).values():
+        if (column_name in (spec.yerr_col, spec.xerr_col, spec.xerr_upper, spec.yerr_upper)
+                or column_name in dict(spec.series_upper_errors).values()
+                or column_name in dict(spec.series_errors).values()):
             roles.append("Uncertainty")
         if column_name == spec.group_col:
             roles.append("Group")
@@ -2071,6 +2097,12 @@ def _render_app_page(
         query_string += "&" + urlencode({"plot_rows": _pack_rows(row_ids)})
     removed_outliers = _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
+    train = included_fit_rows(_clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group),
+                               spec.excluded_fit_rows)
+    models, simulation = study(train, spec)
+    model_table = research.model_table(models, spec)
+    regression = research.results(fit) + research.influence_table(fit, train)
+    simulated = research.simulation_table(simulation)
     findings_html = _review_html(df, spec, fit)
     x_data_min, x_data_max = _axis_range_bounds(df, spec, "x")
     y_data_min, y_data_max = _axis_range_bounds(df, spec, "y")
@@ -2148,13 +2180,15 @@ def _render_app_page(
         f'<div class="field-row"><label for="series-error-{i}">{escape(t("Error bars"))}: {escape(col)}</label>'
         f'<select id="series-error-{i}" name="yerr_for:{escape(col, quote=True)}" data-error-series="{escape(col, quote=True)}">'
         f'{_options([c for c in cols if c != col], errors.get(col, ""), True)}</select></div>'
+        f'<div class="field-row pro-only"{" hidden" if not errors.get(col) else ""}><label>Upper error: {escape(col)}</label>'
+        f'<select name="yerr_plus:{escape(col, quote=True)}">{_options(cols, dict(spec.series_upper_errors).get(col, ""), True)}</select></div>'
         for i, col in enumerate(spec.y_cols)
     )
     y_columns = _checkboxes("y_cols", cols, spec.y_cols, {spec.x_col, *spec.x_cols, spec.y_col})
     if refresh:
         # Only send the new plot and its dependent results. The user's editor stays mounted.
         preview = _preview_spec(spec, query)
-        fig, _ = create_figure(df, preview, selected_fit=fit)
+        fig, _ = create_figure(df, preview, selected_fit=fit, comparison=models)
         buffer = BytesIO()
         try:
             fig.savefig(buffer, format="png", dpi=preview.dpi)
@@ -2178,7 +2212,7 @@ def _render_app_page(
                 "study_series_b": _series_select_options(choices, settings.study_series_b),
             },
             "parts": {
-                "regression": research.results(fit),
+                "regression": regression, "model-table": model_table, "simulation": simulated,
                 "fit": fit_summary, "group-values": _group_value_checkboxes(df, spec),
                 "x-columns": x_columns, "y-columns": y_columns, "visibility": series_visibility,
                 "series-errors": error_rows,
@@ -2247,6 +2281,13 @@ def _render_app_page(
               <div class="field-row pro-only"><label>{escape(t('Function'))}</label><select name="y_transform">{_options(list(AXIS_TRANSFORMS), spec.y_transform)}</select></div>
               <div class="field-row pro-only"><label>{escape(t('Combine with'))}</label><div class="color-line"><select name="y_calc_op">{_options(list(AXIS_OPERATIONS), spec.y_calc_op)}</select><select name="y_calc_col">{_options(cols, spec.y_calc_col or '', True)}</select></div></div>
               <div class="field-row"><label>{escape(t('Error bars'))}</label><select name="yerr_col">{_options(cols, spec.yerr_col or '', True)}</select></div>
+              <details class="analysis-fold"{' open' if spec.xerr_col or spec.yerr_upper else ''}>
+                <summary>X and asymmetric errors</summary>
+                <div class="field-row"><label for="xerr">X error (± or −)</label><select name="xerr_col" id="xerr">{_options(cols, spec.xerr_col or '', True)}</select></div>
+                <div class="field-row"><label for="xplus">Upper X error (+)</label><select name="xerr_upper" id="xplus">{_options(cols, spec.xerr_upper or '', True)}</select></div>
+                <div class="field-row"><label for="yplus">Upper Y error (+)</label><select name="yerr_upper" id="yplus">{_options(cols, spec.yerr_upper or '', True)}</select></div>
+                <p class="note">Enter error magnitudes in plotted units, not endpoint coordinates. An upper column replaces the positive half of the matching error bar. X errors apply to all series.</p>
+              </details>
             </fieldset>
 
             <fieldset class="control-section" id="series-editor"><legend>{escape(t('Series'))}</legend>
@@ -2337,7 +2378,8 @@ def _render_app_page(
             <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>
             <button class="button" type="button" data-copy-fit="{escape((fit.copy_text or fit.equation) if fit else '', quote=True)}"{' disabled' if fit is None else ''}>{escape(t('Copy fitted function'))}</button>
             <label class="check-row"><input type="checkbox" name="show_residuals" value="1"{_checked_attr(spec.show_residuals)}><span>{escape(t('Show residuals'))}</span></label>
-            <div data-part="regression">{research.results(fit)}</div>
+            {research.model_tools(spec, model_table)}
+            <div data-part="regression">{regression}</div>
             <div class="fit-diagnostics">
               <p class="note">The machine-learning fit check estimates whether a polynomial or Fourier fit is underfitting or overfitting the selected data.</p>
               <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>
@@ -2355,7 +2397,14 @@ def _render_app_page(
               <button class="stats-subtab" type="button" data-stats-tab="outliers">{escape(t('Outliers'))}</button>
               <button class="stats-subtab pro-tab" type="button" data-stats-tab="compare">{escape(t('Compare'))}</button>
             </div>
-            <div class="stats-subpage active" data-stats-page="overview" data-part="overview">{stats_overview}</div>
+            <div class="stats-subpage active" data-stats-page="overview">
+              <details class="analysis-fold pro-only"{' open' if spec.simulate_measurements else ''}>
+                <summary>Monte Carlo uncertainty</summary>
+                {research.toggle("simulate_measurements", "Propagate errors through a straight-line fit", spec.simulate_measurements)}
+                <div data-part="simulation">{simulated}</div>
+              </details>
+              <div data-part="overview">{stats_overview}</div>
+            </div>
             <div class="stats-subpage" data-stats-page="outliers">
               <fieldset class="control-section"><legend>{escape(t('Find unusual points'))}</legend>
                 <div class="field-row"><label>{escape(t('Detection method'))}</label><select name="outlier_method">{_options(list(OUTLIER_METHODS), spec.outlier_method)}</select></div>
@@ -2451,7 +2500,11 @@ def _render_app_page(
           {extra_figure_panes}
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{_data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
-          <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div data-part="comparison" style="width:100%">{comparison}</div></section>
+          <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div class="all-results">
+              <div data-part="regression">{regression}</div>
+              <h3>Model comparison</h3><div data-part="model-table">{model_table}</div>
+              <div data-part="simulation">{simulated}</div>
+              <h3>Compare two series</h3><div data-part="comparison">{comparison}</div></div></section>
           <section class="workspace-page chat-workspace" data-workspace-page="chat" aria-label="Chat pane"></section>
         </div>
         <div class="workspace-pane-dialog-layer" id="workspace-pane-dialog" hidden>
@@ -2566,6 +2619,10 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
     writer.writerow(["Columns", len(df.columns)])
     writer.writerow(["Workspace mode", settings.workspace_mode])
     research.write_regression(writer, fit)
+    research.write_study(writer, *study(clean, spec))
+    if fit and fit.report and fit.report.cooks:
+        writer.writerow(["X", "Y", "Cook's distance"])
+        writer.writerows(zip(fit.x_sorted, clean[COMBINED_Y_COL], fit.report.cooks))
     writer.writerow([])
     writer.writerow(["Metric", "Value"])
     for key, value in vars(stats).items():

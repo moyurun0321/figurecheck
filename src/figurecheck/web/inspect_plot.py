@@ -60,9 +60,10 @@ def inspect(df, spec, u, v, radius):
                 info = {"kind": "point", "key": key, "series": name, "excluded": excluded,
                         "x": x, "y": y, "xColumn": artist._figurecheck_x_sources[i],
                         "yColumn": artist._figurecheck_y_column}
-                errors = getattr(artist, "_figurecheck_yerr", None)
-                if errors is not None and math.isfinite(errors[i]):
-                    info["uncertainty"] = float(errors[i])
+                for field, errors in zip(("xUncertainty", "uncertainty"), getattr(artist, "_figurecheck_errors", ())):
+                    if errors is not None and all(math.isfinite(value) for value in errors[:, i]):
+                        low, high = map(float, errors[:, i])
+                        info[field] = low if low == high else [low, high]
                 if name in fitted and not excluded:
                     fit = fitted[name]
                     j = np.searchsorted(fit.x_sorted, x)

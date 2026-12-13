@@ -99,6 +99,7 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
             analysis_y_col,
             x_cols=spec.x_cols,
             yerr_col=analysis_yerr_col,
+            error_columns=spec.error_columns(analysis_y_col),
             group_col=spec.group_col,
             group_values=spec.group_values,
             group_label=spec.group_label,

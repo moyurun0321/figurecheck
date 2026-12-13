@@ -5,8 +5,10 @@ from pathlib import Path
 from textwrap import dedent
 
 from figurecheck.core.fitting import exponential_parameters, manual_function_python_expression
-from figurecheck.core.regression import custom_solver
-from figurecheck.core.models import FigureSpec
+from figurecheck.core.comparison import COLORS, compare_models, plot_bands, plot_comparison, propagate_measurements
+from figurecheck.core.regression import custom_solver, orthogonal_line, summarize
+from figurecheck.core.statistics import GradientUncertainty, _linear_fit, gradient_uncertainty
+from figurecheck.core.models import FigureSpec, RegressionReport
 
 
 def generate_matplotlib_script(
@@ -67,6 +69,54 @@ def generate_matplotlib_script(
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path, sep='\\t')"
         else:
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path)"
+    support = []
+    if spec.show_gradient_bounds:
+        support.extend([GradientUncertainty, _linear_fit, gradient_uncertainty])
+    if spec.comparison_models:
+        support.extend([exponential_parameters, compare_models, plot_comparison])
+    if spec.simulate_measurements:
+        support.append(propagate_measurements)
+    if spec.regression_method == "Orthogonal":
+        support.append(orthogonal_line)
+    show_bands = (spec.confidence_band or spec.prediction_band) and not spec.force_fit_point
+    if show_bands:
+        support.extend([RegressionReport, summarize, plot_bands])
+    helpers = "\n\n".join(getsource(obj).strip() for obj in support).replace("\n", "\n        ")
+    gradient_source = ""
+    if spec.show_gradient_bounds:
+        gradient_source = f"""def gradient_bound_lines(x_values, y_values, y_uncertainties, x_uncertainties=None):
+            limits = gradient_uncertainty(x_values, y_values, y_uncertainties,
+                                          x_uncertainties=x_uncertainties, **{spec.gradient_options()!r})
+            if limits.minimum_gradient is None:
+                return None
+            endpoints = np.asarray([limits.x_min, limits.x_max])
+            return (endpoints, limits.minimum_gradient*endpoints + limits.minimum_intercept,
+                    limits.maximum_gradient*endpoints + limits.maximum_intercept,
+                    limits.minimum_gradient, limits.maximum_gradient,
+                    [list(limits.minimum_missed_indices), list(limits.maximum_missed_indices)], limits.acceptable)"""
+    extra_analysis = []
+    if spec.comparison_models:
+        extra_analysis.append(f"""comparisons = compare_models(x, y, {spec.comparison_models!r}, exponential_parameters)
+        plot_comparison(ax, residual_ax, x, comparisons, {COLORS!r}, {spec.compare_show_lines!r}, {spec.compare_show_residuals!r})
+        for row in comparisons:
+            print(row["label"], "validation RMSE", row.get("rmse", row.get("error")))""")
+    if spec.simulate_measurements:
+        extra_analysis.append("""samples = propagate_measurements(x, y, x_errors, y_errors)
+        print("Slope and intercept, central 95%:", np.percentile(samples, [2.5, 50, 97.5], axis=0))""")
+    if show_bands and spec.fit_model in {"Linear", "Polynomial", "Custom regression"}:
+        extra_analysis.append(f"""if fit_model == "Custom regression":
+            band_fit = solution
+        else:
+            terms = np.array([m, b]) if fit_model == "Linear" else coeffs
+            count = len(terms)
+            band_fit = dict(names=[str(i) for i in range(count)], params=terms,
+                            free=range(count), design=np.vander(corrected if orthogonal else x, count),
+                            grid=np.vander(curve_x, count), curve=np.polyval(terms, curve_x))
+        if len(band_fit["params"]) <= 21:
+            report = summarize(y, baseline_y, band_fit, sigma=effective if orthogonal else yerr if weighted else None)
+            plot_bands(ax, curve_x, band_fit["curve"], report.mean_band, report.prediction_band,
+                       {spec.confidence_band!r}, {spec.prediction_band!r})""")
+    extra_source = "\n        ".join(extra_analysis)
     custom_source = getsource(custom_solver).strip().replace("\n", "\n            ") if spec.fit_model == "Custom regression" else "pass"
     exponential_source = getsource(exponential_parameters).strip().replace("\n", "\n            ") if spec.fit_model == "Exponential" else "pass"
     return dedent(
@@ -77,7 +127,12 @@ def generate_matplotlib_script(
         import pandas as pd
         import matplotlib.pyplot as plt
         from scipy.interpolate import BSpline
-        from scipy.optimize import curve_fit, linprog
+        from scipy.optimize import curve_fit
+        from scipy.stats import norm, t
+        from dataclasses import dataclass, replace
+        import math
+
+        {helpers}
 
         {data_loader}
         {f"df.index = {row_labels!r}" if row_labels is not None else ""}
@@ -113,13 +168,17 @@ def generate_matplotlib_script(
         y_cols = {list(y_cols)!r}
         yerr_col = {yerr_line}
         series_errors = {dict(spec.series_errors)!r}
+        upper_errors = {dict(spec.series_upper_errors)!r}
+        upper_errors[y_col] = {spec.yerr_upper!r}
+        x_error, x_plus = {spec.xerr_col!r}, {spec.xerr_upper!r}
         if yerr_col:
             series_errors[y_col] = yerr_col
 
-        cols = list(dict.fromkeys([x_col] + x_cols + y_cols + [col for col in [x_calc_col, y_calc_col, *series_errors.values(), group_col] if col]))
+        cols = list(dict.fromkeys([x_col] + x_cols + y_cols + [col for col in [x_calc_col, y_calc_col, *series_errors.values(), group_col, x_error, x_plus, *upper_errors.values()] if col]))
         data = df[cols].copy()
         for col in cols:
-            data[col] = pd.to_numeric(data[col], errors="coerce")
+            if col != group_col:
+                data[col] = pd.to_numeric(data[col], errors="coerce")
 
         column_order = [str(column) for column in df.columns]
 
@@ -213,7 +272,13 @@ def generate_matplotlib_script(
                 combined = combined[combined["y"] <= y_range_max]
             if selected_yerr_col:
                 combined = combined[combined["yerr"].isna() | (combined["yerr"] >= 0)]
-            return combined.sort_values("x")
+            return combined.sort_values("x", kind="stable")
+
+        def error_pair(points, low, high):
+            if not low:
+                return None
+            values = data.loc[points.index, [low, high or low]].to_numpy(dtype=float).T
+            return np.where(values >= 0, values, np.nan)
 
         combined_data = clean_combined_data(analysis_y_col, series_errors.get(analysis_y_col))
         if analysis_group is not None and "group" in combined_data.columns:
@@ -221,7 +286,9 @@ def generate_matplotlib_script(
         combined_data = combined_data.loc[~combined_data["row_label"].astype(str).isin(excluded_fit_rows)]
         x = combined_data["x"].to_numpy(dtype=float)
         y = combined_data["y"].to_numpy(dtype=float)
-        yerr = combined_data["yerr"].to_numpy(dtype=float) if series_errors.get(analysis_y_col) else None
+        x_errors = error_pair(combined_data, x_error, x_plus)
+        y_errors = error_pair(combined_data, series_errors.get(analysis_y_col), upper_errors.get(analysis_y_col))
+        yerr = y_errors[0] if y_errors is not None else None
         data_color = {spec.data_color!r}
         fit_color_override = {spec.fit_color!r}
         outlier_color = {spec.outlier_color!r}
@@ -268,60 +335,7 @@ def generate_matplotlib_script(
             trend = slope * x_sorted + intercept if baseline is None else baseline[order]
             return x_sorted, trend - band, trend + band
 
-        def gradient_bound_lines(x_values, y_values, y_uncertainties):
-            finite = (
-                np.isfinite(x_values)
-                & np.isfinite(y_values)
-                & np.isfinite(y_uncertainties)
-                & (y_uncertainties >= 0)
-            )
-            x_valid = x_values[finite]
-            y_valid = y_values[finite]
-            uncertainty_valid = y_uncertainties[finite]
-            if len(x_valid) < 2:
-                return None
-            x_min = float(np.min(x_valid))
-            x_max = float(np.max(x_valid))
-            x_span = x_max - x_min
-            if x_span <= 0:
-                return None
-            xn = (x_valid - x_min) / x_span
-            center = float(np.mean(y_valid))
-            scale = max(float(np.ptp(y_valid)), float(np.max(uncertainty_valid)), np.finfo(float).tiny)
-            yn = (y_valid - center) / scale
-            un = uncertainty_valid / scale
-            design = np.column_stack([xn, np.ones_like(xn)])
-            solutions = [linprog([direction, 0], A_ub=np.vstack([design, -design]),
-                                b_ub=np.concatenate([yn + un, -yn + un]),
-                                bounds=[(None, None), (None, None)], method="highs",
-                                options={{"primal_feasibility_tolerance": 1e-9}})
-                         for direction in (1, -1)]
-            automatic_ok = all(result.success for result in solutions)
-            best_m, best_c = np.linalg.lstsq(design, yn, rcond=None)[0]
-            manual = {spec.gradient_mode == "Manual"!r}
-            if not manual and not automatic_ok:
-                return None
-            slopes, intercepts, predictions = [], [], []
-            for index, (manual_m, manual_c) in enumerate({[(spec.gradient_min_slope, spec.gradient_min_intercept), (spec.gradient_max_slope, spec.gradient_max_intercept)]!r}):
-                mn, cn = solutions[index].x if automatic_ok else (best_m, best_c)
-                slope = float(mn) * scale / x_span
-                intercept = center + float(cn) * scale - slope * x_min
-                if manual:
-                    slope = slope if manual_m is None else manual_m
-                    intercept = intercept if manual_c is None else manual_c
-                values = slope * x_valid + intercept if manual else center + (design @ solutions[index].x) * scale
-                slopes.append(slope)
-                intercepts.append(intercept)
-                predictions.append(values)
-            tolerance = max(scale * 2e-9, np.max(np.abs(y_valid)) * np.finfo(float).eps * 32)
-            missed = [np.flatnonzero(finite)[np.abs(values - y_valid) > uncertainty_valid + tolerance]
-                      for values in predictions]
-            acceptable = slopes[0] <= slopes[1] and not any(len(indices) for indices in missed)
-            endpoints = np.asarray([x_min, x_max])
-            return (
-                endpoints, slopes[0] * endpoints + intercepts[0],
-                slopes[1] * endpoints + intercepts[1], *slopes, missed, acceptable,
-            )
+        {gradient_source}
 
         def xy_outlier_mask(x_values, y_values, method, baseline=None):
             mask = np.zeros(y_values.shape, dtype=bool)
@@ -360,12 +374,14 @@ def generate_matplotlib_script(
                 return mask
             return (residuals < q1 - 1.5 * iqr) | (residuals > q3 + 1.5 * iqr)
 
-        fig, ax = plt.subplots(
+        draw_residuals = {bool((spec.show_residuals and spec.fit_model != "None") or (spec.compare_show_residuals and spec.comparison_models))!r}
+        fig, axes = plt.subplots(2 if draw_residuals else 1, 1, height_ratios=[3, 1] if draw_residuals else None,
             figsize=({spec.width_px} / dpi, {spec.height_px} / dpi),
             dpi=dpi,
             constrained_layout=True,
         )
 
+        ax, residual_ax = axes if draw_residuals else (axes, None)
         graph_type = {spec.graph_type!r}
         plot_index = 0
         table_highlight_label_used = False
@@ -380,7 +396,8 @@ def generate_matplotlib_script(
                 group_data = group_data.loc[~group_data["row_label"].astype(str).isin(excluded_fit_rows)]
                 series_x = group_data["x"].to_numpy(dtype=float)
                 series_y = group_data["y"].to_numpy(dtype=float)
-                series_yerr = group_data["yerr"].to_numpy(dtype=float) if series_errors.get(series_col) else None
+                series_yerr = error_pair(group_data, series_errors.get(series_col), upper_errors.get(series_col))
+                series_xerr = error_pair(group_data, x_error, x_plus)
                 display_label = f"{{series_col}}: {{label}}" if group_col and len(y_cols) > 1 else label
                 if display_label in hidden_series or series_col in hidden_series:
                     continue
@@ -395,8 +412,8 @@ def generate_matplotlib_script(
                                marker="x", s=40 * scale**2, label=excluded_label, zorder=5)
                 if graph_type == "Line":
                     ax.plot(series_x, series_y, marker="o", color=color, linewidth=line_width, markersize=marker_size, label=legend_label)
-                elif graph_type == "Error bar" and series_yerr is not None:
-                    ax.errorbar(series_x, series_y, yerr=series_yerr, fmt="o", color=color, ecolor=color, capsize=cap_size, markersize=marker_size, label=legend_label)
+                elif graph_type == "Error bar" and (series_yerr is not None or series_xerr is not None):
+                    ax.errorbar(series_x, series_y, xerr=series_xerr, yerr=series_yerr, fmt="o", color=color, ecolor=color, capsize=cap_size, markersize=marker_size, label=legend_label)
                 else:
                     ax.scatter(series_x, series_y, color=color, s=scatter_size, label=legend_label)
                 highlighted = group_data[
@@ -459,6 +476,9 @@ def generate_matplotlib_script(
         weighted = {spec.regression_method == "Weighted" and spec.fit_model in ("Linear", "Polynomial", "Custom regression")!r}
         if weighted and (yerr is None or np.any(yerr <= 0) or not np.isfinite(yerr).all() or force_fit_point):
             raise ValueError("Weighted fits need positive, known Y uncertainties and no forced point.")
+        orthogonal = {spec.regression_method == "Orthogonal" and spec.fit_model == "Linear"!r}
+        if (weighted or orthogonal) and (y_errors is None or not np.array_equal(y_errors[0], y_errors[1])):
+            raise ValueError("Use symmetric Y errors for weighting.")
         weights = 1 / yerr if weighted else None
         if fit_model == "Custom regression":
             {custom_source}
@@ -467,7 +487,11 @@ def generate_matplotlib_script(
             params = solution["params"]
             ax.plot(curve_x, solution["curve"], color=fit_color, linewidth=fit_line_width, label=fit_label or solution["expression"])
         elif fit_model == "Linear":
-            if force_fit_point:
+            if orthogonal:
+                if x_errors is None or not np.array_equal(x_errors[0], x_errors[1]) or force_fit_point:
+                    raise ValueError("Orthogonal regression requires symmetric X errors and no forced point.")
+                m, b, corrected, effective = orthogonal_line(x, y, x_errors[0], yerr)
+            elif force_fit_point:
                 constraint_rows = [[fit_point_x, 1.0]]
                 constraint_values = [fit_point_y]
                 if force_fit_slope:
@@ -782,7 +806,7 @@ def generate_matplotlib_script(
             and spec.y_transform == "None"
             and spec.y_calc_op == "None"
         )!r} and yerr is not None:
-            gradient_lines = gradient_bound_lines(x, y, yerr)
+            gradient_lines = gradient_bound_lines(x, y, y_errors, x_errors)
             if gradient_lines is not None:
                 gradient_x, minimum_y, maximum_y, minimum_gradient, maximum_gradient, missed, acceptable = gradient_lines
                 endpoints_are_valid = (
@@ -841,9 +865,21 @@ def generate_matplotlib_script(
                 )
 
         {guide_source}
+        {extra_source}
+        if residual_ax is not None:
+            if baseline_y is not None and not {bool(spec.compare_show_residuals and spec.comparison_models)!r}:
+                residual_ax.scatter(x, y - baseline_y, s=20*scale**2)
+            residual_ax.axhline(0, linewidth=1)
+            residual_ax.grid(True, alpha=.25)
+            residual_ax.set_xlabel({spec.x_label!r})
+            residual_ax.set_ylabel("Residual")
+            if {spec.log_x!r}:
+                residual_ax.set_xscale("log")
+            if x_range_min is not None or x_range_max is not None:
+                residual_ax.set_xlim(left=x_range_min, right=x_range_max)
         font_size = {spec.font_size} * 72 / 96
         ax.set_title({spec.title!r}, fontsize=font_size + 2)
-        ax.set_xlabel({spec.x_label!r}, fontsize=font_size)
+        ax.set_xlabel("" if draw_residuals else {spec.x_label!r}, fontsize=font_size)
         ax.set_ylabel({spec.y_label!r}, fontsize=font_size)
         ax.tick_params(labelsize=max(font_size - 1, 6))
         ax.grid(True, alpha=0.25)

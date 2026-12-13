@@ -13,6 +13,7 @@ import numpy as np
 
 from figurecheck import __version__, __build_timestamp__
 from figurecheck.core.fitting import fit_curve
+from figurecheck.core.comparison import propagate_measurements
 from figurecheck.core.overfitting import assess_fit_overfitting
 from figurecheck.core.references import NIST
 from figurecheck.core.statistics import compare_t_test, describe_values, gradient_uncertainty
@@ -102,6 +103,18 @@ def checks(*, exports=False) -> list[Check]:
         Check("Welch", "two-sided p", 0.2878641347266908, test.p_value, 1e-10),
         Check("Y error bars", "min slope", 1.8, limits.minimum_gradient, 1e-8),
         Check("Y error bars", "max slope", 2.2, limits.maximum_gradient, 1e-8),
+    ))
+    boxes = gradient_uncertainty([0, 2], [1, 5], [[.5, .3], [.25, .2]], x_uncertainties=[[.1, .2], [.2, .3]])
+    grid = np.arange(10.)
+    observations = 3 * grid + 1
+    known = .2 / np.sqrt(np.sum((grid-grid.mean())**2))
+    simulated = propagate_measurements(grid, observations, None, np.full((2, len(grid)), .2), draws=8000)
+    orthogonal = fit_curve(grid, observations, "Linear", sigma=np.ones_like(grid), sx=np.ones_like(grid))
+    rows.extend((
+        Check("X and Y", "lower gradient", 3.45/2.4, boxes.minimum_gradient, 1.e-8),
+        Check("X and Y", "upper gradient", 4.7/1.6, boxes.maximum_gradient, 1.e-8),
+        Check("Orthogonal", "slope", 3., orthogonal.params[0], 1.e-6),
+        Check("Monte Carlo", "slope SD", float(known), float(np.std(simulated[:, 0], ddof=1)), float(.03*known)),
     ))
     x = np.linspace(-1, 1, 28)
     flagged = 0

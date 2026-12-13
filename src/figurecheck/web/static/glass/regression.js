@@ -73,11 +73,31 @@
     panel.querySelector("[data-equation-fields]").hidden=!custom;
     panel.querySelector("[data-weights]").hidden=!custom&&!["Linear","Polynomial"].includes(model.value);
     panel.querySelector("[data-weight-note]").hidden=method.value!=="Weighted";
+    panel.querySelector("[data-ortho-note]").hidden=method.value!=="Orthogonal";
+    const supported=custom || model.value==="Linear" || model.value==="Polynomial";
+    const bands=form.querySelector("[data-band-options]");
+    if (bands) {
+      bands.hidden=!supported;
+      bands.querySelector('[name=prediction_band]').closest('label').hidden=method.value!=="Ordinary";
+    }
+    const diagnostics=form.querySelector('.fit-diagnostics');
+    if(diagnostics)diagnostics.hidden=!['Polynomial','Fourier'].includes(model.value);
+    if (model.value!=="Linear" && method.value==="Orthogonal") {
+      method.value="Ordinary";
+      method.dispatchEvent(new Event('input',{bubbles:true}));
+      panel.querySelector("[data-ortho-note]").hidden=true;
+    }
     if (custom && !config.value) persist();
   }
   form.addEventListener("change",event=>{
     if (event.target===input) render(snapshot());
-    if(event.target===model || event.target===method) sync();
+    if(event.target===model || event.target===method) {
+      sync();
+      if(event.target===method && method.value!=="Ordinary") {
+        const check=form.querySelector("[name=force_fit_point]");
+        if(check?.checked)check.click();
+      }
+    }
     if(event.target===input || grid.contains(event.target)) persist();
   }, true);
   panel.querySelectorAll("[data-reg-preset]").forEach(button=>{

@@ -249,7 +249,48 @@ def _lab_guide(lab):
     )
 
 
+def _resistance_guide(slug, title, question, answer, sections, worked, mistake, sources):
+    return ScienceGuide(
+        slug=slug, title=title, category="Data analysis", description=question, answer=answer,
+        sections=sections, example_title="A resistor measured at seven currents", example=worked,
+        mistakes=(mistake, "Treating the simulated values in this activity as measurements of your own component."),
+        practice_slug=slug, practice_label="Open the analysis", image=LABS["ohms-law-resistance"].image,
+        image_alt="Voltage versus current in the simulated resistance experiment, with the ordinary fit",
+        sources=sources, related=("ohms-law-resistance", "choosing-error-bars-sd-sem-confidence-interval"),
+    )
+
+
 RESEARCH_GUIDES = (
+    _resistance_guide("confidence-vs-prediction", "Confidence band or prediction band?",
+        "Does a new reading have to land inside the narrow shaded region?",
+        "No. The confidence band estimates the mean response at a given X. A prediction band also includes the scatter of one future observation. Both are pointwise: 95% refers to the procedure at one X, not to the whole curve simultaneously.",
+        (("Start with the question", "If you repeat a measurement many times at the same current, where is the average voltage likely to be? Choose the mean band. For the next individual voltage reading, use the prediction band. Neither is a substitute for instrument error bars."),
+         ("Calculate the width", "For an ordinary line at the mean X, the standard error of the fitted mean is s/√n. A new measurement adds variance s², so its standard error is s√(1 + 1/n). Multiply by the two-sided t critical value for n − 2 degrees of freedom. Both intervals widen away from the center."),
+         ("Check before using", "In Fit, open Interval bands. In this example both are enabled. The calculation assumes independent, normal, constant-variance residuals around a correct straight-line model. A future measurement with unknown individual uncertainty cannot be inferred from the weighted fit alone.")),
+        "At 0.040 A the prediction is 1.8839 V. With residual standard deviation 0.01054 V, seven observations and t ≈ 2.571, the 95% mean interval has half-width 0.0102 V. The prediction half-width is 0.0290 V. In the editable graph, compare both bands near the ends of the line.",
+        "Counting points outside a mean confidence band as outliers.",
+        (("NIST: confidence intervals for the mean response", "https://www.itl.nist.gov/div898/handbook/pmd/section5/pmd511.htm"),
+         ("NIST: prediction intervals", "https://www.itl.nist.gov/div898/handbook/pmd/section5/pmd512.htm"))),
+    _resistance_guide("validation-rmse", "Compare models with validation RMSE",
+        "If a cubic fits the observations more closely than a line, should you use it?",
+        "Measure the error on observations omitted from the fit. A flexible model may reduce training error but increase validation error. Start with a model that makes physical sense and check why the more complex one helps.",
+        (("How the five folds work", "In Fit, open Compare models. FigureCheck sorts the distinct X values and cycles them through five folds. Each fit omits one fold and predicts those rows. Each X value belongs to one fold, even when there are repeats. RMSE is the square root of the average squared error over all held-out observations."),
+         ("Use the same response", "Compare the same included rows and Y units. Predictions are evaluated in the plotted Y units, so a log-log fit is converted back before scoring. AICc and BIC are only shown here for models fit on the original scale. Lower values favor fit after penalizing complexity."),
+         ("When the comparison is misleading", "Nearby times can be dependent. Forecasting needs a time-ordered test. Several points from one specimen should also stay together. Grouping by X alone cannot identify those dependencies. Reserve an independent final test when reporting predictive performance.")),
+        "Training RMSE falls from 0.00891 V for a line to 0.00844 V for a cubic. Validation RMSE rises from 0.01339 V to 0.02085 V. A straight line makes physical sense for a resistor at constant temperature. With only seven observations, the precise ranking is sensitive to individual points.",
+        "Calling a model proven because one test split favored it.",
+        (("Scikit-learn: cross-validation strategies", "https://scikit-learn.org/stable/modules/cross_validation.html"),
+         ("Statsmodels: corrected AIC", "https://www.statsmodels.org/stable/generated/statsmodels.tools.eval_measures.aicc.html"))),
+    _resistance_guide("uncertainty-both-axes", "What if X and Y both have uncertainty?",
+        "Choose between limiting gradients, an orthogonal fit and Monte Carlo propagation.",
+        "Limiting gradients ask which lines touch every measurement rectangle. Orthogonal regression estimates a line from uncertainty-scaled distances in both axes. Monte Carlo propagates an assumed error distribution. These answer different questions.",
+        (("Set up the columns", "In Data, select Y error bars. Open X and asymmetric errors to add X errors. For asymmetric errors, enter positive distances, not coordinates. For 8.0 with endpoints 7.6 and 8.7, the lower column is 0.4 and the upper is 0.7."),
+         ("Fit a line", "Select Linear, then Orthogonal in Fit. For a line of slope m, the squared residual is divided by σy² + m²σx². This assumes positive, symmetric, independent standard uncertainties. For negligible X noise use ordinary or Y-weighted regression as appropriate."),
+         ("Try the simulation", "In Stats, open Monte Carlo uncertainty. FigureCheck draws independent standard normal deviates, multiplies negative draws by the lower error and positive draws by the upper error, and fits an ordinary line 1,000 times. This sign rule can shift the mean for asymmetric errors. It does not include shared calibration offsets.")),
+        "With σx = 0.0004 A and σy = 0.018 V the orthogonal slope is 46.984 Ω. The simulated standard deviation of ordinary slopes is about 0.48 Ω. Treating the same magnitudes as hard limits instead gives slopes of 45.86 to 48.13 Ω. These are not interchangeable uncertainty estimates.",
+        "Using asymmetric errors as though they were a single symmetric standard deviation.",
+        (("SciPy: orthogonal distance regression", "https://docs.scipy.org/doc/scipy/reference/odr.html"),
+         ("JCGM 101: propagation of distributions by Monte Carlo", "https://www.bipm.org/documents/20126/2071204/JCGM_101_2008_E.pdf"))),
     ScienceGuide(
         slug="custom-nonlinear-regression", title="How to fit a nonlinear equation with unknown coefficients",
         category="Data analysis",

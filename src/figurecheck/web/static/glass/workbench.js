@@ -138,8 +138,8 @@
       action('Fit settings',()=>studio.go('fit','[name=fit_model]'));
     } else if(result.kind==='point'){
       const extra=result.excluded?'\nExcluded from fitting':Number.isFinite(result.residual)?'\nResidual: '+number(result.residual):'';
-      const err=Number.isFinite(result.uncertainty)?' ± '+number(result.uncertainty):'';
-      show(result.series+' · Row '+result.row,result.xColumn+': '+number(result.x)+'\n'+result.yColumn+': '+number(result.y)+err+extra);
+      const err=value=>Array.isArray(value)?' (−'+number(value[0])+', +'+number(value[1])+')':Number.isFinite(value)?' ± '+number(value):'';
+      show(result.series+' · Row '+result.row,result.xColumn+': '+number(result.x)+err(result.xUncertainty)+'\n'+result.yColumn+': '+number(result.y)+err(result.uncertainty)+extra);
       action('Show row',()=>{
         $('[data-workspace-tab=data]').click();
         const target=form.querySelector('[data-sheet-row="'+(result.row-1)+'"]');

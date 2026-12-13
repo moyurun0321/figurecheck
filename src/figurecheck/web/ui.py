@@ -2995,6 +2995,10 @@ APP_JS = r"""
             ["graph", "[name=facet_by_group]", "Separate panels", "split groups", "pro"],
             ["fit", "[name=fit_model]", "Fit model", "spline polynomial degree fourier linear quadratic exponential gaussian manual function slope origin nonlinear custom regression weighted uncertainty"],
             ["fit", "[data-copy-fit]", "Copy fitted function", "equation"],
+            ["fit", "[data-compare-panel] summary", "Compare models", "fit rmse aicc bic validation", "pro"],
+            ["fit", "[data-band-options] summary", "Interval bands", "confidence prediction uncertainty"],
+            ["data", "#xerr", "X and asymmetric errors", "uncertainty"],
+            ["stats", "[name=simulate_measurements]", "Monte Carlo uncertainty", "simulation propagate", "pro"],
             ["fit", "[name=show_residuals]", "Show residuals", "errors"],
             ["stats", "[data-stats-tab=outliers]", "Outliers", "exclude restore remove"],
             ["stats", "[data-stats-tab=overview]", "Gradient uncertainty", "min max slope"],
@@ -3021,6 +3025,10 @@ APP_JS = r"""
                     activateControlTab(tab);
                     const target = form.querySelector("[data-page=" + tab + "] " + selector);
                     if (!target) return;
+                    const subtab = target.closest("[data-stats-page]")?.dataset.statsPage;
+                    if (subtab) form.querySelector('[data-stats-tab="' + subtab + '"]')?.click();
+                    const group = target.closest("details");
+                    if (group) group.open = true;
                     if (target.matches("[data-stats-tab], #add-series[aria-expanded=false]")) target.click();
                     const row = target.closest(".field-row, .check-row, .axis-range") || target;
                     row.scrollIntoView({block:"center"});
@@ -3095,7 +3103,8 @@ APP_JS = r"""
         const roles = [
             ["X", [params.get("x_col"), ...params.getAll("x_cols")]],
             ["Y", [params.get("y_col"), ...params.getAll("y_cols")]],
-            ["Uncertainty", [params.get("yerr_col"), ...params.getAll("y_cols").map(y => params.get("yerr_for:" + y))]],
+            ["Uncertainty", [params.get("yerr_col"), params.get("xerr_col"), params.get("xerr_upper"), params.get("yerr_upper"),
+                ...params.getAll("y_cols").flatMap(y => [params.get("yerr_for:" + y), params.get("yerr_plus:" + y)])]],
             ["Group", [params.get("group_col")]],
         ];
         for (const header of form.querySelectorAll("[data-sheet-column-header]")) {
@@ -3714,7 +3723,7 @@ APP_JS = r"""
             if (target.matches("select[name='fit_model']")) syncFitComplexityControl();
             if (target.matches("input[name='force_fit_point']")) syncFitComplexityControl();
             if (target.matches("input[name='force_fit_slope']")) syncFitComplexityControl();
-            if (target.matches("select[name='yerr_col'], select[data-error-series]") && target.value) {
+            if (target.matches("select[name='yerr_col'], select[name='xerr_col'], select[data-error-series]") && target.value) {
                 const graphType = form.querySelector("select[name='graph_type']");
                 if (graphType) {
                     graphType.value = "Error bar";

@@ -58,3 +58,21 @@
 .table-window :is(th,td) { text-align:left; white-space:nowrap; padding:7px; border-bottom:1px solid var(--line); }
 .table-window thead { color:var(--muted); background:var(--panel-soft); }
 .regression-results .warning,.fit-card .warning { color:var(--warning); background:var(--warning-bg); padding:8px; border-radius:5px; }
+
+.model-tools details, .analysis-fold, .influence { font-size:14px; padding:9px 0; border-top:1px solid var(--line); }
+.model-tools summary, .analysis-fold summary, .influence summary { color:var(--accent); font-weight:620; cursor:pointer; padding:4px 0; }
+.candidate-grid { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+.candidate-grid .check-row { margin:4px 0; }
+.all-results { width:100%; max-width:1080px; margin:0 auto; padding:16px; color:var(--text); }
+.all-results h3 { font-size:18px; }
+.all-results .table-window table { font-size:15px; }
+.all-results .regression-results dl { display:grid; grid-template-columns:repeat(2,1fr auto); column-gap:20px; }
+.controls .field-row[hidden],.controls .fit-diagnostics[hidden],.controls .model-tools [hidden] { display:none!important; }
+@media(max-width:760px){
+  .all-results { padding:6px; }
+  .all-results .regression-results dl { grid-template-columns:1fr auto; }
+  .candidate-grid .check-row { min-height:36px; }
+}
+
+.table-window :is(th,td):first-child { position:sticky; left:0; background:var(--panel); box-shadow:1px 0 var(--line); }
+.table-window thead th:first-child { background:var(--panel-soft); }

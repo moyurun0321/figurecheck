@@ -10,7 +10,7 @@ from scipy.interpolate import BSpline, PPoly
 from scipy.optimize import curve_fit
 
 from figurecheck.core.models import FitModel, FitResult
-from figurecheck.core.regression import custom_solver, summarize
+from figurecheck.core.regression import custom_solver, orthogonal_line, summarize
 
 
 def _r_squared(y: np.ndarray, y_fit: np.ndarray) -> float | None:
@@ -462,17 +462,26 @@ def _fit_cubic_spline(
 
 def fit_series(clean, spec, *, strict=True):
     """Use the exact plotted rows, in the same order, for the fit and its weights."""
-    from figurecheck.core.data import COMBINED_X_COL, COMBINED_Y_COL, COMBINED_YERR_COL
+    from figurecheck.core.data import COMBINED_X_COL, COMBINED_Y_COL, error_arrays
 
     try:
-        sigma = None
-        if spec.regression_method == "Weighted" and spec.fit_model in {"Custom regression", "Linear", "Polynomial"}:
-            sigma = clean[COMBINED_YERR_COL].to_numpy(dtype=float, na_value=np.nan)
+        sigma, sx = None, None
+        if spec.regression_method != "Ordinary" and spec.fit_model in {"Custom regression", "Linear", "Polynomial"}:
+            ux, uy = error_arrays(clean)
+            if uy is None or not np.array_equal(uy[0], uy[1]):
+                raise ValueError("Choose positive, symmetric Y standard uncertainties for this fit.")
+            sigma = uy[0]
+            if spec.regression_method == "Orthogonal":
+                if spec.fit_model != "Linear":
+                    raise ValueError("Orthogonal distance is available for a linear fit.")
+                if ux is None or not np.array_equal(ux[0], ux[1]):
+                    raise ValueError("Choose positive, symmetric X standard uncertainties for an orthogonal fit.")
+                sx = ux[0]
         return fit_curve(
             clean[COMBINED_X_COL].to_numpy(dtype=float), clean[COMBINED_Y_COL].to_numpy(dtype=float),
             spec.fit_model, spec.polynomial_degree, spec.spline_boundaries, spec.manual_function,
             spec.force_fit_point, spec.fit_point_x, spec.fit_point_y, spec.force_fit_slope, spec.fit_slope,
-            config=spec.custom_regression, sigma=sigma, diagnostics=True,
+            config=spec.custom_regression, sigma=sigma, sx=sx, diagnostics=True,
         )
     except (ValueError, ArithmeticError, np.linalg.LinAlgError):
         if strict:
@@ -495,6 +504,7 @@ def fit_curve(
     *,
     config: str = "",
     sigma: np.ndarray | None = None,
+    sx: np.ndarray | None = None,
     diagnostics: bool = False,
 ) -> FitResult | None:
     """Fit the selected model and return sorted fitted values and residuals."""
@@ -542,7 +552,15 @@ def fit_curve(
     if model == "Linear":
         if len(x) < 2:
             return None
-        if required_point is None:
+        if sx is not None:
+            sx = np.asarray(sx, dtype=float)[finite][order]
+            m, b, corrected, effective = orthogonal_line(x, y, sx, sigma)
+            report = summarize(y, m*x+b, {
+                "names": ["m", "c"], "params": (m, b), "free": (0, 1),
+                "design": np.vander(corrected, 2), "grid": np.vander(curve_x, 2),
+                "stop": "Profiled X adjustments",
+            }, sigma=effective, method="Orthogonal distance")
+        elif required_point is None:
             m, b = np.polyfit(x, y, 1, w=None if sigma is None else 1 / sigma)
         else:
             required_x, required_y = required_point
@@ -926,7 +944,7 @@ def fit_curve(
         else:
             copy_text = equation
 
-    if diagnostics and model in {"Linear", "Polynomial"} and required_point is None and len(params) <= 21:
+    if diagnostics and report is None and model in {"Linear", "Polynomial"} and required_point is None and len(params) <= 21:
         names = ["m", "c"] if model == "Linear" else [f"x^{i}" if i else "constant" for i in reversed(range(len(params)))]
         report = summarize(y, y_fit, {
             "names": names, "params": params, "free": list(range(len(params))),

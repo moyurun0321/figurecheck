@@ -9,6 +9,9 @@ import pandas as pd
 COMBINED_X_COL = "__figurecheck_x__"
 COMBINED_Y_COL = "__figurecheck_y__"
 COMBINED_YERR_COL = "__figurecheck_yerr__"
+COMBINED_XERR_COL = "__figurecheck_xerr__"
+COMBINED_X_PLUS = "__figurecheck_xerr_upper__"
+COMBINED_Y_PLUS = "__figurecheck_yerr_upper__"
 COMBINED_X_SOURCE_COL = "__figurecheck_x_source__"
 COMBINED_ROW_LABEL_COL = "__figurecheck_row_label__"
 COMBINED_GROUP_COL = "__figurecheck_group__"
@@ -326,6 +329,7 @@ def clean_combined_xy(
     y_calc_col: str | None = None,
     x_transform: str = "None",
     y_transform: str = "None",
+    error_columns: tuple = (),
 ) -> pd.DataFrame:
     """Return one y series paired with the selected x column that owns it."""
     series_x_col = series_x_column_for_y(df, x_col, y_col, x_cols)
@@ -374,7 +378,23 @@ def clean_combined_xy(
     ].dropna(subset=[COMBINED_X_COL, COMBINED_Y_COL])
     if yerr_col:
         combined = combined[combined[COMBINED_YERR_COL].isna() | (combined[COMBINED_YERR_COL] >= 0)]
-    return combined.sort_values(COMBINED_X_COL)
+    for name, col in zip((COMBINED_XERR_COL, COMBINED_X_PLUS, COMBINED_Y_PLUS), error_columns):
+        if col and col in df.columns:
+            values = pd.to_numeric(df.loc[combined.index, col], errors="coerce")
+            combined[name] = values.where((values >= 0) & np.isfinite(values))
+    return combined.sort_values(COMBINED_X_COL, kind="stable")
+
+
+def error_arrays(rows):
+    """Give Matplotlib and the numerical routines the same two-sided magnitudes."""
+    def pair(lower, upper):
+        if lower not in rows or (lower == COMBINED_YERR_COL and rows[lower].isna().all() and upper not in rows):
+            return None
+        lo = rows[lower].to_numpy(dtype=float, na_value=np.nan)
+        hi = rows[upper].to_numpy(dtype=float, na_value=np.nan) if upper in rows else lo
+        return np.vstack((lo, hi))
+
+    return pair(COMBINED_XERR_COL, COMBINED_X_PLUS), pair(COMBINED_YERR_COL, COMBINED_Y_PLUS)
 
 
 def apply_group_merge_rules(

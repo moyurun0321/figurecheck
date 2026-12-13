@@ -123,6 +123,20 @@ class FigureSpec:
     series_errors: tuple[tuple[str, str], ...] = ()
     custom_regression: str = ""
     regression_method: str = "Ordinary"
+    xerr_col: str | None = None
+    xerr_upper: str | None = None
+    yerr_upper: str | None = None
+    series_upper_errors: tuple[tuple[str, str], ...] = ()
+    confidence_band: bool = False
+    prediction_band: bool = False
+    comparison_models: tuple[str, ...] = ()
+    compare_show_lines: bool = False
+    compare_show_residuals: bool = False
+    simulate_measurements: bool = False
+
+    def error_columns(self, y_col):
+        upper = self.yerr_upper if y_col == self.y_col else dict(self.series_upper_errors).get(y_col)
+        return self.xerr_col, self.xerr_upper if self.xerr_col else None, upper if self.error_for(y_col) else None
 
     def error_for(self, y_col: str) -> str | None:
         return self.yerr_col if y_col == self.y_col else dict(self.series_errors).get(y_col)

@@ -215,6 +215,21 @@ LABS = {lab.slug: lab for lab in EXPERIMENTS}
 
 
 def analysis_example(slug):
+    if slug in {"confidence-vs-prediction", "validation-rmse", "uncertainty-both-axes"}:
+        frame, formulas, settings = example_sheet(LABS["ohms-law-resistance"])
+        settings["title"] = "Voltage versus current"
+        if slug == "confidence-vs-prediction":
+            settings.update(confidence_band="1", prediction_band="1")
+        if slug == "validation-rmse":
+            settings.update(fit_model="None", comparison_models=["Linear", "Quadratic", "Cubic"],
+                            compare_show_lines="1", compare_show_residuals="1")
+        if slug == "uncertainty-both-axes":
+            frame["Current error (A)"] = .0004
+            frame["Voltage error (V)"] = .018
+            settings.update(xerr_col="Current error (A)", yerr_col="Voltage error (V)",
+                            graph_type="Error bar", regression_method="Orthogonal",
+                            simulate_measurements="1", active_tab="stats")
+        return frame, formulas, settings
     if slug == "custom-nonlinear-regression":
         lab = LABS["rc-discharge-time-constant"]
         frame, formulas, settings = example_sheet(lab)

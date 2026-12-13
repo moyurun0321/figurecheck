@@ -6,7 +6,9 @@ import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
 
+from figurecheck.core.comparison import COLORS, plot_bands, plot_comparison, study
 from figurecheck.core.data import (
+    error_arrays,
     COMBINED_ROW_LABEL_COL,
     COMBINED_GROUP_COL,
     COMBINED_X_COL,
@@ -50,8 +52,8 @@ def _draw_guides(ax, x, spec):
             span(float(value), float(end), color=color, alpha=0.14, label=label)
 
 
-def _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=False):
-    result = gradient_uncertainty(x, y, yerr, **spec.gradient_options())
+def _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=False, xerr=None):
+    result = gradient_uncertainty(x, y, yerr, x_uncertainties=xerr, **spec.gradient_options())
     if result.minimum_gradient is None:
         ax.text(0.02, 0.02, "No acceptable automatic gradient limits.\nSee Stats for details.",
                 transform=ax.transAxes, fontsize=9, color="#9a3412",
@@ -152,8 +154,7 @@ def _attach_point_metadata(artist: object, group_data: pd.DataFrame, display_lab
     setattr(artist, "_figurecheck_x_sources", tuple(group_data[COMBINED_X_SOURCE_COL].astype(str).tolist()))
     setattr(artist, "_figurecheck_x_values", tuple(group_data[COMBINED_X_COL].astype(float).tolist()))
     setattr(artist, "_figurecheck_y_values", tuple(group_data[COMBINED_Y_COL].astype(float).tolist()))
-    if COMBINED_YERR_COL in group_data:
-        artist._figurecheck_yerr = pd.to_numeric(group_data[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+    artist._figurecheck_errors = error_arrays(group_data)
     setattr(artist, "_figurecheck_series", display_label)
     setattr(artist, "_figurecheck_y_column", series_col)
     if hasattr(artist, "set_picker"):
@@ -175,9 +176,10 @@ def _plot_data_points(ax, data: pd.DataFrame, spec: FigureSpec, color: str, labe
             legend_label = "Excluded from fit" if "Excluded from fit" not in ax.get_legend_handles_labels()[1] else "_nolegend_"
         x = points[COMBINED_X_COL].to_numpy(dtype=float)
         y = points[COMBINED_Y_COL].to_numpy(dtype=float)
-        if spec.graph_type == "Error bar" and spec.error_for(series_col) and COMBINED_YERR_COL in points.columns:
+        ux, uy = error_arrays(points)
+        if spec.graph_type == "Error bar" and (ux is not None or uy is not None):
             artist = ax.errorbar(
-                x, y, yerr=points[COMBINED_YERR_COL].to_numpy(dtype=float),
+                x, y, xerr=ux, yerr=uy,
                 fmt="x" if excluded else "o", color=point_color, ecolor=point_color,
                 capsize=3 * scale, markersize=5 * scale if excluded else 4 * scale,
                 label=legend_label, zorder=5 if excluded else 2,
@@ -209,6 +211,7 @@ def _create_group_panel_figure(
         series_col,
         x_cols=spec.x_cols,
         yerr_col=spec.error_for(series_col),
+        error_columns=spec.error_columns(series_col),
         group_col=spec.group_col,
         group_values=spec.group_values,
         group_label=spec.group_label,
@@ -251,20 +254,12 @@ def _create_group_panel_figure(
     first_fit: FitResult | None = None
 
     for panel_index, ((label, group_data), ax) in enumerate(zip(grouped, axes, strict=False)):
-        x = group_data[COMBINED_X_COL].to_numpy(dtype=float)
-        y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
-        yerr = (
-            group_data[COMBINED_YERR_COL].to_numpy(dtype=float)
-            if spec.error_for(series_col) and COMBINED_YERR_COL in group_data.columns
-            else None
-        )
         color = _series_color(spec, label, panel_index)
         _plot_data_points(ax, group_data, spec, color, spec.data_label.strip() or "Data", series_col, label)
         training = included_fit_rows(group_data, spec.excluded_fit_rows)
         x = training[COMBINED_X_COL].to_numpy(dtype=float)
         y = training[COMBINED_Y_COL].to_numpy(dtype=float)
-        if yerr is not None:
-            yerr = training[COMBINED_YERR_COL].to_numpy(dtype=float)
+        xerr, yerr = error_arrays(training)
 
         panel_fit = fit_series(training, spec, strict=False)
         if panel_fit is not None:
@@ -280,6 +275,9 @@ def _create_group_panel_figure(
                 label=spec.fit_label.strip() or "Best fit",
             )
             curve._figurecheck_fit = (label, panel_fit)
+            if panel_fit.report:
+                plot_bands(ax, panel_fit.curve_x, panel_fit.curve_y, panel_fit.report.mean_band,
+                           panel_fit.report.prediction_band, spec.confidence_band, spec.prediction_band)
             if panel_fit.r_squared is not None:
                 ax.text(
                     0.03,
@@ -297,7 +295,7 @@ def _create_group_panel_figure(
             and spec.y_calc_op == "None"
         )
         if can_show_gradients:
-            _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=True)
+            _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=True, xerr=xerr)
 
         _draw_guides(ax, x, spec)
         ax.set_title(f"{spec.group_col} = {label}", fontsize=font_size + 1)
@@ -325,7 +323,7 @@ def _create_group_panel_figure(
     return fig, selected_fit or first_fit
 
 
-def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult | None = None) -> tuple[Figure, FitResult | None]:
+def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult | None = None, comparison=None) -> tuple[Figure, FitResult | None]:
     """Create a Matplotlib figure from a FigureSpec."""
     if spec.yerr_col == "":
         spec = replace(spec, yerr_col=None)
@@ -344,6 +342,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
         analysis_y_col,
         x_cols=spec.x_cols,
         yerr_col=analysis_yerr_col,
+        error_columns=spec.error_columns(analysis_y_col),
         group_col=spec.group_col,
         group_values=spec.group_values,
         group_label=spec.group_label,
@@ -373,7 +372,10 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
     fit_line_width = 1.8 * scale
     residual_size = 20 * scale * scale
 
-    has_residuals = bool(spec.show_residuals and fit is not None)
+    if comparison is None:
+        comparison = study(clean, spec)[0] if spec.comparison_models else []
+    comparison_residuals = spec.compare_show_residuals and any("error" not in row for row in comparison)
+    has_residuals = bool((spec.show_residuals and fit is not None) or comparison_residuals)
     figsize = (spec.width_px / spec.dpi, spec.height_px / spec.dpi)
     if has_residuals:
         fig = Figure(figsize=figsize, dpi=spec.dpi, constrained_layout=True)
@@ -396,6 +398,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
             series_col,
             x_cols=spec.x_cols,
             yerr_col=spec.error_for(series_col),
+            error_columns=spec.error_columns(series_col),
             group_col=spec.group_col,
             group_values=spec.group_values,
             group_label=spec.group_label,
@@ -497,11 +500,9 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
         and COMBINED_YERR_COL in clean.columns
     )
     if can_show_gradient_bounds:
-        _draw_gradient_bounds(
-            main_ax, x, y,
-            pd.to_numeric(clean[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float),
-            spec, line_width,
-        )
+        ux, uy = error_arrays(clean)
+        if uy is not None:
+            _draw_gradient_bounds(main_ax, x, y, uy, spec, line_width, xerr=ux)
 
     if spec.highlight_outliers:
         outlier_baseline = (
@@ -583,6 +584,10 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
             )
 
     _draw_guides(main_ax, x, spec)
+    if fit and fit.report:
+        plot_bands(main_ax, fit.curve_x, fit.curve_y, fit.report.mean_band,
+                   fit.report.prediction_band, spec.confidence_band, spec.prediction_band)
+    plot_comparison(main_ax, residual_ax, x, comparison, COLORS, spec.compare_show_lines, comparison_residuals)
     main_ax.set_title(spec.title, fontsize=font_size + 2)
     main_ax.set_xlabel("" if has_residuals else spec.x_label, fontsize=font_size)
     main_ax.set_ylabel(spec.y_label, fontsize=font_size)
@@ -610,9 +615,10 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
     if spec.invert_y_axis:
         main_ax.invert_yaxis()
 
-    if residual_ax is not None and fit is not None:
+    if residual_ax is not None:
         residual_ax.axhline(0, linewidth=max(line_width * 0.8, 0.8))
-        residual_ax.scatter(fit.x_sorted, fit.residuals, s=residual_size)
+        if fit is not None and not comparison_residuals:
+            residual_ax.scatter(fit.x_sorted, fit.residuals, s=residual_size)
         residual_ax.set_xlabel(spec.x_label, fontsize=font_size)
         residual_ax.set_ylabel("Residual", fontsize=font_size)
         residual_ax.tick_params(labelsize=max(font_size - 1, 6))

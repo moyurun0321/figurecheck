@@ -175,6 +175,50 @@ def custom_solver(x, y, curve_x, config, sigma=None):
                 design=derivatives(x), grid=derivatives(curve_x))
 
 
+def orthogonal_line(x, y, sx, sy):
+    """Profile out the true X positions for a straight line with known independent errors."""
+    import numpy as np
+    from scipy.optimize import minimize_scalar
+
+    if (sx is None or sy is None or np.shape(sx) != x.shape or np.shape(sy) != x.shape
+            or not np.all(np.isfinite(sx)) or not np.all(np.isfinite(sy))
+            or np.any(sx <= 0) or np.any(sy <= 0)):
+        raise ValueError("Orthogonal regression needs positive, symmetric X and Y standard uncertainties.")
+    x0, y0 = np.mean(x), np.mean(y)
+    xs, ys = np.std(x), np.std(y)
+    if not xs or not ys:
+        raise ValueError("Orthogonal regression needs variation in both X and Y.")
+    u, v, dx, dy = (x-x0)/xs, (y-y0)/ys, sx/xs, sy/ys
+
+    def objective(theta, coefficients=False):
+        a, b = np.sin(theta), np.cos(theta)
+        variance = (a * dx)**2 + (b * dy)**2
+        d = b*v - a*u
+        c = np.average(d, weights=1/variance)
+        if coefficients:
+            slope = float(a/b * ys/xs)
+            return slope, float(y0 + c*ys/b - slope*x0)
+        return float(np.sum((d-c)**2 / variance))
+
+    # Parameterizing by angle keeps the search finite for nearly vertical slopes.
+    angles = np.linspace(-np.pi/2, np.pi/2, 81)
+    costs = np.asarray([objective(value) for value in angles])
+    if not np.isfinite(costs).all() or np.ptp(costs) <= 1.e-12 * max(1., np.max(costs)):
+        raise ValueError("There is no identifiable line direction for these measurements.")
+    local = np.flatnonzero((costs[:-1] <= np.roll(costs[:-1], -1)) &
+                           (costs[:-1] <= np.roll(costs[:-1], 1)))
+    step = angles[1]-angles[0]
+    best = min((minimize_scalar(objective, bounds=(angles[i]-step, angles[i]+step),
+                                method="bounded", options={"xatol": 1.e-13}) for i in local[:12]),
+               key=lambda result: result.fun)
+    if not best.success or abs(np.cos(best.x)) < 1.e-7:
+        raise ValueError("The orthogonal solution is near vertical. Try exchanging X and Y.")
+    m, c = objective(best.x, True)
+    effective = np.hypot(sy, m*sx)
+    corrected = x + m*(sx/effective)**2 * (y - (m*x+c))
+    return m, c, corrected, effective
+
+
 def summarize(y, fitted, solution, *, sigma=None, method="Least squares", linear=False):
     """First-order parameter covariance and pointwise, not simultaneous, intervals."""
     names, free = tuple(solution["names"]), tuple(solution["free"])
@@ -211,6 +255,8 @@ def summarize(y, fitted, solution, *, sigma=None, method="Least squares", linear
         rank = int((singular > singular[0] * max(n, p) * np.finfo(float).eps).sum())
         if rank == p and singular[-1] > 0:
             condition = float(singular[0] / singular[-1])
+    if method == "Orthogonal distance":
+        aicc = bic = None
     if limits:
         warning = "Bound reached for " + ", ".join(limits) + ". Ordinary intervals are unreliable."
     elif p and (rank < p or condition is None or condition > 1.e8):
