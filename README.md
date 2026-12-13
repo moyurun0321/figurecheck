@@ -1,4 +1,4 @@
-# FigureCheck v2.0.0
+# FigureCheck v2.0.1
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 
@@ -164,7 +164,7 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The public web build keeps the FigureCheck v2.0.0 interface and runs behind
+The public web build keeps the FigureCheck v2.0.1 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 

@@ -333,3 +333,79 @@ test('first-time users can find project, analysis and connection controls offlin
     ['Where do I get a pairing code?',/one-time code/]
   ]) assert.match(helpAnswer(question).answer,expected,question);
 });
+
+const tasks = await build({entryPoints:['src/figureRequests.ts'], bundle:true, write:false, format:'esm'});
+const {figureTask,doFigureTask,errorChoice} = await import('data:text/javascript;base64,' +
+  Buffer.from(tasks.outputFiles[0].contents).toString('base64'));
+
+test('interpretation stays read-only; publication, clarification and correction use figure tools', () => {
+  const prior={question:'make a graph based on this please',intent:'plot',reply:{generated:true,answer:'Read 15 rows.'}};
+  const text='how can this be interpreted as';
+  assert.equal(readOnlyQuestion(text),true);
+  assert.equal(workspaceIntent(text,route(text,helpAnswer(text),null,prior),true,null),'agent');
+  assert.equal(figureTask('prepare a publication pdf',prior),'publish');
+  assert.equal(figureTask('show uncertainty bars'),'errors');
+  assert.equal(figureTask('add angle uncertainty'),'errors');
+  assert.equal(figureTask('add small-angle period error bars'),'errors');
+  assert.equal(figureTask('Please export the current graph as a PDF.'),'pdf');
+  assert.equal(figureTask('Make a publication-ready PDF with error bars'),'publish-errors');
+  assert.equal(figureTask('How do I save this as a PDF?'),undefined);
+  assert.equal(figureTask('Explain my uncertainty without making changes'),undefined);
+  assert.equal(figureTask('How can I calculate the uncertainty?'),undefined);
+  assert.equal(figureTask('Can you do that?',{question:'prepare a publication pdf',
+    reply:{answer:'I can add the measured uncertainties first and export as a PDF.'}}),'clarify');
+  assert.equal(figureTask('no, as in the uncertainty',prior),'errors');
+  assert.equal(figureTask('why did nothing change',prior),'status');
+  assert.equal(figureTask('can you do that',{question:text,
+    reply:{answer:'Add uncertainty bars to compare the differences.'}}),'errors');
+});
+
+test('use a matching uncertainty, never silently pick another measurement or guess an ambiguous name', () => {
+  const columns=['Angle uncertainty (deg)','Small-angle period uncertainty (s)','Measured period uncertainty (s)'];
+  assert.equal(errorChoice('Measured period (s)',columns,'',''),columns[2]);
+  assert.equal(errorChoice('Angle (deg)',columns,'',''),columns[0]);
+  assert.equal(errorChoice('Measured period (s)',columns.slice(0,2),'',''), '');
+  assert.equal(errorChoice('Measured period (s)',['Measured period uncertainty (ms)'],'',''), '');
+  assert.equal(errorChoice('Angle (deg)',['Y error'],'','','x'), '');
+  assert.equal(errorChoice('Angle (deg)',['X error'],'','','x'), 'X error');
+  assert.equal(errorChoice('Measured period (s)',[...columns,'Measured period SD (s)'],'',''), '');
+  assert.equal(errorChoice('Measured period (s)',['Trial 1','Predicted period (s)'],'',''), '');
+});
+
+test('publication, error bars and a second PDF only affect the reviewed graph and need no model', async t=>{
+  const old=globalThis.window;
+  t.after(()=>{if(old===undefined) delete globalThis.window; else globalThis.window=old;});
+  t.mock.method(globalThis,'fetch',()=>assert.fail('local command attempted network access'));
+  const calls=[];
+  const publication={width_px:'2000',height_px:'1250',font_size:'18',legend_location:'best'};
+  const y='Measured period (s)', error='Measured period uncertainty (s)';
+  const state=new URLSearchParams({x_col:'Angle',y_col:'Theory',y_cols:y,analysis_series:JSON.stringify([y,null])});
+  let stamp='fresh';
+  globalThis.window={figurecheckPlot:{
+    stamp:()=>stamp,
+    prepare:async share=>{
+      assert.equal(share,false);
+      return {state:state.toString(),stamp,revision:5,publication,series:['Theory',y],
+        columns:['Theory',y,'Angle','Angle uncertainty',error,'Theory uncertainty']};
+    },
+    apply:async edits=>calls.push(edits),
+    download:async format=>calls.push(format),
+  }};
+  const run=(task,ok)=>doFigureTask(task,'no, as in the uncertainty',undefined,new AbortController().signal,ok,true);
+  await run('publish',async()=>false);
+  await run('publish',async()=>{stamp='changed';return true;});
+  assert.equal(calls.length,0);
+  assert.ok((await run('publish',async()=>true)).downloaded);
+  assert.deepEqual(calls,[publication,'PDF']);
+  const reply=await run('errors',async change=>{
+    assert.equal(change.choice.value,error);
+    return true;
+  });
+  assert.deepEqual(calls.at(-1),{graph_type:'Error bar',['yerr_for:'+y]:error});
+  assert.equal(reply.agent.export,'PDF');
+  globalThis.window.figurecheckPlot.download=async()=>{throw Error('failed');};
+  const failed=await run('publish',async()=>true);
+  assert.equal(failed.applied,true);
+  assert.match(failed.answer,/retry/);
+  assert.equal(failed.agent.export,'PDF');
+});

@@ -471,3 +471,42 @@ def test_read_only_descriptions_and_proposed_measurements_must_be_grounded(monke
             help_chat._check_pairs(pairs, messages, question)
     with pytest.raises(help_graph.AttachmentError):
         help_chat._check_pairs({"source":"example"}, [], "plot my test results")
+
+
+def test_interpret_current_graph_uses_history_without_applying_model_edits(monkeypatch):
+    question = "how can this be interpreted as"
+    assert help_chat._read_only(question)
+    frame = pd.DataFrame({"x": range(15), "y": np.linspace(1.6, 1.8, 15)})
+    transcript = [{"role": "user", "content": "Make a graph based on this please"},
+                  {"role": "assistant", "content": "Read the measured and predicted periods."}]
+    calls = []
+
+    def simulated(prompt, history, lesson, mode, summary, image, *, stage):
+        calls.append(stage)
+        assert history == transcript
+        if stage == "plan":
+            return plan("publication", edits=[{"field":"title","value":"Unexpected change"}], export="PDF")
+        assert "Summarize data" in summary
+        return {"answer": "The period increases with angle."}
+
+    monkeypatch.setattr(help_chat, "_ask", simulated)
+    monkeypatch.setattr(help_chat, "_reserve", lambda _: True)
+    reply = help_chat._run_agent(question, transcript, "luna", "", "", frame, state())
+    assert calls == ["plan", "explain"]
+    assert "increases" in reply["answer"]
+    assert reply["agent"]["readOnly"] and not reply["agent"]["edits"] and not reply["agent"]["export"]
+
+
+def test_plain_y_error_edit_switches_graph_type_and_renders_the_selected_values():
+    frame = pd.DataFrame({"x": range(15), "y": np.linspace(1.6, 1.8, 15),
+                          "Measured period uncertainty (s)": [.02]*15, "Theory uncertainty (s)": [.0006]*15})
+    edits = [{"field": "yerr_col", "value": "Measured period uncertainty (s)"}]
+    report = agent.execute(plan(edits=edits), frame, state(graph_type="Scatter"))
+    assert report["edits"]["graph_type"] == "Error bar"
+    spec = app._spec_from_query(frame, parse_qs(state(**report["edits"])))
+    fig, _ = create_figure(frame, spec)
+    try:
+        bars = fig.axes[0].containers[0].lines[2][0].get_segments()
+        np.testing.assert_allclose(np.asarray(bars)[:, :, 1], np.column_stack([frame.y - .02, frame.y + .02]))
+    finally:
+        fig.clear()

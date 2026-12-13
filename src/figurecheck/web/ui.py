@@ -3247,7 +3247,7 @@ APP_JS = r"""
         const back = [], forward = [];
         const graphFields = new Set([
             "title", "x_label", "y_label", "data_label", "fit_label", "legend_location",
-            "x_col", "y_col", "yerr_col", "group_col", "graph_type", "fit_model", "degree",
+            "x_col", "y_col", "yerr_col", "xerr_col", "group_col", "graph_type", "fit_model", "degree",
             "fit_point_x", "fit_point_y", "fit_slope", "force_fit_point", "force_fit_slope",
             "highlight_outliers", "stats_trend", "outlier_method", "gradient_mode", "show_gradient_bounds",
             "x_transform", "y_transform", "x_calc_op", "y_calc_op", "guides", "custom_regression", "regression_method",
@@ -3277,7 +3277,7 @@ APP_JS = r"""
                 const values = figureValues();
                 const settings = {};
                 for (const key of graphFields) {
-                    if (["guides","custom_regression","regression_method"].includes(key) || key.endsWith("_transform") || key.endsWith("_calc_op")) continue;
+                    if (["guides","custom_regression","regression_method","xerr_col"].includes(key) || key.endsWith("_transform") || key.endsWith("_calc_op")) continue;
                     if (!share && (key.endsWith("_col") || key.endsWith("_label") || key === "title"
                         || key.includes("_range_") || key.startsWith("fit_point_") || key === "fit_slope")) continue;
                     const control = inputs(key)[0];
@@ -3286,7 +3286,12 @@ APP_JS = r"""
                 }
                 // The server derives the local analysis scope, not the model.
                 values.delete("sid");
-                return {settings, revision:updateRevision, state:values.toString(), stamp:stamp()};
+                const series = Array.from(document.getElementById("fit-series").options)
+                    .filter(option => option.value.startsWith("[")).map(option => JSON.parse(option.value)[0]);
+                return {settings, revision:updateRevision, state:values.toString(), stamp:stamp(),
+                    publication: JSON.parse(form.dataset.publication),
+                    series: [...new Set(series)],
+                    columns: Array.from(inputs("yerr_col")[0].options, option => option.value).filter(Boolean)};
             },
             async apply(action, revision, signal, exclude = [], expected = [], column = null) {
                 const initialStamp = stamp();
@@ -3381,7 +3386,7 @@ APP_JS = r"""
                 }
                 const removing = action === "undo" && !!column;
                 if (column) {
-                    if (removing && ["x_col","y_col","x_cols","y_cols","yerr_col","group_col","x_calc_col","y_calc_col",
+                    if (removing && ["x_col","y_col","x_cols","y_cols","yerr_col","xerr_col","group_col","x_calc_col","y_calc_col",
                         ...Array.from(values.keys()).filter(k => k.startsWith("yerr_for:"))]
                         .some(key => values.getAll(key).includes(column.request.name))) {
                         throw new Error("That column is in use. Undo stopped to protect the current graph.");

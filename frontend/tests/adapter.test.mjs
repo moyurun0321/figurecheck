@@ -533,3 +533,73 @@ test('Fit and Stats switch together without sharing models, colors or exclusions
     assert.equal(field('degree').value, '3');
   } finally { await page.close(); }
 });
+
+test('table sharing starts selected but requires consent, respects opt-out, and resets approval on clear', async () => {
+  const page = await fixture('<form id="figure-form"><input name="sid" value="test"><a data-help-chat href="/tutorial">?</a></form>');
+  try {
+    const {window,document,flush}=page;
+    document.body.setAttribute('data-ai-help','');
+    const sent=[];
+    window.figurecheckPlot={
+      history:()=>({undo:false,redo:false}),
+      prepare:async()=>({state:'y_col=period',settings:{},stamp:'saved',revision:1}),
+      stamp:()=>'saved'
+    };
+    window.fetch=async (url,options)=>{
+      sent.push(JSON.parse(options.body));
+      return Response.json({answer:'Analysis complete.',mode:'luna',agent:{steps:[],edits:{},readOnly:true}});
+    };
+    document.querySelector('[data-help-chat]').click();
+    await flush();
+    const dialog=document.querySelector('.help-chat');
+    const selected=()=>dialog.querySelector('.help-share input[type=checkbox]');
+    const button=async text=>{
+      const target=[...dialog.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
+      assert.ok(target,text);
+      target.click();await flush();
+    };
+    const send=async text=>{
+      const field=dialog.querySelector('.help-compose textarea');
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(field,text);
+      field.dispatchEvent(new window.Event('input',{bubbles:true}));
+      await flush();
+      dialog.querySelector('[aria-label="Send question"]').click();
+      await flush();
+    };
+    assert.equal(selected().checked,true);
+    await send('Analyze my data');
+    assert.match(dialog.querySelector('.help-plan').textContent,/for this chat/);
+    await button('Cancel');
+    assert.equal(sent.length,0);
+    await send('Analyze my data');
+    await button('Share and send');
+    await send('Compare my data');
+    assert.equal(sent.length,2);
+    assert.ok(sent.every(d=>d.table==='test' && d.consent && d.state));
+    assert.equal(sent[1].history[0].question,'Analyze my data');
+    dialog.querySelector('[aria-label="Web search"]').click();
+    await flush();
+    assert.equal(selected().disabled,true);
+    await send('Look up gravity');
+    assert.equal(sent.at(-1).intent,'research');
+    assert.equal(sent.at(-1).table,undefined);
+    assert.equal(sent.at(-1).consent,undefined);
+    assert.deepEqual(sent.at(-1).history,[]);
+    dialog.querySelector('[aria-label="Clear chat"]').click();
+    await flush();
+    assert.equal(selected().checked,true);
+    await send('Analyze my data');
+    await button('Cancel');
+    assert.equal(sent.length,3);
+    selected().click();
+    await flush();
+    assert.equal(selected().checked,false);
+    await send('Analyze my data');
+    assert.match(dialog.querySelector('.help-plan').textContent,/just once/);
+    await button('Share and send');
+    await send('Analyze my data');
+    await button('Cancel');
+    assert.equal(sent.length,4);
+    assert.equal(selected().checked,false);
+  } finally {await page.close();}
+});

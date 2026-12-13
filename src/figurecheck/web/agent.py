@@ -48,6 +48,7 @@ PLAN = help_graph._object({
     "export": {"type": "string", "enum": list(EXPORTS)},
 })
 # One-click tasks have explicit permissions, so they never need a model to plan them.
+PUBLICATION_SETTINGS = {"font_size": "18", "width_px": "2000", "height_px": "1250", "legend_location": "best"}
 PRESETS = {
     "gradients": ("Here are the gradient limits.", ["gradients"], ""),
     "inspect": ("Here is the analysis. Nothing changed.", ["statistics", "outliers", "review"], ""),
@@ -101,6 +102,9 @@ Tools: statistics describes the active series. compare_fits scores candidate mod
 points. apply_best selects and applies the best validated candidate; use only if asked to choose
 or fit automatically. For a named fit use edits instead of apply_best. outliers screens the
 residuals and offers user-reviewed exclusion, never deletion. review runs FigureCheck's reviewer.
+For a publication PDF use publication plus export="PDF". For a plain download use only export.
+Never refer users to Settings to export. Follow-up corrections such as "no, the uncertainty"
+refer to error bars on the current figure, not to changing a fit or generating another project.
 publication applies plot sizing and typography. compare_series requires series=[exact visible
 label A, exact visible label B], assumes independent samples, never choose arbitrary groups.
 Use edits only for requested plot settings, as strings, true/false, #RRGGBB colors, numeric
@@ -495,6 +499,8 @@ def execute(plan, frame, state):
             patch["yerr_col" if col == primary else "yerr_for:" + col] = err
             if err:
                 patch["graph_type"] = "Error bar"
+    if patch.get("yerr_col"):
+        patch["graph_type"] = "Error bar"
     gradients = "gradients" in tools or patch.get("show_gradient_bounds") == "true"
     if gradients:
         patch.update(show_gradient_bounds="true", gradient_mode="Automatic")
@@ -516,7 +522,7 @@ def execute(plan, frame, state):
         elif not extra and patch.get("yerr_col", query.get("yerr_col", [""])[0]):
             patch["graph_type"] = "Error bar"
     if "publication" in tools:
-        patch = {"font_size": "18", "width_px": "2000", "height_px": "1250", "legend_location": "best", **patch}
+        patch = {**PUBLICATION_SETTINGS, **patch}
     report = {"steps": [], "export": plan["export"], "edits": patch}
 
     def step(name, detail):

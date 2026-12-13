@@ -26,6 +26,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.core import series_fits
 from figurecheck.web import ai_access, help_chat, help_graph
+from figurecheck.web.agent import PUBLICATION_SETTINGS
 from figurecheck.web import releases, home, transparency, inspect_plot, feedback, research, workflow, figures
 from figurecheck.web.calculated import derive
 from figurecheck.core.classification_study import benjamini_hochberg, compare_series_distributions
@@ -2337,6 +2338,7 @@ def _render_app_page(
 
     body = f"""
     <form class="app-shell" id="figure-form" method="get" action="/app"
+          data-publication="{escape(json.dumps(PUBLICATION_SETTINGS), quote=True)}"
           data-has-data="{int(has_data)}" data-has-points="{int(has_points)}">
       <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
       <input type="hidden" name="figure_id" value="{escape(figure_id)}">

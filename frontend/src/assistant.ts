@@ -26,6 +26,7 @@ export type Reply = Answer & {
   warning?: string;
   generated?: boolean;
   applied?: boolean;
+  downloaded?: boolean;
   outcome?: string;
   sources?: { title: string; url: string }[];
   signIn?: boolean;
@@ -75,7 +76,10 @@ type Plot = {
   history: () => History;
   stamp: () => string;
   download: (format: string) => Promise<void>;
-  prepare: (share: boolean) => Promise<{ revision: number; stamp: string; state: string; settings: Record<string, string | boolean> }>;
+  prepare: (share: boolean) => Promise<{
+    revision: number; stamp: string; state: string; settings: Record<string, string | boolean>;
+    publication: Record<string,string>; series: string[]; columns: string[];
+  }>;
   apply: (change: Action | PlotEdits, revision: number, signal: AbortSignal, exclude?: string[], expected?: string[], column?: Calculation) =>
     Promise<History & {plotted?: string[]}>;
 };
@@ -96,7 +100,7 @@ declare global {
 export function readOnlyQuestion(question: string): boolean {
   const q = question.toLowerCase().trim().replace(/’/g, "'").replace(/\s+/g, ' ');
   if (/\b(?:read[- ]only|(?:do not|don't|never|without|no) (?:making |make |any )?(?:edit\w*|chang\w*|modif\w*|alter\w*|updat\w*|touch\w*)|leave .{0,45} unchanged)\b/.test(q)) return true;
-  return /^(?:(?:please|can you|could you) )?(?:use .{1,60} to |using .{1,60}, )?(?:explain|interpret|describe|review|check|inspect|analy[sz]e|compare|summari[sz]e|evaluate|assess|why|what|which|is|are|did|does|how (?:does|do|can i|would|to)|(?:calculate|find|estimate) (?:the )?(?:slope|mean|median|correlation|uncertainty|standard deviation|average|error|rmse|variance|p[- ]?value|gradient|intercept))\b/.test(q)
+  return /^(?:(?:please|can you|could you) )?(?:use .{1,60} to |using .{1,60}, )?(?:explain|interpret|describe|review|check|inspect|analy[sz]e|compare|summari[sz]e|evaluate|assess|why|what|which|is|are|did|does|how (?:does|do|can (?:i|this|that|it|we)|should|would|to)|(?:calculate|find|estimate) (?:the )?(?:slope|mean|median|correlation|uncertainty|standard deviation|average|error|rmse|variance|p[- ]?value|gradient|intercept))\b/.test(q)
     && !/\b(?:and|then|also) (?:please )?(?:add|apply|plot|draw|change|set|fit|update|make|export|create|append|replace|edit|remove|exclude)\b/.test(q);
 }
 
@@ -107,6 +111,9 @@ export function route(question: string, local: Answer, file: File | null, prior?
   if (!readOnlyQuestion(q) && (typedCell(q) || typedRows(q) || appendIntent(q) ||
       (file && /\b(?:transcribe|extract|import|digitize|read .+ into)\b/.test(q)))) return 'plot';
   if (!file && /^(please )?redo( (it|that|last change))?$/.test(q)) return 'redo';
+  if (!file && prior && /^(?:(?:can|could|would) you (?:do|apply) (?:this|that|it)|(?:no,? )?(?:as in|i meant?) .+|how (?:can|should) (?:this|it) be interpreted|what does (?:this|it) mean)$/.test(q)) {
+    return readOnlyQuestion(q) ? 'ask' : 'agent';
+  }
   const tutorial = /^(how (can|do|would|should|to)|where|can i|show me how|teach me|what button|why can't i)\b/.test(q);
   const research = /\b(research|search (online|the web|the internet)|look up|cite|citations?|references|sources|published studies|papers|literature)\b/.test(q);
   const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
@@ -123,7 +130,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
     && (/\b(theoretical|example|sample|ideal)\s+(graph|plot|curve|figure)\b/.test(q)
       || /\b(y|f\s*\(\s*x\s*\))\s*=\s*.+/.test(q))) return 'plot';
   const command = q.replace(/^(?:(?:can you|could you|would you|please|i want you to|now|also|then|let's|instead|just),? )+/, '');
-  const edit = /^(change|modify|adjust|make|draw|create|generate|graph|plot|fit|refit|add|set|turn|switch|move|remove|hide|include|rename|label|colou?r|swap|flip|invert|update|edit|apply|use|enable|disable|increase|decrease|put|show|try|fix|zoom|replace)\b/.test(command)
+  const edit = /^(prepare|download|export|change|modify|adjust|make|draw|create|generate|graph|plot|fit|refit|add|set|turn|switch|move|remove|hide|include|rename|label|colou?r|swap|flip|invert|update|edit|apply|use|enable|disable|increase|decrease|put|show|try|fix|zoom|replace)\b/.test(command)
     || /\b(can|could|would) you (make|edit|change|plot|fit|draw|set|add|update|create)\b/.test(q)
     || /\b(instead|should be|want (a|the|my)|through the origin)\b/.test(q)
     || (previous?.applied && /^(red|blue|green|orange|larger|smaller|darker|lighter|no,|actually|and )/.test(q));
@@ -195,7 +202,10 @@ async function attachment(file: File) {
   return { kind: image ? (blob === file ? 'png' : 'jpeg') : kind, base64 };
 }
 
-export type Proposal = { title: string; changes: [string,string][]; applyLabel?:string; destination?:Destination };
+export type Proposal = {
+  title: string; changes: [string,string][]; applyLabel?:string; destination?:Destination;
+  choice?: {label:string; options:string[]; value:string};
+};
 export type Approve = (proposal: Proposal) => Promise<boolean>;
 
 export type Readings = {headers: string[]; rows: number[][]; source: string; note?: string};
@@ -228,6 +238,7 @@ export function needsMeasurements(text:string, intent:Intent, file:File | null) 
   if (/\b(?:password|sign[- ]?in|pairing code|log[- ]?in|billing|offline mode|internet|connection|connectivity|network)\b/i.test(text)
       && !/\b(?:plot|fit|add|graph|column|analy[sz]e)\b/i.test(text)) return false;
   if (/^(?:how (?:do|can|would|should) i|show me how|where|which button|what is a)\b/i.test(text.trim())) return false;
+  if (/\b(?:interpret(?:ation|ed)?|what (?:does|is) (?:it|this)|uncertaint(?:y|ies)|error bars?)\b/i.test(text)) return true;
   if (/\b(?:change|set|make|turn|move)\b.{0,45}\b(?:title|colou?r|legend|labels?|font|dark mode)\b/i.test(text)
       && !/\b(analy[sz]e|fit|points|slope|residuals?)\b/i.test(text)) return false;
   if (/\b(?:y|f\s*\(\s*x\s*\))\s*=.+(?:from|between)\b/i.test(text)
@@ -252,6 +263,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   const web = intent === 'research';
   const appending = !!(sid && plot && file && !readOnlyQuestion(question) && intent==='plot' && appendIntent(question));
   const current = sid && !web && !(file && isTable(file)) ? sid : undefined;
+  // An attachment is its own source. Never bundle another table or its private history.
+  if (file || web || !current) share = false;
   const previous = turns.at(-1)?.reply;
   if (intent==='undo' && previous?.undoReceipt) return undoProject(previous.undoReceipt,signal,approve);
   if (intent==='undo' && previous?.undoCells && window.figurecheckCells) {
@@ -279,7 +292,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (intent === 'agent' && (!share || !current || !plot)) {
     return {answer: 'Use current table: open a graph and choose Share current table to analyze it.'};
   }
-  const prepared = (current || appending) && plot ? await plot.prepare(share && !appending) : undefined;
+  const prepared = (current || appending) && plot ? await plot.prepare(share) : undefined;
   if (intent === 'undo' || intent === 'redo') {
     if (!plot || !prepared || !plot.history()[intent]) return { answer: 'No graph changes to ' + intent + '.' };
     const column = intent === 'undo' ? plot.history().undoColumn : plot.history().redoColumn;
@@ -299,6 +312,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   const token = !connection && identity ? await identity.token() : '';
   const signIn = {answer:"Sign in for online AI. Your local help and graph tools are still available.", signIn:true};
   if (identity && !connection && !token) return signIn;
+  if (signal.aborted) return declined;
   const headers:Record<string,string> = {'Content-Type': 'application/json'};
   if (token) headers.Authorization = 'Bearer ' + token;
   const response = await fetch(connection ? '/offline/ai' : '/help/ask', {
@@ -321,7 +335,6 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (response.status === 429) return { ...local, warning: 'Request limit reached. No changes made.' };
   if (response.status >= 500) return {...local, warning:'Online AI is unavailable. Showing built-in help. Nothing changed.'};
   const data = await response.json();
-  if (response.status === 503) return {...local, warning:'Online AI is unavailable. Showing built-in help. No changes made.'};
   if (!response.ok || typeof data.answer !== 'string') {
     return { answer: data.error || 'Could not get a response. Please try again. No changes were made.' };
   }

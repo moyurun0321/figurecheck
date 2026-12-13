@@ -5,16 +5,17 @@ import type { AgentReport, CellChange } from './assistant';
 export type Approval = { stamp: string; cells?: CellChange[] };
 type Props = {
   report: AgentReport;
+  downloaded?: boolean;
   approval?: Approval;
   onBusy: (busy: boolean) => void;
   onFinish: (message: string, applied: boolean, undoCells?: string) => void;
 };
 
-export function AgentResult({ report, approval, onBusy, onFinish }: Props) {
+export function AgentResult({ report, approval, onBusy, onFinish, downloaded: initialDownload }: Props) {
   const [selected, select] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [downloaded, setDownloaded] = useState(false);
+  const [downloaded, setDownloaded] = useState(!!initialDownload);
   const points = report.points ?? [];
   const cells = approval?.cells ?? [];
   const plot = window.figurecheckPlot;

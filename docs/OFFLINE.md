@@ -37,8 +37,10 @@ website when online. Opening another project does not grant table access.
 
 When connected, requests go over HTTPS through FigureCheck to OpenAI. Messages,
 relevant chat history, display settings and attachments may be shared. The
-active table is off by default: select Share current table or approve a single
-request before sending measurements. Never share personal or confidential data.
+Share current table option starts checked. Confirm the first time an analysis
+needs your table. Uncheck it to stop sharing; you can still approve a single
+request. Reloading or clearing chat ends permission. PDF exports and ordinary
+error-bar requests run locally. Never share personal or confidential data.
 Web search uses your query and earlier search exchanges, not the current table.
 No OpenAI key or cloud account token is needed in the application.
 

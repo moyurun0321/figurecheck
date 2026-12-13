@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.0.1", "PDFs and uncertainty bars in chat", "Ask for a publication PDF and download it in one step after reviewing it, or add error bars using an existing column. Review graph changes before applying them. Share current table starts checked, with confirmation before sending measurements for analysis."),
     ("2.0.0", "One project, multiple figures", 'Name, duplicate, compare and archive figures. Changes to the shared measurements feed linked analyses. Download a portable <a href="/tutorial/saving-work">.figurecheck project</a> or open a copy without signing in. Version 1 web saves still open. Fit now remembers a different model for each visible series and group. One FigureCheck AI conversation can review a table, propose edits and add another figure. Online AI requires sign-in and permission to read your table.'),
     ("1.19.0", "Linked measurements and analysis history", "Process experimental data, preview each calculation and reopen linked results. Download a dated history. AI proposals need approval; FigureCheck reports the calculated values."),
     ("1.18.0", "Compare models and propagate errors", "Use held-out RMSE, residual overlays, mean and prediction intervals, asymmetric errors on both axes, straight-line orthogonal regression and Monte Carlo propagation."),

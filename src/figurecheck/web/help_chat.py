@@ -266,7 +266,7 @@ def _read_only(question: str) -> bool:
         r"(?:edit\w*|chang\w*|modif\w*|alter\w*|updat\w*|touch\w*)|leave .{0,45} unchanged)\b", q
     ) or (re.search(r"^(?:(?:please|can you|could you) )?(?:use .{1,60} to |using .{1,60}, )?"
                     r"(?:explain|interpret|describe|review|check|inspect|analy[sz]e|compare|"
-                    r"summari[sz]e|evaluate|assess|why|what|which|is|are|did|does|how (?:does|do|can i|would|to)|"
+                    r"summari[sz]e|evaluate|assess|why|what|which|is|are|did|does|how (?:does|do|can (?:i|this|that|it|we)|should|would|to)|"
                     r"(?:calculate|find|estimate) (?:the )?(?:slope|mean|median|correlation|uncertainty|standard deviation|average|"
                     r"error|rmse|variance|p[- ]?value|gradient|intercept))\b", q)
           and not re.search(r"\b(?:and|then|also) (?:please )?(?:add|apply|plot|draw|change|set|fit|update|make|export|create|append|replace|edit|remove|exclude)\b", q)))
@@ -405,7 +405,9 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
         try:
             labels = {k: v for k, v in parse_qs(state).items() if k in ("x_label", "y_label")}
             context = "Axis labels: " + json.dumps(labels) + "\nTool results: " + observations
-            result = _ask(question, [], "", mode, context, "", stage="explain")
+            if read_only:
+                context += "\nExplain the current graph. Do not propose an edit as if it were already applied."
+            result = _ask(question, history, "", mode, context, "", stage="explain")
             if isinstance(result.get("answer"), str) and result["answer"].strip():
                 answer = result["answer"]
         except (HTTPException, OSError, ValueError, AttributeError, TypeError):
@@ -545,9 +547,9 @@ def respond(
         payload = {"answer": _interpretation(result["answer"], False)
                    if current and frame is not None and intent == "ask" else result["answer"]}
         graph, edits, curve = result.get("graph"), result.get("edits"), result.get("curve")
-        if graph is not None or edits or curve is not None:
+        if intent == "plot" and (graph is not None or edits or curve is not None):
             try:
-                if intent != "plot" or sum((graph is not None, bool(edits), curve is not None)) != 1:
+                if sum((graph is not None, bool(edits), curve is not None)) != 1:
                     raise ValueError
                 if curve is not None:
                     payload["graph"] = help_graph.theoretical_curve(curve, create_session, preferences)

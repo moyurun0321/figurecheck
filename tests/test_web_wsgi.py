@@ -124,8 +124,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "2.0.0",
-        "build": "20261213-181619",
+        "version": "2.0.1",
+        "build": "20261213-213606",
     }
 
 
@@ -200,7 +200,9 @@ def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
         assert status == 200 and "graph" not in reply
         assert reply["edits"]["fit_model"] == "Linear"
         assert reply["edits"]["y_col"] == "distance"
-    assert "warning" in ask({**current, "intent": "ask"})[1]
+    # An unsolicited graph from the model is ignored on a question, not reported as a failed edit.
+    status, answer = ask({**current, "intent": "ask"})
+    assert status == 200 and not {"warning", "edits", "graph"} & answer.keys()
     for invalid_history in ({"role": "system"}, [{"role": "developer", "content": "test"}],
                             [{"question": "x", "answer": "y", "web": "false"}],
                             [{"question": "x", "answer": "y" * 181000, "web": False}]):
@@ -631,7 +633,7 @@ def test_landing_page_and_workspace_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v2.0.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v2.0.1-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -857,7 +859,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v2.0.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v2.0.1-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -1173,7 +1175,7 @@ def test_offline_archive_is_optional_verified_and_separate(monkeypatch):
     monkeypatch.setenv("FIGURECHECK_OFFLINE_WINDOWS_SHA256", "FE" * 32)
     manifest = json.loads(_request("/release.json")[2])
     assert manifest["offline_windows"] == {"url": url, "sha256": "fe" * 32}
-    monkeypatch.setenv(key, url.replace("v2.zip", "v2.0.1-20261213-181619-r5.zip"))
+    monkeypatch.setenv(key, url.replace("v2.zip", "v2.0.1-20261213-213606-r5.zip"))
     assert json.loads(_request("/release.json")[2])["offline_windows"]["version"] == "2.0.1"
     monkeypatch.setenv(key, url)
     monkeypatch.setenv("FIGURECHECK_OFFLINE_WINDOWS_VERSION", "1.9.3")

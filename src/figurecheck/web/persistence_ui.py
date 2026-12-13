@@ -684,6 +684,9 @@ PERSISTENCE_JS = r"""
         authSession = result.data?.session || null;
         updateAccountUi();
         cloudClient.auth.onAuthStateChange(function (_event, session) {
+            if (authSession?.user?.id !== session?.user?.id) {
+                document.dispatchEvent(new Event('figurecheck-ai-identity-changed'));
+            }
             authSession = session;
             updateAccountUi();
             window.setTimeout(refreshLists, 0);

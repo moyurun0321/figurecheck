@@ -11,7 +11,7 @@ function remember(handle:string) {
   } catch { /* Continue without restoring the connection on navigation. */ }
 }
 
-export function useOnlineAI(setShare:(v:boolean)=>void) {
+export function useOnlineAI() {
   const [connected, setConnected] = useState('');
   const [connecting,setConnecting]=useState(false);
   const expires=useRef(0);
@@ -42,7 +42,7 @@ export function useOnlineAI(setShare:(v:boolean)=>void) {
   const code=useRef<HTMLInputElement>(null);
   function disconnect() {
     const token=connected;
-    remember('');setConnected('');setShare(false);setOpen(false);setError('');
+    remember('');setConnected('');setOpen(false);setError('');
     if(token)void fetch('/offline/ai',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({action:'disconnect',connection:token})}).catch(()=>{});
   }
@@ -60,11 +60,11 @@ export function useOnlineAI(setShare:(v:boolean)=>void) {
   }
   useLayoutEffect(()=>{
     if(!connected)return;
-    const onEnd=()=>{remember('');setConnected('');setShare(false);};
+    const onEnd=()=>{remember('');setConnected('');};
     const timeout=window.setTimeout(onEnd,Math.max(0,expires.current-Date.now()));
     window.addEventListener('figurecheck-disconnect',onEnd);
     return ()=>{window.clearTimeout(timeout);window.removeEventListener('figurecheck-disconnect',onEnd);};
-  },[connected,setShare]);
+  },[connected]);
   const connectionPanel=document.body.hasAttribute('data-offline') && <div className="help-connection">
     <button type="button" disabled={connecting} onClick={()=>connected?disconnect():setOpen(!open)}>
       <Globe size={16}/>{connected ? 'Online AI · Disconnect' : open ? 'Stay offline' : 'Connect online AI'}</button>

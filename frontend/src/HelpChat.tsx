@@ -5,6 +5,7 @@ import { ArrowUp, BookOpen, ChartSpline, Check, ChevronRight, Copy, Globe, Messa
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
 import { askAssistant, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
+import { doFigureTask, figureTask } from './figureRequests';
 import { useOnlineAI } from './OnlineAI';
 import {typedRows, typedCell} from './projectActions';
 
@@ -21,7 +22,7 @@ const tasks: [Preset, string, string][] = [
   ['inspect', 'Analyze this series', 'Summarize this series, check outliers and review the plot. Do not change the graph.'],
   ['fit', 'Compare fits and suggest one', 'Compare fits with cross-validation, apply the best one, check for unusual points and review the result.'],
   ['gradients', 'Draw min and max gradients', 'Calculate and show minimum and maximum gradients using my Y error bars.'],
-  ['publish', 'Prepare a publication PDF', 'Prepare a publication figure, review the labels and offer a PDF export.'],
+  ['publish', 'Prepare a publication PDF', 'Prepare a publication PDF'],
 ];
 const graphExamples = ['Plot y = x^2 from -5 to 5', 'Draw y = sin(x) from 0 to 12', 'Plot (0, 1), (1, 3), (2, 5) and fit a straight line'];
 const chatKey = 'figurecheck.help.conversation.v1';
@@ -36,7 +37,7 @@ function transcript(sid: string) {
   return { turns: [] as Turn[] };
 }
 
-function record(sid: string, turns: Turn[], _share: boolean) {
+function record(sid: string, turns: Turn[]) {
   try {
     if (turns.length) sessionStorage.setItem(chatKey, JSON.stringify({sid, turns}));
     else sessionStorage.removeItem(chatKey);
@@ -129,8 +130,20 @@ function Chat({dialog, active, view, show}: {
     field.style.height = field.scrollHeight + 'px';
   }, [draft, view]);
   const [file, setFile] = useState<File | null>(null);
-  const [share, setShare] = useState(false);
-  const {connected, connectionPanel} = useOnlineAI(setShare);
+  // The checked default is a preference, not permission to send measurements.
+  const [share, setShare] = useState(() => {
+    try { return sessionStorage.getItem('fc-table-sharing') !== 'off'; } catch { return true; }
+  });
+  const [approvedTable, setApprovedTable] = useState('');
+  const {connected, connectionPanel} = useOnlineAI();
+  const scope = [sid, document.querySelector<HTMLInputElement>('#figure-form [name=analysis_id]')?.value || '',connected].join(':');
+  const [choice, setChoice] = useState('');
+  useLayoutEffect(() => {
+    const revoke = () => { setApprovedTable(''); cancel(); setApproval(undefined); };
+    setApprovedTable('');
+    document.addEventListener('figurecheck-ai-identity-changed',revoke);
+    return () => document.removeEventListener('figurecheck-ai-identity-changed',revoke);
+  },[scope]);
   const [approval, setApproval] = useState<Approval>();
   const [destinations, setDestinations] = useState<string[]>([]);
   const [proposal, setProposal] = useState<(Proposal & {decide: (value: boolean) => void}) | null>(null);
@@ -146,6 +159,7 @@ function Chat({dialog, active, view, show}: {
         setProposal(null);
         resolve(value);
       }
+      setChoice(change.choice?.value || '');
       setDestinations(change.destination?.mapping.slice() || []);
       signal.addEventListener('abort',abort,{once:true});
       setProposal({...change,decide});
@@ -172,18 +186,22 @@ function Chat({dialog, active, view, show}: {
     if ((last?.undoReceipt || last?.undoCells) && /^undo[.!?]?$/i.test(text.trim())) return 'undo';
     if (/^(?:undo|redo)(?: that| it| last change)?[.!?]?$/i.test(text.trim()) &&
         (history?.undo || history?.redo)) return /^redo/i.test(text.trim()) ? 'redo' : 'undo';
+    if (enabled && search && !file) return 'research';
+    if (enabledForPlot() && !file && figureTask(text,turns.at(-1))) return 'plot';
     if (!enabled || !text.trim()) return 'local';
-    if (search && !file) return 'research';
     let intent = route(text, helpAnswer(text, last), file, turns.at(-1));
     if (building && !readOnlyQuestion(text)) return 'plot';
     if (intent === 'research' && search === false) intent='ask';
     if (intent === 'local' && retry !== 'local') intent='ask';
-    if (enabledForPlot() && !file && turns.at(-1)?.intent === 'agent' &&
-        /^(yes|go ahead|please do|do it|go all the way)\b/i.test(text.trim())) return 'agent';
+    if (enabledForPlot() && !file && turns.length && !turns.at(-1)?.reply.sources &&
+        /^(?:(?:can|could|would) you (?:do|apply) (?:that|this|it)|yes|go ahead|please do|do it|go all the way|(?:no,? )?(?:as in|i meant?))\b/i.test(text.trim())) return 'agent';
     return workspaceIntent(text,intent,enabledForPlot(),file);
   };
   const intent = routing(draft);
   const web = intent === 'research' || (search === true && !file);
+  const localDraft = !file && !!draft && (['local','undo','redo'].includes(intent) ||
+    !!typedCell(draft) || !!typedRows(draft) || (enabledForPlot() && !!figureTask(draft,turns.at(-1))));
+  const requestsTable = table && needsMeasurements(draft,intent,file);
   function cancel() {
     controller.current?.abort();
     controller.current = null;
@@ -195,7 +213,8 @@ function Chat({dialog, active, view, show}: {
       if (!event.persisted) return;
       const saved = transcript(sid);
       setTurns(saved.turns);
-      setShare(false);
+      setApprovedTable('');
+      try { setShare(sessionStorage.getItem('fc-table-sharing') !== 'off'); } catch { /* Keep tab preference. */ }
       setApproval(undefined);
       lastFile.current = null;
       setFile(null);
@@ -247,30 +266,44 @@ function Chat({dialog, active, view, show}: {
     const mode = retry === 'terra' ? 'terra' : 'luna';
     let reply: Reply = local;
     let tableContext = false;
-    if ((enabled || undoing || typedRows(question) || typedCell(question)) && action !== 'local') {
+    const task = enabledForPlot() && !file && !undoing && action !== 'research' && action !== 'local' &&
+      (!preset || preset==='publish') ? figureTask(question,turns.at(-1)) : undefined;
+    if ((task || enabled || undoing || typedRows(question) || typedCell(question)) && action !== 'local') {
       const request = new AbortController();
       controller.current = request;
       setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' :
         file && action !== 'ask' ? 'Reading your file...' :
         action === 'agent' ? 'Checking your data...' : action === 'plot' ? 'Building your graph...' : 'Thinking...');
       try {
-        let shareNow = !!(share && table && !undoing && action!=='research' && !file);
-        if (!shareNow && table && needsMeasurements(question,action,file)) {
-          shareNow = await review({title:'Share this table for one request?', applyLabel:'Share and send',
-            changes:[['Recipient','FigureCheck and OpenAI'],['Sent','All rows in the active table, plot settings and this chat.'],
-            ['Permission','No edits without a separate review.']]},request.signal);
-          if (!shareNow) {cancel();return;}
+        const approve = (change:Proposal) => review(change, request.signal);
+        if (task) {
+          tableContext = true;
+          const recentPdf = turns.slice(-3).some(turn => turn.reply.agent?.export === 'PDF');
+          reply = await doFigureTask(task,question,turns.at(-1),request.signal,approve,recentPdf);
+        } else {
+          const needsTable = !!table && needsMeasurements(question,action,file);
+          let shareNow = needsTable && share && approvedTable === scope;
+          if (needsTable && !shareNow) {
+            shareNow = await approve({title:share ? 'Share this table for this chat?' : 'Share this table just once?',
+              applyLabel:'Share and send', changes:[['Recipient','FigureCheck and OpenAI'],
+              ['Sent','All rows in this table, graph settings and this chat.'],
+              ['Access',share ? 'For requests about this table until you uncheck sharing, clear chat or reload.' : 'This request only. Sharing stays off.']]});
+            if (!shareNow || request.signal.aborted) {cancel();return;}
+            if (share) setApprovedTable(scope);
+          }
+          tableContext = shareNow || !!file || !!typedRows(question) || !!typedCell(question);
+          reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
+            shareNow, sid, action, request.signal, setStatus, preset, approve, connected);
+          if (reply.signIn) setApprovedTable('');
         }
-        tableContext = shareNow || !!file || !!typedRows(question) || !!typedCell(question);
-        reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
-          shareNow, sid, action, request.signal, setStatus, preset,
-          change => review(change, request.signal),connected);
         if (!request.signal.aborted && reply.agent && window.figurecheckPlot && !reply.warning) {
           const cells = reply.agent.cells && window.figurecheckCells?.preview(reply.agent.cells);
           setApproval({stamp:window.figurecheckPlot.stamp(), cells});
         }
       } catch (error) {
-        reply = error instanceof TypeError ? {...local,warning:'Online AI could not connect. Showing built-in help.'}
+        reply = task ? {answer: error instanceof Error && !(error instanceof TypeError) ? error.message :
+            'Could not update the figure. Check the current table and try again.'}
+          : error instanceof TypeError ? {...local,warning:'Online AI could not connect. Showing built-in help.'}
           : { answer: error instanceof Error ? error.message : 'Request failed. Please try again.' };
       }
       if (request.signal.aborted) return;
@@ -283,7 +316,7 @@ function Chat({dialog, active, view, show}: {
     const turn: Turn = { question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local', intent: action };
     const updated = [...turns, turn];
     if (nextView) {
-      record(sid,updated,false);
+      record(sid,updated);
       try {sessionStorage.setItem('fc-open-chat',sid);} catch {}
       window.figurecheckLeaving?.();
       window.location.assign(nextView);
@@ -292,18 +325,18 @@ function Chat({dialog, active, view, show}: {
     if (graph && !dialog.open) {
       // Do not navigate away from a workspace while the user is editing behind the chat.
       turn.reply = {...message, graph};
-      record(sid, updated, share);
+      record(sid, updated);
     } else if (graph) {
       // Persist the final exchange before leaving for the new editable dataset.
       const destination = new URL(graph.url, window.location.origin);
       if (reply.generated) destination.searchParams.set('generated_by', reply.usedModel ?? mode);
       if (['Image transcription','Chart estimate'].includes(graph.source)) destination.searchParams.set('from_image', '1');
-      if (record(destination.searchParams.get('sid')!, updated, share)) {
+      if (record(destination.searchParams.get('sid')!, updated)) {
         window.location.assign(destination.href);
         return;
       }
       turn.reply = { ...message, graph, warning: 'Tab storage is unavailable. Opening the graph will leave this chat.' };
-    } else if (!record(sid, updated, share)) {
+    } else if (!record(sid, updated)) {
       turn.reply = { ...message, warning: [message.warning, 'Chat is only available until you reload.'].filter(Boolean).join(' ') };
     }
     setTurns(updated);
@@ -322,7 +355,7 @@ function Chat({dialog, active, view, show}: {
       reply:{ answer, applied, undoCells }}];
     setApproval(undefined);
     setTurns(updated);
-    record(sid, updated, share);
+    record(sid, updated);
   }
   const docked = view === 'docked';
   return <>
@@ -341,7 +374,7 @@ function Chat({dialog, active, view, show}: {
           onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
       </>}
       <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file)}
-        onClick={() => { cancel(); setReturnNote(''); setApproval(undefined); record(sid, [], share); setTurns([]); setDraft(''); setShare(false); setEdit(null); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
+        onClick={() => { cancel(); setReturnNote(''); setApproval(undefined); record(sid, []); setTurns([]); setDraft(''); setApprovedTable(''); setEdit(null); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
       {window.figurecheckChatPane && <button type="button" className="help-dock-toggle"
         aria-label={docked ? 'Undock chat' : 'Dock chat'} title={docked ? 'Undock chat' : 'Dock chat as a pane'}
         onClick={() => show(docked ? 'floating' : 'docked')}>
@@ -401,7 +434,7 @@ function Chat({dialog, active, view, show}: {
             if(window.figurecheckAiIdentity)window.figurecheckAiIdentity.signIn();
             else window.location.assign('/app?signin=ai');
           }}>Sign in with Google</button>}
-          {reply.agent && <AgentResult report={reply.agent}
+          {reply.agent && <AgentResult report={reply.agent} downloaded={reply.downloaded}
             approval={!status && i === turns.length - 1 ? approval : undefined} onBusy={setApproving} onFinish={finishApproval}/>}
           {reply.applied && reply.agent && <div className="help-applied"><Check size={15}/>
             <span>{reply.addedColumn ? 'Added ' + reply.addedColumn : 'Graph updated'}</span>
@@ -411,7 +444,7 @@ function Chat({dialog, active, view, show}: {
           </div>}
           {reply.graph && <a href={reply.graph.url} onClick={() => {
             const destination = new URL(reply.graph!.url, window.location.origin);
-            record(destination.searchParams.get('sid')!, turns, share);
+            record(destination.searchParams.get('sid')!, turns);
           }}>Open graph</a>}
           {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className="help-video"
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
@@ -447,20 +480,31 @@ function Chat({dialog, active, view, show}: {
           {table && !file && <label><input type="checkbox" disabled={busy || web}
             checked={share && !web} onChange={e => {
               setShare(e.target.checked);
-              if (turns.length) record(sid, turns, e.target.checked);
+              setApprovedTable('');
+              try { sessionStorage.setItem('fc-table-sharing',e.target.checked ? 'on' : 'off'); } catch { /* In memory only. */ }
             }}/>Share current table</label>}
           {!file && <button type="button" disabled={busy} title="Search the web without sharing your table"
             aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
         <small>{web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
-          (['local', 'undo', 'redo'].includes(intent) || typedCell(draft) || typedRows(draft)) && !file && draft ? 'Handled in FigureCheck.' :
-          'OpenAI receives your question' + (turns.length ? (share ? ', chat history' : ', chat without table or file results') : '') +
-          (file ? ' and attached file' : table && share ? ', full table and graph settings' : table ? ' and display settings' : '') +
-          '. Review changes before applying.'}</small></>}
+          localDraft ? 'Handled in FigureCheck without sending your table to OpenAI.' :
+          requestsTable && (!share || approvedTable !== scope) ? 'You’ll be asked before sharing your table, graph settings and chat with OpenAI.' :
+          requestsTable ? 'OpenAI receives your question, table, graph settings and chat. Uncheck to stop sharing.' :
+          file ? 'OpenAI receives your question and attachment, not the current table.' :
+          table && !draft && share ? 'For analysis, OpenAI can use this table after you confirm. Review edits before applying.' :
+          'OpenAI receives your question and relevant context, not your table.'}</small></>}
         {!status && draft.trim() && !web && readOnlyQuestion(draft) && <span className="help-readonly">Read only</span>}
         {proposal ? <section className="help-plan" role="region" aria-live="polite" aria-label="Pending approval">
           <strong>{proposal.title}</strong>
+          {proposal.choice && <div className="help-destinations help-error-column">
+            <label><span>{proposal.choice.label}</span>
+              <select value={choice} onChange={e=>setChoice(e.target.value)}>
+                <option value="">Choose a column</option>
+                {proposal.choice.options.map(col=><option key={col} value={col}>{col}</option>)}
+              </select>
+            </label>
+          </div>}
           {proposal.destination && <div className="help-destinations">
             {proposal.destination.headers.map((name,i) => <label key={i}><span>{name}</span>
               <select value={destinations[i] || ''} aria-label={'Destination for '+name} onChange={e=>{
@@ -476,9 +520,10 @@ function Chat({dialog, active, view, show}: {
           <dl tabIndex={0}>{proposal.changes.map(([term,value],i)=><React.Fragment key={i}>
              <dt>{term}</dt><dd>{value}</dd>
           </React.Fragment>)}</dl>
-          <button type="button" disabled={!!proposal.destination && (destinations.includes('') ||
+          <button type="button" disabled={(!!proposal.choice && !choice) || !!proposal.destination && (destinations.includes('') ||
             new Set(destinations).size!==destinations.length)}
             onClick={()=>{
+              if(proposal.choice)proposal.choice.value=choice;
               if(proposal.destination)proposal.destination.mapping.splice(0,destinations.length,...destinations);
               proposal.decide(true);
             }}><Check size={16}/>{proposal.applyLabel || 'Apply'}</button>
