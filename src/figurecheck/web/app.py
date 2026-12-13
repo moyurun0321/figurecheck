@@ -15,6 +15,7 @@ import argparse
 import csv
 import json
 import os
+import textwrap
 import uuid
 import webbrowser
 
@@ -23,7 +24,7 @@ import pandas as pd
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web import help_chat, help_graph
-from figurecheck.web import releases, home
+from figurecheck.web import releases, home, transparency, inspect_plot, feedback
 from figurecheck.web.calculated import derive
 from figurecheck.core.classification_study import compare_series_distributions
 from figurecheck.core.codegen import generate_matplotlib_script
@@ -59,6 +60,7 @@ from figurecheck.core.statistics import (
 )
 from figurecheck.desktop.translations import LANGUAGES, translate
 from figurecheck.web.lessons import MEDIA_PATH, media_response
+from figurecheck.web.labs import LABS, calculate_lab, example_sheet, lab_csv, measurements
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.science_guides import (
     render_about_page,
@@ -234,17 +236,25 @@ def _create_web_session(
             "workspace_mode": mode,
             "language": language,
             "theme": theme,
-            "workspace": "data",
+            "workspace": "figure" if df.notna().any().any() else "data",
         }
     )
     return sid, location
 
 
-def _create_tutorial_session(slug: str, *, example: bool = False) -> tuple[str, str]:
+def _create_tutorial_session(slug: str, *, example: bool = False, edits: str = "", inputs: str = "") -> tuple[str, str]:
+    if slug in LABS:
+        lab = LABS[slug]
+        frame, formulas, settings = example_sheet(lab, measurements(lab, inputs) if inputs else None)
+        sid, _ = _create_web_session(frame, lab.title + ".csv", {"workspace_mode": "Pro"})
+        SESSIONS[sid]["table_formulas"] = formulas
+        return sid, "/app?" + urlencode({"sid": sid, "workspace_mode": "Pro", "settings_present": 1, **settings})
     practice = tutorial_practice(slug)
     if practice is None:
         raise ValueError("That tutorial practice could not be found.")
     df = pd.DataFrame.from_records(practice.rows, columns=practice.columns)
+    if edits and example:
+        df[practice.columns[1]] = home.values(slug, edits)
     sid, _ = _create_web_session(
         df,
         f"FigureCheck tutorial - {slug}",
@@ -1009,7 +1019,8 @@ def _preview_spec(spec: FigureSpec, query: dict[str, list[str]]) -> FigureSpec:
     view = _first(query, "preview", "")
     size = min(spec.font_size, 15)
     if view == "portrait" and not spec.facet_by_group:
-        return replace(spec, width_px=840, height_px=1080, font_size=size, dpi=180)
+        title = "\n".join(textwrap.fill(line, 30, break_on_hyphens=False) for line in spec.title.splitlines())
+        return replace(spec, width_px=840, height_px=1080, font_size=size, dpi=180, title=title)
     if view in {"portrait", "landscape"}:
         return replace(spec, width_px=1200, height_px=760, font_size=size, dpi=150)
     return replace(spec, width_px=1200, height_px=760, font_size=size, dpi=100)
@@ -1901,6 +1912,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
               <noscript><button type="submit">{escape(t('Open data file'))}</button></noscript>
             </div>
             <div class="startup-save-actions">
+              <button class="button" type="button" id="paste-open" data-icon="sheet">Paste data</button>
               <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-icon="new" data-analytics-event="homepage_blank_table">{escape(t('Start with blank table'))}</button>
               <button class="button" id="startup-saves-button" type="button">Open saved work</button>
             </div>
@@ -1913,12 +1925,19 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             </details>
           </form>
           <nav class="startup-resources" aria-label="Resources">
+            <a href="/science">Science labs</a>
             <a href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
             <a href="/#windows">FigureCheck for Windows</a>
           </nav>
         </div>
         <p class="build-note">FigureCheck Web {escape(build_label())}</p>
       </section>
+      <dialog class="studio-dialog" id="paste-dialog" aria-labelledby="paste-heading">
+        <header><h2 id="paste-heading">Paste data</h2><button aria-label="Close" type="button" data-phone-icon="close" data-dismiss></button></header>
+        <label>Table with two or more numeric columns<textarea rows="7" id="paste-values" placeholder="Time,Distance&#10;0,0&#10;1,3&#10;2,6"></textarea></label>
+        <p role="alert" hidden></p>
+        <button type="button" class="button primary" id="paste-plot">Plot data</button>
+      </dialog>
     </main>
     """
     return page(
@@ -1953,6 +1972,20 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             ],
         },
     ).encode("utf-8")
+
+
+def _inspect_figure(body: bytes) -> bytes:
+    query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    session = SESSIONS.get(_first(query, "sid"))
+    if not session:
+        raise ValueError("The data session has expired.")
+    sheet = session["df"]
+    spec = _preview_spec(_spec_from_query(sheet, query, session.get("filename")), query)
+    result = inspect_plot.inspect(_plot_rows(sheet, query), spec, float(_first(query, "u")),
+                                  float(_first(query, "v")), float(_first(query, "radius")))
+    if result.get("kind") == "point":
+        result["row"] = int(sheet.index.map(str).get_loc(result["key"])) + 1
+    return json.dumps(result, allow_nan=False).encode()
 
 
 def _refresh_figure(body: bytes) -> bytes:
@@ -2366,6 +2399,10 @@ def _render_app_page(
           </section>
 
           <section class="settings-page">
+            <div class="studio-links"><a href="/validation" target="_blank" rel="noopener">Validation</a>
+              <a href="/changelog" target="_blank" rel="noopener">Release notes</a>
+              <button type="button" id="report-issue">Report a problem</button>
+            </div>
             <div class="settings-header"><button class="icon-button back-button" id="settings-back" type="button" title="Back" aria-label="Back">&#8592;</button><h2>{escape(t('Settings'))}</h2></div>
             <fieldset class="control-section"><legend>{escape(t('Appearance'))}</legend>
               <div class="field-row"><label>{escape(t('Workspace mode'))}</label><div class="mode-switch"><label><input type="radio" name="workspace_mode" value="Simple"{_checked_attr(settings.workspace_mode == 'Simple')}><span>{escape(t('Simple'))}</span></label><label><input type="radio" name="workspace_mode" value="Pro"{_checked_attr(settings.workspace_mode == 'Pro')}><span>{escape(t('Pro'))}</span></label></div></div>
@@ -2441,6 +2478,17 @@ def _render_app_page(
         <button type="button" class="pro-only" data-phone-view="results" data-phone-icon="results">{escape(t('Results'))}</button>
       </nav>
     </form>
+    <dialog class="studio-dialog" id="reading" aria-labelledby="reading-heading">
+      <header><h2 id="reading-heading">Inspect figure</h2><button data-dismiss type="button" data-phone-icon="close" aria-label="Close"></button></header>
+      <div id="reading-content" aria-live="polite"></div>
+    </dialog>
+    <dialog class="studio-dialog" id="issue" aria-labelledby="issue-title">
+      <header><h2 id="issue-title">Report a problem</h2><button type="button" data-phone-icon="close" aria-label="Close" data-dismiss></button></header>
+      <label>What happened?<textarea maxlength="1600" rows="5" placeholder="Steps to reproduce and what you expected"></textarea></label>
+      <p>Sent to the FigureCheck server log. Leave out personal data, measurements and credentials.</p>
+      <label><input type="checkbox" id="report-details"> Include diagnostics</label><pre hidden></pre>
+      <button type="button" class="button primary" id="send-issue">Send report</button><output aria-live="polite"></output>
+    </dialog>
     {tour_html}
     """
     return page(
@@ -2587,6 +2635,12 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     self.send_error(HTTPStatus.NOT_FOUND)
                 else:
                     self._send_bytes(asset[0], asset[1], cache_control="public, max-age=3600")
+            elif parsed.path.startswith("/examples/") and parsed.path.endswith(".csv"):
+                slug = parsed.path[10:-4]
+                if slug not in LABS:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                else:
+                    self._send_bytes(lab_csv(slug), "text/csv; charset=utf-8", slug + ".csv")
             elif parsed.path.startswith("/static/examples/"):
                 payload = load_example_image(parsed.path.removeprefix("/static/examples/"))
                 if payload is None:
@@ -2623,6 +2677,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     self._send_html(payload, cache_control="public, max-age=300, stale-while-revalidate=86400")
             elif parsed.path == "/about":
                 self._send_html(render_about_page(), cache_control="public, max-age=300, stale-while-revalidate=86400")
+            elif parsed.path in {"/validation", "/changelog", "/validation.json"}:
+                self._send_bytes(*transparency.document(parsed.path))
             elif parsed.path == "/healthz":
                 self._send_bytes(
                     json.dumps(
@@ -2670,7 +2726,15 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                     f"{request_limit // (1024 * 1024)} MB."
                 )
             body = self.rfile.read(content_length)
-            if parsed.path == "/refresh":
+            if parsed.path == "/inspect":
+                self._send_bytes(_inspect_figure(body), "application/json; charset=utf-8")
+            elif parsed.path == "/feedback":
+                self._send_bytes(feedback.record(body, self.headers.get("Sec-Fetch-Site")), "application/json")
+            elif parsed.path == "/lab/calculate":
+                self._send_bytes(calculate_lab(body), "application/json")
+            elif parsed.path == "/example/preview":
+                self._send_bytes(home.preview(body), "application/json; charset=utf-8")
+            elif parsed.path == "/refresh":
                 self._send_bytes(_refresh_figure(body), "application/json; charset=utf-8")
             elif parsed.path == "/upload":
                 self._handle_upload(body)
@@ -2693,7 +2757,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            if parsed.path in {"/project/restore", "/table/autosave"}:
+            if parsed.path in {"/project/restore", "/table/autosave", "/inspect", "/feedback"}:
                 self._send_bytes(
                     json.dumps({"error": _friendly_error(exc)}).encode("utf-8"),
                     "application/json; charset=utf-8",
@@ -2718,7 +2782,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
 
     def _handle_tutorial_start(self, body: bytes) -> None:
         fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1")
+        _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1",
+                                               edits=_first(fields, "example_y"), inputs=_first(fields, "measurements"))
         self._redirect(location)
 
     def _handle_project_restore(self, body: bytes) -> None:

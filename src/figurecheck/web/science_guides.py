@@ -5,6 +5,7 @@ from html import escape
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web.ui import build_label, page
+from figurecheck.web.labs import LABS, EXPERIMENTS, lab_table
 
 
 @dataclass(frozen=True)
@@ -230,6 +231,25 @@ GUIDES = (
 )
 
 
+def _lab_guide(lab):
+    fit, result = lab.analyze()
+    x, y = lab.labels
+    return ScienceGuide(
+        slug=lab.slug, title=lab.title, category=lab.topic, description=lab.question,
+        answer=f"{lab.relation}. Plot {y} against {x}. {lab.interpretation}",
+        sections=(("Prepare the measurements", lab.setup), ("Try a change", lab.challenge)),
+        example_title=f"{lab.result}: {result:.5g} {lab.unit}".strip(),
+        example=f"Fitting the {len(lab.rows)} simulated observations gives {fit.copy_text}. "
+                f"Here x is {x} and y is {y}. The fitted R² is {fit.r_squared:.6f}; "
+                "the number of digits shown is for checking the calculation, not a statement of measurement precision.",
+        mistakes=(lab.mistake, "Reporting a derived value without the units or assumptions of the model."),
+        practice_slug=lab.slug, practice_label="Open this experiment", image=lab.image,
+        image_alt=f"{y} versus {x} with a {lab.fit.lower()} fit to simulated measurements",
+        sources=(lab.source,), related=("linearizing-experimental-data", "choosing-error-bars-sd-sem-confidence-interval"),
+    )
+
+
+GUIDES = tuple(_lab_guide(lab) for lab in EXPERIMENTS) + GUIDES
 _BY_SLUG = {guide.slug: guide for guide in GUIDES}
 
 
@@ -256,7 +276,7 @@ def _header() -> str:
 
 
 def _footer() -> str:
-    return f'<footer class="public-footer"><a href="/about">About and editorial standards</a> &middot; FigureCheck Web {escape(build_label())}</footer>'
+    return f'<footer class="public-footer"><a href="/about">About and editorial standards</a><a href="/validation">Numerical validation</a><a href="/changelog">Changelog &amp; known issues</a><span>FigureCheck {escape(build_label())}</span></footer>'
 
 
 def _modified_date() -> str:
@@ -274,9 +294,9 @@ def render_science_index() -> bytes:
     )
     body = f"""
     <main class="public-shell">{_header()}
-      <section class="public-hero"><span class="eyebrow">Evidence-aware learning centre</span>
+      <section class="public-hero"><span class="eyebrow">Science library</span>
         <h1>Scientific data analysis, measurement and lab-report guides</h1>
-        <p>Clear explanations, worked examples, common mistakes, and hands-on FigureCheck activities for students and early-career researchers.</p>
+        <p>Start with a question. Test it with simulated measurements, then put your own data on the same axes.</p>
       </section>
       <label class="guide-search">Find a science guide<input id="science-search" type="search" placeholder="Try uncertainty, error bars, variables, or captions" autocomplete="off"></label>
       <p class="search-status" id="science-search-status" aria-live="polite"></p>
@@ -297,8 +317,12 @@ def render_science_index() -> bytes:
 
 
 def _guide_card(guide: ScienceGuide) -> str:
-    terms = f"{guide.title} {guide.description} {guide.category}".casefold()
+    lab = LABS.get(guide.slug)
+    terms = " ".join((guide.title, guide.description, guide.category, guide.answer[:180])).casefold()
+    image = (f'<img loading="lazy" width="1200" height="672" src="/static/examples/{lab.image}" alt="">'
+             if lab else "")
     return f"""<article class="guide-card" data-guide-card data-search="{escape(terms, quote=True)}">
+      {image}
       <span class="guide-category">{escape(guide.category)}</span><h2><a href="/science/{escape(guide.slug, quote=True)}">{escape(guide.title)}</a></h2>
       <p>{escape(guide.description)}</p><a class="text-link" href="/science/{escape(guide.slug, quote=True)}">Read guide</a>
     </article>"""
@@ -323,21 +347,29 @@ def render_science_guide(slug: str) -> bytes | None:
     mistakes = "".join(f"<li>{escape(item)}</li>" for item in guide.mistakes)
     sources = "".join(f'<li><a href="{escape(url, quote=True)}" rel="noopener noreferrer">{escape(label)}</a></li>' for label, url in guide.sources)
     related = "".join(_guide_card(_BY_SLUG[item]) for item in guide.related)
+    lab = LABS.get(slug)
+    measurements = ""
+    if lab:
+        measurements = f"""<section class="lab-data"><div><h2>Example measurements</h2>
+        <a href="/tools/{slug}-calculator">Use calculator</a>
+        <a download href="/examples/{slug}.csv" class="text-link">Download CSV</a></div>
+        <p>Simulated data. The editable project keeps the input columns and any transformation formulas.</p>
+        {lab_table(lab)}</section>"""
     body = f"""
     <main class="public-shell">{_header()}
       <div class="breadcrumbs"><a href="/science">Science guides</a> / {escape(guide.category)}</div>
       <article class="science-article">
         <header class="article-hero"><span class="eyebrow">{escape(guide.category)}</span><h1>{escape(guide.title)}</h1><p>{escape(guide.description)}</p>
-          <div class="article-byline">By FigureCheck Editorial Team &middot; Updated <time datetime="{_modified_date()}">{_modified_date()}</time> &middot; Reviewed against the sources below</div>
+          <div class="article-byline">FigureCheck &middot; <a href="#sources">Sources and methods</a></div>
         </header>
         <div class="answer-box"><strong>Short answer</strong><p>{escape(guide.answer)}</p></div>
         <figure class="science-figure"><img src="/static/examples/{escape(guide.image, quote=True)}" alt="{escape(guide.image_alt, quote=True)}" loading="eager"><figcaption>{escape(guide.image_alt)}. Example created with FigureCheck.</figcaption></figure>
-        <div class="article-copy">{sections}
+        <div class="article-copy">{sections}{measurements}
           <section class="worked-example"><span class="eyebrow">Worked example</span><h2>{escape(guide.example_title)}</h2><p>{escape(guide.example)}</p></section>
           <section><h2>Common mistakes to avoid</h2><ul>{mistakes}</ul></section>
         </div>
         <section class="tutorial-cta"><div><strong>Try this in FigureCheck</strong><p class="note">Open an editable example and apply the idea to a real graph.</p></div><form method="post" action="/tutorial/start"><input type="hidden" name="slug" value="{escape(guide.practice_slug, quote=True)}"><button class="button primary" type="submit" data-analytics-event="science_try_example" data-analytics-label="{escape(guide.slug, quote=True)}">{escape(guide.practice_label)}</button></form></section>
-        <section class="source-panel"><h2>Sources and further reading</h2><p>These links support the scientific principles summarized above. Always follow the reporting rules required by your course, laboratory, journal, or field.</p><ul>{sources}</ul></section>
+        <section class="source-panel" id="sources"><h2>Sources and further reading</h2><p>These links support the scientific principles summarized above. Follow the reporting conventions required by your course or field.</p><ul>{sources}</ul></section>
         <section class="related-guides"><h2>Related science guides</h2><div class="guide-grid">{related}</div></section>
       </article>{_footer()}
     </main>"""
@@ -357,6 +389,8 @@ def render_about_page() -> bytes:
     <main class="public-shell">{_header()}
       <section class="public-hero"><span class="eyebrow">About FigureCheck</span><h1>Clearer scientific graphs and more honest analysis</h1><p>FigureCheck is a no-code plotting and analysis application designed to help people inspect data, communicate uncertainty, and make defensible figures.</p></section>
       <div class="public-grid">
+        <section class="public-card"><h2>Who builds FigureCheck?</h2><p>Moyuru Nakamori created FigureCheck for students who want to move from measurements to a finished plot without writing a script. The original desktop plotter grew into a web workspace with an editable table, model fitting, diagnostics, and Python export.</p><a href="/changelog">Development history and known issues</a></section>
+        <section class="public-card"><h2>How do the numbers hold up?</h2><p>See the reference observations, numerical tolerances and results for this release, including where a check does not establish accuracy.</p><a href="/validation">View numerical checks</a></section>
         <section class="public-card"><h2>Editorial standards</h2><ul><li>Explain established methods in plain language without inventing certainty.</li><li>Use authoritative educational, institutional, and standards sources.</li><li>Separate what a method calculates from what a result scientifically proves.</li><li>Show assumptions, limitations, and common misuse alongside formulas.</li><li>Update the sitemap and page metadata when public guides are added.</li></ul></section>
         <aside class="public-card"><h2>Scope and limitations</h2><p>FigureCheck is an educational and analytical aid, not a substitute for expert review, laboratory protocols, course requirements, or journal guidance. Statistical output depends on data quality, study design, and model assumptions.</p></aside>
       </div>

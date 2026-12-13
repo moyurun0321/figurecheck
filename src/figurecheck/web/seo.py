@@ -49,6 +49,8 @@ def sitemap_xml() -> bytes:
         ("/tools", "0.9", "monthly", []),
         ("/science", "0.9", "monthly", []),
         ("/about", "0.6", "monthly", []),
+        ("/validation", "0.8", "weekly", []),
+        ("/changelog", "0.6", "weekly", []),
     ]
     pages.extend(
         (f"/tutorial/{slug}", "0.8", "monthly", [image_paths[slug]] if slug in image_paths else [])

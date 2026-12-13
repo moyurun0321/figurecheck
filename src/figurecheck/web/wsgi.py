@@ -22,6 +22,7 @@ from figurecheck.web.app import (
     _create_tutorial_session,
     _first,
     _friendly_error,
+    _inspect_figure,
     _max_upload_bytes,
     _max_project_bytes,
     _outlier_action_location,
@@ -44,8 +45,9 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
-from figurecheck.web import help_chat, home, releases
+from figurecheck.web import help_chat, home, releases, transparency, feedback
 from figurecheck.web.lessons import MEDIA_PATH, media_response
+from figurecheck.web.labs import LABS, calculate_lab, lab_csv
 from figurecheck.web.projects import serialize_web_project
 from figurecheck.web.science_guides import (
     render_about_page,
@@ -219,6 +221,12 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             extra_headers=[("Location", download_url)],
         )
 
+    if path.startswith("/examples/") and path.endswith(".csv"):
+        slug = path[10:-4]
+        if slug not in LABS:
+            return _response(start_response, b"Not found.", "text/plain", status=HTTPStatus.NOT_FOUND)
+        return _response(start_response, lab_csv(slug), "text/csv; charset=utf-8", filename=slug + ".csv")
+
     if path.startswith("/static/examples/"):
         filename = path.removeprefix("/static/examples/")
         payload = load_example_image(filename)
@@ -267,6 +275,9 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
         if payload is None:
             return _response(start_response, b"Science guide not found.", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND)
         return _response(start_response, payload, "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
+
+    if path in {"/validation", "/validation.json", "/changelog"}:
+        return _response(start_response, *transparency.document(path))
 
     if path == "/about":
         return _response(start_response, render_about_page(), "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
@@ -393,6 +404,15 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         _max_project_bytes() if path == "/project/restore" else None,
     )
 
+    if path == "/feedback":
+        return _response(start_response, feedback.record(body, environ.get("HTTP_SEC_FETCH_SITE")), "application/json")
+    if path == "/inspect":
+        return _response(start_response, _inspect_figure(body), "application/json; charset=utf-8")
+    if path == "/lab/calculate":
+        return _response(start_response, calculate_lab(body), "application/json")
+    if path == "/example/preview":
+        return _response(start_response, home.preview(body), "application/json; charset=utf-8")
+
     if path == "/refresh":
         return _response(start_response, _refresh_figure(body), "application/json; charset=utf-8")
 
@@ -412,7 +432,8 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
 
     if path == "/tutorial/start":
         fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1")
+        _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1",
+                                               edits=_first(fields, "example_y"), inputs=_first(fields, "measurements"))
         return _redirect(start_response, location)
 
     if path == "/project/restore":
@@ -526,7 +547,7 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
                 "text/plain; charset=utf-8",
                 status=HTTPStatus.BAD_REQUEST,
             )
-        if method == "POST" and path in {"/project/restore", "/table/autosave"}:
+        if method == "POST" and path in {"/project/restore", "/table/autosave", "/inspect", "/feedback"}:
             payload = json.dumps({"error": _friendly_error(exc)}).encode("utf-8")
             return _response(
                 start_response,

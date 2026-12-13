@@ -27,7 +27,7 @@ body:has(.home) [data-phone-icon] { display:inline-flex; align-items:center; }
 body:has(.home) [data-phone-icon] svg { width:19px; height:19px; }
 .site-head button[data-phone-icon=menu] { display:none; }
 .home-open { padding:9px 18px; border-radius:24px; background:var(--wash); border:1px solid var(--grid); }
-.home-hero { position:relative; isolation:isolate; padding:52px 0 30px; border-bottom:1px solid var(--grid); }
+.home-hero { position:relative; isolation:isolate; padding:32px 0 22px; border-bottom:1px solid var(--grid); }
 .hero-copy { width:min(92%,930px); margin:auto; text-align:center; }
 .home h1 { margin:0; font-size:76px; font-weight:700; line-height:1.04; text-wrap:balance; }
 .home h1 em { font:italic 1.09em/1.04 Georgia,serif; color:var(--link); }
@@ -56,7 +56,7 @@ body:has(#demo[open]) { overflow:hidden; }
 #demo summary { padding:12px 0; cursor:pointer; }
 @media(max-width:380px) { .home .home-shortcuts a { font-size:14px; gap:4px; } .home-shortcuts { gap:0 10px; } }
 .home-plot { margin:12px auto 0; }
-.plot-area { position:relative; width:100%; height:clamp(210px,30vh,360px); }
+.plot-area { position:relative; width:100%; height:clamp(200px,25vh,345px); }
 .plot-area canvas { display:block; height:100%; width:100%; touch-action:pan-y; }
 .plot-area output { position:absolute; padding:5px 10px; background:var(--ink); color:var(--paper); border-radius:5px; font:14px/1.5 Consolas,monospace; white-space:nowrap; pointer-events:none; }
 .plot-area output:empty { display:none; }
@@ -65,7 +65,17 @@ body:has(#demo[open]) { overflow:hidden; }
 .home-plot button,.site-head button { padding:7px 15px; min-height:38px; background:none; color:var(--soft-ink); border:none; border-radius:24px; font-size:15px; }
 .home-plot button:hover,.home-plot [aria-pressed=true] { background:var(--wash); color:var(--link); }
 .home-plot form button { color:var(--link); }
-.home-learn { padding:64px 0 72px; }
+.home-plot figcaption { flex-wrap:wrap; gap:5px 12px; }
+.home-plot canvas { cursor:crosshair; }
+#edit-example { color:var(--link); }
+#edit-example[aria-expanded=true] { background:var(--wash); }
+#example-editor:not([hidden]) { display:flex; justify-content:center; gap:12px; align-items:end; flex-wrap:wrap; margin:16px auto 0; width:min(95%,760px); }
+#example-editor label { display:grid; color:var(--soft-ink); font-size:13px; gap:5px; font-weight:600; }
+#example-editor :is(input,select) { color:var(--ink); width:120px; min-height:40px; font-size:16px; background:var(--paper); border:1px solid var(--grid); padding:6px 10px; border-radius:6px; }
+#example-editor output { align-self:center; font-weight:600; font-variant-numeric:tabular-nums; }
+.home-labs { border-bottom:1px solid var(--grid); }
+.home-labs img { border:1px solid var(--grid); }
+.home-learn { padding:40px 0 64px; }
 .home h2 { font-size:34px; line-height:1.2; margin:0; font-weight:680; }
 .home-learn>div:first-child,.home-windows { gap:20px; justify-content:space-between; }
 .home-guides { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:26px; margin-top:30px; }
@@ -84,7 +94,7 @@ body:has(#demo[open]) { overflow:hidden; }
 @media(max-height:820px) and (min-width:761px) {
   .home-hero { padding:24px 0 18px; } .home h1 { font-size:60px; }
   .hero-copy p { margin:14px 0 18px; font-size:18px; } .home-learn { padding-top:40px; }
-  .plot-area { height:clamp(155px,26vh,210px); }
+  .plot-area { height:clamp(137px,23vh,203px); }
 }
 @media(max-width:900px) {
   .site-head { gap:12px; min-height:70px; }
@@ -109,7 +119,10 @@ body:has(#demo[open]) { overflow:hidden; }
   .hero-actions a { width:min(290px,100%); }
   .home a.home-primary,.home a.home-download { font-size:16px; min-height:46px; padding:11px 14px; }
   .plot-area { height:clamp(142px,21vh,205px); }
-  .home-plot figcaption { flex-direction:column; gap:6px; }
+  .home-plot figcaption { gap:6px; }
+  .home-plot [role=group] { margin:0 20px; }
+  #example-editor :is(input,select) { width:96px; }
+  #example-editor output { flex-basis:100%; text-align:center; }
   .home-plot button { font-size:14px; }
   .home-learn { padding:30px 0 40px; }
   .home h2 { font-size:26px; }

@@ -23,7 +23,8 @@ GOOGLE_TAG = """<!-- Google tag (gtag.js) -->
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
 
-  gtag('config', 'G-G0658477EP');
+  gtag('config', 'G-G0658477EP', {page_location: location.origin + location.pathname, page_referrer: document.referrer.split('?')[0]});
+  if(location.pathname === '/' && !new URLSearchParams(location.search).has('sid')) gtag('event','homepage_visit');
 </script>"""
 
 PUBLIC_CSS = r"""
@@ -3155,6 +3156,7 @@ APP_JS = r"""
             if (!preview.closest(".figure-frozen")) preview.src = liveImage;
         }
         window.history.replaceState(null, "", "/app" + search);
+        document.dispatchEvent(new CustomEvent("figurecheck-rendered", {detail:{points:result.plotted?.length, fit:!!result.copy}}));
         document.dispatchEvent(new CustomEvent("figurecheck-project-changed"));
     }
 
@@ -3756,6 +3758,23 @@ APP_JS = r"""
         });
     });
     setupSpreadsheet();
+    if (form) window.figurecheckStudio = {
+        go(tab, selector) {
+            closeSettings();
+            activateControlTab(tab);
+            if (phoneLayout.matches) showTools(true);
+            const node = form.querySelector(selector);
+            const row = node?.closest(".field-row,.axis-range,.control-section") || node;
+            row?.scrollIntoView({block:"center"});
+            row?.setAttribute("data-found", "");
+            if (row) setTimeout(() => row.removeAttribute("data-found"), 2000);
+            (row?.querySelector("button:not([disabled]),input:not(.fc-native-control),textarea") || node)?.focus({preventScroll:true});
+        },
+        values: figureValues,
+        pending: () => rendering || updatePending,
+        refresh: scheduleSubmit,
+        selectWorkspace: activateWorkspaceTab,
+    };
 
     form?.addEventListener("change", event => {
         if (event.target.matches("[data-outlier-choice]")) updateOutlierRemoveButton();
@@ -3808,6 +3827,7 @@ APP_JS = r"""
             saveLink.download = filename;
             document.body.appendChild(saveLink);
             saveLink.click();
+            if (url.pathname === "/download") window.figurecheckMetric?.("figure_exported");
             saveLink.remove();
             window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
             if (status) status.textContent = "Downloaded " + filename + ".";
@@ -4004,13 +4024,14 @@ def page(
         styles += LESSON_CSS
     persistence_head = "" if lightweight else persistence_head_html()
     if lightweight:
-        footer = f"<script>{PUBLIC_JS}</script>"
+        footer = f'<script>{PUBLIC_JS}</script><script defer src="/static/glass/learning.js?v={__version__}"></script>'
     else:
         footer = f"""{save_manager_html()}
 <aside id="release-notice" hidden role="status">
   <span></span><a rel="noopener"></a><button type="button" aria-label="Dismiss update">&times;</button>
 </aside>
 <script src="/static/glass/updates.js?v={__version__}" data-web="{__version__}" defer></script>
+<script src="/static/glass/workbench.js?v={__version__}" data-web="{__version__}" defer></script>
 <div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
   <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
 </div>
@@ -4032,6 +4053,7 @@ def page(
   {public_style}
   <style>{styles}</style>
   <link rel="stylesheet" href="/static/glass/glass.css?v={escape(__version__, quote=True)}">
+  <link rel="stylesheet" href="/static/glass/{'learning' if lightweight else 'studio'}.css?v={__version__}">
   <script defer src="/static/glass/glass.js?v={escape(__version__, quote=True)}"></script>
   {persistence_head}
 </head>

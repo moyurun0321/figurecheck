@@ -15,6 +15,8 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
 
 COPY src ./src
 COPY deploy ./deploy
+ENV FIGURECHECK_BUILD_CHECKS=/app/validation.json
+RUN MPLCONFIGDIR=/tmp/validation-cache python -m figurecheck.core.validation
 
 RUN useradd --create-home --uid 10001 figurecheck \
     && mkdir -p /tmp/matplotlib \

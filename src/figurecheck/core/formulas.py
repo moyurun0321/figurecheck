@@ -19,6 +19,8 @@ FUNCTIONS = {
     "ABS",
     "AVERAGE",
     "COUNT",
+    "LN",
+    "LOG10",
     "MAX",
     "MEAN",
     "MEDIAN",
@@ -76,7 +78,12 @@ def _translated_expression(formula: str) -> str:
         return f"__FIGURECHECK_RANGE_{len(ranges) - 1}__"
 
     expression = RANGE_PATTERN.sub(hold_range, expression)
-    expression = CELL_PATTERN.sub(lambda match: f'CELL("{match.group(1).upper()}")', expression)
+    def reference(match: re.Match[str]) -> str:
+        if match.group(1).upper() in FUNCTIONS and expression[match.end():].lstrip().startswith("("):
+            return match.group(1)
+        return f'CELL("{match.group(1).upper()}")'
+
+    expression = CELL_PATTERN.sub(reference, expression)
     for index, (start, end) in enumerate(ranges):
         expression = expression.replace(
             f"__FIGURECHECK_RANGE_{index}__",
@@ -225,6 +232,10 @@ def evaluate_spreadsheet_formulas(df: pd.DataFrame) -> FormulaEvaluation:
                 return max(numbers)
             if name == "ABS" and len(numbers) == 1:
                 return abs(numbers[0])
+            if name in {"LN", "LOG10"} and len(numbers) == 1:
+                if numbers[0] <= 0:
+                    raise SpreadsheetFormulaError(f"{name} needs a positive value.")
+                return (math.log if name == "LN" else math.log10)(numbers[0])
             if name == "SQRT" and len(numbers) == 1:
                 if numbers[0] < 0:
                     raise SpreadsheetFormulaError("SQRT needs a non-negative value.")

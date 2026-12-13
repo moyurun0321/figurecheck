@@ -3,6 +3,7 @@ from __future__ import annotations
 from html import escape
 
 from figurecheck import __version__
+from figurecheck.web.labs import LABS
 from figurecheck.web.ui import build_label, page
 
 
@@ -20,6 +21,19 @@ TOOLS = {
         "Calculate percentage uncertainty and max-min gradient uncertainty, then try the result in an editable scientific graph.",
     ),
 }
+
+
+LAB_TOOLS = {slug + "-calculator": lab for slug, lab in LABS.items()}
+for key, name in {
+    "pendulum-gravity": "Pendulum gravity", "ohms-law-resistance": "Ohm’s law resistance",
+    "arrhenius-activation-energy": "Arrhenius activation energy", "free-fall-acceleration": "Free-fall acceleration",
+    "thin-lens-focal-length": "Thin lens focal length", "rc-discharge-time-constant": "RC time constant",
+    "first-order-rate-constant": "First-order rate constant", "beer-lambert-calibration": "Beer–Lambert calibration",
+    "kepler-third-law": "Kepler’s law exponent", "cepheid-period-luminosity": "Cepheid period–luminosity slope",
+    "boyles-law-pressure-volume": "Boyle’s law pressure–volume", "hookes-law-spring-constant": "Spring constant",
+}.items():
+    lab = LABS[key]
+    TOOLS[key + "-calculator"] = (name + " calculator", f"Fit {lab.columns[1]} and {lab.columns[0]} measurements. {lab.question}")
 
 
 def tool_slugs() -> tuple[str, ...]:
@@ -72,7 +86,7 @@ def _schema(slug: str, title: str, description: str) -> dict[str, object]:
 
 def render_tools_index() -> bytes:
     cards = "".join(
-        f'<article class="tool-card"><span class="eyebrow">Free online tool</span><h2>{escape(title)}</h2>'
+        f'<article class="tool-card"><span class="eyebrow">{escape(LAB_TOOLS[slug].topic) if slug in LAB_TOOLS else "Graphing essentials"}</span><h2>{escape(title)}</h2>'
         f'<p>{escape(description)}</p><a class="button" href="/tools/{escape(slug, quote=True)}">Use this tool</a></article>'
         for slug, (title, description) in TOOLS.items()
     )
@@ -136,11 +150,40 @@ def _uncertainty_calculator() -> str:
       <section class="tutorial-cta"><div><strong>Plot uncertainty in FigureCheck</strong><p class="note">Use a guided dataset to add uncertainty columns and error bars.</p></div><form method="post" action="/tutorial/start"><input type="hidden" name="slug" value="uncertainty-calculations"><button class="button" type="submit" data-analytics-event="tool_try_example" data-analytics-label="uncertainty">Try the example</button></form></section>
       <script>
       (function(){
-        function number(id){return Number(document.getElementById(id).value)}
-        document.getElementById('unc-calculate').addEventListener('click',function(){var value=number('unc-value'),unc=Math.abs(number('unc-absolute')),out=document.getElementById('unc-result');out.textContent=!Number.isFinite(value)||!Number.isFinite(unc)?'Enter two valid numbers.':value===0?'Percentage uncertainty is undefined when the measured value is zero.':'Percentage uncertainty: '+(100*unc/Math.abs(value)).toPrecision(4)+'%';});
-        document.getElementById('gradient-calculate').addEventListener('click',function(){var high=number('gradient-max'),low=number('gradient-min'),out=document.getElementById('gradient-result');if(!Number.isFinite(high)||!Number.isFinite(low)){out.textContent='Enter two valid gradients.';return}var best=(high+low)/2,unc=Math.abs(high-low)/2;out.textContent='Best gradient: '+best.toPrecision(6)+'; uncertainty: +/- '+unc.toPrecision(6)+(best===0?'.':' ('+(100*unc/Math.abs(best)).toPrecision(4)+'%).');});
+        function number(id){return document.getElementById(id).valueAsNumber}
+        document.getElementById('unc-calculate').addEventListener('click',function(){var value=number('unc-value'),unc=number('unc-absolute'),out=document.getElementById('unc-result');out.textContent=!Number.isFinite(value)||!Number.isFinite(unc)||unc<0?'Enter a measured value and a nonnegative uncertainty.':value===0?'Percentage uncertainty is undefined when the measured value is zero.':'Percentage uncertainty: '+(100*unc/Math.abs(value)).toPrecision(4)+'%';});
+        document.getElementById('gradient-calculate').addEventListener('click',function(){var high=number('gradient-max'),low=number('gradient-min'),out=document.getElementById('gradient-result');if(!Number.isFinite(high)||!Number.isFinite(low)||high<low){out.textContent='Enter both gradients, with the maximum at least as large as the minimum.';return}var best=(high+low)/2,unc=Math.abs(high-low)/2;out.textContent='Midpoint of limits (not the best fit): '+best.toPrecision(6)+'; uncertainty: +/- '+unc.toPrecision(6)+(best===0?'.':' ('+(100*unc/Math.abs(best)).toPrecision(4)+'%).');});
       })();
       </script>"""
+
+
+def _lab_calculator(lab) -> str:
+    raw = "\n".join(f"{a:g}\t{b:g}" for a, b in lab.rows)
+    fit, result = lab.analyze()
+    x, y = lab.labels
+    return f"""
+      <form class="calculator" method="post" action="/tutorial/start" data-lab>
+        <input type="hidden" name="slug" value="{lab.slug}">
+        <div><label for="lab-raw"><strong>{escape(lab.columns[0])} &nbsp; / &nbsp; {escape(lab.columns[1])}</strong></label>
+          <textarea rows="9" spellcheck="false" id="lab-raw" name="measurements" aria-describedby="lab-hint" required>{escape(raw)}</textarea>
+          <p class="note" id="lab-hint">Simulated example. Paste 3–200 numeric pairs, one per line. Use tabs, commas or spaces.</p>
+          <div class="lab-actions"><button type="button" data-compute class="button primary" data-analytics-event="calculator_use" data-analytics-label="{lab.slug}">Calculate</button>
+          <button type="reset" class="button">Reset example</button></div>
+        </div>
+        <section aria-live="polite">
+          <h2>{escape(lab.result)}</h2>
+          <output for="lab-raw">{result:.7g} {escape(lab.unit)}</output>
+          <p data-equation>{escape(fit.copy_text)}</p>
+          <p data-score>R² = {fit.r_squared:.7g} · {len(lab.rows)} observations</p>
+          <p class="note">X: {escape(x)}<br>Y: {escape(y)}</p>
+          <p data-error></p>
+          <button type="submit" class="button" data-analytics-event="tool_try_example" data-analytics-label="{lab.slug}">Open these data in FigureCheck</button>
+        </section>
+      </form>
+      <article class="article-copy"><h2>How this is calculated</h2><p><strong>{escape(lab.relation)}</strong></p>
+        <p>{escape(lab.setup)}</p><p>{escape(lab.interpretation)}</p>
+        <p><strong>Check your assumptions.</strong> {escape(lab.mistake)}</p>
+        <p><a href="/science/{lab.slug}">See the worked example</a> · <a href="{escape(lab.source[1])}">{escape(lab.source[0])}</a></p></article>"""
 
 
 def render_tool_page(slug: str) -> bytes | None:
@@ -148,7 +191,7 @@ def render_tool_page(slug: str) -> bytes | None:
     if item is None:
         return None
     title, description = item
-    content = {"scientific-graph-maker": _graph_maker, "curve-fitting": _curve_fitting, "uncertainty-calculator": _uncertainty_calculator}[slug]()
+    content = _lab_calculator(LAB_TOOLS[slug]) if slug in LAB_TOOLS else {"scientific-graph-maker": _graph_maker, "curve-fitting": _curve_fitting, "uncertainty-calculator": _uncertainty_calculator}[slug]()
     body = f"""
     <main class="public-shell">{_header()}<div class="breadcrumbs"><a href="/tools">Free tools</a> / {escape(title)}</div>
       <section class="public-hero"><span class="eyebrow">Free online scientific tool</span><h1>{escape(title)}</h1><p>{escape(description)}</p></section>
@@ -159,7 +202,7 @@ def render_tool_page(slug: str) -> bytes | None:
         body,
         description=description,
         canonical_path=f"/tools/{slug}",
-        image_path="/static/examples/scientific-scatter-plot-with-error-bars.png",
+        image_path="/static/examples/" + (LAB_TOOLS[slug].image if slug in LAB_TOOLS else "scientific-scatter-plot-with-error-bars.png"),
         structured_data=_schema(slug, title, description),
         lightweight=True,
     ).encode("utf-8")

@@ -11,6 +11,10 @@ def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
     types = {
         "home.css": "text/css; charset=utf-8",
         "home.js": "text/javascript; charset=utf-8",
+        "workbench.js": "text/javascript; charset=utf-8",
+        "learning.css": "text/css; charset=utf-8",
+        "learning.js": "text/javascript; charset=utf-8",
+        "studio.css": "text/css; charset=utf-8",
         "updates.js": "text/javascript; charset=utf-8",
         "glass.js": "text/javascript; charset=utf-8",
         "glass.css": "text/css; charset=utf-8",

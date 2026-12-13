@@ -52,6 +52,64 @@
     if (!menu.contains(e.target)) menu.setAttribute('aria-expanded','false');
   });
   let plot = plots[0], index = -1;
+  const editor = document.getElementById('example-editor');
+  const edit = document.getElementById('edit-example');
+  const point = document.getElementById('example-point');
+  const input = document.getElementById('example-value-input');
+  const values = document.getElementById('example-y');
+  const score = document.getElementById('example-score');
+  const original = structuredClone(plots);
+  let revision = 0, timer;
+  function updateValue() {
+    input.value = plot.points[point.selectedIndex][1];
+    select(point.selectedIndex);
+  }
+  function showScore() {
+    score.value = plot.score == null ? 'Fit unavailable' : 'R² = ' + plot.score.toFixed(4);
+  }
+  function setEditor(open) {
+    editor.hidden = !open;
+    edit.setAttribute('aria-expanded',String(open));
+    if (open) updateValue();
+    else select(-1);
+  }
+  edit.onclick = () => setEditor(editor.hidden);
+  point.onchange = updateValue;
+  input.oninput = () => {
+    if (input.value === '' || !input.validity.valid) {
+      score.value = 'Enter a number from −1,000,000 to 1,000,000.';
+      return;
+    }
+    plot.points[point.selectedIndex][1] = input.valueAsNumber;
+    values.value = JSON.stringify(plot.points.map(p => p[1]));
+    plot.curve = [];
+    plot.score = null;
+    draw();
+    score.value = 'Fitting…';
+    const current = ++revision;
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const response = await fetch('/example/preview',{method:'POST',
+          body:new URLSearchParams({slug:plot.slug,example_y:values.value})});
+        const data = await response.json();
+        if (revision !== current) return;
+        if (data.error) { score.value = data.error; return; }
+        plot.curve = data.curve;
+        plot.score = data.score;
+        showScore();
+        draw();
+      } catch { if (revision === current) score.value = 'Preview unavailable. Try again.'; }
+    },220);
+  };
+  input.onblur = () => {
+    if (input.value === '' || !input.validity.valid) { updateValue(); showScore(); }
+  };
+  document.getElementById('reset-example').onclick = () => {
+    const i = plots.indexOf(plot);
+    plots[i] = structuredClone(original[i]);
+    activate(i);
+  };
   const media = matchMedia('(prefers-color-scheme: dark)');
   function draw() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -64,7 +122,7 @@
     const color = name => css.getPropertyValue('--' + name).trim();
     const {curve,points} = plot;
     const values = curve.concat(points.map(p => p[1]));
-    const high = Math.max(...values), low = Math.min(...values);
+    const low = Math.min(...values), high = Math.max(...values) === low ? low + 1 : Math.max(...values);
     const x = fraction => width * (.035 + fraction * .93);
     const y = v => 24 + (high - v) * (height - 48) / (high - low);
     const grid = width < 700 ? 28 : 44;
@@ -98,12 +156,22 @@
     if (index < 0) tip.textContent = '';
   }
   function activate(i) {
+    ++revision;
+    clearTimeout(timer);
     plot = plots[i];
+    point.replaceChildren(...plot.points.map(([x],n) => new Option(String(x),String(n))));
+    point.selectedIndex = Math.floor(plot.points.length/2);
+    document.getElementById('axis-name').textContent = plot.x;
+    document.getElementById('response-name').textContent = plot.y;
+    values.value = JSON.stringify(plot.points.map(p=>p[1]));
+    showScore();
     buttons.forEach((button,n) => button.setAttribute('aria-pressed', String(i===n)));
     document.getElementById('example-slug').value = plot.slug;
     canvas.setAttribute('aria-label', plot.label + ' fit of ' + plot.y + ' against ' + plot.x + '. Use arrow keys to inspect points.');
-    index = -1;
+    index = editor.hidden ? -1 : point.selectedIndex;
+    input.value = plot.points[point.selectedIndex][1];
     draw();
+    if (!plot.curve.length) input.oninput();
   }
   function select(i) {
     if (index !== i) { index = i; draw(); }
@@ -113,8 +181,15 @@
     const fraction = (event.offsetX / canvas.clientWidth - .035) / .93;
     select(Math.min(plot.points.length-1,Math.max(0,Math.round(fraction*(plot.points.length-1)))));
   };
-  canvas.onpointerleave = canvas.onblur = () => select(-1);
+  function openPoint(){
+    if (index < 0) return;
+    point.selectedIndex = index;
+    setEditor(true);
+  }
+  canvas.onclick = openPoint;
+  canvas.onpointerleave = canvas.onblur = () => select(editor.hidden ? -1 : point.selectedIndex);
   canvas.onkeydown = event => {
+    if (event.key === 'Enter') { openPoint(); input.focus(); }
     if (event.key === 'ArrowRight') select((index + 1) % plot.points.length);
     if (event.key === 'ArrowLeft') select(index < 1 ? plot.points.length - 1 : index - 1);
     if (event.key === 'Escape') select(-1);

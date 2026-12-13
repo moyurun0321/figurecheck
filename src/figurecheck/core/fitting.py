@@ -68,6 +68,53 @@ def _polynomial_math(coefficients: tuple[float, ...] | np.ndarray, variable: str
     return f"y = {_format_math_sum(terms)}"
 
 
+def exponential_parameters(x, y, point=None):
+    """Profile out amplitude and offset; search both signs in dimensionless rate units."""
+    from scipy.optimize import minimize_scalar
+
+    span = float(np.ptp(x))
+    if span <= 0 or np.ptp(y) == 0:
+        raise ValueError("An exponential fit needs varying X and Y values.")
+    center = float(np.mean(x)) if point is None else point[0]
+    z = (x - center) / span
+    second = float(y.mean()) if point is None else point[1]
+    target = y - second
+
+    def solve(rate):
+        with np.errstate(over="ignore", invalid="ignore"):
+            # expm1 preserves small x differences when the trend is almost linear.
+            basis = np.expm1(rate * z)
+            offset = float(basis.mean()) if point is None else 0.
+            design = basis - offset
+            norm = float(design @ design)
+            if not np.isfinite(norm) or norm == 0:
+                return np.inf, None
+            amp = float(design @ target) / norm
+            residual = target - amp * design
+            b = rate / span
+            params = np.array([amp * np.exp(-b * center), b, second - amp * (1 + offset)])
+            if not np.isfinite(params).all() or params[0] == 0:
+                return np.inf, None
+            return float(residual @ residual), params
+
+    best, params = np.inf, None
+    for sign in (-1, 1):
+        grid = sign * np.geomspace(1e-5, 128., 34)
+        scores = [solve(rate)[0] for rate in grid]
+        i = int(np.argmin(scores))
+        if not np.isfinite(scores[i]):
+            continue
+        bounds = sorted((grid[max(i - 1, 0)], grid[min(i + 1, len(grid) - 1)]))
+        result = minimize_scalar(lambda rate: solve(rate)[0], bounds=bounds, method="bounded",
+                                 options={"xatol": 1e-12})
+        score, trial = solve(result.x)
+        if result.success and score < best:
+            best, params = score, trial
+    if params is None or np.any(params[1] * x > 700):
+        raise ValueError("Exponential parameters could not be resolved. Rescale the X values.")
+    return params
+
+
 def _exponential(x: np.ndarray, a: float, b: float, c: float) -> np.ndarray:
     return a * np.exp(b * x) + c
 
@@ -521,20 +568,8 @@ def fit_curve(
     elif model == "Exponential":
         if len(x) < 4:
             return None
-        amplitude_guess = float(np.max(y) - np.min(y)) or 1.0
-        p0 = (amplitude_guess, 0.1, float(np.min(y)))
         try:
-            if required_point is None:
-                params_arr, _ = _safe_curve_fit(_exponential, x, y, p0=p0)
-            else:
-                required_x, required_y = required_point
-
-                def constrained_exponential(values: np.ndarray, a: float, b: float) -> np.ndarray:
-                    return a * (np.exp(b * values) - np.exp(b * required_x)) + required_y
-
-                fitted, _ = _safe_curve_fit(constrained_exponential, x, y, p0=p0[:2])
-                a, b = fitted
-                params_arr = np.asarray([a, b, required_y - a * np.exp(b * required_x)])
+            params_arr = exponential_parameters(x, y, required_point)
         except (RuntimeError, ValueError, FloatingPointError):
             return None
         y_fit = _exponential(x, *params_arr)

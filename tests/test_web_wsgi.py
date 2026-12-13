@@ -124,8 +124,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.15.1",
-        "build": "20261213-111827",
+        "version": "1.16.0",
+        "build": "20261213-132250",
     }
 
 
@@ -533,6 +533,8 @@ def test_production_sitemap_lists_only_stable_public_pages():
         "https://figurecheck.app/tools",
         "https://figurecheck.app/science",
         "https://figurecheck.app/about",
+        "https://figurecheck.app/validation",
+        "https://figurecheck.app/changelog",
         *(f"https://figurecheck.app/tutorial/{slug}" for slug in tutorial_slugs()),
         *(f"https://figurecheck.app/tools/{slug}" for slug in tool_slugs()),
         *(f"https://figurecheck.app/science/{slug}" for slug in science_guide_slugs()),
@@ -624,7 +626,7 @@ def test_landing_page_and_workspace_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.15.1-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.16.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -850,7 +852,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.15.1-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.16.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

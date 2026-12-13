@@ -1,0 +1,35 @@
+/* Workspace tools stay visually quiet next to the figure. */
+.studio-dialog {
+    color:var(--text); background:var(--panel); width:min(94%,460px); max-height:88dvh;
+    border:1px solid var(--line); border-radius:8px; padding:18px;
+    box-shadow:0 24px 80px #03091a40; font-size:15px; line-height:1.55;
+}
+.studio-dialog::backdrop { background:#0a142c77; }
+.studio-dialog header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:14px; }
+.studio-dialog header h2 { margin:0; font-size:19px; line-height:1.25; overflow-wrap:anywhere; }
+.studio-dialog [data-dismiss] { background:none; color:inherit; cursor:pointer; border:0; width:36px; height:36px; flex:none; }
+.studio-dialog p, .studio-dialog pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.studio-dialog textarea { width:100%; margin:8px 0; padding:12px; background:var(--panel-soft); color:var(--text); border:1px solid var(--line); border-radius:6px; resize:vertical; font-size:16px; }
+.studio-dialog output { display:block; color:var(--accent); margin-top:8px; }
+.studio-links { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:12px 0; }
+.studio-links > * { background:none; border:none; font:inherit; color:var(--accent); text-decoration:underline; padding:0; }
+.figure-surface img { cursor:crosshair; }
+.figure-frozen .figure-surface img { cursor:auto; }
+.figure-surface img.reading-point { cursor:progress; }
+.check-with-guide { display:flex; align-items:center; gap:6px; margin-bottom:10px; }
+.simple-mode .check-with-guide:has(>.pro-only), .check-with-guide:has(>label[hidden]) { display:none; }
+.check-with-guide .check-row { margin:0; }
+.context-help { display:inline-flex; justify-content:center; align-items:center; min-width:18px; height:18px; font:italic bold 13px Georgia,serif;
+  border-radius:50%; border:1px solid var(--line-strong); text-decoration:none; color:var(--accent); }
+.context-help:hover { background:var(--accent-soft); border-color:var(--accent); }
+.field-row.guided-row { position:relative; }
+.guided-row .context-help { position:absolute; left:calc(38% - 22px); top:calc(50% - 9px); }
+.guided-row > label { margin-right:20px; }
+.upload-page .startup-save-actions { flex-wrap:wrap; }
+.upload-page .startup-save-actions .button { flex:1 1 146px; white-space:normal; height:auto; }
+@media(max-width:760px){
+  .upload-page .startup-save-actions .button { flex:0 0 auto; }
+  .guided-row .context-help { position:static; margin-inline-start:6px; }
+  .field-row.guided-row { grid-template-columns:minmax(0,1fr) 24px; }
+  .field-row.guided-row > :not(label,.context-help) { grid-column:1/-1; }
+}

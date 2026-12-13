@@ -1,6 +1,7 @@
 """Public entrance. These examples use the same observations and fitter as the workspace."""
 from functools import lru_cache
 import json
+from urllib.parse import parse_qs
 
 from figurecheck import __version__
 from figurecheck.core.fitting import fit_curve
@@ -39,9 +40,37 @@ def examples() -> list[dict]:
         fit = fit_curve(xs, ys, settings["fit_model"], int(settings.get("degree", 2)))
         plots.append({
             "slug": slug, "label": label, "x": settings["x_col"], "y": settings["y_col"],
-            "points": list(zip(xs, ys)), "curve": [round(y, 5) for y in fit.curve_y],
+            "points": list(zip(xs, ys)), "curve": [round(y, 5) for y in fit.curve_y], "score": fit.r_squared,
         })
     return plots
+
+
+def values(slug, edits):
+    plot = next((p for p in examples() if p["slug"] == slug), None)
+    if not plot or len(edits) > 4096:
+        raise ValueError("Unknown example.")
+    try:
+        inputs = json.loads(edits)
+    except (ValueError, RecursionError):
+        raise ValueError("Check your example values.") from None
+    if (not isinstance(inputs, list) or len(inputs) != len(plot["points"])
+            or not all(type(v) in (int, float) and -1e6 <= v <= 1e6 for v in inputs)):
+        raise ValueError("Check your example values.")
+    return inputs
+
+
+def preview(body):
+    try:
+        fields = parse_qs(body.decode(), max_num_fields=4) if len(body) <= 8192 else {}
+        slug = fields.get("slug", [""])[0]
+        ys = values(slug, fields.get("example_y", [""])[0])
+        settings = example_settings(slug)
+        fit = fit_curve([r[0] for r in tutorial_practice(slug).rows], ys, settings["fit_model"], int(settings.get("degree", 2)))
+        if fit and fit.r_squared is not None:
+            return json.dumps({"curve": fit.curve_y, "score": fit.r_squared}, allow_nan=False).encode()
+    except (ValueError, ArithmeticError, RecursionError):
+        pass
+    return b'{"error":"No fit for these values. Adjust the point or reset."}'
 
 
 def render() -> bytes:
@@ -105,13 +134,32 @@ def render() -> bytes:
           </div>
           <figcaption>
             <div role="group" aria-label="Example dataset">{choices}</div>
-            <form action="/tutorial/start" method="post">
+            <button type="button" id="edit-example" aria-expanded="false" aria-controls="example-editor">Edit points</button>
+            <form action="/tutorial/start" method="post" id="example-open">
+              <input type="hidden" name="example_y" id="example-y">
               <input type="hidden" name="example" value="1">
               <input id="example-slug" type="hidden" name="slug" value="{plots[0]['slug']}">
               <button type="submit">Open this example <span data-phone-icon="open"></span></button>
             </form>
           </figcaption>
+          <div id="example-editor" hidden>
+            <label><span id="axis-name"></span><select id="example-point"></select></label>
+            <label><span id="response-name"></span><input type="number" step="any" min="-1000000" max="1000000" id="example-value-input"></label>
+            <button id="reset-example" type="button">Reset</button>
+            <output id="example-score" aria-live="polite"></output>
+          </div>
         </figure>
+      </section>
+      <section class="home-learn home-labs">
+        <div><h2>Explore a science lab</h2><a href="/science">All science guides <span data-phone-icon="arrow"></span></a></div>
+        <div class="home-guides">
+          <a href="/science/pendulum-gravity"><img src="/static/examples/lab-pendulum-gravity.png" alt="" loading="lazy">
+            <strong>Measure gravity</strong><span>Ten swings, a stopwatch and a straight line.</span></a>
+          <a href="/science/arrhenius-activation-energy"><img src="/static/examples/lab-arrhenius-activation-energy.png" alt="" loading="lazy">
+            <strong>Find activation energy</strong><span>Turn a negative slope into a result in kJ/mol.</span></a>
+          <a href="/science/cepheid-period-luminosity"><img src="/static/examples/lab-cepheid-period-luminosity.png" alt="" loading="lazy">
+            <strong>Read the stars</strong><span>Why do brighter Cepheids have smaller magnitudes?</span></a>
+        </div>
       </section>
       <section class="home-learn">
         <div><h2>From data to a figure</h2><a href="/tutorial">View tutorials <span data-phone-icon="arrow"></span></a></div>
@@ -133,7 +181,8 @@ def render() -> bytes:
       </section>
     </main>
     <footer class="site-foot"><strong>FigureCheck</strong><a href="/app">Open app</a>
-      <a href="/science">Read science guides</a><a href="/tutorial" data-help-chat>Help chat</a><a href="/about">About</a></footer>
+      <a href="/science">Read science guides</a><a href="/tutorial" data-help-chat>Help chat</a><a href="/validation">Validation</a>
+      <a href="/changelog">Changelog</a><a href="/about">About</a></footer>
     <script type="application/json" id="example-data">{json.dumps(plots, separators=(',', ':'))}</script>
     <script defer src="/static/glass/home.js?v={__version__}"></script>
     """

@@ -1,0 +1,83 @@
+"""Visible release checks, known limitations and change history."""
+from html import escape
+import json
+
+from figurecheck.core.validation import published_report
+from figurecheck.web.science_guides import _header, _footer
+from figurecheck.web.ui import page
+
+
+CHANGES = (
+    ("1.16.0", "First plots and reproducible checks", "Edit the example, paste a table, explore science labs and inspect a plotted point. The exponential fit now tries both growth and decay on the scale of the measurements."),
+    ("1.15.1", "Product demo", "The 28-second demo supports phones, desktop and a transcript."),
+    ("1.15.0", "A new home", "The editor moved to /app. The Windows launcher and web editor share an interface."),
+    ("1.14.1", "Uncertainty by series", "Each Y series can have its own error column. The spreadsheet asks which series it belongs to."),
+    ("1.14.0", "Image tables", "Editable transcription of numeric image tables, plus undo for calculated columns."),
+)
+
+
+def validation_html():
+    data = published_report()
+    rows = data["checks"]
+    count = sum(r["passed"] for r in rows)
+    def number(x):
+        return f"{x:.13g}" if x is not None else "Unavailable"
+    table = "".join(
+        f"<tr><th>{escape(r['case'])}</th><td>{escape(r['quantity'])}</td>"
+        f"<td>{number(r['expected'])}</td><td>{number(r['actual'])}</td>"
+        f"<td>{r['tolerance']:.3g}</td><td>{'Pass' if r['passed'] else 'Check failed'}</td></tr>"
+        for r in rows
+    )
+    env = " &middot; ".join(f"{k} {escape(v)}" for k, v in data["packages"].items())
+    links = " ".join(
+        f'<a href="https://www.itl.nist.gov/div898/strd/{kind}/data/LINKS/DATA/{name}.dat">{name}</a>'
+        for name, kind in [("Norris", "lls"), ("Pontius", "lls"), ("Misra1a", "nls"), ("BoxBOD", "nls")]
+    )
+    exported = ("The build ran four generated Python files and checked their predictions against FigureCheck at every observed X."
+                if data["exports"] else "This local report omits the separate Python export check. Run the build command below for that test.")
+    return f"""<section class="public-hero"><span class="eyebrow">Numerical validation &middot; v{data['version']}</span>
+    <h1>{count} of {len(rows)} checks passed</h1>
+    <p>These checks compare specific calculations with published reference values or known solutions. They are not certification by NIST or evidence that a particular model suits your experiment.</p>
+    <a class="text-link" href="/validation.json">View results as JSON</a></section>
+    <div class="report-table" tabindex="0" role="region" aria-label="Numerical checks"><table>
+    <thead><tr><th>Example</th><th>Quantity</th><th>Reference</th><th>FigureCheck</th><th>Max absolute error</th><th>Result</th></tr></thead>
+    <tbody>{table}</tbody></table></div>
+    <div class="article-copy"><h2>What was compared?</h2>
+    <p>We use the original observations from the <a href="https://www.nist.gov/itl/sed/statistical-reference-datasets">NIST statistical reference datasets</a>: {links}.
+    Norris uses an intercept and slope; Pontius includes a squared term. For Misra1a and BoxBOD the equation is
+    a(1 &minus; exp(&minus;bx)), fitted as an exponential through zero. RSS is the sum of squared residuals.</p>
+    <p>Pass means the absolute difference is no greater than the stated limit, evaluated before display rounding.
+    For these nonzero NIST values the limits are 10<sup>&minus;8</sup> times the reference magnitude for linear and quadratic fits and
+    10<sup>&minus;6</sup> for nonlinear fits. {exported}</p>
+    <p>For 1, 2, 3 the sample standard deviation is 1 and the standard error is 1/&radic;3.
+    The Welch statistic compares those observations with 2, 3, 4 (two-sided, 4 degrees of freedom; reproducible in R with
+    <code>t.test(1:3, 2:4)</code>). For y = 2x + 1 at x = 0, 1, 2 with &plusmn;0.2 in Y, the extreme slopes through the bars are 1.8 and 2.2.</p>
+    <h2>What is not covered?</h2>
+    <p>The fit diagnostic compares degrees 2 and 15 on three independently generated noisy lines (28 points, Gaussian noise SD 0.12, seeds 202612&ndash;202614).
+    It checks that the combined diagnostic flags the more complex model more strongly. This is not a general accuracy score for the classifier.
+    These examples do not establish the accuracy of every fit, uncertainty interval or exported graphic.</p>
+    <h2>Reproduce the checks</h2><p>Run <code>python -m figurecheck.core.validation</code> with this release's source and dependencies.
+    A failed numerical check stops a production build.</p><p>Build {data['build']}<br>{env}</p></div>"""
+
+
+def changelog_html():
+    entries = "".join(f"<section><h2>v{v} &middot; {title}</h2><p>{description}</p></section>"
+                      for v, title, description in CHANGES)
+    return f"""<section class="public-hero"><span class="eyebrow">FigureCheck releases</span><h1>What's changed</h1>
+    <p>Recent improvements to the web workspace and Windows launcher.</p></section>
+    <div class="article-copy">{entries}<section id="known-issues"><h2>Known limitations</h2>
+    <ul><li>The Windows online launcher is unsigned and requires internet access.</li>
+    <li>Temporary server sessions can expire after deployment. Reopen a saved copy from Saves.</li>
+    <li>Image transcription may misread digits or units. Compare the table with the original before fitting.</li>
+    <li>High-degree polynomials and extrapolation can be unstable outside the observed range.</li></ul>
+    <a href="/validation">Check the numerical results</a></section></div>"""
+
+
+def document(path):
+    if path == "/validation.json":
+        return json.dumps(published_report(), allow_nan=False).encode(), "application/json; charset=utf-8"
+    title, inner = (("Numerical validation", validation_html) if path == "/validation" else
+                    ("Changelog and known issues", changelog_html))
+    return page(f"{title} | FigureCheck", f'<main class="public-shell">{_header()}{inner()}{_footer()}</main>',
+                canonical_path=path, description=title + " for the FigureCheck scientific graphing workspace.",
+                lightweight=True).encode(), "text/html; charset=utf-8"

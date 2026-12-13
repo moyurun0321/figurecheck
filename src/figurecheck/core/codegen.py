@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from inspect import getsource
 from pathlib import Path
 from textwrap import dedent
 
-from figurecheck.core.fitting import manual_function_python_expression
+from figurecheck.core.fitting import exponential_parameters, manual_function_python_expression
 from figurecheck.core.models import FigureSpec
 
 
@@ -65,6 +66,7 @@ def generate_matplotlib_script(
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path, sep='\\t')"
         else:
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path)"
+    exponential_source = getsource(exponential_parameters).strip().replace("\n", "\n            ") if spec.fit_model == "Exponential" else "pass"
     return dedent(
         f'''
         from io import StringIO
@@ -504,15 +506,8 @@ def generate_matplotlib_script(
         elif fit_model == "Exponential":
             def exponential(x, a, b, c):
                 return a * np.exp(b * x) + c
-            p0 = (float(np.max(y) - np.min(y)) or 1.0, 0.1, float(np.min(y)))
-            if force_fit_point:
-                def constrained_exponential(x, a, b):
-                    return a * (np.exp(b * x) - np.exp(b * fit_point_x)) + fit_point_y
-                fitted, _ = curve_fit(constrained_exponential, x, y, p0=p0[:2], maxfev=20000)
-                a, b = fitted
-                params = np.asarray([a, b, fit_point_y - a * np.exp(b * fit_point_x)])
-            else:
-                params, _ = curve_fit(exponential, x, y, p0=p0, maxfev=20000)
+            {exponential_source}
+            params = exponential_parameters(x, y, (fit_point_x, fit_point_y) if force_fit_point else None)
             baseline_y = exponential(x, *params)
             residual_label = "Fit"
             ax.plot(curve_x, exponential(curve_x, *params), color=fit_color, linewidth=fit_line_width, label=fit_label or "Exponential fit")

@@ -152,6 +152,8 @@ def _attach_point_metadata(artist: object, group_data: pd.DataFrame, display_lab
     setattr(artist, "_figurecheck_x_sources", tuple(group_data[COMBINED_X_SOURCE_COL].astype(str).tolist()))
     setattr(artist, "_figurecheck_x_values", tuple(group_data[COMBINED_X_COL].astype(float).tolist()))
     setattr(artist, "_figurecheck_y_values", tuple(group_data[COMBINED_Y_COL].astype(float).tolist()))
+    if COMBINED_YERR_COL in group_data:
+        artist._figurecheck_yerr = pd.to_numeric(group_data[COMBINED_YERR_COL], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
     setattr(artist, "_figurecheck_series", display_label)
     setattr(artist, "_figurecheck_y_column", series_col)
     if hasattr(artist, "set_picker"):
@@ -282,13 +284,14 @@ def _create_group_panel_figure(
             if (spec.analysis_group is None and selected_fit is None) or label == spec.analysis_group:
                 selected_fit = panel_fit
             fit_color = spec.fit_color or color
-            ax.plot(
+            curve, = ax.plot(
                 panel_fit.curve_x,
                 panel_fit.curve_y,
                 color=fit_color,
                 linewidth=1.8 * scale,
                 label=spec.fit_label.strip() or "Best fit",
             )
+            curve._figurecheck_fit = (label, panel_fit)
             if panel_fit.r_squared is not None:
                 ax.text(
                     0.03,
@@ -587,7 +590,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
             )
             if series_fit is None:
                 continue
-            main_ax.plot(
+            curve, = main_ax.plot(
                 series_fit.curve_x,
                 series_fit.curve_y,
                 color=spec.fit_color if spec.fit_color and display_label == selected_display_label else color,
@@ -602,6 +605,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
                     selected_display_label,
                 ),
             )
+            curve._figurecheck_fit = (display_label, series_fit)
         if fit is not None and spec.force_fit_point and spec.show_fit_point:
             main_ax.scatter(
                 [spec.fit_point_x],
