@@ -4,14 +4,17 @@ export type Mode = 'local' | 'luna' | 'terra' | 'sol';
 export type CellChange = { address: string; before: string; after: string };
 export type Preset = 'inspect' | 'fit' | 'publish' | 'gradients';
 type Calculation = {request: {source:string; name:string; expression:string}; stamp:string};
+type PlotEdits = Record<string, string | string[]>;
 export type AgentReport = {
+  plotted?: string[];
+  seriesLabels?: string[];
   canExclude?: boolean;
   column?: Calculation;
   steps: { name: string; detail: string }[];
   scores?: { label: string; rmse: number }[];
   points?: { row: string; position: number; x: string; y: string }[];
   cells?: Record<string, string>;
-  edits?: Record<string, string>;
+  edits?: PlotEdits;
   export?: string;
 };
 export type Reply = Answer & {
@@ -29,6 +32,25 @@ export type Reply = Answer & {
 export type Action = 'undo' | 'redo';
 export type Intent = 'local' | 'research' | 'plot' | 'ask' | 'agent' | Action;
 export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent };
+export function replyText(reply: Reply): string {
+  const { agent, sources } = reply;
+  return [
+    reply.warning, reply.answer,
+    ...(agent?.steps.map(step => step.name + ': ' + step.detail) ?? []),
+    ...(agent?.scores?.map(s => s.label + ' RMSE ' + s.rmse.toPrecision(5)) ?? []),
+    ...(agent?.points?.map(p => 'Row ' + p.position + ': x = ' + p.x + ', y = ' + p.y) ?? []),
+    reply.addedColumn && 'Added column: ' + reply.addedColumn,
+    ...(sources?.map((s, i) => '[' + (i + 1) + '] ' + s.title + ' ' + s.url) ?? []),
+  ].filter(Boolean).join('\n');
+}
+
+export function conversationText(turns: Turn[]): string {
+  return turns.map(({ question, reply, mode }) => {
+    const author = reply.generated ? 'OpenAI (' + mode + ')' : 'FigureCheck';
+    return 'You: ' + question + '\n\n' + author + ': ' + replyText(reply);
+  }).join('\n\n');
+}
+
 export function conversation(turns: Turn[], web: boolean) {
   return turns.filter(turn => !web || (turn.intent === 'research' && turn.reply.sources?.length))
     .map(({question, reply, intent}) => ({
@@ -43,7 +65,8 @@ type Plot = {
   stamp: () => string;
   download: (format: string) => Promise<void>;
   prepare: (share: boolean) => Promise<{ revision: number; stamp: string; state: string; settings: Record<string, string | boolean> }>;
-  apply: (change: Action | Record<string, string>, revision: number, signal: AbortSignal, exclude?: string[]) => Promise<History>;
+  apply: (change: Action | PlotEdits, revision: number, signal: AbortSignal, exclude?: string[], expected?: string[]) =>
+    Promise<History & {plotted?: string[]}>;
 };
 declare global {
   interface Window {
@@ -70,6 +93,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
   const inChat = previous?.generated || previous?.applied || curve;
   const plotThread = inChat && (prior?.intent === 'plot' || previous?.applied || curve);
   const followUp = /^(and |but |then |that |it |what about|how about|why\b|which one|what if|can you explain|tell me more|yes\b|no\b|actually\b|instead\b)|\b(same|earlier|above|previous|those|them|that|it|you said|you mentioned)\b/.test(q);
+  if (!tutorial && /^(?:i (?:want|wanted)|show|plot|draw|include|keep) (?:them )?both(?: series| lines| curves| graphs)?(?: together| though| please)?$/.test(q)) return 'plot';
   if (!file && !inChat && tutorial && !local.unmatched) return 'local';
   if (!tutorial && !/^(what|why|how|is|does|explain|describe|can i)\b/.test(q)
     && (/\b(theoretical|example|sample|ideal)\s+(graph|plot|curve|figure)\b/.test(q)
@@ -193,10 +217,19 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     if (report.edits && Object.keys(report.edits).length) {
       progress?.('Verifying the updated figure...');
       try {
-        await plot.apply(report.edits, prepared.revision, signal);
+        const result = await plot.apply(report.edits, prepared.revision, signal, [], report.plotted);
+        if (report.plotted?.length) {
+          if (!report.plotted.every(name => result?.plotted?.includes(name))) {
+            throw new Error('Could not verify all series. Refresh the page and try again.');
+          }
+          const names = report.seriesLabels ?? report.plotted;
+          reply.answer = 'Plotted ' + names.length + ' series together: ' + names.join(', ') + '.';
+          evidence.push(reply.answer);
+        }
         reply.applied = true;
         evidence.push('Applied settings: ' + JSON.stringify(report.edits));
       } catch (error) {
+        reply.answer = 'I could not update the figure.';
         reply.warning = (reply.addedColumn ? 'Column saved. Graph unchanged. ' : 'No changes applied. ') +
           (error instanceof Error ? error.message : 'Please try again.');
         report.points = [];

@@ -20,7 +20,7 @@ from figurecheck.web.calculated import derive
 
 
 TOOLS = ("statistics", "compare_fits", "apply_best", "outliers", "review", "compare_series", "publication",
-         "gradients", "clear_guides")
+         "gradients", "clear_guides", "add_series")
 EXPORTS = ("", "PNG", "PDF", "JPEG", "SVG", "Statistics CSV", "Python")
 PLAN = help_graph._object({
     "answer": {"type": "string"},
@@ -28,7 +28,7 @@ PLAN = help_graph._object({
     "curve": {"anyOf": [help_graph._CURVE, {"type": "null"}]},
     "calculate": {"anyOf": [{"type": "null"}, help_graph._object({
         "source": {"type": "string"}, "name": {"type": "string"}, "expression": {"type": "string"},
-        "axis": {"type": "string", "enum": ["", "x", "y"]},
+        "axis": {"type": "string", "enum": ["", "x", "y", "series"]},
     })]},
     "guides": {"type": "array", "items": help_graph._object({
         "kind": {"type": "string", "enum": list(help_graph.GUIDE_KINDS)},
@@ -61,6 +61,12 @@ authorizes new calculated columns and graph edits. Do NOT ask for confirmation a
 users to supply calculated values. Unused calculate=null, guides=[], needs_sol=false. Use
 needs_sol=true only if you predict a more capable model is needed to plan a difficult request;
 never escalate just to ask about missing data.
+A request for another, additional or second SERIES means keep existing curves on the
+SAME graph. For a function like "another series y=100-x^2", use calculate with axis="series",
+source=current X column, name="100 - x^2", expression="100-x^2". For existing columns
+use tools=["add_series"], series=[exact column names to include], without calculate.
+"Show both" or "I wanted both" means include BOTH Y columns, not just change the legend.
+Never use curve, guides or change y_col for these tasks. Don't merely promise an action.
 For a standalone theoretical graph or equation, including on a blank table, return ONLY
 curve={expression,lower,upper} and a short answer. Leave other actions empty. Use explicit
 * multiplication, x, ^, pi, e, sin, cos, exp, sqrt, log. Respect the requested X bounds,
@@ -70,7 +76,7 @@ existing data use guides instead. For a fit use edits; for a derived column use 
 calculate appends a new numeric column over ALL rows. Use the exact source header, a new name,
 and a math expression with x denoting the source cell (e.g. 10^(-0.4*x) for relative brightness
 from magnitude). Use explicit * multiplication, ^, pi, e, sin, cos, exp, sqrt, log, log10.
-Set axis to y or x to plot that new column in the SAME step; "" only for table-only requests.
+Use axis y or x to REPLACE that axis; series to add a Y; "" only for table-only requests.
 You may combine calculate with graph edits, fits and other tools. Never use cells for formulas.
 gradients draws and calculates automatic maximum and minimum gradient lines from symmetric
 Y error bars. Set yerr_col if an appropriate column is clear. Never invent uncertainty or
@@ -187,7 +193,14 @@ def _plot_context(frame, state, patch):
         for key in ("group_label", "group_values", "facet_by_group"):
             query.pop(key, None)
     for key, value in patch.items():
-        if key in help_graph._BOOL:
+        if key in ("y_cols", "visible_series"):
+            query[key] = value
+            if key == "visible_series":
+                query["series_visibility_present"] = ["1"]
+            else:
+                for bound in ("y_range_min", "y_range_max"):
+                    query.pop(bound, None)
+        elif key in help_graph._BOOL:
             query[key] = ["1"] if value == "true" else []
         else:
             query[key] = [value]
@@ -213,6 +226,7 @@ def context(frame, state):
     except ValueError as exc:
         raise help_graph.AttachmentError("Select a valid, visible series first.") from exc
     return (f"Active series: {selected.label} (X={spec.x_col}, Y={selected.y_col}). "
+            f"Primary Y: {spec.y_col}. Additional Y columns: {spec.y_cols}. "
             f"Visible series: {[c.label[:120] for c in choices[:80]]}. "
             f"Excluded from fit: {len(spec.excluded_fit_rows)} points. Reference layers: {spec.guides}. "
             "Use only the visible selection for tools; CSV includes the original rows.")
@@ -238,6 +252,95 @@ def _add_gradients(spec, training, selected, patch, step):
          f"{_number(result.maximum_gradient)} · half-range ±{_number(result.absolute_uncertainty)}. {note}")
 
 
+_SERIES_EQUATION = re.compile(
+    r"(?:(?:can|could|would) you )?(?:please )?"
+    r"(?:(?:on |as )?(?:a |an )?(?:another|additional|new|second|third|2nd|3rd) (?:series|curve|line)[,:]?"
+    r"(?: i want| add| plot| graph)?|(?:add|plot|draw|include)(?: (?:a |an )?(?:second |new |another )?series[: ,]*)?)"
+    r"\s*(?:y|f\s*\(\s*x\s*\))\s*=\s*(?P<expression>[a-z0-9.+*/^%() ²³-]{1,76}?)"
+    r"(?: as (?:another|a new|a second) (?:series|line|curve)| (?:too|also))?[.!?]?", re.I,
+)
+
+
+def series_request(question, frame, state):
+    """Handle unambiguous additions against the current X values without a model call."""
+    text = " ".join(question.split()).replace("−", "-").replace("×", "*")
+    match = _SERIES_EQUATION.fullmatch(text)
+    both = re.fullmatch(r"(?:i (?:want|wanted)|show|plot|draw|include|keep) (?:them )?both"
+                        r"(?: series| curves| lines| graphs)?(?: together| though| please)?[.!?]?", text, re.I)
+    if not both and (not match or not re.search(r"\b(add|include|series|another|second|new|third|too|also)\b", text, re.I)):
+        return None
+    from figurecheck.web.app import _spec_from_query
+
+    spec = _spec_from_query(frame, parse_qs(state, keep_blank_values=True, max_num_fields=4000))
+    plan = dict(tools=[], edits=[], cells=[], series=[], export="")
+    if both:
+        candidates = [c for c in numeric_columns(frame)
+                      if c not in (spec.x_col, *spec.x_cols, spec.yerr_col, spec.group_col)]
+        if len(candidates) != 2 or spec.group_col:
+            return None
+        return dict(plan, tools=["add_series"], series=candidates)
+    expression = match["expression"].lower().replace("²", "^2").replace("³", "^3")
+    if (not re.search(r"\bx\b", expression) or re.search(r"\w\s+\w", expression)
+            or spec.x_cols or spec.x_transform != "None" or spec.x_calc_op != "None"
+            or spec.y_transform != "None" or spec.y_calc_op != "None"):
+        return None
+    return dict(plan, calculate={"source": spec.x_col, "name": help_graph.curve_title(expression),
+                                 "expression": expression, "axis": "series"})
+
+
+def _existing_series(frame, request):
+    """Reuse an earlier snapshot only if both its name and every value match."""
+    def normalized(name):
+        text = re.sub(r"\s+", "", name.lower()).removeprefix("y=")
+        return text.replace("**", "^").replace("²", "^2").replace("³", "^3").replace("−", "-")
+
+    for name in frame.columns:
+        if normalized(str(name)) != normalized(request["name"]):
+            continue
+        if name == request["source"]:
+            raise ValueError("Use a new name distinct from the input column.")
+        trial, _ = derive(frame.drop(columns=name), request)
+        if not np.array_equal(frame[name].to_numpy(dtype=float, na_value=np.nan),
+                              trial[request["name"]].to_numpy(), equal_nan=True):
+            raise ValueError("That series already exists with different values. Choose another name.")
+        return name
+    return None
+
+
+def _add_series(frame, query, patch, names):
+    """Translate additive requests into the same selections as the spreadsheet."""
+    from figurecheck.web.app import _plot_rows, _series_choices, _spec_from_query
+
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        raise ValueError("Choose the exact numeric columns to add as series.")
+    spec = _spec_from_query(frame, query)
+    if any(k in patch and patch[k] != (getattr(spec, k) or "") for k in ("x_col", "y_col", "group_col")):
+        raise ValueError("Keep the current axes and grouping when adding series.")
+    if not set(names) <= set(numeric_columns(frame)) - {spec.x_col, *spec.x_cols}:
+        raise ValueError("An additional Y series must be a numeric column distinct from X.")
+    extras = list(dict.fromkeys(c for c in (*spec.y_cols, *names) if c != spec.y_col))
+    if not extras:
+        raise ValueError("Choose a second Y column distinct from the primary series.")
+    # A single column is named Data, but becomes its header when another is added.
+    # Match by column and group rather than label to preserve intentionally hidden series.
+    data = _plot_rows(frame, query)
+    visible = {c.token for c in _series_choices(data, spec)}
+    combined = replace(spec, y_cols=tuple(extras), y_range_min=None, y_range_max=None)
+    choices = _series_choices(data, combined, visible_only=False)
+    patch["y_cols"] = extras
+    patch["visible_series"] = [c.label for c in choices if c.token in visible or c.y_col in names]
+    patch.setdefault("show_legend", "true")
+    patch.setdefault("show_data_legend", "true")
+    if spec.x_col == "x" and "y" in (spec.y_col, *extras) and spec.title.startswith("y = "):
+        if spec.y_col == "y" and spec.data_label == "Data":
+            patch.setdefault("data_label", spec.title)
+        primary = patch.get("data_label", spec.data_label)
+        if spec.y_col == "y" and spec.title == " and ".join([primary, *spec.y_cols]):
+            patch.setdefault("title", " and ".join([primary, *extras])[:180])
+        elif spec.y_col != "y" and not spec.y_cols:
+            patch.setdefault("title", (spec.title + " and " + spec.y_col)[:180])
+
+
 def execute(plan, frame, state):
     """Dry-run the tool sequence. Only the browser commits approved changes."""
     tools = plan["tools"]
@@ -251,14 +354,32 @@ def execute(plan, frame, state):
     query = parse_qs(state, keep_blank_values=True, max_num_fields=4000)
     calculation = plan.get("calculate")
     axis = ""
+    additions = plan["series"] if "add_series" in tools else []
     if calculation:
         request = dict(calculation)
         axis = request.pop("axis")
-        if axis not in ("", "x", "y"):
-            raise ValueError("Use x or y for the calculated axis.")
-        frame, digest = derive(frame, request)
+        if axis not in ("", "x", "y", "series"):
+            raise ValueError("Use x, y or series for the calculated axis.")
+        existing = _existing_series(frame, request) if axis == "series" else None
+        if existing is None:
+            frame, digest = derive(frame, request)
+        else:
+            request["name"] = existing
+            calculation = None
     patch = help_graph.validated_edits(plan["edits"], frame) if plan["edits"] else {}
-    if axis:
+    if axis == "series":
+        additions = [*additions, request["name"]]
+        if request["name"] == query.get("y_col", [""])[0] and not query.get("y_cols"):
+            candidates = [c for c in numeric_columns(frame)
+                          if c not in (*additions, *query.get("x_col", []), *query.get("x_cols", []),
+                                       *query.get("yerr_col", []), *query.get("group_col", []))]
+            if len(candidates) == 1:
+                additions.extend(candidates)
+    if additions or "add_series" in tools:
+        if axis in ("x", "y"):
+            raise ValueError("Use axis=series to add a new column alongside the current Y.")
+        _add_series(frame, query, patch, additions)
+    if axis in ("x", "y"):
         patch[axis + "_col"] = request["name"]
         old_x, old_y = (query.get(key + "_col", [""])[0] for key in ("x", "y"))
         xlabel, ylabel = query.get("x_label", [guess_label(old_x)])[0], query.get("y_label", [guess_label(old_y)])[0]
@@ -275,8 +396,8 @@ def execute(plan, frame, state):
                 patch.setdefault("graph_type", "Scatter")
     if plan.get("guides") or "clear_guides" in tools:
         existing = () if "clear_guides" in tools else help_graph.read_guides(query.get("guides", [""])[0])
-        additions = [tuple(g[k] for k in ("kind", "value", "end", "label", "color")) for g in plan.get("guides", [])]
-        patch["guides"] = help_graph.guide_value([*existing, *additions])
+        guides = [tuple(g[k] for k in ("kind", "value", "end", "label", "color")) for g in plan.get("guides", [])]
+        patch["guides"] = help_graph.guide_value([*existing, *guides])
         help_graph.read_guides(patch["guides"])
     gradients = "gradients" in tools or patch.get("show_gradient_bounds") == "true"
     if gradients:
@@ -305,14 +426,24 @@ def execute(plan, frame, state):
     if not tools and not patch:
         return report
     data, spec, choices, selected, series = _plot_context(frame, state, patch)
+    if additions:
+        plotted = list(dict.fromkeys(c.y_col for c in choices))
+        if len(plotted) < 2 or not set(additions).issubset(plotted):
+            raise ValueError("Choose at least two visible Y columns.")
+        report["plotted"] = plotted
+        report["seriesLabels"] = [
+            spec.data_label if c.y_col == spec.y_col and c.group is None and spec.data_label != "Data" else c.label
+            for c in choices
+        ]
     clean = series(selected)
     training = included_fit_rows(clean, spec.excluded_fit_rows)
     x = training[COMBINED_X_COL].to_numpy(dtype=float)
     y = training[COMBINED_Y_COL].to_numpy(dtype=float)
     if len(x) < 2:
         raise ValueError("Choose a series with at least two visible, included points.")
-    step("Inspect " + selected.label, f"{len(x)} included points · X {_number(x.min())} to {_number(x.max())}"
-         f" · Y {_number(y.min())} to {_number(y.max())}")
+    if not additions or set(tools) - {"add_series"}:
+        step("Inspect " + selected.label, f"{len(x)} included points · X {_number(x.min())} to {_number(x.max())}"
+             f" · Y {_number(y.min())} to {_number(y.max())}")
     if gradients:
         _add_gradients(spec, training, selected, patch, step)
     if "guides" in patch:

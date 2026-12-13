@@ -204,6 +204,70 @@ def test_calculate_and_plot_whole_column_is_append_only(monkeypatch):
             derive(data, {**request, "expression": expression})
 
 
+def test_add_second_function_renders_two_real_series_and_can_be_retried(monkeypatch):
+    x = np.linspace(0, 10, 401)
+    frame = pd.DataFrame({"x": x, "y": x**2})
+    session = {"df": frame, "table_formulas": {}, "filename": "Theoretical curve.csv"}
+    monkeypatch.setitem(app.SESSIONS, "quadratic", session)
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: pytest.fail("Unexpected model call"))
+    original = state(sid="quadratic", title="y = x²", graph_type="Line", series_visibility_present=1,
+                     visible_series="Data", legend_settings_present=1)
+    prompt = "on another series, i want y=100-x^2"
+    reply = help_chat._run_agent(prompt, [], "luna", "", "", frame, original)
+    report = reply["agent"]
+    assert "y_col" not in report["edits"]
+    assert report["plotted"] == ["y", "y = 100-x²"]
+    assert report["seriesLabels"] == ["y = x²", "y = 100-x²"]
+    col = report["column"]
+    app._save_sheet({"sid": ["quadratic"], "append_calculation": [json.dumps(col["request"])],
+                     "source_stamp": [col["stamp"]]})
+    edited = {**parse_qs(original), **report["edits"]}
+    preview = json.loads(app._refresh_figure(urlencode(edited, doseq=True).encode()))
+    assert preview["plotted"] == report["plotted"]
+    data = session["df"]
+    spec = app._spec_from_query(data, parse_qs(preview["query"], keep_blank_values=True))
+    figure, _ = create_figure(data, spec)
+    first, second = figure.axes[0].lines
+    assert first.get_color() != second.get_color()
+    np.testing.assert_allclose(first.get_ydata(), x**2)
+    np.testing.assert_allclose(second.get_ydata(), 100-x**2)
+    assert figure.axes[0].get_legend_handles_labels()[1] == ["y = x²", "y = 100-x²"]
+    retry = help_chat._run_agent("Add y = 100 - x²", [], "luna", "", "", data, preview["query"])
+    assert "column" not in retry["agent"]
+    assert retry["agent"]["plotted"] == report["plotted"]
+    assert retry["agent"]["edits"]["y_cols"] == ["y = 100-x²"]
+    third = help_chat._run_agent("Add y=x^3", [], "luna", "", "", data, preview["query"])
+    assert third["agent"]["edits"]["y_cols"] == ["y = 100-x²", "y = x³"]
+    assert third["agent"]["edits"]["title"] == "y = x² and y = 100-x² and y = x³"
+    assert agent.series_request("Plot y=x^2", frame, original) is None
+
+
+def test_show_both_recovers_previous_replacement_without_duplicating_data():
+    x = np.arange(11)
+    frame = pd.DataFrame({"x": x, "y": x**2, "100 - x^2": 100-x**2})
+    old = state(y_col="100 - x^2", title="y = x²", series_visibility_present=1, visible_series="Data")
+    for text in ("i wanted both though", "Show both series", "on another series, i want y=100-x^2"):
+        report = help_chat._run_agent(text, [], "luna", "", "", frame, old)["agent"]
+        assert "column" not in report
+        assert report["edits"]["y_cols"] == ["y"]
+        assert report["plotted"] == ["100 - x^2", "y"]
+    frame.loc[1, "100 - x^2"] = 75
+    with pytest.raises(help_graph.AttachmentError):
+        help_chat._run_agent("add y=100-x^2", [], "luna", "", "", frame, old)
+
+
+def test_planner_add_series_preserves_hidden_columns_and_rejects_x():
+    frame = pd.DataFrame({"x": range(5), "y": range(5), "hidden": range(5), "more": range(10, 15)})
+    current = state(y_cols="hidden", series_visibility_present=1, visible_series="y")
+    report = agent.execute(plan("add_series", series=["more"]), frame, current)
+    assert report["edits"]["y_cols"] == ["hidden", "more"]
+    assert report["edits"]["visible_series"] == ["y", "more"]
+    assert report["plotted"] == ["y", "more"]
+    with pytest.raises(ValueError):
+        agent.execute(plan("add_series", series=["x"]), frame, current)
+    assert agent.series_request("Show both", frame, current) is None
+
+
 def test_agent_gradients_agree_with_figure_and_refuse_impossible_bounds():
     frame = pd.DataFrame({"x": [0, 1, 2], "y": [1, 3, 5], "Error": [.1, .1, .1]})
     report = agent.execute(plan("gradients"), frame, state())

@@ -7,8 +7,49 @@ const { helpAnswer, lessonLink } = await import('data:text/javascript;base64,' +
   Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 
 const assistant = await build({ entryPoints: ['src/assistant.ts'], bundle: true, write: false, format: 'esm' });
-const { route, pastedFile, conversation, askAssistant } = await import('data:text/javascript;base64,' +
+const { route, pastedFile, conversation, askAssistant, replyText, conversationText } = await import('data:text/javascript;base64,' +
   Buffer.from(assistant.outputFiles[0].contents).toString('base64'));
+
+test('copy includes results and citations, not workspace links or internal settings', () => {
+  const reply = {answer:'Results', generated:true, graph:{url:'private'}, outcome:'hidden',
+    agent:{steps:[{name:'Calculate', detail:'401 rows'}], scores:[{label:'Line',rmse:1.2}],
+      points:[{position:7, x:'2', y:'4'}]}, sources:[{title:'Paper', url:'https://example.org/'}]};
+  const copy = conversationText([{question:'First\nsecond', reply, mode:'sol'}]);
+  assert.ok(copy.includes('First\nsecond'));
+  assert.ok(copy.includes(replyText(reply)));
+  assert.match(copy, /OpenAI \(sol\)/);
+  assert.match(copy, /401 rows/);
+  assert.match(copy, /Line RMSE/);
+  assert.match(copy, /Row 7: x = 2, y = 4/);
+  assert.ok(copy.includes('https://example.org/'));
+  assert.doesNotMatch(copy, /private|hidden/);
+});
+
+test('agent only confirms all series after the preview verifies both curves', async t => {
+  const original = globalThis.window;
+  t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
+  const expected = ['y','100-x^2'];
+  let plotted = ['y'];
+  globalThis.window = {figurecheckPlot: {
+    prepare: async () => ({stamp:'ok', state:'x_col=x',settings:{}}),
+    stamp: () => 'ok', apply: async (edits, revision, signal, exclude, requested) => {
+      assert.deepEqual(requested, expected);
+      assert.deepEqual(edits.y_cols, expected.slice(1));
+      return {plotted};
+    },
+  }};
+  t.mock.method(globalThis, 'fetch', async () => Response.json({answer:'Promised', mode:'local',
+    agent:{steps:[], edits:{y_cols:expected.slice(1)}, plotted:expected}}));
+  const ask = () => askAssistant('luna','Show both',[],{},null,true,'current','agent',new AbortController().signal);
+  const first = await ask();
+  assert.match(first.warning, /verify all series/);
+  assert.ok(!first.applied);
+  plotted = expected;
+  const second = await ask();
+  assert.equal(second.applied,true);
+  assert.match(second.answer,/Plotted 2 series/);
+  assert.equal(route('i wanted both though',{},null),'plot');
+});
 
 test('agent respects opt-out and stale revisions, and only applies the graph edits', async t => {
   const original = globalThis.window;

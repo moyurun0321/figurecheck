@@ -1561,9 +1561,14 @@ def _axis_range_bounds(df: pd.DataFrame, spec: FigureSpec, axis: str) -> tuple[f
             y_range_min=None,
             y_range_max=None,
         )
-        clean = _clean_series(df, unrestricted, spec.analysis_y_col or spec.y_col, spec.analysis_group)
         column = COMBINED_X_COL if axis == "x" else COMBINED_Y_COL
-        values = clean[column].to_numpy(dtype=float)
+        if spec.y_cols and not spec.group_col:
+            columns = (col for col in (spec.y_col, *spec.y_cols) if col not in spec.hidden_series)
+            values = np.concatenate([_clean_series(df, unrestricted, col, None)[column].to_numpy(dtype=float)
+                                     for col in columns])
+        else:
+            clean = _clean_series(df, unrestricted, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+            values = clean[column].to_numpy(dtype=float)
         if (axis == "x" and spec.log_x) or (axis == "y" and spec.log_y):
             values = values[values > 0]
         if len(values):
@@ -2069,12 +2074,19 @@ def _render_app_page(
         buffer = BytesIO()
         try:
             fig.savefig(buffer, format="png", dpi=preview.dpi)
+            # Verify the artists in the rendered preview, not just the requested selectors.
+            plotted = list(dict.fromkeys(
+                artist._figurecheck_y_column
+                for ax in fig.axes for artist in ax.get_children()
+                if hasattr(artist, "_figurecheck_y_column") and artist.get_visible()
+            ))
         finally:
             fig.clear()
         if session is not None:
             session["settings"] = dict(_settings_pairs(settings))
         return json.dumps({
             "png": b64encode(buffer.getvalue()).decode("ascii"),
+            "plotted": plotted,
             "query": query_string,
             "selectors": {
                 "analysis_series": _series_select_options(choices, current_token),

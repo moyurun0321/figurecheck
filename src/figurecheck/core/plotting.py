@@ -446,7 +446,10 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
             color = _series_color(spec, display_label, plot_index)
             plot_index += 1
             plotted_series.append((series_col, display_label, group_data, color, grouped_by_category))
-            _plot_data_points(main_ax, group_data, spec, color, display_label, series_col)
+            legend_label = display_label
+            if not grouped_by_category and series_col == spec.y_col and spec.data_label.strip() not in ("", "Data"):
+                legend_label = spec.data_label.strip()
+            _plot_data_points(main_ax, group_data, spec, color, legend_label, series_col, display_label)
 
     if spec.table_highlight_rows:
         highlighted_rows = set(spec.table_highlight_rows)

@@ -3155,7 +3155,7 @@ APP_JS = r"""
                 values.delete("sid");
                 return {settings, revision:updateRevision, state:values.toString(), stamp:stamp()};
             },
-            async apply(action, revision, signal, exclude = []) {
+            async apply(action, revision, signal, exclude = [], expected = []) {
                 const initialStamp = stamp();
                 const stale = () => revision !== updateRevision || initialStamp !== stamp() || signal.aborted;
                 const waitUntil = Date.now() + 15000;
@@ -3198,7 +3198,24 @@ APP_JS = r"""
                             if (!values.getAll("excluded_fit_rows").includes(row)) values.append("excluded_fit_rows", row);
                         }
                     }
+                    if (Array.isArray(action.y_cols)) {
+                        for (const key of ["y_range_min", "y_range_max", "series_visibility_present", "analysis_series"]) {
+                            keys.add(key);
+                        }
+                        values.delete("y_range_min");
+                        values.delete("y_range_max");
+                        values.set("series_visibility_present", "1");
+                    }
                     for (const [key, value] of Object.entries(action)) {
+                        if (key === "y_cols" || key === "visible_series") {
+                            if (!Array.isArray(value) || !value.every(item => typeof item === "string")) {
+                                throw new Error("Invalid series selection.");
+                            }
+                            keys.add(key);
+                            values.delete(key);
+                            for (const item of value) values.append(key, item);
+                            continue;
+                        }
                         if (!graphFields.has(key) || typeof value !== "string") throw new Error("Unsupported change.");
                         const control = inputs(key)[0];
                         if (!control || (control.options && !Array.from(control.options).some(o => o.value === value))) {
@@ -3213,6 +3230,9 @@ APP_JS = r"""
                 }
                 const {result, image} = await renderPreview(values, signal);
                 if (stale()) throw new Error("The plot changed. Try again.");
+                if (expected.some(name => !result.plotted?.includes(name))) {
+                    throw new Error("Some series have no visible points. Check your ranges and series selections.");
+                }
                 if ((keys.has("fit_model") || keys.has("excluded_fit_rows")) && values.get("fit_model") !== "None" && !result.copy) {
                     throw new Error("That fit could not be calculated with these values.");
                 }
@@ -3235,13 +3255,15 @@ APP_JS = r"""
                 if (target.length > 20) target.shift();
                 previewStatus("");
                 showTools(false);
-                if (!openWorkspacePanes.some(name => name.startsWith("figure"))) {
-                    if (openWorkspacePanes.length < 4) {
-                        const others = openWorkspacePanes.length > 1 ? openWorkspacePanes : [];
-                        renderWorkspacePanes(["figure", ...others], "figure", true);
+                const livePane = openWorkspacePanes.find(name => workspacePaneKind(name) === "figure" && !readFrozenFigure(name));
+                if (!livePane && openWorkspacePanes.length < 4) {
+                    const fresh = ["figure", "figure-2", "figure-3", "figure-4"].find(name => !readFrozenFigure(name));
+                    if (fresh) {
+                        const others = openWorkspacePanes.length > 1 && !phoneLayout.matches ? openWorkspacePanes : [];
+                        renderWorkspacePanes([fresh, ...others], fresh, true);
                     }
                 }
-                return history();
+                return {...history(), plotted:result.plotted};
             },
         };
     }

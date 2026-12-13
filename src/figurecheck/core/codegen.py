@@ -374,12 +374,14 @@ def generate_matplotlib_script(
                 series_x = group_data["x"].to_numpy(dtype=float)
                 series_y = group_data["y"].to_numpy(dtype=float)
                 series_yerr = group_data["yerr"].to_numpy(dtype=float) if series_col == y_col and yerr_col else None
-                display_label = label if len(y_cols) == 1 else f"{{series_col}}: {{label}}"
+                display_label = f"{{series_col}}: {{label}}" if group_col and len(y_cols) > 1 else label
                 if display_label in hidden_series or series_col in hidden_series:
                     continue
                 color = series_color(display_label, plot_index)
                 plot_index += 1
                 legend_label = display_label if show_data_legend else "_nolegend_"
+                if show_data_legend and not group_col and series_col == y_col and data_label != "Data":
+                    legend_label = data_label
                 if not excluded_points.empty:
                     excluded_label = "Excluded from fit" if "Excluded from fit" not in ax.get_legend_handles_labels()[1] else "_nolegend_"
                     ax.scatter(excluded_points["x"], excluded_points["y"], color=excluded_fit_color,

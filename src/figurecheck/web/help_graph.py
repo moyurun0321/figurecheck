@@ -233,6 +233,12 @@ def explicit_curve(question: str) -> dict | None:
     return {"expression": expression, "lower": float(match["lower"]), "upper": float(match["upper"])}
 
 
+def curve_title(expression: str) -> str:
+    powers = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+    return "y = " + re.sub(r"(?:\^|\*\*)\s*(-?\d+)(?![\w.])",
+                           lambda match: match[1].translate(powers), expression)
+
+
 def theoretical_curve(curve: dict, create_session, settings: dict | None = None) -> dict:
     """Sample a theoretical function with the same restricted parser as Manual function."""
     if not isinstance(curve, dict) or curve.keys() != _CURVE["properties"].keys():
@@ -255,14 +261,12 @@ def theoretical_curve(curve: dict, create_session, settings: dict | None = None)
         raise ValueError
     preferences = {k: v for k, v in (settings or {}).items() if k in {"workspace_mode", "language", "theme"}}
     sid, _ = create_session(pd.DataFrame({"x": x, "y": y}), "Theoretical curve.csv", preferences)
-    powers = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
-    title = "y = " + re.sub(r"(?:\^|\*\*)\s*(-?\d+)(?![\w.])",
-                          lambda match: match[1].translate(powers), expression)
+    title = curve_title(expression)
     query = urlencode({
         "sid": sid, "workspace": "figure", "settings_present": 1,
         "graph_type": "Line", "x_col": "x", "y_col": "y", "yerr_col": "",
         "title": title, "x_label": "x", "y_label": "y", "fit_model": "None",
-        "legend_settings_present": 1,
+        "legend_settings_present": 1, "data_label": title,
     })
     return {"url": "/?" + query, "title": title, "source": "Theoretical curve",
             "rows": len(x), "x": "x", "y": "y", "kind": "Line", "fit": "None",

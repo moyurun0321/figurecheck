@@ -1,10 +1,10 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowUp, BookOpen, ChevronRight, Globe, ListChecks, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, PictureInPicture2, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
+import { ArrowUp, BookOpen, Check, ChevronRight, Copy, Globe, ListChecks, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, isTable, pastedFile, route, type Intent, type Mode, type Preset, type Reply, type Turn } from './assistant';
+import { askAssistant, conversationText, isTable, pastedFile, replyText, route, type Intent, type Mode, type Preset, type Reply, type Turn } from './assistant';
 
 const prompts: Record<string, string[]> = {
   home: ['Make my first plot', 'Import an Excel file', 'Open a saved project'],
@@ -61,15 +61,57 @@ declare global {
   }
 }
 
+function CopyButton({label, value}: {label: string; value: () => string}) {
+  const [notice, setNotice] = useState('');
+  const timer = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => () => window.clearTimeout(timer.current), []);
+  async function copy(button: HTMLButtonElement) {
+    const text = value();
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      // Some in-app browsers only support copying a selection within the modal.
+      const field = document.createElement('textarea');
+      field.readOnly = true;
+      field.value = text;
+      field.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      button.closest('dialog')?.append(field);
+      try {
+        field.select();
+        copied = document.execCommand('copy');
+      } catch { /* The original text remains selectable. */ }
+      field.remove();
+      button.focus({preventScroll:true});
+    }
+    setNotice(copied ? 'Copied' : 'Copy unavailable');
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setNotice(''), 2000);
+  }
+  return <button type="button" className="help-copy" title={label} aria-label={label}
+    onClick={e => copy(e.currentTarget)}>
+    {notice === 'Copied' ? <Check size={16}/> : <Copy size={16}/>}
+    <span role="status">{notice}</span>
+  </button>;
+}
+
 function Chat({dialog, active, view, show}: {
   dialog: HTMLDialogElement; active: string; view: View; show: (view: View) => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const sid = document.querySelector<HTMLInputElement>('#figure-form input[name=sid]')?.value || '';
   const [restored] = useState(() => transcript(sid));
   const [turns, setTurns] = useState<Turn[]>(restored.turns);
   const [draft, setDraft] = useState('');
+  const [edit, setEdit] = useState<{index:number; text:string} | null>(null);
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    field.style.height = 'auto';
+    field.style.height = field.scrollHeight + 'px';
+  }, [draft, view]);
   const [file, setFile] = useState<File | null>(null);
   const [share, setShare] = useState(restored.share);
   const [agent, setAgent] = useState(restored.turns.at(-1)?.intent === 'agent');
@@ -98,7 +140,7 @@ function Chat({dialog, active, view, show}: {
     if (enabledForPlot() && share && table && turns.at(-1)?.intent === 'agent' && !file &&
         /^(yes|go ahead|please do|do it|go all the way)\b/i.test(text.trim())) return 'agent';
     if (enabledForPlot() && share && table && intent === 'plot' &&
-        /\b(gradients?|calculated column|derived column|new column|reference (line|curve)|shade[dh]?|threshold)\b/i.test(text)) return 'agent';
+        /\b(gradients?|calculated column|derived column|new column|reference (line|curve)|shade[dh]?|threshold|series|both|another (curve|line)|second (curve|line))\b/i.test(text)) return 'agent';
     if (intent === 'research' && search === false) return 'ask';
     return intent === 'local' && retry !== 'local' ? 'ask' : intent;
   };
@@ -158,6 +200,7 @@ function Chat({dialog, active, view, show}: {
     const question = text.trim();
     if (!question || busy || controller.current) return;
     setApproval(undefined);
+    setEdit(null);
     const local = helpAnswer(question, last);
     const undoing = action === 'undo' || action === 'redo';
     const mode = retry === 'terra' ? 'terra' : 'luna';
@@ -203,8 +246,9 @@ function Chat({dialog, active, view, show}: {
       turn.reply = { ...message, warning: [message.warning, 'Chat is only available until you reload.'].filter(Boolean).join(' ') };
     }
     setTurns(updated);
-    if (!undoing && (reply.generated || graph || action === 'local') && !reply.warning) {
-      setDraft(''); setRetry('local'); setSearch(null);
+    if (!undoing && (reply.generated || reply.applied || graph || action === 'local') && !reply.warning) {
+      if (!edit && text === draft) setDraft('');
+      setRetry('local'); setSearch(null);
       if (action !== 'local') setFile(null);
     }
     if (!dialog.open && log.current) log.current.dataset.newReply = 'true';
@@ -235,7 +279,7 @@ function Chat({dialog, active, view, show}: {
           onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
       </>}
       <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file)}
-        onClick={() => { cancel(); setApproval(undefined); record(sid, [], share); setTurns([]); setDraft(''); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
+        onClick={() => { cancel(); setApproval(undefined); record(sid, [], share); setTurns([]); setDraft(''); setEdit(null); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
       {window.figurecheckChatPane && <button type="button" className="help-dock-toggle"
         aria-label={docked ? 'Undock chat' : 'Dock chat'} title={docked ? 'Undock chat' : 'Dock chat as a pane'}
         onClick={() => show(docked ? 'floating' : 'docked')}>
@@ -260,7 +304,23 @@ function Chat({dialog, active, view, show}: {
         const link = lessonLink(reply);
         const follow = reply.follow;
         return <div key={i} className="help-turn">
-          <div className="help-question">{question}</div>
+          {edit?.index === i ? <div className="help-edit">
+            <textarea aria-label="Edit prompt" autoFocus value={edit.text} rows={3} maxLength={4000}
+              onKeyDown={event => {
+                if (event.key === 'Escape') { event.preventDefault(); setEdit(null); }
+              }}
+              onChange={event => setEdit({index:i, text:event.target.value})}/>
+            <div className="help-next">
+              <button type="button" onClick={() => setEdit(null)}>Cancel</button>
+              <button type="button" disabled={!edit.text.trim() || busy || (activeAgent && !share)}
+                onClick={() => ask(edit.text)}>Send as new</button>
+            </div>
+          </div> : <div className="help-question">{question}</div>}
+          <div className="message-actions prompt-actions">
+            <CopyButton label="Copy prompt" value={() => question}/>
+            {edit?.index !== i && question !== 'Review decision' && <button type="button" title="Edit prompt"
+              aria-label="Edit prompt" disabled={busy} onClick={() => setEdit({index:i,text:question})}><Pencil size={16}/></button>}
+          </div>
           {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
           {reply.warning && <strong role="alert">{reply.warning}</strong>}
           <AnswerText reply={reply}/>
@@ -274,6 +334,9 @@ function Chat({dialog, active, view, show}: {
           }}>Open graph</a>}
           {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className="help-video"
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
+          <div className="message-actions">
+            <CopyButton label="Copy response" value={() => replyText(reply)}/>
+          </div>
           {!busy && i === turns.length - 1 && <div className="help-next">
             {reply.applied && <button type="button" onClick={() => show('minimized')}>View figure</button>}
             {enabled && source !== 'terra' && (!reply.applied || source === 'luna') && !reply.warning && <button type="button" onClick={() => {
@@ -319,19 +382,20 @@ function Chat({dialog, active, view, show}: {
         {!!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <div className="help-compose" role="group" aria-label="Message">
-        <input type="text" ref={input} aria-label="Ask FigureCheck" placeholder={activeAgent ? "Describe a task..." : "Ask about FigureCheck..."}
+        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={activeAgent ? "Describe a task..." : "Ask about FigureCheck..."}
           onKeyDown={event => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               ask(draft);
             }
           }}
-          value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={500} autoComplete="off"/>
+          value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
         <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || !draft.trim() || (activeAgent && !share)}><ArrowUp size={22}/></button>
       </div>
       <div className="help-footer">
         <a href="/tutorial" target="_blank" rel="noopener noreferrer"><BookOpen size={15} aria-hidden/>All tutorials</a>
-        <span>Chat saved in this tab</span>
+        {turns.length ? <CopyButton label="Copy conversation" value={() => conversationText(turns)}/> :
+          <span>Chat saved in this tab</span>}
       </div>
     </footer>
   </>;
@@ -397,7 +461,7 @@ export function installHelpChat() {
     const active = document.querySelector<HTMLElement>('.tab-button.active')?.dataset.tab || 'home';
     root.render(<Chat dialog={element} active={active} view={view} show={show}/>);
     if (element.open) requestAnimationFrame(() => {
-      if (element?.open) element.querySelector<HTMLInputElement>('input[type=text]')?.focus({preventScroll:true});
+      if (element?.open) element.querySelector<HTMLTextAreaElement>('.help-compose textarea')?.focus({preventScroll:true});
     });
   }
   if (pane) {

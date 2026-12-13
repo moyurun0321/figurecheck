@@ -245,6 +245,16 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
     """One planning call plus one explanation OR one repair, both rate limited."""
     advanced = mode == "terra"
     escalation = ""
+    if not preset and not image:
+        try:
+            direct = agent.series_request(question, frame, state)
+            if direct:
+                report = agent.execute(direct, frame, state)
+                return {"answer": "Plotting the series together.", "agent": report, "mode": "local"}
+        except (TypeError, ValueError, ArithmeticError) as exc:
+            raise help_graph.AttachmentError(
+                "No changes made. Check that the formula is defined across X and that its column name is available."
+            ) from exc
     for attempt in range(2):
         if preset:
             answer, tools, export = agent.PRESETS[preset]
@@ -260,6 +270,12 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
                     and re.search(r"\b(confirm|confirmation|separate step|individual cell values)\b", plan["answer"], re.I)
                     and re.search(r"\b(yes|go ahead|do it|go all the way|add|convert|calculate|plot)\b", question, re.I)):
                 raise ValueError("Use calculate for a new column and plot it directly if requested. Avoid repeated confirmations.")
+            if (re.search(r"\b(?:another|additional|second|new|extra|third) (?:y )?series\b", question, re.I)
+                    and not re.search(r"\b(how|why|don't|not|without)\b", question, re.I)
+                    and ("=" in question or re.search(r"\b(?:add|plot|include)\b", question, re.I))
+                    and "add_series" not in plan.get("tools", [])
+                    and (plan.get("calculate") or {}).get("axis") != "series"):
+                raise ValueError("Keep the original series. Use calculate.axis=series or add_series for existing data.")
             if plan.get("curve") is not None:
                 if any(plan.get(k) for k in ("tools", "cells", "calculate", "edits", "export", "guides", "series")):
                     raise ValueError("Create a standalone curve separately from changes to the current project.")
@@ -286,7 +302,7 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
     answer = plan["answer"]
     if attempt:
         report["steps"].insert(0, {"name": "Revise plan", "detail": escalation or "Corrected an invalid first attempt."})
-    elif report["steps"] and not report.get("cells") and (preset or _reserve(advanced)):
+    elif report["steps"] and not report.get("cells") and not report.get("plotted") and (preset or _reserve(advanced)):
         observations = json.dumps({k: v for k, v in report.items() if k != "column"},
                                   ensure_ascii=False, allow_nan=False)
         try:
@@ -328,7 +344,7 @@ def respond(
         return HTTPStatus.BAD_REQUEST, b"{}"
     if mode not in ("luna", "terra") or data.keys() - allowed:
         return HTTPStatus.BAD_REQUEST, b"{}"
-    if any(not isinstance(v, str) or len(v) > {"settings": 5000, "state": 48000}.get(k, 500) for k, v in data.items()
+    if any(not isinstance(v, str) or len(v) > {"question": 4000, "settings": 5000, "state": 48000}.get(k, 500) for k, v in data.items()
            if k not in ("file", "history")):
         return HTTPStatus.BAD_REQUEST, b"{}"
     preset = data.get("preset", "")

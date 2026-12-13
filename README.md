@@ -1,4 +1,4 @@
-# FigureCheck v1.13.1
+# FigureCheck v1.13.2
 
 FigureCheck is a no-code desktop scientific plotting app. The goal is not to replace Matplotlib. The goal is to let a student or early researcher build a research-grade Matplotlib figure without writing code, then export both the figure and the reproducible Python script.
 
@@ -107,9 +107,9 @@ build_windows.bat
 The versioned release folder and shareable archive appear at:
 
 ```text
-output\FigureCheck-v1.13.1-windows\FigureCheck.exe
-output\FigureCheck-v1.13.1-windows.zip
-output\FigureCheck-v1.13.1-windows.zip.sha256.txt
+output\FigureCheck-v1.13.2-windows\FigureCheck.exe
+output\FigureCheck-v1.13.2-windows.zip
+output\FigureCheck-v1.13.2-windows.zip.sha256.txt
 ```
 
 Use the folder build first. A one-file executable is possible later, but scientific Python dependencies usually behave more reliably in folder mode.
@@ -165,6 +165,10 @@ attachments. Science searches receive only the question and prior web exchanges.
 In Chat and Agent, standalone equations such as `Create a graph of y=x^2 from 0 to 10`
 open in a separate editable project in the same tab. FigureCheck evaluates
 explicit equations with numeric bounds directly, without a model request.
+Follow with `On another series, I want y=100-x^2` to add the second curve on
+the same X values. The preview verifies the plotted columns before confirming.
+Prompts, responses (including evidence and sources) and the chat transcript
+can be copied. Editing a prompt sends a new turn without rewriting history.
 Requests to OpenAI use store=false. Plot changes are checked and rendered in
 place with session-only undo/redo. New datasets open in the same tab in a
 separate project. Process-wide caps: 10 attempts per minute,
@@ -191,7 +195,7 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The public web build keeps the FigureCheck v1.13.1 interface and runs behind
+The public web build keeps the FigureCheck v1.13.2 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
