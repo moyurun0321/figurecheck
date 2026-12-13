@@ -3,7 +3,7 @@ from __future__ import annotations
 from xml.sax.saxutils import escape
 
 from figurecheck import __build_timestamp__
-from figurecheck.web.lessons import LESSONS, video_metadata
+from figurecheck.web.lessons import LESSONS, promo_metadata, video_metadata
 from figurecheck.web.science_guides import science_guide_slugs, science_image_paths
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_slugs
 from figurecheck.web.tools import tool_slugs
@@ -21,9 +21,9 @@ def _last_modified_date() -> str:
 
 def _video_entry(path: str) -> str:
     slug = path.removeprefix("/tutorial/")
-    if slug not in LESSONS:
+    if path != "/" and slug not in LESSONS:
         return ""
-    video = video_metadata(slug)
+    video = promo_metadata() if path == "/" else video_metadata(slug)
     return (
         "    <video:video>\n"
         f"      <video:thumbnail_loc>{escape(video['thumbnailUrl'])}</video:thumbnail_loc>\n"

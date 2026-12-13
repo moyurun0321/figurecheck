@@ -1,4 +1,43 @@
 (() => {
+  const demo = document.getElementById('demo');
+  const watch = document.getElementById('watch-demo');
+  const video = demo.querySelector('video');
+  function showDemo() {
+    const portrait = video.videoHeight ? video.videoHeight > video.videoWidth :
+      matchMedia(video.querySelector('source').media).matches;
+    demo.classList.toggle('portrait',portrait);
+    if (!video.poster) video.poster = video.dataset.poster;
+    demo.showModal();
+  }
+  watch.addEventListener('click', event => {
+    if (!demo.showModal || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    showDemo();
+    // Native controls remain available if the browser requires a second tap.
+    video.play().catch(() => {});
+  });
+  video.addEventListener('loadedmetadata', () => {
+    demo.classList.toggle('portrait',video.videoHeight > video.videoWidth);
+  });
+  const failed = () => { demo.querySelector(':scope > p').hidden = false; };
+  video.addEventListener('error',failed);
+  video.querySelector('source:last-child').addEventListener('error',failed);
+  demo.querySelector('button').onclick = () => demo.close();
+  demo.onclick = event => { if (event.target === demo) demo.close(); };
+  demo.onclose = () => {
+    video.pause();
+    if (video.readyState) video.currentTime = 0;
+    demo.querySelector('details').open = false;
+    if (location.hash === '#demo') history.replaceState(history.state,'',location.pathname + location.search);
+    watch.focus({preventScroll:true});
+  };
+  function followDemoLink() {
+    if (location.hash === '#demo' && demo.showModal && !demo.open) showDemo();
+    else if (location.hash !== '#demo' && demo.open) demo.close();
+  }
+  window.addEventListener('hashchange', followDemoLink);
+  followDemoLink();
+
   const plots = JSON.parse(document.querySelector('#example-data').textContent);
   const canvas = document.getElementById('live-example');
   const ctx = canvas.getContext('2d');

@@ -49,7 +49,7 @@ def test_tutorial_media_and_chapters_match_each_guide():
     index = _request("/tutorial")[2].decode()
     sitemap = ET.fromstring(_request("/sitemap.xml")[2])
     videos = sitemap.findall(".//{http://www.google.com/schemas/sitemap-video/1.1}content_loc")
-    assert {video.text for video in videos} == {
+    assert {video.text for video in videos} == {f"https://figurecheck.app{MEDIA_PATH}FigureCheck-Promo-2.mp4"} | {
         f"https://figurecheck.app{MEDIA_PATH}{slug}.mp4" for slug in tutorial_slugs()
     }
     assert set(LESSONS) == set(tutorial_slugs())
@@ -71,6 +71,23 @@ def test_tutorial_media_and_chapters_match_each_guide():
         status, headers, movie = _request(f"{MEDIA_PATH}{slug}.mp4", byte_range="bytes=0-31")
         assert status.startswith("206") and headers["Content-Type"] == "video/mp4"
         assert movie[4:8] == b"ftyp"
+
+
+def test_home_promo_is_on_demand_and_supports_both_screen_shapes():
+    from figurecheck.web.lessons import COVER, PORTRAIT, PROMO
+
+    home = _request("/")[2].decode()
+    assert 'id="watch-demo"' in home and 'aria-controls="demo"' in home
+    assert home.count("<video ") == 1 and 'controls preload="none" playsinline' in home
+    assert "<video " not in _request("/app")[2].decode()
+    assert '"duration":"PT28S"' in home and 'Video transcript' in home
+    assert home.index(PORTRAIT) < home.index('src="' + MEDIA_PATH + PROMO + '"')
+    for filename in (PROMO, PORTRAIT):
+        status, headers, block = _request(MEDIA_PATH + filename, byte_range="bytes=0-31")
+        assert status.startswith("206") and headers["Content-Type"] == "video/mp4"
+        assert len(block) == 32 and block[4:8] == b"ftyp"
+    assert _request(MEDIA_PATH + COVER)[2].startswith(b"\xff\xd8")
+    assert _request(MEDIA_PATH + "FigureCheck-Promo-2.jpg")[0].startswith("404")
 
 
 def test_video_seek_head_and_missing_media():
@@ -107,8 +124,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "1.15.0",
-        "build": "20261213-105412",
+        "version": "1.15.1",
+        "build": "20261213-111827",
     }
 
 
@@ -607,7 +624,7 @@ def test_landing_page_and_workspace_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v1.15.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v1.15.1-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -833,7 +850,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v1.15.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v1.15.1-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 

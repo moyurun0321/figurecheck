@@ -37,7 +37,24 @@ body:has(.home) [data-phone-icon] svg { width:19px; height:19px; }
 .home a.home-primary { background:#0969db; color:white; box-shadow:0 5px 16px #0366c725; }
 .home a.home-download { background:var(--paper); color:var(--ink); border:1px solid var(--line-strong); }
 .home a.home-primary:hover,.home a.home-download:hover { transform:translateY(-2px); box-shadow:0 5px 15px #0366c728; }
-.home .hero-copy .home-ai { display:inline-flex; align-items:center; gap:7px; font-size:15px; font-weight:600; margin-top:18px; }
+.home-shortcuts { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:0 18px; margin-top:8px; }
+.home .home-shortcuts a { display:inline-flex; align-items:center; min-height:44px; gap:6px; font-size:15px; font-weight:600; }
+.home-shortcuts small { color:var(--soft-ink); font-size:13px; font-weight:500; font-variant-numeric:tabular-nums; }
+#demo { width:min(94%,960px); max-height:94dvh; padding:0; background:var(--paper); color:var(--ink); border:1px solid var(--grid); border-radius:8px; }
+#demo::backdrop { background:rgba(7,14,26,.76); }
+body:has(#demo[open]) { overflow:hidden; }
+#demo header { display:flex; align-items:center; justify-content:space-between; padding:6px 10px 6px 18px; gap:8px; }
+#demo h2 { font-size:18px; }
+#demo button { min-height:40px; min-width:40px; padding:0; border:none; background:none; color:inherit; }
+#demo button:hover { background:var(--wash); }
+#demo video { display:block; width:100%; aspect-ratio:16/9; max-height:calc(94dvh - 110px); background:#080910; }
+#demo.portrait { width:min(94%,calc((94dvh - 110px) * 9 / 16)); min-width:min(94%,290px); }
+#demo.portrait video { aspect-ratio:9/16; }
+#demo details,#demo p { padding:0 18px; }
+#demo details { color:var(--soft-ink); font-size:14px; }
+#demo details p { margin:0 0 12px; padding:0; }
+#demo summary { padding:12px 0; cursor:pointer; }
+@media(max-width:380px) { .home .home-shortcuts a { font-size:14px; gap:4px; } .home-shortcuts { gap:0 10px; } }
 .home-plot { margin:12px auto 0; }
 .plot-area { position:relative; width:100%; height:clamp(210px,30vh,360px); }
 .plot-area canvas { display:block; height:100%; width:100%; touch-action:pan-y; }

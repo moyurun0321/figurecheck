@@ -13,6 +13,9 @@ from pathlib import Path
 _ROOT = Path(__file__).with_name("static") / "lessons"
 LESSONS = json.loads((_ROOT / "index.json").read_text(encoding="utf-8"))
 MEDIA_PATH = "/static/lessons/"
+PROMO = "FigureCheck-Promo-2.mp4"
+PORTRAIT = "FigureCheck-Vertical-2.mp4"
+COVER = "FigureCheck-Cover.jpg"
 STEP_SECONDS = 7
 PUBLISHED = "2026-12-12T19:50:10+09:00"
 
@@ -39,9 +42,10 @@ class MediaResponse:
 
 
 def media_response(path: str, byte_range: str = "") -> MediaResponse:
-    slug, _, extension = path.removeprefix(MEDIA_PATH).rpartition(".")
+    filename = path.removeprefix(MEDIA_PATH)
+    slug, _, extension = filename.rpartition(".")
     types = {"jpg": "image/jpeg", "mp4": "video/mp4"}
-    if slug not in LESSONS or extension not in types:
+    if filename not in (PROMO, PORTRAIT, COVER) and (slug not in LESSONS or extension not in types):
         return MediaResponse(HTTPStatus.NOT_FOUND, {"Content-Length": "0"})
     asset = _ROOT / f"{slug}.{extension}"
     if not asset.is_file():
@@ -78,6 +82,20 @@ def media_response(path: str, byte_range: str = "") -> MediaResponse:
 
 def duration(slug: str) -> int:
     return STEP_SECONDS * len(LESSONS[slug]["steps"])
+
+
+def promo_metadata() -> dict[str, str]:
+    base = "https://figurecheck.app" + MEDIA_PATH
+    return {
+        "@type": "VideoObject",
+        "name": "FigureCheck in 28 seconds",
+        "description": "Plot a dataset, fit a curve, inspect a residual and export the result in FigureCheck.",
+        "contentUrl": base + PROMO,
+        "thumbnailUrl": base + COVER,
+        "duration": "PT28S",
+        "uploadDate": "2026-12-13T11:18:27+09:00",
+        "inLanguage": "en",
+    }
 
 
 def video_metadata(slug: str) -> dict[str, object]:
