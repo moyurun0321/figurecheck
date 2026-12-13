@@ -497,6 +497,10 @@ input[type="color"] { width: 46px; min-height: 36px; padding: 3px; border: 1px s
     background: var(--panel-soft);
 }
 .sheet-column-actions[hidden] { display: none; }
+.sheet-error-target { width: min(360px, 92vw); max-height: 80dvh; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: var(--shadow); }
+.sheet-error-target::backdrop { background: rgba(10, 18, 28, .48); }
+.sheet-error-target h2 { font-size: 16px; margin: 0 0 12px; overflow-wrap: anywhere; }
+.sheet-error-target button { width: 100%; min-height: 40px; margin-top: 6px; white-space: normal; overflow-wrap: anywhere; }
 .sheet-column-actions strong { min-width: 150px; margin-right: auto; color: var(--text); font-size: 12px; white-space: nowrap; }
 .sheet-column-actions .button { width: auto; min-height: 29px; flex: 0 0 auto; margin: 0; padding: 5px 9px; }
 .formula-bar { display: grid; grid-template-columns: minmax(70px,auto) 30px minmax(0, 1fr); min-height: 36px; border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
@@ -1532,6 +1536,34 @@ APP_JS = r"""
 
         let numericNames = new Set(Array.from(selectControl("x_col")?.options || [], option => option.value));
 
+        function chooseErrorTarget(column, series) {
+            if (series.length === 1) return series[0];
+            const dialog = document.createElement("dialog");
+            dialog.className = "sheet-error-target";
+            dialog.setAttribute("aria-labelledby", "sheet-error-title");
+            const heading = document.createElement("h2");
+            heading.id = "sheet-error-title";
+            heading.textContent = "Use " + column + " as uncertainty for:";
+            dialog.append(heading);
+            return new Promise(resolve => {
+                for (const name of [...series, null]) {
+                    const option = document.createElement("button");
+                    option.type = "button";
+                    option.className = "button";
+                    option.textContent = name ?? "Cancel";
+                    option.disabled = name === column;
+                    option.addEventListener("click", () => dialog.close(name ?? ""));
+                    dialog.append(option);
+                }
+                dialog.addEventListener("close", () => {
+                    dialog.remove();
+                    resolve(dialog.returnValue);
+                }, {once: true});
+                document.body.append(dialog);
+                dialog.showModal();
+            });
+        }
+
         async function applyColumnRole(role) {
             const range = selectedRange();
             const fromCells = !selectedColumns.length && range && rangeCellCount(range) > 1;
@@ -1605,15 +1637,35 @@ APP_JS = r"""
                 const additions = names.filter(function (name) { return name !== previousX && name !== previousY; });
                 setMultiValues("y_cols", selectedMultiValues("y_cols").concat(additions));
             } else if (role === "uncertainty") {
-                setSelectValue("yerr_col", names[0]);
+                if (names.length !== 1) {
+                    showInlineError("Select one uncertainty column at a time.");
+                    return;
+                }
+                const series = [previousY, ...selectedMultiValues("y_cols")].filter(Boolean);
+                if (!series.length) {
+                    showInlineError("Choose a Y column first.");
+                    return;
+                }
+                const target = await chooseErrorTarget(names[0], series);
+                if (!target) return;
+                const control = target === ySelect.value ? selectControl("yerr_col") :
+                    Array.from(form.querySelectorAll("select[data-error-series]")).find(s => s.dataset.errorSeries === target);
+                if (!control || target === names[0] || !Array.from(control.options).some(o => o.value === names[0])) {
+                    showInlineError("Choose a separate numeric error column for a plotted series.");
+                    return;
+                }
+                control.value = names[0];
+                control.dispatchEvent(new Event("input", {bubbles:true}));
                 setSelectValue("graph_type", "Error bar");
             } else if (role === "group") {
                 setSelectValue("group_col", names[0]);
             }
 
-            if (role !== "uncertainty") resetAxisRanges();
-            const visibilityFlag = form.querySelector("input[name='series_visibility_present']");
-            if (visibilityFlag) visibilityFlag.disabled = true;
+            if (role !== "uncertainty") {
+                resetAxisRanges();
+                const visibilityFlag = form.querySelector("input[name='series_visibility_present']");
+                if (visibilityFlag) visibilityFlag.disabled = true;
+            }
             showTools(false);
             const pane = openWorkspacePanes.find(name => workspacePaneKind(name) === "figure" && !readFrozenFigure(name));
             if (pane) renderWorkspacePanes(openWorkspacePanes, pane, true);
@@ -1991,12 +2043,11 @@ APP_JS = r"""
                 cell.dataset.result = value;
                 if (cell !== document.activeElement) cell.value = value;
             }
-            for (const name of ["x_col", "y_col", "x_calc_col", "y_calc_col", "yerr_col", "group_col"]) {
-                const select = selectControl(name);
-                if (!select) continue;
+            for (const select of form.querySelectorAll("select[name$='_col'], select[data-error-series]")) {
+                const name = select.name;
                 const options = new Set(Array.from(select.options, option => option.value));
                 for (const value of (name === "group_col" ? result.columns : result.numeric)) {
-                    if (!options.has(value)) select.add(new Option(value, value));
+                    if (value !== select.dataset.errorSeries && !options.has(value)) select.add(new Option(value, value));
                 }
             }
             numericNames = new Set(result.numeric);

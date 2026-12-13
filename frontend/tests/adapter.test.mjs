@@ -323,6 +323,46 @@ test('phone navigation, two-finger magnification, zoom bounds and reset', async 
   } finally { await page.close(); }
 });
 
+test('the spreadsheet uncertainty action targets the chosen Y series and leaves other assignments alone', async () => {
+  const page = await fixture(`<form id="figure-form">
+    <select name="x_col"><option>X</option><option>Err B</option></select>
+    <select name="y_col"><option>A</option></select><input type="checkbox" name="y_cols" value="B" checked>
+    <select name="yerr_col"><option>Err A</option><option>Err B</option></select>
+    <select data-error-series="B" name="yerr_for:B"><option></option><option>Err B</option></select>
+    <select name="graph_type"><option>Scatter</option><option>Error bar</option></select>
+    <div class="table-editor" data-total-rows="1" data-row-limit="30" data-next-row="1">
+      <button type="button" data-sheet-role="uncertainty">Use as uncertainty</button>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th data-sheet-column-header="0">
+        <button type="button" data-sheet-column-select="0"><span class="sheet-column-letter">A</span></button>
+        <input class="table-header-input" value="Err B">
+      </th></tr></thead><tbody><tr data-row-id="0"><th><button type="button">1</button><input type="hidden"></th><td class="sheet-cell">
+        <input data-sheet-cell data-sheet-row="0" data-sheet-column="0" value="0.15">
+      </td></tr></tbody></table></div>
+    </div></form>`);
+  const {window, document} = page;
+  try {
+    window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    window.HTMLDialogElement.prototype.close = function (value) {
+      this.returnValue = value;
+      this.dispatchEvent(new window.Event('close'));
+    };
+    window.eval(appJS);
+    document.querySelector('[data-sheet-column-select]').click();
+    const assign = async name => {
+      document.querySelector('[data-sheet-role]').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      [...document.querySelectorAll('.sheet-error-target button')].find(el => el.textContent === name).click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    };
+    await assign('Cancel');
+    assert.equal(document.querySelector('[data-error-series]').value, '');
+    await assign('B');
+    assert.equal(document.querySelector('[data-error-series]').value, 'Err B');
+    assert.equal(document.querySelector('[name=yerr_col]').value, 'Err A');
+    assert.equal(document.querySelector('[name=graph_type]').value, 'Error bar');
+  } finally { await page.close(); }
+});
+
 test('spreadsheet growth, block undo and queued saves preserve the latest edit', async () => {
   const page = await fixture(`<form id="figure-form"><div class="table-editor" data-total-rows="1" data-row-limit="30" data-next-row="1">
     <button type="button" data-icon="undo">Undo</button><button type="button" data-icon="redo">Redo</button>
