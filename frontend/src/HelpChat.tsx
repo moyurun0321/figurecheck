@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { ArrowUp, BookOpen, ChartSpline, Check, ChevronRight, Copy, Globe, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
+import { askAssistant, attachmentId, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
 import { doFigureTask, figureTask } from './figureRequests';
 import { useOnlineAI } from './OnlineAI';
 import {typedRows, typedCell} from './projectActions';
@@ -24,12 +24,13 @@ const tasks: [Preset, string, string][] = [
   ['gradients', 'Draw min and max gradients', 'Calculate and show minimum and maximum gradients using my Y error bars.'],
   ['publish', 'Prepare a publication PDF', 'Prepare a publication PDF'],
 ];
-const graphExamples = ['Plot y = x^2 from -5 to 5', 'Draw y = sin(x) from 0 to 12', 'Plot (0, 1), (1, 3), (2, 5) and fit a straight line'];
+const graphExamples = ['Plot y = x^2 from -5 to 5', 'Plot (0, 1), (1, 3), (2, 4) and fit a straight line', 'Graph annual JMA tsunami warning issuances in Japan'];
 const chatKey = 'figurecheck.help.conversation.v1';
+const projectKey = (sid:string) => sid ? chatKey + '.' + sid : chatKey;
 
 function transcript(sid: string) {
   try {
-    const stored = JSON.parse(sessionStorage.getItem(chatKey) || 'null');
+    const stored = JSON.parse(sessionStorage.getItem(projectKey(sid)) || sessionStorage.getItem(chatKey) || 'null');
     if (stored?.sid === sid && Array.isArray(stored.turns)) {
       return { turns: stored.turns as Turn[] };
     }
@@ -39,8 +40,11 @@ function transcript(sid: string) {
 
 function record(sid: string, turns: Turn[]) {
   try {
-    if (turns.length) sessionStorage.setItem(chatKey, JSON.stringify({sid, turns}));
-    else sessionStorage.removeItem(chatKey);
+    if (turns.length) sessionStorage.setItem(projectKey(sid), JSON.stringify({sid, turns}));
+    else {
+      sessionStorage.removeItem(projectKey(sid));
+      if (sid && JSON.parse(sessionStorage.getItem(chatKey) || 'null')?.sid === sid) sessionStorage.removeItem(chatKey);
+    }
     return true;
   } catch {
     return false;
@@ -49,13 +53,22 @@ function record(sid: string, turns: Turn[]) {
 const labels = { local: 'FigureCheck', luna: 'Luna', terra: 'Terra', sol: 'Sol' };
 
 function AnswerText({ reply }: { reply: Reply }) {
-  if (!reply.sources?.length) return <p>{reply.answer}</p>;
-  return <p>{reply.answer.split(/(\[\d+\])/).map((part, i) => {
+  // Only simple inline emphasis and citations resolved by the server. Never render model HTML.
+  return <p>{reply.answer.split(/(\[\d+\]|\*\*[^*\n]+\*\*|\x60[^\x60\n]+\x60)/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    if (part.startsWith('**')) return <strong key={i}>{part.slice(2,-2)}</strong>;
+    if (part.startsWith('\x60')) return <code key={i}>{part.slice(1,-1)}</code>;
     const source = reply.sources?.[Number(part.slice(1, -1)) - 1];
-    if (i % 2 === 0 || !source || !/^https?:\/\//i.test(source.url)) return part;
-    return <a className="help-cite" key={i} href={source.url} target="_blank" rel="noopener noreferrer"
-      title={source.title} aria-label={source.title}>{part} {new URL(source.url).hostname.replace(/^www\./, '')}</a>;
+    if (!source || !/^https?:\/\//i.test(source.url)) return part;
+    try {
+      return <a className="help-cite" key={i} href={source.url} target="_blank" rel="noopener noreferrer"
+        title={source.title} aria-label={source.title}>{part} {new URL(source.url).hostname.replace(/^www\./, '')}</a>;
+    } catch {return part;}
   })}</p>;
+}
+
+function Question({text, filename}:{text:string;filename?:string}) {
+  return <div className="help-question">{filename && <span><Paperclip size={14}/>{filename}</span>}{text}</div>;
 }
 
 type View = 'floating' | 'docked' | 'minimized' | 'closed';
@@ -130,6 +143,11 @@ function Chat({dialog, active, view, show}: {
     field.style.height = field.scrollHeight + 'px';
   }, [draft, view]);
   const [file, setFile] = useState<File | null>(null);
+  const [pendingQuestion,setPendingQuestion] = useState('');
+  const [previewError,setPreviewError] = useState('');
+  const [previewImage,setPreviewImage] = useState('');
+  const [previewLoaded,setPreviewLoaded] = useState(false);
+  const [dragging,setDragging] = useState(false);
   // The checked default is a preference, not permission to send measurements.
   const [share, setShare] = useState(() => {
     try { return sessionStorage.getItem('fc-table-sharing') !== 'off'; } catch { return true; }
@@ -138,6 +156,7 @@ function Chat({dialog, active, view, show}: {
   const {connected, connectionPanel} = useOnlineAI();
   const scope = [sid, document.querySelector<HTMLInputElement>('#figure-form [name=analysis_id]')?.value || '',connected].join(':');
   const [choice, setChoice] = useState('');
+  const revision = useRef<Proposal | null>(null);
   useLayoutEffect(() => {
     const revoke = () => { setApprovedTable(''); cancel(); setApproval(undefined); };
     setApprovedTable('');
@@ -147,6 +166,25 @@ function Chat({dialog, active, view, show}: {
   const [approval, setApproval] = useState<Approval>();
   const [destinations, setDestinations] = useState<string[]>([]);
   const [proposal, setProposal] = useState<(Proposal & {decide: (value: boolean) => void}) | null>(null);
+  const needsPreview = !!(proposal?.preview || proposal?.renderPreview);
+  useLayoutEffect(() => {
+    setPreviewError('');
+    setPreviewImage(proposal?.preview || '');
+    setPreviewLoaded(false);
+    if (!proposal?.renderPreview || (proposal.choice && !choice)) return;
+    const pending = new AbortController();
+    const limit = window.setTimeout(() => {
+      pending.abort();
+      setPreviewError('The preview timed out. Cancel and try again.');
+    }, 45000);
+    proposal.renderPreview(choice,pending.signal).then(src=>{
+      if (!pending.signal.aborted) setPreviewImage(src);
+    }).catch(error=>{
+      if (!pending.signal.aborted) setPreviewError(error instanceof Error ? error.message : 'Could not preview this change.');
+    }).finally(()=>window.clearTimeout(limit));
+    return () => { window.clearTimeout(limit); pending.abort(); };
+  }, [proposal, choice]);
+
   function review(change: Proposal, signal: AbortSignal) {
     return new Promise<boolean>(resolve => {
       if (signal.aborted) { resolve(false); return; }
@@ -189,15 +227,18 @@ function Chat({dialog, active, view, show}: {
     if (enabled && search && !file) return 'research';
     if (enabledForPlot() && !file && figureTask(text,turns.at(-1))) return 'plot';
     if (!enabled || !text.trim()) return 'local';
-    let intent = route(text, helpAnswer(text, last), file, turns.at(-1));
-    if (building && !readOnlyQuestion(text)) return 'plot';
+    const previous = turns.at(-1);
+    const sameFile = file && previous?.attachmentId === attachmentId(file);
+    let intent = route(text, helpAnswer(text, last), file, file && !sameFile ? undefined : previous);
     if (intent === 'research' && search === false) intent='ask';
+    if (building && !readOnlyQuestion(text) && intent !== 'research' && intent !== 'local') return 'plot';
     if (intent === 'local' && retry !== 'local') intent='ask';
     // A continuing task should not switch to public search just because a column has a science name.
     if (enabledForPlot() && !file && search === null && turns.at(-1)?.tableContext &&
         intent === 'research' && !/\b(?:research|search|sources?|references?|citations?|look up|literature)\b/i.test(text)) intent='ask';
     return workspaceIntent(text,intent,enabledForPlot(),file);
   };
+  const sameAttachment = file && turns.at(-1)?.attachmentId === attachmentId(file);
   const intent = routing(draft);
   const web = intent === 'research' || (search === true && !file);
   const localDraft = !file && !!draft && (['local','undo','redo'].includes(intent) ||
@@ -206,6 +247,7 @@ function Chat({dialog, active, view, show}: {
   function cancel() {
     controller.current?.abort();
     controller.current = null;
+    setPendingQuestion('');
     setStatus('');
   }
   useLayoutEffect(() => {
@@ -232,10 +274,27 @@ function Chat({dialog, active, view, show}: {
       if (!pasted) return;
       event.preventDefault();
       event.stopPropagation();
+      setSearch(null);
       setFile(pasted);
     }
+    function drag(event:DragEvent) {
+      if (!enabled || controller.current) return;
+      if (event.type === 'dragleave') {setDragging(false);return;}
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      setDragging(event.type === 'dragover');
+      if (event.type === 'drop' && event.dataTransfer.files.length) {
+        setSearch(null);setFile(event.dataTransfer.files[0]); input.current?.focus();
+      }
+    }
     dialog.addEventListener('paste', paste);
+    dialog.addEventListener('dragover',drag);
+    dialog.addEventListener('dragleave',drag);
+    dialog.addEventListener('drop',drag);
     return () => {
+      dialog.removeEventListener('dragover',drag);
+      dialog.removeEventListener('dragleave',drag);
+      dialog.removeEventListener('drop',drag);
       window.removeEventListener('pageshow', restore);
       dialog.removeEventListener('close', onClose);
       dialog.removeEventListener('paste', paste);
@@ -243,8 +302,9 @@ function Chat({dialog, active, view, show}: {
   }, [dialog, enabled, sid]);
   useLayoutEffect(() => {
     const lastTurn = log.current?.lastElementChild;
-    if (lastTurn instanceof HTMLElement && log.current && dialog.open) log.current.scrollTop = lastTurn.offsetTop;
-  }, [turns, dialog]);
+    if (lastTurn instanceof HTMLElement && log.current && dialog.open)
+      log.current.scrollTop = pendingQuestion ? log.current.scrollHeight : lastTurn.offsetTop;
+  }, [turns, dialog, pendingQuestion, proposal, previewLoaded]);
   useLayoutEffect(() => {
     if (view === 'minimized') document.querySelector<HTMLButtonElement>('.help-restore')?.focus({preventScroll:true});
     if (view !== 'minimized' && log.current && log.current.scrollHeight > log.current.clientHeight &&
@@ -253,6 +313,34 @@ function Chat({dialog, active, view, show}: {
       delete log.current.dataset.newReply;
     }
   }, [view]);
+  async function openTable() {
+    if (!file || busy || controller.current) return;
+    setStatus('Opening data file...');
+    try {
+      if (sid) await window.figurecheckPlot?.prepare(false);
+      const form = document.querySelector<HTMLFormElement>('#upload-form, #figure-form');
+      const preferences = form && new FormData(form);
+      const upload = document.createElement('form');
+      upload.method = 'post';
+      upload.action = '/upload';
+      upload.enctype = 'multipart/form-data';
+      upload.hidden = true;
+      upload.addEventListener('formdata', ({ formData }) => {
+        formData.append('datafile', file);
+        for (const k of ['workspace_mode','theme','language']) {
+          const value = preferences?.get(k);
+          if (value) formData.append(k, value);
+        }
+      });
+      document.body.appendChild(upload);
+      upload.requestSubmit();
+      if (!sid) record('', []);
+    } catch (error) {
+      setReturnNote(error instanceof Error ? error.message : 'Save your work first, then open the file from Setup.');
+    } finally {
+      setStatus('');
+    }
+  }
   async function ask(text: string, action: Intent = routing(text), preset?: Preset) {
     const question = text.trim() || (file ? 'Make this a graph' : '');
     if (file && (!text.trim() || /^(?:i only have|use|from) (?:this|the) (?:image|photo|screenshot)[.!]?$/i.test(question))) {
@@ -260,6 +348,7 @@ function Chat({dialog, active, view, show}: {
     }
     if (!question || busy || controller.current) return;
     setReturnNote('');
+    revision.current = null;
     setApproval(undefined);
     setEdit(null);
     const local = helpAnswer(question, last);
@@ -272,6 +361,8 @@ function Chat({dialog, active, view, show}: {
     if ((task || enabled || undoing || typedRows(question) || typedCell(question)) && action !== 'local') {
       const request = new AbortController();
       controller.current = request;
+      setPendingQuestion(question);
+      input.current?.blur();
       setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' :
         file && action !== 'ask' ? 'Reading your file...' :
         action === 'agent' ? 'Checking the graph and testing options...' : action === 'plot' ? 'Building your graph...' : 'Thinking...');
@@ -298,8 +389,11 @@ function Chat({dialog, active, view, show}: {
           if (reply.signIn) setApprovedTable('');
         }
         if (!request.signal.aborted && reply.agent && window.figurecheckPlot && !reply.warning) {
-          const cells = reply.agent.cells && window.figurecheckCells?.preview(reply.agent.cells);
-          setApproval({stamp:window.figurecheckPlot.stamp(), cells});
+          const stamp = window.figurecheckPlot.stamp();
+          const cells = reply.agent.cells && await window.figurecheckCells?.preview(reply.agent.cells);
+          if (request.signal.aborted) return;
+          if (stamp !== window.figurecheckPlot.stamp()) throw new Error('The table changed. Ask for a fresh proposal.');
+          setApproval({stamp, cells});
         }
       } catch (error) {
         reply = task ? {answer: error instanceof Error && !(error instanceof TypeError) ? error.message :
@@ -308,13 +402,24 @@ function Chat({dialog, active, view, show}: {
           : { answer: error instanceof Error ? error.message : 'Request failed. Please try again.' };
       }
       if (request.signal.aborted) return;
+      const declined = revision.current as Proposal | null;
+      if (declined) {
+        const outline = declined.changes.filter(([label]) => !/^Row \d/.test(label)).slice(0,12)
+          .map(([name,value])=>name+': '+value).join('; ').slice(0,1400);
+        reply = {answer:'Preview not applied. What would you like to change?', clarify:true,
+          outcome:'Unapplied proposal (revise, do not assume it was applied): '+outline,
+          sources:declined.sources};
+        revision.current=null;
+        setDraft('');
+      }
       cancel();
     }
     lastFile.current = reply.generated ? file : null;
     // Keep measurements and scores in the conversation, never pending write permissions.
     if (reply.agent) delete reply.agent.cells;
     const { graph, location:nextView, ...message } = reply;
-    const turn: Turn = { question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local', intent: action };
+    const turn: Turn = { question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local',
+      intent: action, ...(file && {attachmentId:attachmentId(file),filename:file.name}) };
     const updated = [...turns, turn];
     if (nextView) {
       record(sid,updated);
@@ -332,7 +437,13 @@ function Chat({dialog, active, view, show}: {
       const destination = new URL(graph.url, window.location.origin);
       if (reply.generated) destination.searchParams.set('generated_by', reply.usedModel ?? mode);
       if (['Image transcription','Chart estimate'].includes(graph.source)) destination.searchParams.set('from_image', '1');
-      if (record(destination.searchParams.get('sid')!, updated)) {
+      const graphSid = destination.searchParams.get('sid')!;
+      const related = file ? updated.filter(t=>t.attachmentId === attachmentId(file)) :
+        action === 'research' ? updated.filter(t=>t.intent === 'research' && !t.tableContext) : updated;
+      if (record(graphSid, related)) {
+        record(sid, sid ? turns : []);
+        try {sessionStorage.setItem('fc-graph-conversation',graphSid);} catch {}
+        window.figurecheckLeaving?.();
         window.location.assign(destination.href);
         return;
       }
@@ -344,7 +455,7 @@ function Chat({dialog, active, view, show}: {
     if (!undoing && (reply.generated || reply.applied || graph || action === 'local') && !reply.warning) {
       if (!edit && text === draft) setDraft('');
       setRetry('local'); setSearch(null);
-      if (action !== 'local') setFile(null);
+      if (action !== 'local' && !reply.clarify && !(file && action === 'ask')) setFile(null);
     }
     if (!dialog.open && log.current) log.current.dataset.newReply = 'true';
     if (dialog.open && (!dialog.classList.contains('help-docked') || dialog.contains(document.activeElement))) {
@@ -384,26 +495,40 @@ function Chat({dialog, active, view, show}: {
       <button type="button" aria-label="Minimize chat" title="Minimize chat" onClick={() => show('minimized')}><Minus size={19}/></button>
       <button type="button" aria-label="Close help chat" title="Close" onClick={() => show('closed')}><X size={21}/></button>
     </header>
+    {dragging && <div className="help-drop">Drop a table, image or PDF</div>}
     <div className="help-log" role="log" aria-label="Help conversation" ref={log}>
-      {enabled && enabledForPlot() && !turns.length && <div className="help-welcome">
+      {enabled && enabledForPlot() && !turns.length && !pendingQuestion && !file && <div className="help-welcome">
         <h2>What would you like to find out?</h2>
+        <button type="button" className="builder-file" onClick={()=>picker.current?.click()}>
+          <Paperclip size={18}/><span>Graph a file<small>Table, image or PDF</small></span><ChevronRight size={16}/>
+        </button>
         {tasks.map(([preset, name, task]) => <button key={name} type="button" disabled={busy || !!file}
           onClick={() => ask(task, 'agent', preset)}>{name}<ChevronRight size={17} aria-hidden/></button>)}
       </div>}
-      {building && !turns.length && <div className="help-welcome builder-start">
+      {building && !turns.length && !pendingQuestion && !file && <div className="help-welcome builder-start">
         <h2>What would you like to plot?</h2>
-        <h3>Example prompts</h3>
+        <button type="button" className="builder-file" onClick={()=>picker.current?.click()}>
+          <Paperclip size={20}/><span>Choose a table, image or PDF<small>CSV, TSV, Excel, a screenshot or a document</small></span><ChevronRight size={16}/>
+        </button>
+        <h3>Or try a prompt</h3>
         {graphExamples.map(text => <button type="button" key={text} disabled={busy} onClick={() => {
           setDraft(text); input.current?.focus();
         }}><ChartSpline size={17}/><span>{text}</span><ChevronRight size={16}/></button>)}
       </div>}
-      {!building && turns.length === 0 && <div className="help-welcome">
-        <h2>{enabled && enabledForPlot() ? 'Quick help' : 'What are you working on?'}</h2>
+      {!building && turns.length === 0 && !pendingQuestion && !file && !(enabled && enabledForPlot()) && <div className="help-welcome">
+        <h2>What are you working on?</h2>
         {suggestions.map(text => <button key={text} type="button" disabled={busy} onClick={() => ask(text, 'local')}>
           {text}<ChevronRight size={17} aria-hidden/>
         </button>)}
       </div>}
-      {turns.map(({ question, reply, mode: source }, i) => {
+      {file && !turns.length && !pendingQuestion && <div className="help-welcome builder-start">
+        <h2>{file.name}</h2>
+        <p>{isTable(file) ? 'Keep the original columns and choose what to plot.' : 'Review the extracted values before opening the graph.'}</p>
+        <button type="button" className="builder-file" onClick={()=>ask('Make this a graph','plot')}>
+          <ChartSpline size={18}/><span>Preview an editable graph</span><ChevronRight size={16}/></button>
+        {sid && <button type="button" onClick={()=>ask('Append these readings to my current table','plot')}>Add rows to this table<ChevronRight size={16}/></button>}
+      </div>}
+      {turns.map(({ question, reply, filename, mode: source }, i) => {
         const link = lessonLink(reply);
         const follow = reply.follow;
         return <div key={i} className="help-turn">
@@ -418,7 +543,7 @@ function Chat({dialog, active, view, show}: {
               <button type="button" disabled={!edit.text.trim() || busy}
                 onClick={() => ask(edit.text)}>Send as new</button>
             </div>
-          </div> : <div className="help-question">{question}</div>}
+          </div> : <Question text={question} filename={filename}/>}
           <div className="message-actions prompt-actions">
             <CopyButton label="Copy prompt" value={() => question}/>
             {edit?.index !== i && question !== 'Review decision' && <button type="button" title="Edit prompt"
@@ -427,6 +552,11 @@ function Chat({dialog, active, view, show}: {
           {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
           {reply.warning && <strong role="alert">{reply.warning}</strong>}
           <AnswerText reply={reply}/>
+          {!!reply.sources?.length && <details className="help-sources">
+            <summary>{reply.sources.length===1 ? 'Source' : 'Sources ('+reply.sources.length+')'}</summary>
+            {reply.sources.filter(s=>/^https?:\/\//i.test(s.url)).map((s,n)=>
+              <a href={s.url} key={n} target="_blank" rel="noopener noreferrer">{s.title}</a>)}
+          </details>}
           {reply.signIn && !returnNote && i === turns.length - 1 && <button type="button" onClick={()=>{
             setDraft(question);show('closed');
             try {
@@ -443,6 +573,8 @@ function Chat({dialog, active, view, show}: {
               title={history.undoColumn ? 'Remove ' + history.undoColumn + ' and restore the graph' : 'Undo graph change'}
               onClick={() => ask('Undo','undo')}><Undo2 size={15}/>Undo</button>}
           </div>}
+          {reply.clarify && file && i===turns.length-1 && <small>The file is still attached.</small>}
+          {reply.clarify && filename && !file && i===turns.length-1 && <small>Reattach {filename} to continue this request.</small>}
           {reply.graph && <a href={reply.graph.url} onClick={() => {
             const destination = new URL(reply.graph!.url, window.location.origin);
             record(destination.searchParams.get('sid')!, turns);
@@ -453,12 +585,18 @@ function Chat({dialog, active, view, show}: {
             <CopyButton label="Copy response" value={() => replyText(reply)}/>
           </div>
           {!busy && i === turns.length - 1 && <div className="help-next">
+            {reply.openedGraph && !reply.graph && sid && <>
+              <button type="button" onClick={()=>{show('minimized');document.querySelector<HTMLButtonElement>('[data-workspace-tab=data]')?.click();}}>Edit table</button>
+              <button type="button" onClick={()=>{show('minimized');window.figurecheckStudio?.go?.('fit','[name=fit_model]');}}>Try a fit</button>
+              <button type="button" onClick={()=>{show('minimized');window.figurecheckStudio?.go?.('stats','[data-stats-tab=overview]');}}>Check data</button>
+              {enabled && <button type="button" onClick={()=>ask('Explain the pattern in my graph. Do not make changes.','agent')}>Explain my graph</button>}
+            </>}
             {(reply.undoReceipt || reply.undoCells) && <button type="button" onClick={()=>ask('Undo','undo')}><Undo2 size={16}/>Undo</button>}
             {reply.applied && <button type="button" onClick={() => {
-              window.figurecheckStudio?.selectWorkspace(reply.undoReceipt?.kind==='rows'||reply.undoCells?'data':'figure');
+              window.figurecheckStudio?.selectWorkspace(reply.showTable||reply.undoReceipt?.kind==='rows'||reply.undoCells?'data':'figure');
               show('minimized');
-            }}>{reply.undoReceipt?.kind==='rows'||reply.undoCells?'View table':'View figure'}</button>}
-            {enabled && source !== 'terra' && !reply.signIn && !reply.applied && !reply.warning && <button type="button" onClick={() => {
+            }}>{reply.showTable||reply.undoReceipt?.kind==='rows'||reply.undoCells?'View table':'View figure'}</button>}
+            {enabled && source !== 'terra' && !reply.signIn && !reply.clarify && !reply.outcome && !reply.applied && !reply.warning && <button type="button" onClick={() => {
               setRetry(source === 'luna' ? 'terra' : 'luna'); setDraft(question);
               setFile(lastFile.current); setSearch(!!reply.sources); input.current?.focus();
             }}>{source === 'luna' ? 'Try with Terra' : 'Ask for more detail'}</button>}
@@ -467,6 +605,13 @@ function Chat({dialog, active, view, show}: {
           </div>}
         </div>;
       })}
+      {pendingQuestion && <div className="help-turn"><Question text={pendingQuestion} filename={file?.name}/></div>}
+      {needsPreview && <div className="help-preview" aria-live="polite">
+        {previewError ? <p role="alert">{previewError}</p> :
+          previewImage ? <img key={choice} src={previewImage} width="1600" height="1000" alt="Proposed graph"
+            onLoad={()=>setPreviewLoaded(true)} onError={()=>setPreviewError('The preview could not be loaded. Cancel and retry.')}/> :
+          <p role="status">{proposal?.choice && !choice ? 'Choose a column to preview the error bars.' : 'Drawing a preview…'}</p>}
+      </div>}
     </div>
     <footer>
       {returnNote && <small role="status">{returnNote}</small>}
@@ -474,10 +619,14 @@ function Chat({dialog, active, view, show}: {
       {(enabled || !!status || !!proposal) && <>
         {enabled && <><div className="help-share">
           <button type="button" disabled={busy} title={file ? 'Remove attachment' : 'Attach or paste an image, CSV, TSV, XLSX or PDF'}
-            onClick={() => file ? setFile(null) : picker.current?.click()}>
+            onClick={() => {setSearch(null); if(file){setFile(null);lastFile.current=null;}else picker.current?.click();}}>
             {file ? <><X size={16}/>{file.name}</> : <><Paperclip size={16}/>Attach file</>}</button>
           <input hidden type="file" accept=".csv,.tsv,.xlsx,.pdf,image/jpeg,image/png,image/webp" ref={picker}
-            onChange={e => { const selected = e.target.files?.[0]; if (selected) setFile(selected); e.target.value = ''; }}/>
+            onChange={e => { const selected = e.target.files?.[0]; if (selected) {setSearch(null);setFile(selected);} e.target.value = ''; }}/>
+          {file && turns.length > 0 && !busy && !draft && !sameAttachment && <button type="button"
+            onClick={()=>ask('Make this a graph','plot')}>Preview an editable graph</button>}
+          {file && isTable(file) && !busy && <button type="button" onClick={openTable}
+            title="Start a separate project with this file. No request to OpenAI.">Open table without AI</button>}
           {table && !file && <label><input type="checkbox" disabled={busy || web}
             checked={share && !web} onChange={e => {
               setShare(e.target.checked);
@@ -492,12 +641,14 @@ function Chat({dialog, active, view, show}: {
           localDraft ? 'Handled in FigureCheck without sending your table to OpenAI.' :
           requestsTable && (!share || approvedTable !== scope) ? 'You’ll be asked before sharing your table, graph settings and chat with OpenAI.' :
           requestsTable ? 'OpenAI receives your question, table, graph settings and chat. Uncheck to stop sharing.' :
-          file ? 'OpenAI receives your question and attachment, not the current table.' :
+          file ? 'Sending shares the file, question and earlier messages about this file with OpenAI, not your current table.' :
           table && !draft && share ? 'For analysis, OpenAI can use this table after you confirm. Review edits before applying.' :
           'OpenAI receives your question and relevant context, not your table.'}</small></>}
         {!status && draft.trim() && !web && readOnlyQuestion(draft) && <span className="help-readonly">Read only</span>}
         {proposal ? <section className="help-plan" role="region" aria-live="polite" aria-label="Pending approval">
           <strong>{proposal.title}</strong>
+          {proposal.sources?.filter(s=>/^https?:\/\//i.test(s.url)).map(s=><a key={s.url} className="help-source"
+            href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a>)}
           {proposal.choice && <div className="help-destinations help-error-column">
             <label><span>{proposal.choice.label}</span>
               <select value={choice} onChange={e=>setChoice(e.target.value)}>
@@ -521,25 +672,29 @@ function Chat({dialog, active, view, show}: {
           <dl tabIndex={0}>{proposal.changes.map(([term,value],i)=><React.Fragment key={i}>
              <dt>{term}</dt><dd>{value}</dd>
           </React.Fragment>)}</dl>
-          <button type="button" disabled={(!!proposal.choice && !choice) || !!proposal.destination && (destinations.includes('') ||
+          <button type="button" disabled={(needsPreview && (!previewLoaded || !!previewError)) || (!!proposal.choice && !choice) || !!proposal.destination && (destinations.includes('') ||
             new Set(destinations).size!==destinations.length)}
             onClick={()=>{
               if(proposal.choice)proposal.choice.value=choice;
               if(proposal.destination)proposal.destination.mapping.splice(0,destinations.length,...destinations);
               proposal.decide(true);
             }}><Check size={16}/>{proposal.applyLabel || 'Apply'}</button>
+          {needsPreview && <button type="button" onClick={()=>{
+            revision.current=proposal;
+            proposal.decide(false);
+          }}>Revise</button>}
           <button type="button" autoFocus onClick={()=>proposal.decide(false)}>Cancel</button>
         </section> : !!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <div className="help-compose" role="group" aria-label="Message">
-        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={building ? "Describe your graph..." : enabled ? "Ask a question or describe a change..." : "Ask about FigureCheck..."}
+        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={file ? 'What should I plot?' : building ? "Describe your graph..." : enabled ? "Ask a question or describe a change..." : "Ask about FigureCheck..."}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               ask(draft);
             }
           }}
-          value={draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
+          value={pendingQuestion ? "" : draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
         <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || (!draft.trim() && !file)}><ArrowUp size={22}/></button>
       </div>
       <div className="help-footer">
@@ -559,7 +714,8 @@ export function installHelpChat() {
     status.textContent = image ? 'AI transcription · ' + labels[generated] + ' by OpenAI. Check the values in Data table.'
       : 'Graph generated by OpenAI · ' + labels[generated] + '. Verify the data and fit.';
     status.hidden = false;
-    setTimeout(() => { if (status.textContent?.startsWith('Graph generated')) status.hidden = true; }, 8000);
+    const notice = status.textContent;
+    setTimeout(() => { if (status.textContent === notice) status.hidden = true; }, 8000);
   }
   let opener: HTMLElement | null = null;
   const pane = document.querySelector<HTMLElement>('[data-workspace-page="chat"]');
@@ -642,6 +798,9 @@ export function installHelpChat() {
     if(current && current === sessionStorage.getItem('fc-open-chat')) {
       sessionStorage.removeItem('fc-open-chat');
       show('floating');
+    } else if(current && current === sessionStorage.getItem('fc-graph-conversation')) {
+      sessionStorage.removeItem('fc-graph-conversation');
+      show('minimized');
     }
   } catch {}
   function resumeDraft() {

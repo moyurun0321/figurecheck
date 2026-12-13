@@ -26,3 +26,10 @@ Run `pnpm test` for the adapter's DOM regressions and `pnpm check` for TypeScrip
 The DOM tests exercise the real React adapter with GPU-only components stubbed;
 they cover slider lifecycle/idle behavior, structural discovery, and text commits.
 Browser checks are still required for actual rendering and pointer interactions.
+
+With Playwright and Chrome installed, run
+`node tests/workspace.browser.cjs http://127.0.0.1:8765` against a running local
+web server after building. This uses a fresh profile, an intercepted AI response
+and a synthetic CSV, exercising preview, revision, graph creation, autocomplete,
+recalculation, sorting, undo and reload on desktop and phone layouts. It never
+uses a provider key or sends data to a third party.

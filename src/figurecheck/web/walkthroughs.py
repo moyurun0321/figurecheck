@@ -175,7 +175,7 @@ TASKS = {
         "[name='y_calc_op']",
         {"y_calc_op": "/", "y_calc_col": "Time (s)", "y_label": "Measurement per second"},
         "FigureCheck combines values from the same row. This example computes a ratio, not the instantaneous derivative of the fitted curve. Rows with a zero denominator have no defined ratio.",
-        "Combine with is applied before the optional Function. Check that both operations have valid inputs. Restore None to see the original response.",
+        "In Setup, open Calculate Y from columns. The calculation runs first, then the optional function. Select Just this column and no function to see the original values.",
     ),
     "pro-multiple-series": Walkthrough(
         "Multiple Y columns",

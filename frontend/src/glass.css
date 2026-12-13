@@ -3,6 +3,7 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "../vendor/liquid-glass";
 @import "./help.css";
+@import "./formulaEditor.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Native controls remain the form's source of truth. */

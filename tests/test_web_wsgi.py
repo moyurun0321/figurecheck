@@ -124,8 +124,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "2.1.0",
-        "build": "20261213-221759",
+        "version": "2.2.0",
+        "build": "20261214-023816",
     }
 
 
@@ -633,7 +633,7 @@ def test_landing_page_and_workspace_paths():
 
 
 def test_windows_download_redirects_to_configured_release(monkeypatch):
-    download_url = "https://downloads.example.com/FigureCheck-v2.1.0-windows.zip"
+    download_url = "https://downloads.example.com/FigureCheck-v2.2.0-windows.zip"
     monkeypatch.setenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", download_url)
 
     status, headers, _ = _request("/windows")
@@ -859,7 +859,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v2.1.0-figure.png" in headers["Content-Disposition"]
+    assert "figurecheck-v2.2.0-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -1188,3 +1188,53 @@ def test_offline_archive_is_optional_verified_and_separate(monkeypatch):
     monkeypatch.setenv(key, url)
     monkeypatch.setenv("FIGURECHECK_OFFLINE", "1")
     assert "offline_windows" not in json.loads(_request("/release.json")[2])
+
+
+def test_proposed_graph_returns_real_image_without_recording_an_applied_change(monkeypatch):
+    from base64 import b64decode
+
+    sheet = pd.DataFrame({"Time": range(7), "Reading": [1, 3, 5, 8, 9, 13, 14]})
+    session = {"df": sheet, "filename": "source.csv", "analysis_history": [],
+               "settings": {"theme": "Dark"}, "suggested_outlier_rows": ("3",)}
+    monkeypatch.setitem(SESSIONS, "draft", session)
+    params = {"sid": "draft", "x_col": "Time", "y_col": "Reading", "fit_model": "Linear", "theme": "Light"}
+    data = urlencode({**params, "preview_only": "1"}).encode()
+    status, _, response = _request("/refresh", method="POST", body=data)
+    result = json.loads(response)
+    assert status.startswith("200") and b64decode(result["png"]).startswith(b"\x89PNG") and result["copy"]
+    assert session["analysis_history"] == [] and session["settings"] == {"theme": "Dark"}
+    assert session["suggested_outlier_rows"] == ("3",) and session["df"] is sheet
+    _request("/refresh", method="POST", body=urlencode(params).encode())
+    assert session["analysis_history"][-1]["name"] == "Linear fit"
+
+def test_sheet_windows_and_portable_project_keep_cross_page_formulas():
+    from figurecheck.web import sheet
+
+    sid = "cross-page-formula"
+    frame = pd.DataFrame({"X": range(1050), "Y": [2]*1050, "Note": ["=literal"]*1050})
+    SESSIONS[sid] = {"df":frame, "filename":"experiment.csv", "table_formulas":{}}
+    version = sheet.version(frame, {})
+    formula = "=SUM(B1:B1000)"
+    body = urlencode({"sid":sid, "x_col":"X", "y_col":"Y", "sheet_start":1000, "sheet_height":50,
+                      "sheet_patch":json.dumps({"version": version, "columns":list(frame), "start":1000,
+                                                "height":50, "cells":[[1000,1,formula]]})}).encode()
+    status, _, payload = _request("/table/autosave", method="POST", body=body)
+    assert status == "200 OK"
+    result = json.loads(payload)
+    assert float(result["results"][0][2]) == 2000
+    assert "sheet_patch" not in result["location"]
+    status, _, payload = _request("/table/window", method="POST", content_type="application/json",
+                                  body=json.dumps({"sid":sid, "start":1000, "version":result["version"]}).encode())
+    assert status == "200 OK"
+    window = json.loads(payload)
+    assert len(window["cells"]) == 50 and window["formulas"] == [[0,1,formula]]
+    assert window["cells"][0][2] == "=literal"
+    status, _, artifact = _request(f"/project.json?sid={sid}&x_col=X&y_col=Y")
+    assert status == "200 OK"
+    del SESSIONS[sid]
+    status, _, response = _request("/project/restore", method="POST", body=artifact, content_type="application/json")
+    assert status == "200 OK"
+    session = SESSIONS[parse_qs(urlparse(json.loads(response)["location"]).query)["sid"][0]]
+    assert session["table_formulas"] == {("1000","Y"):formula}
+    assert session["df"].shape == frame.shape and session["df"].iat[1000,1] == 2000
+    assert session["df"].iat[1000,2] == "=literal"

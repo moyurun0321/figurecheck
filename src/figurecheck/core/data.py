@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import IO
 
 import numpy as np
 import pandas as pd
+
+from figurecheck.core.formulas import spreadsheet_column_name
 
 COMBINED_X_COL = "__figurecheck_x__"
 COMBINED_Y_COL = "__figurecheck_y__"
@@ -36,9 +39,44 @@ def included_fit_rows(clean: pd.DataFrame, excluded_rows: tuple[str, ...]) -> pd
     return clean.loc[~clean[COMBINED_ROW_LABEL_COL].astype(str).isin(excluded_rows)].copy()
 
 
+def _with_measurement_headers(read) -> pd.DataFrame:
+    """An all-numeric first row is data. Read it again to undo pandas' duplicate-name suffixes."""
+    frame = read(header=0)
+    names = [str(label).strip() for label in frame.columns]
+    if len(names) >= 2 and all(
+        re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:\.\d+)?", name) for name in names
+    ):
+        frame = read(header=None)
+        frame.columns = [f"Column {spreadsheet_column_name(i)}" for i in range(frame.shape[1])]
+        frame.attrs["figurecheck_numeric_first_row"] = True
+    else:
+        frame.columns = [name or f"Column {spreadsheet_column_name(i)}" for i, name in enumerate(names)]
+        if not frame.columns.is_unique:
+            raise ValueError("Two column names match after removing spaces. Give each column a different name.")
+    return frame
+
+
+def read_delimited(source: str | Path | IO[bytes], separator: str) -> pd.DataFrame:
+    def read(*, header):
+        for encoding in ("utf-8-sig", "cp932"):
+            if hasattr(source, "seek"):
+                source.seek(0)
+            try:
+                return pd.read_csv(source, sep=separator, encoding=encoding, header=header)
+            except UnicodeDecodeError:
+                if encoding == "cp932":
+                    raise
+
+    return _with_measurement_headers(read)
+
+
 def read_excel_workbook(source: str | Path | IO[bytes]) -> pd.DataFrame:
     """Read every non-empty XLSX worksheet into one lossless table."""
-    sheets = pd.read_excel(source, sheet_name=None)
+    with pd.ExcelFile(source) as book:
+        sheets = {
+            name: _with_measurement_headers(lambda header, name=name: book.parse(name, header=header))
+            for name in book.sheet_names
+        }
     usable = [
         (str(name), frame.dropna(how="all").dropna(axis=1, how="all"))
         for name, frame in sheets.items()
@@ -125,21 +163,14 @@ def load_table(path: str | Path) -> pd.DataFrame:
     table_path = Path(path)
     suffix = table_path.suffix.lower()
 
-    def read_delimited(separator: str) -> pd.DataFrame:
-        try:
-            return pd.read_csv(table_path, sep=separator, encoding="utf-8-sig")
-        except UnicodeDecodeError:
-            # Common for CSV files exported by Japanese-language Windows software.
-            return pd.read_csv(table_path, sep=separator, encoding="cp932")
-
     if suffix in {".tsv", ".tab"}:
-        df = read_delimited("\t")
+        df = read_delimited(table_path, "\t")
     elif suffix == ".xlsx":
         df = read_excel_workbook(table_path)
     elif suffix == ".xls":
         raise ValueError("Legacy .xls files are not supported. Save the workbook as .xlsx and open it again.")
     else:
-        df = read_delimited(",")
+        df = read_delimited(table_path, ",")
     df = df.dropna(how="all").dropna(axis=1, how="all")
     return df
 

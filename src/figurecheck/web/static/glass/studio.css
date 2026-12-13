@@ -25,7 +25,7 @@
 .field-row.guided-row { position:relative; }
 .guided-row .context-help { position:absolute; left:calc(38% - 22px); top:calc(50% - 9px); }
 .guided-row > label { margin-right:20px; }
-.upload-page .startup-save-actions { flex-wrap:wrap; }
+.upload-page .startup-save-actions { flex-wrap:wrap; align-items:stretch; }
 .upload-page .startup-save-actions .button { flex:1 1 146px; white-space:normal; height:auto; }
 @media(max-width:760px){
   .upload-page .startup-save-actions .button { flex:0 0 auto; }
@@ -162,3 +162,80 @@ body[data-offline] .version-badge { white-space:nowrap; }
 .model-tools a { color:var(--accent); display:inline-block; margin:8px 0; }
 #project-figures .book-actions p { flex-basis:100%; margin:0 0 6px; line-height:1.45; }
 .control-page .fit-card,.fit-reading { overflow-wrap:anywhere; }
+
+/* Keep the empty state focused on getting measurements into the table. */
+.first-sheet, .empty-plot, [data-no-pairs] { display:none; }
+.app-shell[data-has-data="0"] :is(.control-tabs,#control-search,.plot-setup,.fit-card,.status-card,[data-part=filter]),
+.app-shell[data-has-data="0"] .figure-workspace:not(.figure-frozen) .figure-surface:has(.empty-plot) > img,
+.app-shell[data-has-data="0"] .workspace-toolbar > .workspace-add-pane,
+.app-shell .phone-nav button[hidden], .workspace-tabs .workspace-tab[hidden],
+.app-shell [data-has-fit][hidden], .app-shell .fit-diagnostics[hidden], .controls .field-row[hidden],
+.app-shell:has(.settings-page.active) :is(#control-search,.fit-card,[data-part=filter]) { display:none!important; }
+.app-shell[data-has-data="0"] .first-sheet,
+.app-shell[data-has-data="1"][data-has-points="0"] [data-no-pairs] { display:block; }
+.app-shell[data-has-data="0"] .figure-workspace:not(.figure-frozen) .empty-plot { display:grid; gap:10px; padding:18px; text-align:center; }
+.first-sheet { line-height:1.5; font-size:14px; padding:6px 0 18px; margin-bottom:18px; border-bottom:1px solid var(--line); }
+.first-sheet h2, .control-page[data-page=export] h2, .empty-plot h2 { font-size:18px; margin:0 0 10px; }
+.first-sheet p { max-width:45ch; color:var(--muted); }
+.first-sheet table { width:100%; text-align:center; margin-block:14px; border-collapse:collapse; }
+.first-sheet th, .first-sheet td { width:50%; border:1px solid var(--line); padding:5px 10px; }
+.first-sheet th { background:var(--accent-soft); color:var(--accent); }
+.startup-resources form { margin:0; }
+.startup-resources .inline-link, .first-sheet .inline-link, #series-choices .inline-link {
+    background:transparent; border:0; color:var(--accent); font:inherit; font-weight:600; padding:0; cursor:pointer;
+}
+.first-sheet .inline-link { width:100%; padding-block:6px; }
+.startup .mode-choices { margin-top:12px; }
+.startup .workspace-options summary { line-height:1.45; }
+.app-shell .setup-option { border-bottom:1px solid var(--line); min-width:0; }
+.setup-option > summary, .axis-math > summary { cursor:pointer; font-size:14px; padding:14px 0; color:var(--text); line-height:1.5; font-weight:650; }
+.setup-option > summary span { display:block; margin-left:16px; color:var(--muted); font-size:13px; font-weight:400; }
+.setup-option[open] { padding-bottom:10px; }
+.setup-option > summary:hover, .axis-math > summary { color:var(--accent); }
+.setup-option > summary:focus-visible, .axis-math > summary:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.axis-math { margin:0 0 10px; }
+.axis-math > summary { padding:6px 0; font-size:13px; font-weight:550; }
+.axis-math[open] > summary { margin-bottom:6px; }
+.axis-math[open] { padding:6px 12px; border-left:2px solid var(--accent); background:var(--panel-soft); }
+.axis-math .note,.axis-column label,[data-primary-y],#extra-series-list button { overflow-wrap:anywhere; }
+.controls #series-editor { padding-bottom:12px; margin-bottom:0; border-bottom:1px solid var(--line); }
+#series-editor .axis-column { margin-bottom:2px; }
+#series-editor #add-series { margin:10px 0 0; }
+#series-choices { padding-top:10px; }
+#series-choices .inline-link { font-size:13px; padding:6px 0; }
+.controls .data-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:16px; }
+.controls .data-actions > .button { margin:0; white-space:normal; line-height:1.35; }
+.app-shell:not(:has([data-page=fit].active)) [data-part=fit],
+.app-shell:has([name=fit_model] option[value=None]:checked) [data-part=fit] { display:none; }
+.workspace-toolbar .figure-book strong { display:block; max-width:120px; }
+@media (max-width:1100px) {
+    .workspace-toolbar .figure-book strong { max-width:88px; }
+    .workspace-toolbar:has(.workspace-tab[data-workspace-tab=results]:not([hidden])) { flex-wrap:wrap; }
+}
+@media (max-width:760px) {
+    #sheet-formula-input::placeholder { font-size:13px; }
+}
+.app-shell[data-has-data="0"] .table-toolbar [data-mark-rows] { display:none; }
+.workspace-toolbar .workspace-tabs { flex-shrink:1; }
+@media(max-width:760px) {
+    .controls .data-actions { grid-template-columns: minmax(0,1fr); }
+    .controls .data-actions > [data-help-chat] { display:none; }
+    .app-shell .control-tabs .tab-button { padding-inline:4px; flex-basis:auto; }
+    .app-shell .control-tabs { flex-wrap:nowrap; }
+    .app-shell .phone-nav button[hidden] { display:none; }
+}
+
+.graph-sources a { color:var(--accent); text-decoration:underline; }
+.graph-sources { font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+.graph-sources ul { margin:0; padding-left:18px; }
+.app-shell:has(~ .help-restore) #preview-state { right:80px; max-width:calc(100% - 96px); }
+#series-editor .axis-math summary { margin:4px 0; }
+
+.controls [data-page="stats"]:has([data-stats-tab="compare"].active) #analysis-setup,
+.controls :is([data-compare-series],[data-compare-help],[data-part=comparison])[hidden],
+body.simple-mode #analysis-setup:not(:has(#stats-series option:nth-child(2))) { display:none; }
+@media(max-width:860px) {
+    .app-shell[data-has-data="0"] .table-editor:not(.dirty) .table-save-state::before {
+        content: "Example: X = time, Y = distance.  ";
+    }
+}

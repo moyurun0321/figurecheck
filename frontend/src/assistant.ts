@@ -1,4 +1,5 @@
 import type { Answer } from './help';
+import { clipboardBlock } from './clipboard';
 import { appendIntent, appendReadings, readingLines, addFigure, newFigureIntent, typedRows, typedCell, undoProject, type UndoReceipt, type Destination } from './projectActions';
 
 export type Mode = 'local' | 'luna' | 'terra' | 'sol';
@@ -32,14 +33,26 @@ export type Reply = Answer & {
   sources?: { title: string; url: string }[];
   signIn?: boolean;
   location?:string;
+  clarify?:boolean;
+  openedGraph?:boolean;
   undoReceipt?:UndoReceipt;
   undoCells?:string;
-  graph?: { url: string; title: string; rows: number; source: string; x: string; y: string; fit: string; domain?: [number, number] };
+  showTable?:boolean;
+  graph?: { url: string; title: string; rows: number; source: string; x: string; y: string; fit: string; domain?: [number, number];
+    ys?:string[]; group?:string; kind?:string; errors?:Record<string,string>; calculation?:string; missing?:Record<string,number>; missingErrors?:Record<string,number> };
 };
 
 export type Action = 'undo' | 'redo';
 export type Intent = 'local' | 'research' | 'plot' | 'ask' | 'agent' | Action;
-export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent; tableContext?: boolean };
+export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent; tableContext?: boolean;
+  attachmentId?:string; filename?:string };
+
+// File identity, not a filename, links follow-up questions to the same upload. No file bytes in tab storage.
+const attachments = new WeakMap<File,string>();
+export function attachmentId(file: File) {
+  if (!attachments.has(file)) attachments.set(file, crypto.randomUUID());
+  return attachments.get(file)!;
+}
 export function replyText(reply: Reply): string {
   const { agent, sources } = reply;
   return [
@@ -53,22 +66,25 @@ export function replyText(reply: Reply): string {
 }
 
 export function conversationText(turns: Turn[]): string {
-  return turns.map(({ question, reply, mode }) => {
+  return turns.map(({ question, reply, mode, filename }) => {
     const author = reply.generated ? 'OpenAI (' + mode + ')' : 'FigureCheck';
-    return 'You: ' + question + '\n\n' + author + ': ' + replyText(reply);
+    return 'You: ' + question + (filename ? ' [' + filename + ']' : '') + '\n\n' + author + ': ' + replyText(reply);
   }).join('\n\n');
 }
 
 export function conversation(turns: Turn[], web: boolean, share = false) {
   return turns.filter(turn => {
-    if (web) return turn.intent === 'research' && turn.reply.sources?.length;
+    if (web) return turn.intent === 'research' && !turn.tableContext && !turn.attachmentId &&
+      !turn.reply.agent && !turn.reply.signIn && !typedRows(turn.question) && !typedCell(turn.question);
     if (share) return true;
     return !turn.tableContext && !turn.reply.agent && !turn.reply.undoReceipt &&
       !turn.reply.undoCells && !typedCell(turn.question) && !typedRows(turn.question);
   })
     .map(({question, reply, intent}) => ({
-      question, web: intent === 'research' && !!reply.sources?.length,
+      question, web: intent === 'research',
       answer: [reply.answer, reply.warning, reply.outcome,
+        web && reply.sources?.filter(s=>s.url).map((s,i)=>'['+(i+1)+'] '+s.title+' '+s.url).join('\n'),
+        share && reply.agent?.steps.find(s=>s.name==='FigureCheck calculation')?.detail,
         share && reply.applied && 'FigureCheck verified: applied.',
         share && reply.downloaded && 'FigureCheck: download started.',
         share && !reply.downloaded && reply.agent?.export && 'Offered download: '+reply.agent.export,
@@ -85,17 +101,18 @@ type Plot = {
     revision: number; stamp: string; state: string; settings: Record<string, string | boolean>;
     publication: Record<string,string>; series: string[]; columns: string[];
   }>;
+  preview?: (edits: PlotEdits, revision: number, signal: AbortSignal, expected?: string[], column?: Calculation) => Promise<string>;
   apply: (change: Action | PlotEdits, revision: number, signal: AbortSignal, exclude?: string[], expected?: string[], column?: Calculation) =>
     Promise<History & {plotted?: string[]}>;
 };
 declare global {
   interface Window {
     figurecheckPlot?: Plot;
-    figurecheckStudio?: {values:()=>URLSearchParams;selectWorkspace:(name:string)=>void};
+    figurecheckStudio?: {values:()=>URLSearchParams;selectWorkspace:(name:string)=>void;go?:(tab:string,selector:string)=>void};
     figurecheckLeaving?: ()=>void;
     figurecheckAiIdentity?: {token: () => Promise<string>; signIn: () => void};
     figurecheckCells?: {
-      preview: (changes: Record<string, string>) => CellChange[];
+      preview: (changes: Record<string, string>) => CellChange[] | Promise<CellChange[]>;
       commit: (changes: CellChange[]) => Promise<string>;
       undo: (receipt:string) => Promise<void>;
     };
@@ -106,7 +123,11 @@ export function readOnlyQuestion(question: string): boolean {
   const q = question.toLowerCase().trim().replace(/’/g, "'").replace(/\s+/g, ' ');
   if (/\b(?:read[- ]only|(?:do not|don't|never|without|no) (?:making |make |any )?(?:edit\w*|chang\w*|modif\w*|alter\w*|updat\w*|touch\w*)|leave .{0,45} unchanged)\b/.test(q)) return true;
   return /^(?:(?:please|can you|could you) )?(?:use .{1,60} to |using .{1,60}, )?(?:explain|interpret|describe|review|check|inspect|analy[sz]e|compare|summari[sz]e|evaluate|assess|why|what|which|is|are|did|does|how (?:does|do|can (?:i|this|that|it|we)|should|would|to)|(?:calculate|find|estimate) (?:the )?(?:slope|mean|median|correlation|uncertainty|standard deviation|average|error|rmse|variance|p[- ]?value|gradient|intercept))\b/.test(q)
-    && !/\b(?:and|then|also) (?:please )?(?:add|apply|plot|draw|change|set|fit|update|make|export|create|append|replace|edit|remove|exclude)\b/.test(q);
+    && !/\b(?:and|then|also) (?:please )?(?:add|apply|plot|graph|chart|draw|change|set|fit|update|make|turn|export|create|append|replace|edit|remove|exclude)\b/.test(q);
+}
+
+function interpretRequest(text:string) {
+  return /\b(?:interpret|read|understand|explain|evaluate|analy[sz]e)\s+(?:the |our |my |this |these |those |its )?(?:results?|fit|data|pattern|points|measurements|graph|plot|equation|trend|residuals?|slope|series)\b|\b(?:this|these|our|my) (?:results?|graph|fit|data|points|measurements) (?:mean|say|imply|suggest|show)\b/i.test(text);
 }
 
 export function route(question: string, local: Answer, file: File | null, prior?: Turn): Intent {
@@ -116,20 +137,35 @@ export function route(question: string, local: Answer, file: File | null, prior?
   if (!readOnlyQuestion(q) && (typedCell(q) || typedRows(q) || appendIntent(q) ||
       (file && /\b(?:transcribe|extract|import|digitize|read .+ into)\b/.test(q)))) return 'plot';
   if (!file && /^(please )?redo( (it|that|last change))?$/.test(q)) return 'redo';
-  if (!file && prior && /^(?:(?:can|could|would) you (?:do|apply) (?:this|that|it)|(?:no,? )?(?:as in|i meant?) .+|how (?:can|should) (?:this|it) be interpreted|what does (?:this|it) mean)$/.test(q)) {
+  // Simple navigation questions work locally even in an ongoing AI conversation.
+  if (!file && !local.unmatched && /^(?:what (?:is|are|do|does)|how (?:do i|to)|where (?:do i|to)|explain) /.test(q)
+      && /\b(?:combine with|tabs|autocomplete|formula suggestions|how do i start|where do i start)\b/.test(q)) return 'local';
+  const publicThread = prior?.intent === 'research' && !prior.tableContext && (!previous?.outcome || previous.clarify) && !previous?.openedGraph;
+  if (!file && prior && !publicThread && /^(?:(?:can|could|would) you (?:do|apply) (?:this|that|it)|(?:no,? )?(?:as in|i meant?) .+|how (?:can|should) (?:this|it) be interpreted|what does (?:this|it) mean)$/.test(q)) {
     return readOnlyQuestion(q) ? 'ask' : 'agent';
   }
   const tutorial = /^(how (can|do|would|should|to)|where|can i|show me how|teach me|what button|why can't i)\b/.test(q);
   const research = /\b(research|search (online|the web|the internet)|look up|cite|citations?|references|sources|published studies|papers|literature)\b/.test(q);
   const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
-  const personal = /\b(my|our|this|these|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b/.test(q);
+  const personal = /\b(my|our|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b/.test(q);
+  const publicGraph = /\b(graph|plot|chart|visuali[sz]e|trend)\b/.test(q)
+    && /\b(over (?:the )?(?:years|decades)|historical|per year|year by year|annually|annual|worldwide|since (?:19|20)\d\d|(?:19|20)\d\d\s*(?:to|through|[-–])\s*(?:19|20)\d\d)\b/.test(q)
+    && !/\b(this|these|existing|current|our|my|example|sample|simulated|theoretical)\b|=/.test(q);
+  if (!file && !tutorial && !personal && (research || publicGraph)) return 'research';
+  // Keep agency names, years and short corrections in the public thread, not the workspace.
+  if (!file && publicThread && !personal && !tutorial &&
+      !/\b(fit|equation|axis|axes|color|colour|title|legend|edit|export|undo|pdf|residuals?|column|current|this graph|points|error bars?)\b|=/.test(q) &&
+      (previous?.clarify || previous?.sources || previous?.generated)) return 'research';
   if (!file && research && !/\b(my|our|attached) (table|dataset|file|data)\b/.test(q)) return 'research';
-  if (readOnlyQuestion(q) && (personal || file || /^(use |using |do not |don't |read.only)/.test(q)) && !tutorial) return 'ask';
+  if (readOnlyQuestion(q) && (personal || file || /\b(this|these)\b|^(use |using |do not |don't |read.only)/.test(q)) && !tutorial) return 'ask';
+  if (file && !readOnlyQuestion(q) && !tutorial &&
+      (prior?.reply.clarify || /\b(?:draw|make|plot|graph|chart|visuali[sz]e|fit|vs|versus|against)\b/.test(q))) return 'plot';
   const curve = previous?.outcome?.startsWith('Theoretical curve:');
   const inChat = previous?.generated || previous?.applied || curve;
   const plotThread = inChat && (prior?.intent === 'plot' || previous?.applied || curve);
   const followUp = /^(and |but |then |that |it |what about|how about|why\b|which one|what if|can you explain|tell me more|yes\b|no\b|actually\b|instead\b)|\b(same|earlier|above|previous|those|them|that|it|you said|you mentioned)\b/.test(q);
   if (!tutorial && /^(?:i (?:want|wanted)|show|plot|draw|include|keep) (?:them )?both(?: series| lines| curves| graphs)?(?: together| though| please)?$/.test(q)) return 'plot';
+  if (interpretRequest(q)) return readOnlyQuestion(q) || tutorial ? 'ask' : 'plot';
   if (!file && !inChat && tutorial && !local.unmatched) return 'local';
   if (!tutorial && !/^(what|why|how|is|does|explain|describe|can i)\b/.test(q)
     && (/\b(theoretical|example|sample|ideal)\s+(graph|plot|curve|figure)\b/.test(q)
@@ -138,12 +174,13 @@ export function route(question: string, local: Answer, file: File | null, prior?
   const edit = /^(prepare|download|export|change|modify|adjust|make|draw|create|generate|graph|plot|fit|refit|add|set|turn|switch|move|remove|hide|include|rename|label|colou?r|swap|flip|invert|update|edit|apply|use|enable|disable|increase|decrease|put|show|try|fix|zoom|replace)\b/.test(command)
     || /\b(can|could|would) you (make|edit|change|plot|fit|draw|set|add|update|create)\b/.test(q)
     || /\b(instead|should be|want (a|the|my)|through the origin)\b/.test(q)
+    || (previous?.clarify && !!previous.outcome && !readOnlyQuestion(command))
     || (previous?.applied && /^(red|blue|green|orange|larger|smaller|darker|lighter|no,|actually|and )/.test(q));
   if (!tutorial && edit && !/^show me (why|what|how|the (science|research|evidence))\b/.test(command)) return 'plot';
   if (plotThread && !tutorial && !readOnlyQuestion(q) && !/^(why|explain|what (is|are|does)|how (does|did)|describe|tell me|analy[sz]e|interpret|calculate|find|check|is |does |did )\b/.test(q)
     && (!science || followUp || file)) return 'plot';
   if (inChat && (tutorial || followUp) && !file) {
-    if (previous?.sources && !personal && !tutorial && followUp) return 'research';
+    if (publicThread && previous?.sources && !personal && !tutorial && followUp) return 'research';
     return 'ask';
   }
   if (file || (personal && /\b(why|explain|analy[sz]e|interpret|calculate|find|what does|what is|wrong|check my)\b/.test(q))) return 'ask';
@@ -162,12 +199,11 @@ export function pastedFile(clipboard: DataTransfer): File | null {
   const file = clipboard.files?.[0] ?? Array.from(clipboard.items ?? []).find(i => i.kind === 'file')?.getAsFile();
   if (file && !file.type.startsWith('image/')) return file;
   // Excel can put a screenshot and structured cells on the clipboard together.
-  const text = (clipboard.getData('text/plain') || '').trimEnd();
-  const lines = text.split(/\r?\n/);
-  const sep = text.includes('\t') ? '\t' : ',';
-  const first = lines[0].split(sep);
-  if (lines.length > 1 && first.length > 1 && lines.every(l => l.split(sep).length === first.length)
-    && (sep === '\t' || lines.slice(1).some(l => l.split(sep).some(v => v.trim() && Number.isFinite(Number(v)))))) {
+  const text = (clipboard.getData('text/plain') || '').replace(/[\r\n]+$/, '');
+  const {rows,delimiter:sep} = clipboardBlock(text);
+  const first = rows[0];
+  if (sep && rows.length > 1 && first.length > 1 && rows.every(r => r.length === first.length)
+    && (sep === '\t' || rows.slice(1).some(row => row.some(v => v.trim() && Number.isFinite(Number(v)))))) {
     const header = first.every(v => !v.trim() || Number.isFinite(Number(v))) ?
       first.map((_, i) => 'Column ' + (i + 1)).join(sep) + '\n' : '';
     return new File([header + text], sep === '\t' ? 'Pasted cells.tsv' : 'Pasted cells.csv');
@@ -210,6 +246,8 @@ async function attachment(file: File) {
 
 export type Proposal = {
   title: string; changes: [string,string][]; applyLabel?:string; destination?:Destination;
+  preview?: string; sources?: Reply['sources'];
+  renderPreview?: (choice:string, signal:AbortSignal)=>Promise<string>;
   choice?: {label:string; options:string[]; value:string};
 };
 export type Approve = (proposal: Proposal) => Promise<boolean>;
@@ -252,6 +290,7 @@ export function needsMeasurements(text:string, intent:Intent, file:File | null) 
   if (intent === 'agent') return true;
   if (/\b(?:password|sign[- ]?in|pairing code|log[- ]?in|billing|offline mode|internet|connection|connectivity|network)\b/i.test(text)
       && !/\b(?:plot|fit|add|graph|column|analy[sz]e)\b/i.test(text)) return false;
+  if (interpretRequest(text)) return true;
   if (/^(?:how (?:do|can|would|should) i|show me how|where|which button|what is a)\b/i.test(text.trim())) return false;
   if (/\b(?:interpret(?:ation|ed)?|what (?:does|is) (?:it|this)|uncertaint(?:y|ies)|error bars?)\b/i.test(text)) return true;
   if (/\b(?:change|set|make|turn|move)\b.{0,45}\b(?:title|colou?r|legend|labels?|font|dark mode)\b/i.test(text)
@@ -263,7 +302,13 @@ export function needsMeasurements(text:string, intent:Intent, file:File | null) 
 }
 
 export function workspaceIntent(text:string, base:Intent, existing:boolean, file:File|null): Intent {
-  if (!existing || file || ['undo','redo','local','research'].includes(base)) return base;
+  if (!existing || file || ['undo','redo','local'].includes(base)) return base;
+  if (base === 'research') {
+    // The same statistic may be a general science question or a request about this plot.
+    if (/\b(?:research|search|sources?|references?|citations?|look up|literature|published|papers?)\b/i.test(text)) return base;
+    const measured = /^(?:what(?:'s| is| are)|calculate|find|estimate|compute) (?:the |its )?(?:slope|gradient|intercept|mean|median|standard deviation|correlation|r squared|r²|p[- ]?value)(?: (?:of|for|in|on) (?:x|y|this (?:fit|graph|series|line|plot|table)))?[ ?.!]*$/i;
+    return measured.test(text.trim()) || /\b(?:these|both|the two|selected|visible) (?:series|columns|groups|measurements|curves|samples|datasets)\b/i.test(text) ? 'agent' : base;
+  }
   if (needsMeasurements(text,base,file)) return 'agent';
   // Unmatched requests can still describe a goal or correct a previous proposal.
   // Do not send a table for support, tutorials or settings-only edits.
@@ -283,7 +328,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   const plot = window.figurecheckPlot;
   const web = intent === 'research';
   const appending = !!(sid && plot && file && !readOnlyQuestion(question) && intent==='plot' && appendIntent(question));
-  const current = sid && !web && !(file && isTable(file)) ? sid : undefined;
+  const current = sid && !web && !file ? sid : undefined;
   // An attachment is its own source. Never bundle another table or its private history.
   if (file || web || !current) share = false;
   const previous = turns.at(-1)?.reply;
@@ -292,7 +337,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     if(!await approve?.({title:'Undo this spreadsheet edit?',changes:[['Last change',previous.answer]]})) return declined;
     if(signal.aborted)return declined;
     await window.figurecheckCells.undo(previous.undoCells);
-    return {answer:'Restored the previous cell values.',applied:true};
+    return {answer:'Restored the previous cell values.',applied:true,showTable:true};
   }
   const rows = !file && !readOnlyQuestion(question) && typedRows(question);
   const cell = !file && !readOnlyQuestion(question) && typedCell(question);
@@ -300,7 +345,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     const localState=await plot.prepare(false);
     if (rows) return appendReadings({...rows,source:'typed'}, localState.stamp, signal, approve);
     if(cell && window.figurecheckCells) {
-      const edits=window.figurecheckCells.preview(cell);
+      const edits=await window.figurecheckCells.preview(cell);
+      if(signal.aborted || plot.stamp()!==localState.stamp)return stale;
       if(!await approve?.({title:'Edit the current table?', changes:edits.map(c=>[c.address,(c.before||'Empty')+' → '+c.after])}))return declined;
       if(signal.aborted || plot.stamp()!==localState.stamp)return stale;
       const undoCells = await window.figurecheckCells.commit(edits);
@@ -313,7 +359,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (intent === 'agent' && (!share || !current || !plot)) {
     return {answer: 'Use current table: open a graph and choose Share current table to analyze it.'};
   }
-  const prepared = (current || appending) && plot ? await plot.prepare(share) : undefined;
+  const prepared = sid && plot && (current || appending || !!file) ? await plot.prepare(share) : undefined;
+  const initialStamp = web ? plot?.stamp() : undefined;
   if (intent === 'undo' || intent === 'redo') {
     if (!plot || !prepared || !plot.history()[intent]) return { answer: 'No graph changes to ' + intent + '.' };
     const column = intent === 'undo' ? plot.history().undoColumn : plot.history().redoColumn;
@@ -338,13 +385,15 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (token) headers.Authorization = 'Bearer ' + token;
   const response = await fetch(connection ? '/offline/ai' : '/help/ask', {
     method: 'POST', headers, signal,
-    body: JSON.stringify({ mode, question, intent, preset, history: conversation(turns, web, share),
+    body: JSON.stringify({ mode, question, intent, preset,
+      history: file ? conversation(turns.filter(t => t.attachmentId === attachmentId(file)), false, true)
+        : conversation(turns, web, share),
       ...(connection && {connection, online:true}),
       ...(share && current && {consent:true}),
       ...(appending && {destination:'append'}),
       ...(!web && {
         lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
-        settings: prepared && JSON.stringify(prepared.settings), state: share ? prepared?.state : undefined,
+        settings: current && prepared ? JSON.stringify(prepared.settings) : undefined, state: share ? prepared?.state : undefined,
         startup: startup ? JSON.stringify(Object.fromEntries(['workspace_mode','language','theme'].map(k=>[k,startup.get(k)]))) : undefined,
       }) }),
   });
@@ -354,12 +403,16 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     return {answer:"This connection expired. Reconnect to use AI, or continue with built-in help."};
   }
   if (response.status === 429) return { ...local, warning: 'Request limit reached. No changes made.' };
-  if (response.status >= 500) return {...local, warning:'Online AI is unavailable. Showing built-in help. Nothing changed.'};
+  if (response.status >= 500) return web || file ?
+    {answer: web ? 'I couldn’t retrieve a cited source. Try again or attach the original table.' :
+      'I couldn’t read your attachment online. Retry or open the data file directly.',warning:'No changes made.'} :
+    {...local, warning:'Online AI is unavailable. Showing built-in help. Nothing changed.'};
   const data = await response.json();
   if (!response.ok || typeof data.answer !== 'string') {
-    return { answer: data.error || 'Could not get a response. Please try again. No changes were made.' };
+    return { answer: data.error || 'Could not get a response. Please try again. No changes were made.', clarify: !!file };
   }
-  const reply: Reply = { answer: data.answer, generated: data.mode !== 'local', warning: data.warning, sources: data.sources };
+  const reply: Reply = { answer: data.answer, generated: data.mode !== 'local', warning: data.warning, sources: data.sources,
+    ...(data.clarify && {clarify:true}) };
   if (data.mode === 'sol' || data.mode === 'local') reply.usedModel = data.mode;
   if (appending && prepared && plot) {
     if(!data.readings)return {answer:'I could not read a complete table. Please check the headings and values.'};
@@ -402,6 +455,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     }
     if (column || (report.edits && Object.keys(report.edits).length)) {
       const proposal = previewEdits(report.edits ?? {},column);
+      if (plot.preview) proposal.renderPreview = (_, abort) =>
+        plot.preview!(report.edits ?? {}, prepared.revision, abort, report.plotted, column);
       if (report.export) proposal.changes.push(['Download option',report.export+' after applying']);
       if (!await approve?.(proposal)) return declined;
       if (signal.aborted || prepared.stamp !== plot.stamp()) return stale;
@@ -437,7 +492,9 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     if (prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Ask for the edit again.'};
     try {
       if (newFigureIntent(question)) return await proposeFigure(data.edits);
-      if (!await approve?.(previewEdits(data.edits))) return declined;
+      const proposal = previewEdits(data.edits);
+      if (plot.preview) proposal.renderPreview = (_, abort) => plot.preview!(data.edits, prepared.revision, abort);
+      if (!await approve?.(proposal)) return declined;
       if (signal.aborted || prepared.stamp !== plot.stamp()) return stale;
       await plot.apply(data.edits, prepared.revision, signal);
       reply.applied = true;
@@ -445,22 +502,33 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     } catch (error) {
       reply.warning = 'No changes applied. ' + (error instanceof Error ? error.message : 'Please try again.');
     }
-  } else if ((intent === 'plot' || intent === 'agent') &&
-      !readOnlyQuestion(question) &&
+  } else if ((intent === 'plot' || intent === 'agent' || web) && !readOnlyQuestion(question) &&
       ((!current && intent === 'plot') || data.graph?.source === 'Theoretical curve' ||
-       (!!upload && ['Image transcription','Chart estimate'].includes(data.graph?.source))) &&
+       (web && ['Web research','Published table'].includes(data.graph?.source) && data.readings && data.sources?.length)) &&
       /^\/(?:app)?\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
     if (prepared && plot && prepared.stamp !== plot.stamp()) {
       return {answer: 'The workspace changed. Ask for the graph again.'};
     }
-    if (!signal.aborted && (!plot || await plot.prepare(false))) {
-      const { source, title, rows, domain } = data.graph;
-      if (!await approve?.({title:'Open a new project?',changes:[['Source',source],['Graph',title],['Rows',String(rows)],
-        ['Axes',String(data.graph.x || 'x')+' / '+String(data.graph.y || 'y')],
-        ...(data.readings ? readingLines(data.readings) : [])]})) return declined;
-      if (signal.aborted || (prepared && prepared.stamp !== plot?.stamp())) return stale;
-      reply.graph = data.graph;
-      reply.outcome = source + ': ' + title + (domain ? ' (x = ' + domain.join(' to ') + ')' : '') + ', ' + rows + ' rows.';
+    if (!signal.aborted && (!plot || prepared || await plot.prepare(false))) {
+      const graph = data.graph as NonNullable<Reply['graph']>;
+      const { source, title, rows, domain, x, y, ys, errors, missing } = graph;
+      const changes:[string,string][] = [['Source',source],['Graph',title],['Rows',String(rows)],
+        ['Horizontal (X)', x || 'x'], ['Vertical (Y)', ys?.join(', ') || y || 'y']];
+      if (graph.calculation) changes.push(['Calculation', graph.calculation]);
+      if (graph.group) changes.push(['Group by', graph.group]);
+      for (const [col,err] of Object.entries(errors || {})) changes.push([col + ' error',err]);
+      if (graph.fit && graph.fit !== 'None') changes.push(['Fit',graph.fit]);
+      for (const [col,count] of Object.entries(missing || {})) changes.push([col,count + ' incomplete rows not drawn']);
+      for (const [col,count] of Object.entries(graph.missingErrors || {})) changes.push([col,count + ' missing error sizes; points kept']);
+      if (web && source === 'Web research') changes.push(['Check','AI-transcribed values. Verify against the source before using.']);
+      if (data.readings) changes.push(...readingLines(data.readings));
+      if (!await approve?.({title:'Open a new editable graph?',changes, sources:data.sources,
+        preview:graph.url.replace(/^\/(app)?\?/, '/plot?')})) return declined;
+      if (signal.aborted || (plot && (prepared?.stamp ?? initialStamp) !== plot.stamp())) return stale;
+      reply.graph = graph;
+      reply.openedGraph = true;
+      reply.outcome = (web ? 'Opened editable graph: ' : '') + source + ': ' + title +
+        (domain ? ' (x = ' + domain.join(' to ') + ')' : '') + ', ' + rows + ' rows. X: ' + x + '. Y: ' + (ys?.join(', ') || y) + '.';
     }
   }
   return reply;

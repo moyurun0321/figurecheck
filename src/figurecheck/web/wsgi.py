@@ -30,14 +30,14 @@ from figurecheck.web.app import (
     _plot_rows,
     _preview_spec,
     _draw_preview,
+    _write_graph,
     _refresh_figure,
     _read_table_bytes,
-    _remove_outlier_rows,
+    _change_outliers,
     _render_app_page,
     _render_upload_page,
     _restore_response,
     _project_snapshot,
-    _restore_outlier_rows,
     _save_sheet,
     _settings_from_query,
     _spec_from_query,
@@ -46,7 +46,7 @@ from figurecheck.web.app import (
     _windows_download_url,
     blank_data_table,
 )
-from figurecheck.web import ai_access, home, releases, transparency, feedback, workflow, figures
+from figurecheck.web import ai_access, home, releases, transparency, feedback, workflow, figures, sheet
 from figurecheck.web.lessons import MEDIA_PATH, media_response
 from figurecheck.web.labs import LABS, PRACTICE, calculate_lab, lab_csv
 from figurecheck.web.science_guides import (
@@ -324,7 +324,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
         try:
             if path == "/download":
-                fig.savefig(buffer, **save_options)
+                _write_graph(fig, buffer, save_options)
             else:
                 _draw_preview(fig, buffer)
         finally:
@@ -453,6 +453,8 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
             return _redirect(start_response, _table_error_location(query, exc))
         return _redirect(start_response, location)
 
+    if path == "/table/window":
+        return _response(start_response, sheet.window(body, SESSIONS), "application/json; charset=utf-8")
     if path == "/table/autosave":
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
         payload = _save_sheet(query)
@@ -488,9 +490,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
             if action == "remove_all"
             else query.get("selected_outlier_rows", [])
         )
-        workflow.editable(query)
-        _remove_outlier_rows(session, rows)
-        return _redirect(start_response, _outlier_action_location(query))
+        return _redirect(start_response, _change_outliers(session, query, rows))
 
     if path == "/restore-outliers":
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
@@ -499,9 +499,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
             raise ValueError("The data session has expired. Open the data file again.")
         action = _first(query, "outlier_action", "restore_selected")
         rows = None if action == "restore_all" else set(query.get("restore_outlier_rows", []))
-        workflow.editable(query)
-        _restore_outlier_rows(session, rows)
-        return _redirect(start_response, _outlier_action_location(query))
+        return _redirect(start_response, _change_outliers(session, query, rows, restoring=True))
 
     return _response(
         start_response,
@@ -549,7 +547,7 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
                 "text/plain; charset=utf-8",
                 status=HTTPStatus.BAD_REQUEST,
             )
-        if method == "POST" and path in {"/project/restore", "/project/import", "/project/snapshot", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
+        if method == "POST" and path in {"/project/restore", "/project/import", "/project/snapshot", "/table/window", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
             payload = json.dumps({"error": _friendly_error(exc)}).encode("utf-8")
             return _response(
                 start_response,

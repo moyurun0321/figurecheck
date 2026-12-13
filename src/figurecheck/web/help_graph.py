@@ -131,7 +131,7 @@ def attachment(data: dict, sessions: dict, read_table) -> tuple[pd.DataFrame | N
 
 def describe(frame: pd.DataFrame) -> str:
     # Send all values or none. Bound the request by size, not an arbitrary row sample.
-    message = "This full table is too large to send. Use a smaller table or uncheck Use current table."
+    message = "This full table is too large to send. Use a smaller table or turn off Share current table."
     if frame.size > 200_000:
         raise AttachmentError(message)
     table = frame.to_csv(index=False, lineterminator="\n")

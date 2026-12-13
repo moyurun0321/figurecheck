@@ -49,7 +49,8 @@ For example, ask "Compare the fits for Run B and use the one that predicts
 held-out points best." A task can use up to three requests, including retries.
 
 Review each proposal. Check readings against the original, especially
-approximate graph coordinates. Choose Apply or Cancel. Undo is available for
+approximate graph coordinates. Apply opens an editable graph; Revise keeps the
+attachment so you can describe a correction. Cancel makes no change. Undo is available for
 the latest applied change while it is safe to restore. Offline calculations,
 plots and local help remain available if the network or service is unavailable.
 

@@ -12,6 +12,9 @@ import { GlassSelect } from '../vendor/liquid-glass/glass-select';
 import { GlassInput } from '../vendor/liquid-glass/glass-input';
 import { Checkbox } from '../vendor/liquid-glass/controls/Checkbox';
 import { installHelpChat } from './HelpChat';
+import { installSheetMenu } from './sheetMenu';
+import { installFormulaEditor } from './formulaEditor';
+import { clipboardBlock } from './clipboard';
 
 type Layer = { host: HTMLElement; kind: 'button' | 'field' | 'thumb'; input?: HTMLInputElement };
 type Entry = { id: number; host: HTMLElement; node: React.ReactNode };
@@ -109,7 +112,7 @@ function NativeText({ input }: { input: HTMLInputElement }) {
 }
 
 const icons: Record<string, LucideIcon> = {
-  arrow: ArrowRight, open: ArrowUpRight, menu: Menu, upload: Upload, play: CirclePlay, close: X,
+  previous: ArrowLeft, arrow: ArrowRight, open: ArrowUpRight, menu: Menu, upload: Upload, play: CirclePlay, close: X,
   'saves-button': Files, 'startup-saves-button': FolderOpen, 'settings-button': Settings,
   'settings-back': ArrowLeft, 'workspace-add-pane': Columns2, 'close-saves-button': X,
   'workspace-pane-dialog-close': X, tutorials: CircleHelp, download: Download,
@@ -332,6 +335,9 @@ document.documentElement.dataset.glassRuntime = 'official';
 document.documentElement.dataset.glassRenderer = getGlassEngine() ? 'webgl2' : 'fallback';
 discover();
 installHelpChat();
+window.figurecheckClipboard = clipboardBlock;
+installFormulaEditor();
+installSheetMenu();
 document.addEventListener('input', event => {
   if (!(event.target instanceof HTMLInputElement) || !event.target.hasAttribute('data-range-bound')) return;
   event.target.closest('.axis-range')?.querySelectorAll<HTMLInputElement>('input[type="range"]')

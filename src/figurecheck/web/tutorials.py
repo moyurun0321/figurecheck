@@ -65,12 +65,19 @@ TUTORIALS = (
           <h2>The basic workflow</h2>
           <div class="tutorial-steps">
             <div class="tutorial-step"><span class="tutorial-step-number">1</span><strong>Open or enter data</strong>Import CSV, TSV, or XLSX data, or start with the built-in blank spreadsheet.</div>
-            <div class="tutorial-step"><span class="tutorial-step-number">2</span><strong>Choose X and Y</strong>Select the columns that belong on each axis. The figure updates as graph controls change.</div>
-            <div class="tutorial-step"><span class="tutorial-step-number">3</span><strong>Refine the graph</strong>Set the graph type, title, labels, colors, axis scales, and final image dimensions.</div>
-            <div class="tutorial-step"><span class="tutorial-step-number">4</span><strong>Inspect the result</strong>Add a fit, check residuals and statistics, and review any suggested quality issues.</div>
-            <div class="tutorial-step"><span class="tutorial-step-number">5</span><strong>Check unusual points</strong>Highlight possible outliers and decide whether they should remain in the working data.</div>
-            <div class="tutorial-step"><span class="tutorial-step-number">6</span><strong>Export</strong>Download the figure, reproducible Python code, or statistical results.</div>
+            <div class="tutorial-step"><span class="tutorial-step-number">2</span><strong>Choose what to plot</strong>In Setup choose what goes across (X) and what goes up (Y). For example, put time on X and distance on Y.</div>
+            <div class="tutorial-step"><span class="tutorial-step-number">3</span><strong>Style</strong>Give your graph a title. Put a unit on each axis, like Time (s).</div>
+            <div class="tutorial-step"><span class="tutorial-step-number">4</span><strong>Fit, if useful</strong>A fit is a line or curve describing a pattern. A straight line makes sense when Y changes at about the same rate throughout.</div>
+            <div class="tutorial-step"><span class="tutorial-step-number">5</span><strong>Stats</strong>Check the spread and look for unusual points. A flagged point is worth investigating, not necessarily wrong.</div>
+            <div class="tutorial-step"><span class="tutorial-step-number">6</span><strong>Export</strong>Open Check before exporting and pick a file type. Use Saves for an editable copy.</div>
           </div>
+          <p><strong>Data table</strong> shows the measurements. <strong>Figure</strong> shows the graph. On a phone, open <strong>Tools</strong> for the settings. Use <strong>Split view</strong> on a larger screen to keep two views visible.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Start with FigureCheck AI</h2>
+          <p>If online AI is available, sign in and attach a table. Try “Plot distance against time, showing both trials separately.” Check the axes, units and preview before choosing Apply. You get an editable project, not a screenshot.</p>
+          <p>In the same chat, ask “What does the slope mean?” for an explanation, or “Add a straight line to Trial 1” for a change you can review. The measurements stay in Data table. You can still use Setup, Fit or Stats yourself.</p>
+          <p>Sending an attachment shares it with OpenAI. Sharing the current table needs confirmation. Check any transcription against the original. You can also open the file directly without using AI.</p>
         </section>
         <section class="tutorial-section">
           <h2>Simple mode and Pro mode</h2>
@@ -95,7 +102,7 @@ TUTORIALS = (
         content="""
         <section class="tutorial-section">
           <h2>Open a file or begin from scratch</h2>
-          <p>FigureCheck accepts CSV, TSV, TAB, and XLSX files. The first row should contain column names, and each later row should represent one observation.</p>
+          <p>FigureCheck accepts CSV, TSV, TAB, and XLSX files. Use a name and unit above each column, then one row per observation. A completely numeric first row is treated as data. If your headings are years, add a word, for example “Trial 2024”.</p>
           <p>Without a file, choose <strong>Start with blank table</strong>. Paste blocks copied from Excel or Google Sheets, then add rows or columns as needed. FigureCheck saves table edits in the background and refreshes the graph when you return to Figure.</p>
         </section>
         <section class="tutorial-section">
@@ -103,9 +110,10 @@ TUTORIALS = (
           <p>In the spreadsheet, click a column letter to select it. Select X and one or more Y columns, then choose <strong>Make chart</strong>. The first selected column becomes X and the remaining columns become plotted Y series.</p>
           <p>Use <strong>Shift</strong> for a continuous group of columns or <strong>Ctrl</strong>/<strong>Command</strong> to select columns individually. The same toolbar can assign uncertainty or split the points using a categorical column.</p>
           <h3>X and Y columns</h3>
-          <p>X is normally the independent variable and Y is the measured response. Changing the Y column also updates the suggested Y-axis label.</p>
-          <h3>Multiple measurements</h3>
-          <p>Add more Y columns when several measurements share an X scale. When later Y columns use a different X column, assign that X column to the corresponding section of the table.</p>
+          <p>Choose a column for X in Setup, then choose a column for Y. The Y column makes your first series (one set of points). Choose <strong>Add another Y column</strong> for a second set on the same graph. Use the same units. To show measurement uncertainty, choose <strong>Error bars</strong> and match each series to its own column of error sizes.</p>
+          <h3>Calculate a value without rewriting the table</h3>
+          <p>In Pro, open <strong>Calculate Y from columns</strong>. To plot average speed, choose Distance (m) as Y, Divide as the calculation, and elapsed Time (s) as the second column. For a row with 12 m and 4 s the result is 3 m/s. A zero time cannot be used as a divisor. Update the axis unit in Style.</p>
+          <p>The calculation applies to each Y column. A function runs after the calculation. Error bar sizes are not converted automatically. Use a <a href="/tutorial/spreadsheet-formulas">formula in a new column</a> if only one series should change.</p>
           <h3>Split and merge groups</h3>
           <p>Choose a categorical column to separate one measurement into series such as Control and Treatment. Related category values can be merged under a clearer group name.</p>
         </section>
@@ -128,7 +136,7 @@ TUTORIALS = (
         <section class="tutorial-section">
           <h2>Select cells and ranges</h2>
           <ul>
-            <li>Click a cell to select it. Its reference, such as A1, appears beside the formula bar.</li>
+            <li>Click a cell. Its address, such as A1, appears beside the formula bar. Enter a cell or range there, for example B4 or A1:C5, to jump to it.</li>
             <li>Hold <strong>Shift</strong> and click another cell, or drag across cells, to select a rectangular range.</li>
             <li>Click a row number to select that visible row.</li>
           </ul>
@@ -143,11 +151,16 @@ TUTORIALS = (
             <li>Use <strong>Ctrl+C</strong> on Windows or <strong>Command+C</strong> on macOS.</li>
             <li>Select the destination cell and paste normally.</li>
           </ol>
-          <p>Copied blocks use tab-separated rows, so they can move between FigureCheck, Excel, and Google Sheets. Pasting one value into a selected range fills every cell in that range.</p>
+          <p>Within this table, copying a formula adjusts its references. Use <strong>Ctrl+Shift+V</strong> for values only. Cut and paste moves the original cells when the whole table is loaded. Other apps receive the displayed values as tab-separated text. Paste one value into a selected range to fill every cell. Use Undo to reverse a paste.</p>
+        </section>
+        <section class="tutorial-section">
+          <h2>Find a reading or rearrange rows</h2>
+          <p>Right-click a cell, row number or column letter, or open <strong>Sheet actions</strong> (three dots). Use <strong>Find in table</strong> to search values and formulas across all rows. Ctrl+F opens it from a cell. In long files, enter B301 in the address box to go directly to that cell.</p>
+          <p>For example, sort by time to read measurements in order. The entire row moves together, including its labels and uncertainties. Sorting changes row positions, so check formulas that use a fixed row. <strong>Clear contents</strong> leaves the space in place. <strong>Delete row</strong> closes the gap for all graphs using this table. Save a copy before restructuring a project.</p>
         </section>
         <section class="tutorial-section">
           <h2>Drag to fill values or formulas</h2>
-          <p>Select a cell or range, then drag the small blue handle at its lower-right corner. FigureCheck repeats the selected pattern through the highlighted destination.</p>
+          <p>To fill adjacent cells, drag the small blue handle in the lower-right corner. One number repeats. Two numbers, such as 5 and 10, extend to 15, 20 and so on. Double-click the handle beside a populated column to fill empty cells down. Ctrl+D copies down from the top row; Ctrl+R fills from the left. Select a block, type a formula and press Ctrl+Enter to fill the block.</p>
           <p>Relative formula references move with the copied formula. For example, dragging <strong>=A1*2</strong> down one row produces <strong>=A2*2</strong>. Review the filled cells before interpreting the graph.</p>
         </section>
         <section class="tutorial-section">
@@ -170,12 +183,12 @@ TUTORIALS = (
         <section class="tutorial-section">
           <h2>Enter a formula</h2>
           <ol>
-            <li>Select a spreadsheet cell.</li>
-            <li>Type a formula beginning with <strong>=</strong> in the cell or formula bar.</li>
-            <li>Pause briefly while FigureCheck saves and calculates the table in the background.</li>
-            <li>Open <strong>Figure</strong> when you are ready to refresh the graph. Selecting the cell again reveals its formula in the formula bar.</li>
+            <li>Choose a blank cell outside the values you want to average.</li>
+            <li>Type <strong>=AV</strong> in the cell or formula bar. Use the arrow keys and Tab, or tap <strong>AVERAGE</strong>. Choose <strong>fx</strong> to browse all available functions.</li>
+            <li>Drag over the values, or type a range like B1:B8. Close the parenthesis and press Enter. The cell displays the result. Incomplete formulas wait while you type.</li>
+            <li>To edit the formula, select the cell again and use the formula bar or press F2. Press Escape to dismiss suggestions, then Escape again to cancel the edit.</li>
           </ol>
-          <p class="tutorial-note">Cell references use column letters and row numbers. For example, A1 is the first visible cell and C4 is the third column on row four.</p>
+          <p class="tutorial-note">Cell references use column letters and row numbers. For example, A1 is the first data cell and C4 is the third column on row four.</p>
         </section>
         <section class="tutorial-section">
           <h2>Common examples</h2>
@@ -187,6 +200,21 @@ TUTORIALS = (
             <li><strong>=COUNT(A1:A10)</strong> counts numeric cells and ignores blanks or text.</li>
             <li><strong>=ABS(A1)</strong>, <strong>=SQRT(A1)</strong>, <strong>=POWER(A1, 2)</strong>, and <strong>=ROUND(A1, 2)</strong> perform common calculations.</li>
           </ul>
+        </section>
+        <section class="tutorial-section">
+          <h2>Formulas for lab data</h2>
+          <p>With time in A and three distance measurements in B, C and D, put <strong>=AVERAGE(B1:D1)</strong> in E1. Fill down and plot E against A, with A on the horizontal axis. Blanks are skipped, but a measured zero counts.</p>
+          <ul>
+            <li><strong>=STDEV.S(B1:D1)</strong> estimates the spread of the three trials, not the uncertainty of the mean.</li>
+            <li><strong>=IF(A1=0,"",E1/A1)</strong> leaves a blank instead of dividing by zero.</li>
+            <li><strong>=SLOPE(E1:E8,A1:A8)</strong> finds the slope of a straight-line fit. Put Y first, then X.</li>
+            <li><strong>=COUNTIF(A1:A8,"&gt;0")</strong> counts positive times.</li>
+            <li><strong>=XLOOKUP(2,A1:A8,E1:E8,"Not found")</strong> gives the first mean distance at exactly 2 seconds.</li>
+          </ul>
+          <p>To keep a calibration factor fixed, use <strong>=B1*$H$1</strong>. When filled down, B1 becomes B2 but $H$1 stays fixed. Press F4 while editing a reference to cycle between fixed and moving rows or columns.</p>
+          <p>For a long file, <strong>=SUM(A:A)</strong> includes the entire stored column, even beyond the 250 rows shown at a time. Enter it in a different column. For a quick sum of adjacent numbers, choose an empty cell below them and press Alt+=. Check the suggested range before pressing Enter.</p>
+          <p>To compare two independent groups in B and C, <strong>=T.TEST(B1:B8,C1:C8,2,3)</strong> returns a two-sided Welch test p-value. The final 3 allows unequal variances. Use 1 instead only when each row deliberately matches two measurements, such as the same participant before and after. A small p-value does not tell you the size of a difference. For that, compare the means and look at the graph.</p>
+          <p>FigureCheck supports a subset of Excel syntax. The <strong>fx</strong> list shows the available functions and their arguments. XLSX imports read stored cell values, not macros or links to external workbooks.</p>
         </section>
         <section class="tutorial-section">
           <h2>Formula safety and errors</h2>
@@ -636,7 +664,7 @@ TUTORIALS = (
         <section class="tutorial-section">
           <h2>Compare two figures without losing either</h2>
           <ol>
-            <li>Open <strong>Figures</strong> above the graph. On a phone, tap the three dots in Figure and choose <strong>Project figures</strong>.</li>
+            <li>Choose the figure name above the graph. On a phone, tap the three dots in Figure and choose <strong>Project figures</strong>.</li>
             <li>Rename the first view, for example “Raw data.” Choose <strong>Duplicate current</strong>, call the copy “Linear fit,” then change the fit on that copy.</li>
             <li>Choose <strong>Compare</strong> on Raw data to see the two views together. Each remembers its own axes, ranges, fit and exclusions. Changes to their shared data affect both.</li>
           </ol>
@@ -1595,7 +1623,7 @@ _TUTORIAL_FOCUS_STEPS = {
     ),
     "csv-to-scatter-plot": TutorialTourStep(
         "Confirm the plotted columns",
-        "Use the column letters or Data controls to assign X and Y before styling the graph.",
+        "Use the column letters or Setup to assign X and Y before styling the graph.",
         ".table-wrap",
         workspace_tab="data",
     ),

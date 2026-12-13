@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, copyFileSync } from 'node:fs';
+import { mkdirSync, copyFileSync, appendFileSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 
@@ -13,6 +13,8 @@ await build({
   jsx: 'automatic', legalComments: 'linked',
   define: { 'process.env.NODE_ENV': '"production"' },
 });
+appendFileSync(resolve(output, 'glass.js.LEGAL.txt'),
+  '\nPapa Parse\n' + readFileSync(resolve(dirname(require.resolve('papaparse')), 'LICENSE'), 'utf8').replaceAll('\r\n','\n'));
 const cli = resolve(dirname(require.resolve('@tailwindcss/cli/package.json')), 'dist/index.mjs');
 const css = spawnSync(process.execPath, [cli, '-i', 'src/glass.css', '-o', resolve(output, 'glass.css'), '--minify'], { stdio: 'inherit' });
 if (css.status !== 0) process.exit(css.status || 1);

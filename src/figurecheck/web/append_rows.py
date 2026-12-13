@@ -3,14 +3,11 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
-from threading import Lock
 from uuid import uuid4
 
 import numpy as np
 
-from figurecheck.web import figures, image_table, workflow
-
-_lock = Lock()
+from figurecheck.web import figures, image_table, sheet, workflow
 
 
 def _start(session):
@@ -86,31 +83,9 @@ def _extend(source, removed, start, end, readings, mapping):
     return result
 
 
-def _refresh_formulas(result, formulas):
-    """Recalculate references to newly occupied blanks, but never treat imported text as a formula."""
-    from figurecheck.core.formulas import evaluate_spreadsheet_formulas
-    from figurecheck.web.app import TABLE_PREVIEW_ROWS
-    visible = result.iloc[:TABLE_PREVIEW_ROWS].astype(object)
-    by_row = {str(key): i for i, key in enumerate(visible.index)}
-    known = {(by_row[key], visible.columns.get_loc(col)): value for (key, col), value in formulas.items()
-             if key in by_row and col in visible}
-    if not known:
-        return
-    for position, value in known.items():
-        visible.iat[position] = value
-    calculated = evaluate_spreadsheet_formulas(visible, approved=known)
-    for row, col in known:
-        value = calculated.values.iat[row, col]
-        column = result.columns[col]
-        if result[column].dtype.kind in "iu" and not float(value).is_integer():
-            # A column can also hold long integer IDs; converting the entire column to float can round them.
-            result[column] = result[column].astype(object)
-        result.iat[row, col] = value
-
-
 def request(session, query, payload):
     workflow.editable(query)
-    with _lock:
+    with sheet.WRITE_LOCK:
         action = payload.get("action")
         if action == "plan-rows":
             from figurecheck.web.app import _spreadsheet_column_name
@@ -141,8 +116,8 @@ def request(session, query, payload):
         if action != "append-rows" or payload.get("stamp") != signature:
             raise ValueError("The table or destination changed. Review the measurements again.")
         result = _extend(source, session.get("removed_outliers"), start, end, data, mapping)
-        if session.get("table_formulas") and start < len(source):
-            _refresh_formulas(result, session["table_formulas"])
+        if session.get("table_formulas"):
+            sheet.recalculate(result, session["table_formulas"])
         if session["df"] is not source:
             raise ValueError("The spreadsheet changed. Nothing was appended.")
         label = "Approximate graph coordinates" if data["source"] == "chart" else "Reviewed readings"

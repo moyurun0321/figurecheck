@@ -91,3 +91,17 @@ def test_fill_trailing_blanks_recalculates_only_approved_formulas_and_preserves_
     send(session, "undo-rows", receipt=result["receipt"])
     assert session["df"].Average.iloc[0] == 3.5
     assert session["table_formulas"] == {("0","Average"):"=AVERAGE(B1:B4)"}
+
+
+def test_append_extends_whole_column_formulas_even_past_the_old_last_row():
+    df = pd.DataFrame({"X": range(300), "Y": [1.]*300, "Total": [np.nan]*300})
+    df.at[0, "Total"] = 300.
+    df.at[287, "Total"] = 300.
+    session = {"df": df, "table_formulas": {("0", "Total"): "=SUM(B:B)", ("287", "Total"): "=COUNT(B:B)"}}
+    payload = block(session)
+    preview = send(session, "preview-rows", **payload)
+    receipt = send(session, "append-rows", **payload, stamp=preview["stamp"])
+    assert session["df"].loc[0, "Total"] == 386.5
+    assert session["df"].loc[287, "Total"] == 302
+    send(session, "undo-rows", receipt=receipt["receipt"])
+    pd.testing.assert_frame_equal(session["df"], df)

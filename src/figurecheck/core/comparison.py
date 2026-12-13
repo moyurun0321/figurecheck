@@ -89,7 +89,7 @@ def propagate_measurements(x, y, ux, uy, draws=1000, seed=1741):
     import numpy as np
 
     if ux is None and uy is None:
-        raise ValueError("Select an X or Y uncertainty column in Data.")
+        raise ValueError("Choose an X or Y uncertainty column in Setup > Error bars.")
     if len(x) < 3 or np.ptp(x) <= 0:
         raise ValueError("Select at least three rows with different X values.")
     if len(x) * draws > 12000000:

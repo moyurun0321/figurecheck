@@ -25,7 +25,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.core import series_fits
-from figurecheck.web import ai_access, help_chat, help_graph
+from figurecheck.web import ai_access, help_chat, help_graph, research_data, sheet as grid
 from figurecheck.web.agent import PUBLICATION_SETTINGS
 from figurecheck.web import releases, home, transparency, inspect_plot, feedback, research, workflow, figures
 from figurecheck.web.calculated import derive
@@ -45,11 +45,13 @@ from figurecheck.core.data import (
     guess_label,
     normalize_edited_table,
     numeric_columns,
+    read_delimited,
     read_excel_workbook,
     y_series_columns,
 )
 from figurecheck.core.fitting import fit_series
 from figurecheck.core.formulas import SpreadsheetFormulaError, evaluate_spreadsheet_formulas
+from figurecheck.core.sheet_functions import FUNCTIONS
 from figurecheck.core.inference import infer_figure_spec
 from figurecheck.core.models import FIT_MODELS, FigureSpec
 from figurecheck.core.overfitting import assess_fit_overfitting
@@ -110,8 +112,8 @@ LEGEND_LOCATIONS = (
     "lower center",
 )
 DEFAULT_MAX_UPLOAD_MB = 25
-TABLE_PREVIEW_ROWS = 250
-TABLE_GROWTH_CELLS = 12000
+TABLE_PREVIEW_ROWS = grid.PAGE
+TABLE_GROWTH_CELLS = grid.MAX_CELLS
 
 
 def _max_upload_bytes() -> int:
@@ -178,16 +180,8 @@ def _read_table_bytes(filename: str, payload: bytes) -> pd.DataFrame:
         df = read_excel_workbook(BytesIO(payload))
     elif suffix == ".xls":
         raise ValueError("Legacy .xls files are not supported. Save the workbook as .xlsx and upload it again.")
-    elif suffix in {".tsv", ".tab"}:
-        try:
-            df = pd.read_csv(BytesIO(payload), sep="\t", encoding="utf-8-sig")
-        except UnicodeDecodeError:
-            df = pd.read_csv(BytesIO(payload), sep="\t", encoding="cp932")
-    elif suffix == ".csv":
-        try:
-            df = pd.read_csv(BytesIO(payload), encoding="utf-8-sig")
-        except UnicodeDecodeError:
-            df = pd.read_csv(BytesIO(payload), encoding="cp932")
+    elif suffix in {".tsv", ".tab", ".csv"}:
+        df = read_delimited(BytesIO(payload), "," if suffix == ".csv" else "\t")
     else:
         raise ValueError("Choose a CSV, TSV, TAB, or XLSX data file.")
     cleaned = df.dropna(how="all").dropna(axis=1, how="all")
@@ -226,7 +220,7 @@ def _create_web_session(
             "workspace_mode": mode,
             "language": language,
             "theme": theme,
-            "workspace": "figure" if df.notna().any().any() else "data",
+            "workspace": "figure" if df.notna().any().any() and len(numeric_columns(df)) >= 2 else "data",
         }
     )
     return sid, location
@@ -268,6 +262,15 @@ def _create_tutorial_session(slug: str, *, example: bool = False, edits: str = "
 def _restore_web_session(payload: object, *, independent: bool = False) -> tuple[str, str]:
     df, filename, formulas, reference, query, removed_outliers = restore_web_project(payload)
     pending = {"df": df, "table_formulas": formulas, "removed_outliers": removed_outliers}
+    if "row_order" in payload:
+        order = payload["row_order"]
+        keys = set(df.index.map(str)).union(removed_outliers.index.map(str))
+        if (not isinstance(order, list) or not all(isinstance(k, str) for k in order)
+                or len(order) != len(keys) or set(order) != keys):
+            raise ValueError("Invalid saved row order. Open another recovery copy.")
+        pending["row_order"] = order
+    if research_data.source_panel(payload):
+        pending["data_origin"] = payload["data_origin"]
     workflow.restore(pending, payload)
     figures.restore(pending, payload, query)
     if not independent and payload.get("project_id"):
@@ -402,7 +405,9 @@ def _updated_table_from_query(
     ]
     edited_index = [df.index[position] for position in positions]
     raw_edited = pd.DataFrame(records, columns=column_names, index=edited_index)
-    formula_result = evaluate_spreadsheet_formulas(raw_edited)
+    formula_result = evaluate_spreadsheet_formulas(
+        raw_edited, original=df, visible=(TABLE_PREVIEW_ROWS, max(width, 8)),
+    )
     edited = normalize_edited_table(
         formula_result.values,
         blank_row_count=max(1, len(positions)),
@@ -483,7 +488,7 @@ def _clean_table_query(
         "table_column",
         "table_row_position",
         "table_cell",
-        "table_action",
+        "table_action", "sheet_patch", "sheet_start", "sheet_height",
         "new_column",
         "table_error",
         "selected_outlier_rows",
@@ -542,13 +547,19 @@ def _apply_table_query(
     if session is None:
         raise ValueError("The data session has expired. Open a data file or start a new table again.")
     workflow.editable(query)
-    updated, rename_map, formulas = _updated_table_from_query(
-        session["df"],
-        query,
-        session.get("table_formulas"),
-        preserve_blank_rows=preserve_blank_rows,
-        removed=session.get("removed_outliers"),
-    )
+    source = session["df"]
+    if "sheet_patch" in query:
+        updated, rename_map, formulas = grid.update(
+            source, session.get("table_formulas", {}), json.loads(_first(query, "sheet_patch")),
+            _next_row_index(source, session.get("removed_outliers")),
+        )
+    else:
+        updated, rename_map, formulas = _updated_table_from_query(
+            source, query, session.get("table_formulas"),
+            preserve_blank_rows=preserve_blank_rows, removed=session.get("removed_outliers"),
+        )
+    if source is not session["df"]:
+        raise ValueError("The table changed. Your edits have not been applied.")
     workflow.update_columns(session, rename_map, updated.columns)
     workflow.record(session, "Spreadsheet updated", f"{len(updated)} rows · {len(updated.columns)} columns · "
                     f"{len(formulas)} formulas · {workflow.stamp(updated)[:12]}", "table")
@@ -579,6 +590,13 @@ def _calculation_change(session, query):
 
 
 def _save_sheet(query: dict[str, list[str]]) -> bytes:
+    with grid.WRITE_LOCK:
+        return _commit_sheet(query)
+
+
+def _commit_sheet(query: dict[str, list[str]]) -> bytes:
+    start = max(int(_first(query, "sheet_start", "0")), 0)
+    stop = start + min(max(int(_first(query, "sheet_height", str(grid.PAGE))), 1), grid.MAX_BLOCK_ROWS)
     if "append_calculation" in query or "undo_calculation" in query:
         session = SESSIONS.get(_first(query, "sid"))
         if not session:
@@ -587,7 +605,7 @@ def _save_sheet(query: dict[str, list[str]]) -> bytes:
         updated, history = _calculation_change(session, query)
         preview = []
         if "undo_calculation" not in query:
-            preview = ["" if pd.isna(v) else str(v) for v in updated.iloc[:TABLE_PREVIEW_ROWS, -1]]
+            preview = ["" if pd.isna(v) else str(v) for v in updated.iloc[start:stop, -1]]
         if session["df"] is not original:
             raise ValueError("The table changed. Run the calculation again.")
         workflow.update_columns(session, {}, updated.columns)
@@ -595,18 +613,20 @@ def _save_sheet(query: dict[str, list[str]]) -> bytes:
                         _first(query, "append_calculation") if preview else str(original.columns[-1]), "column")
         session.update(df=updated, agent_columns=history)
         return json.dumps({"ok": True, "columns": list(updated.columns), "numeric": numeric_columns(updated),
+                           "version": grid.version(updated, session.get("table_formulas", {})),
                            "undo": history[-1][0] if preview else "", "rows": len(updated), "values": preview}).encode()
     session, _, location, renames = _apply_table_query(query, preserve_blank_rows=True)
     df = session["df"]
     # Send only computed values, never a replacement for the focused editor.
-    positions = {str(key): i for i, key in enumerate(df.index[:TABLE_PREVIEW_ROWS])}
+    positions = {str(key): i for i, key in enumerate(df.index[start:stop], start)}
     results = [
-        (positions[key], int(df.columns.get_loc(column)), str(df.at[df.index[positions[key]], column]))
+        (positions[key], int(df.columns.get_loc(column)), "" if pd.isna(df.at[df.index[positions[key]], column]) else str(df.at[df.index[positions[key]], column]))
         for key, column in session["table_formulas"]
         if key in positions and column in df.columns
     ]
     return json.dumps({
-        "ok": True, "location": location, "renames": renames, "results": results, "has_data": _has_table_data(df),
+        "ok": True, "version": grid.version(df, session["table_formulas"]),
+        "location": location, "renames": renames, "results": results, "has_data": _has_table_data(df),
         "columns": df.columns.map(str).tolist(), "numeric": numeric_columns(df), "rows": len(df),
     }).encode("utf-8")
 
@@ -654,41 +674,23 @@ def _update_fit_exclusions(query: dict[str, list[str]], session: dict[str, Any])
 
 
 def _remove_outlier_rows(session: dict[str, Any], row_labels: set[str]) -> int:
-    if not row_labels:
-        return 0
-    df = session["df"]
-    mask = df.index.map(str).isin(row_labels)
-    removed = df.loc[mask].copy()
-    if removed.empty:
-        return 0
-    history = session.get("removed_outliers")
-    if not isinstance(history, pd.DataFrame):
-        history = pd.DataFrame(columns=df.columns)
-    session["removed_outliers"] = pd.concat([history, removed], axis=0)
-    session["df"] = df.loc[~mask].copy()
-    workflow.record(session, "Removed rows", ", ".join(removed.index.map(str)), "removal")
-    session.pop("agent_columns", None)
-    return len(removed)
+    return grid.move_outliers(session, row_labels, restoring=False)
 
 
 def _restore_outlier_rows(session: dict[str, Any], row_labels: set[str] | None) -> int:
-    history = session.get("removed_outliers")
-    if not isinstance(history, pd.DataFrame) or history.empty:
-        return 0
-    mask = np.ones(len(history), dtype=bool) if row_labels is None else history.index.map(str).isin(row_labels)
-    restored = history.loc[mask].copy()
-    if restored.empty:
-        return 0
-    combined = pd.concat([session["df"], restored], axis=0)
+    return grid.move_outliers(session, row_labels, restoring=True)
+
+
+def _change_outliers(session, query, rows, *, restoring=False):
     try:
-        combined = combined.sort_index(kind="stable")
-    except (TypeError, ValueError):
-        pass
-    session["df"] = combined
-    workflow.record(session, "Restored rows", ", ".join(restored.index.map(str)), "removal")
-    session.pop("agent_columns", None)
-    session["removed_outliers"] = history.loc[~mask].copy()
-    return len(restored)
+        workflow.editable(query)
+        if restoring:
+            _restore_outlier_rows(session, rows)
+        else:
+            _remove_outlier_rows(session, rows)
+    except ValueError as exc:
+        return _table_error_location(query, exc)
+    return _outlier_action_location(query)
 
 
 def _first(values: dict[str, list[str]], key: str, default_value: str = "") -> str:
@@ -812,13 +814,34 @@ def _settings_from_query(query: dict[str, list[str]], session: dict[str, Any] | 
     )
 
 
+def _plotted_columns(fig) -> list[str]:
+    """Use the actual visible data artists for both previews and downloads."""
+    return list(dict.fromkeys(
+        artist._figurecheck_y_column
+        for ax in fig.axes for artist in ax.get_children()
+        if hasattr(artist, "_figurecheck_y_column") and artist.get_visible()
+    ))
+
+
+def _write_graph(fig, buffer, options):
+    if not _plotted_columns(fig):
+        raise ValueError("No points to download. Choose two columns with numbers on the same rows in Setup.")
+    fig.savefig(buffer, **options)
+
+
+def _editor_columns(df: pd.DataFrame) -> list[str]:
+    # A sheet can be saved mid-entry, e.g. with only a group name filled in.
+    numeric = numeric_columns(df)
+    return numeric if len(numeric) >= 2 else list(map(str, df.columns))
+
+
 def _default_spec(df: pd.DataFrame, filename: str | None) -> FigureSpec:
     try:
         return infer_figure_spec(df, filename).spec
     except Exception:
-        cols = numeric_columns(df)
+        cols = _editor_columns(df)
         if len(cols) < 2:
-            raise ValueError("This file needs at least two numeric columns.")
+            raise ValueError("Use two columns, one for horizontal values (X) and one for vertical values (Y).")
         return FigureSpec(
             x_col=cols[0],
             y_col=cols[1],
@@ -859,10 +882,10 @@ def _sheet_rows(query: dict[str, list[str]], key: str) -> tuple[str, ...]:
             keys.append(str(value))
         elif isinstance(value, list) and len(value) == 2 and all(isinstance(i, int) for i in value):
             start, end = value
-            if start <= end and end - start < TABLE_PREVIEW_ROWS:
+            if start <= end and end - start < grid.MAX_BLOCK_ROWS:
                 keys.extend(str(i) for i in range(start, end + 1))
-        if len(keys) > TABLE_PREVIEW_ROWS:
-            raise ValueError("Select at most 250 rows.")
+        if len(keys) > grid.MAX_BLOCK_ROWS:
+            raise ValueError(f"Select at most {grid.MAX_BLOCK_ROWS:,} rows.")
     return tuple(keys)
 
 
@@ -872,10 +895,8 @@ def _plot_rows(df: pd.DataFrame, query: dict[str, list[str]]) -> pd.DataFrame:
 
 
 def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: str | None = None) -> FigureSpec:
-    cols = numeric_columns(df)
+    cols = _editor_columns(df)
     all_cols = [str(column) for column in df.columns]
-    if len(cols) < 2:
-        raise ValueError("This file needs at least two numeric columns.")
 
     default_spec = _default_spec(df, filename)
     initial_request = not any(key in query for key in ("x_col", "y_col", "settings_present"))
@@ -883,8 +904,10 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
     y_col = _first(query, "y_col", default_spec.y_col)
     if x_col not in cols:
         x_col = cols[0]
+        if y_col == x_col:
+            y_col = cols[1]
     if y_col not in cols:
-        y_col = cols[1] if len(cols) > 1 else cols[0]
+        y_col = next(col for col in cols if col != x_col)
 
     x_cols = tuple(col for col in query.get("x_cols", []) if col in cols and col != x_col)
     y_cols = tuple(col for col in query.get("y_cols", []) if col in cols and col not in {x_col, y_col})
@@ -1616,13 +1639,28 @@ def _comparison_html(df, spec, choices, settings):
                    for name, stat, p, _, q in tests)
     notes = "".join(f"<li>{note}</li>" for _, _, _, note, _ in tests)
     design = "Matched observations" if settings.paired_data else "Independent observations"
+    mean = dict(metrics)["Mean A − B"]
+    contrast = "The two averages are equal."
+    if mean is None or not np.isfinite(mean):
+        contrast = "There are not enough values to compare the averages."
+    elif mean != 0:
+        contrast = f"On average, A is {_fmt(abs(mean))} Y units {'higher' if mean > 0 else 'lower'} than B."
+    if not settings.paired_data:
+        lo, hi = (dict(metrics)[f"95% CI {side}"] for side in ("lower", "upper"))
+        if lo is not None and hi is not None and np.isfinite([lo, hi]).all():
+            contrast += " The 95% interval for the difference " + (
+                "includes zero, so a difference in averages is unclear." if lo <= 0 <= hi else
+                "does not include zero. Check the adjusted tests below too.")
     return f"""
     <div class="stats-card">
-      <p><b>{design}</b></p><div class="metric-grid">{summary}</div>
+      <p><b>{design}</b></p><p>{contrast}</p>
+      <div class="metric-grid">{summary}</div>
       <div class="table-window" tabindex="0"><table>
         <thead><tr><th scope="col">Question</th><th scope="col">Statistic</th><th scope="col">p</th><th scope="col">BH q</th></tr></thead>
         <tbody>{rows}</tbody></table></div>
       <details><summary>How to read these results</summary>
+        <p>Mean A − B is the difference between the two averages. A positive number means A is higher. For independent groups, the 95% confidence interval (CI) shows the uncertainty in this difference. Hedges’ g expresses it in standard deviations.</p>
+        <p>A small p-value means a difference at least this extreme would be unusual if the test’s no-difference assumption were true. It does not tell you how large or important the difference is.</p>
         <ul>{notes}</ul>
         <p>BH q adjusts the available p-values in this table for multiple testing. It does not cover other comparisons in the project. Related tests on the same observations are not independent confirmations.</p>
         <a href="/tutorial/comparing-two-groups" target="_blank" rel="noopener">Which comparison fits my data?</a>
@@ -1891,7 +1929,9 @@ def _data_table_html(
             f"<span class='sheet-column-letter'>{letter}</span>{role_html}</button>"
             "<input class='table-header-input' type='text' "
             f"data-table-name='table_column' data-no-auto='true' value='{escape(column_name, quote=True)}' "
-            f"aria-label='Column {position + 1} name'></th>"
+            f"aria-label='Column {position + 1} name'>"
+            f"<span role='separator' tabindex='0' class='column-edge' aria-label='Resize column {letter}' "
+            "aria-orientation='vertical' title='Resize column or double-click to fit' aria-valuemin='66' aria-valuemax='600' aria-valuenow='138'></span></th>"
         )
     new_column_position = len(preview.columns)
     new_column_letter = _spreadsheet_column_name(new_column_position)
@@ -1903,16 +1943,18 @@ def _data_table_html(
         f"aria-label='{escape(t('Select column'), quote=True)} {new_column_letter}'>"
         f"<span class='sheet-column-letter'>{new_column_letter}</span></button>"
         "<input class='table-header-input' type='text' data-table-name='table_column' data-no-auto='true' "
-        f"value='' aria-label='Column {new_column_position + 1} name'></th>"
+        f"value='' aria-label='Column {new_column_position + 1} name'>"
+        f"<span role='separator' tabindex='0' class='column-edge' aria-label='Resize column {new_column_letter}' "
+        "aria-orientation='vertical' title='Resize column or double-click to fit' aria-valuemin='66' aria-valuemax='600' aria-valuenow='138'></span></th>"
     )
     header = "".join(header_parts)
     if next_row is None:
         next_row = _next_row_index(df)
     rows = []
-    for position, (index, row) in enumerate(preview.iterrows()):
+    for position, (index, *row) in enumerate(preview.itertuples(name=None)):
         row_label = str(index)
         cell_html: list[str] = []
-        for column_position, (column, value) in enumerate(row.items()):
+        for column_position, (column, value) in enumerate(zip(preview.columns, row, strict=True)):
             formula = (formulas or {}).get((row_label, str(column)), "")
             formula_attribute = (
                 f" data-cell-formula='{escape(formula, quote=True)}'" if formula else ""
@@ -1940,20 +1982,26 @@ def _data_table_html(
             f"<input type='hidden' data-table-name='table_row_position' "
             f"data-no-auto='true' value='{position}'></th>{cells}</tr>"
         )
-    note = ""
-    if len(df) > len(preview):
-        note = f"<p class='note'>Showing the first {len(preview):,} of {len(df):,} rows.</p>"
+    note = (
+        f"<div class='note sheet-pages' data-sheet-pages{'' if len(df) > len(preview) else ' hidden'}>"
+        "<button type='button' data-sheet-page='-1' data-phone-icon='previous' aria-label='Previous rows' title='Previous rows' disabled></button>"
+        f"<span role='status'>1&#8211;{len(preview):,} of {len(df):,} rows</span>"
+        "<button type='button' data-sheet-page='1' data-phone-icon='arrow' aria-label='Next rows' title='Next rows'></button></div>"
+    )
     return (
-        f"<div class='table-editor' data-row-limit='{TABLE_PREVIEW_ROWS}' data-growth-limit='{TABLE_GROWTH_CELLS}' "
-        f"data-next-row='{next_row}' data-total-rows='{len(df)}'>"
+        f"<div class='table-editor' data-row-limit='{grid.MAX_BLOCK_ROWS}' data-growth-limit='{TABLE_GROWTH_CELLS}' "
+        f"data-page-size='{grid.PAGE}' data-sheet-version='{grid.version(df, formulas or {})}' "
+        f"data-next-row='{next_row}' data-total-rows='{len(df)}' "
+        f"data-formula-functions='{escape(json.dumps(FUNCTIONS, separators=(',', ':')), quote=True)}'>"
         f"<input type='hidden' name='marked_rows' value='{escape(_pack_rows(spec.table_highlight_rows), quote=True)}'>"
         "<div class='table-toolbar' role='toolbar' aria-label='Spreadsheet actions'>"
         "<button class='icon-button' type='button' data-icon='undo' title='Undo' aria-label='Undo' disabled>Undo</button>"
         "<button class='icon-button' type='button' data-icon='redo' title='Redo' aria-label='Redo' disabled>Redo</button>"
         "<button class='icon-button' type='button' data-icon='row' title='Add row' aria-label='Add row'>Add row</button>"
         "<button class='icon-button' type='button' data-icon='column' title='Add column' aria-label='Add column'>Add column</button>"
+        "<button class='icon-button' type='button' data-icon='more' data-sheet-menu title='Sheet actions' aria-haspopup='dialog' aria-label='Sheet actions'>Sheet actions</button>"
         "<span class='sheet-divider'></span>"
-        "<button class='button compact' type='button' data-icon='highlight' data-mark-rows aria-pressed='false' title='Highlight selected rows on the figure'>Highlight</button>"
+        "<button class='button compact' type='button' data-icon='highlight' aria-label='Highlight' data-mark-rows aria-pressed='false' title='Highlight selected rows on the figure'>Highlight</button>"
         "<button class='button compact primary' type='button' data-icon='chart' data-sheet-role='chart' title='Plot the selected range'>"
         f"{escape(t('Make chart'))}</button>"
         "<span class='table-toolbar-spacer'></span><span class='table-inline-error' id='table-inline-error' role='alert' hidden></span>"
@@ -1967,8 +2015,10 @@ def _data_table_html(
         f"<button class='button compact' type='button' data-sheet-role='uncertainty'>{escape(t('Use as uncertainty'))}</button>"
         "<button class='button compact pro-only' type='button' data-sheet-role='group'>Group by column</button>"
         "</div>"
-        "<div class='formula-bar'><span class='cell-reference' id='sheet-cell-reference'>A1</span><i aria-hidden='true'>fx</i>"
-        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Value or formula' aria-label='Selected cell value'>"
+        "<div class='formula-bar'><input class='cell-reference' id='sheet-cell-reference' type='text' data-no-auto='true' "
+        "value='A1' aria-label='Cell or range address' title='Go to a cell or range, for example B2 or A1:C5' autocomplete='off' spellcheck='false'>"
+        "<button type='button' class='formula-list' aria-label='Insert function' aria-haspopup='listbox' title='Insert function'>fx</button>"
+        "<input id='sheet-formula-input' type='text' data-no-auto='true' placeholder='Value or formula, e.g. =AVERAGE(A1:A5)' aria-label='Selected cell value' spellcheck='false' autocomplete='off'>"
         "<button type='button' class='phone-range' data-phone-icon='range' title='Select range' aria-label='Select range' aria-pressed='false'>Range</button></div>"
         "<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr>"
         "<th class='sheet-corner-header'><button type='button' data-select-all title='Select all' aria-label='Select all'></button></th>"
@@ -1997,14 +2047,10 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
           <a href="/tutorial" data-help-chat data-icon="tutorials" class="button compact">Help chat</a>
         </div>
         <div class="startup-card">
-          <h1>{escape(t('Choose your workspace'))}</h1>
+          <h1>Start a graph</h1>
           {error_html}
           <form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
             <input type="hidden" name="workspace_mode" id="startup-mode" value="{escape(mode, quote=True)}">
-            <div class="mode-choices startup-mode">
-              <label class="mode-choice"><input type="radio" name="mode_choice" value="Simple"{_checked_attr(mode == 'Simple')}><span><strong>{escape(t('Simple'))}</strong><small>{escape(t('Core plotting and export'))}</small></span></label>
-              <label class="mode-choice"><input type="radio" name="mode_choice" value="Pro"{_checked_attr(mode == 'Pro')}><span><strong>{escape(t('Pro'))}</strong><small>{escape(t('All tools and statistics'))}</small></span></label>
-            </div>
             {build_ai}
             <div class="startup-upload">
               <label for="file-select">
@@ -2017,11 +2063,16 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             </div>
             <div class="startup-save-actions">
               <button class="button" type="button" id="paste-open" data-icon="sheet">Paste data</button>
-              <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-icon="new" data-analytics-event="homepage_blank_table">{escape(t('Start with blank table'))}</button>
+              <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-icon="new" data-analytics-event="homepage_blank_table" title="{escape(t('Start with blank table'),quote=True)}">{'Blank table' if language == 'English' else escape(t('Start with blank table'))}</button>
               <button class="button" id="startup-saves-button" type="button">Open saved work</button>
             </div>
             <details class="workspace-options">
-              <summary>{escape(t('Language'))} &amp; {escape(t('Theme'))}</summary>
+              <summary>{escape(t('Choose your workspace'))}: <span id="mode-summary">{escape(t(mode))}</span> · {escape(t('Language'))} &amp; {escape(t('Theme'))}</summary>
+            <div class="mode-choices startup-mode">
+              <label class="mode-choice"><input type="radio" name="mode_choice" value="Simple"{_checked_attr(mode == 'Simple')}><span><strong>{escape(t('Simple'))}</strong><small>{escape(t('Core plotting and export'))}</small></span></label>
+              <label class="mode-choice"><input type="radio" name="mode_choice" value="Pro"{_checked_attr(mode == 'Pro')}><span><strong>{escape(t('Pro'))}</strong><small>{escape(t('All tools and statistics'))}</small></span></label>
+            </div>
+              <p class="note">You can switch modes later in Settings without changing your data.</p>
               <div class="startup-grid">
                 <div class="stack-field"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), language)}</select></div>
                 <div class="stack-field"><label>{escape(t('Theme'))}</label><select name="theme" id="startup-theme">{_options(list(THEMES), theme)}</select></div>
@@ -2029,6 +2080,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
             </details>
           </form>
           <nav class="startup-resources" aria-label="Resources">
+            <form action="/tutorial/start" method="post"><button class="inline-link" name="slug" value="getting-started">Try a guided example</button></form>
             <a href="/science">Science labs</a>
             <a href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
             <a href="/#windows">FigureCheck for Windows</a>
@@ -2099,12 +2151,44 @@ def _refresh_figure(body: bytes) -> bytes:
     if not session:
         return json.dumps({"error": "Session expired. Reopen your saved project."}).encode()
     try:
+        # A proposed edit must not change saved settings, analysis history or active row choices.
+        if _first(query, "preview_only") == "1":
+            session = {**session, "analysis_history": list(session.get("analysis_history", [])),
+                       "_plot_states": dict(session.get("_plot_states", {}))}
         if "append_calculation" in query or "undo_calculation" in query:
             candidate, _ = _calculation_change(session, query)
             session = {**session, "df": candidate}
         return _render_app_page(sid, session["df"], query, session.get("filename"), session, refresh=True)
     except ValueError as exc:
         return json.dumps({"error": str(exc)}).encode()
+
+
+def _axis_setup(axis: str, cols: list[str], spec: FigureSpec) -> str:
+    """Keep an ordinary column selection separate from optional derived values."""
+    x = axis == "x"
+    letter = axis.upper()
+    column = spec.x_col if x else spec.y_col
+    operation = spec.x_calc_op if x else spec.y_calc_op
+    other = spec.x_calc_col if x else spec.y_calc_col
+    transform = spec.x_transform if x else spec.y_transform
+    operators = {"None": "Just this column", "+": "Add (+)", "-": "Subtract (−)", "*": "Multiply (×)", "/": "Divide (÷)"}
+    return f"""
+      <div class="field-row axis-column">
+        <label for="{axis}-column">{'Horizontal (X)' if x else 'Vertical (Y)'}</label>
+        <select id="{axis}-column" name="{axis}_col">{_options(cols, column)}</select>
+      </div>
+      <details class="axis-math pro-only" data-axis-math="{axis}"{' open' if operation != 'None' or transform != 'None' else ''}>
+        <summary>Calculate {letter} from columns</summary>
+        <div class="field-row"><label for="{axis}-op">Calculation</label>
+          <select id="{axis}-op" name="{axis}_calc_op">{_options(AXIS_OPERATIONS, operation, labels=operators)}</select></div>
+        <div class="field-row" data-operand{' hidden' if operation == 'None' else ''}>
+          <label for="{axis}-other">Second column</label>
+          <select id="{axis}-other" name="{axis}_calc_col">{_options(cols, other or '', True)}</select>
+        </div>
+        <div class="field-row"><label for="{axis}-function">Apply a function</label>
+          <select id="{axis}-function" name="{axis}_transform">{_options(AXIS_TRANSFORMS, transform)}</select></div>
+        <p class="note" data-expression aria-live="polite"></p>
+      </details>"""
 
 
 def _render_app_page(
@@ -2156,14 +2240,14 @@ def _render_app_page(
 
     if choices:
         default_a = settings.study_series_a or choices[0].token
-        default_b = settings.study_series_b or choices[min(1, len(choices) - 1)].token
+        default_b = settings.study_series_b or next((c.token for c in choices if c.token != default_a), "")
         settings = replace(settings, study_series_a=default_a, study_series_b=default_b)
 
     image_extension = settings.export_format.casefold()
     figure_download_name = f"figurecheck-v{WEB_VERSION}-figure.{image_extension}"
     code_download_name = f"figurecheck-v{WEB_VERSION}-plot.py"
     stats_download_name = f"figurecheck-v{WEB_VERSION}-statistics.csv"
-    cols = numeric_columns(sheet)
+    cols = _editor_columns(sheet)
     all_cols = [str(column) for column in sheet.columns]
     fit_summary, fit = _fit_summary(df, spec)
     fit_check, fit_state = _fit_check_text(df, spec)
@@ -2291,12 +2375,7 @@ def _render_app_page(
         buffer = BytesIO()
         try:
             _draw_preview(fig, buffer)
-            # Verify the artists in the rendered preview, not just the requested selectors.
-            plotted = list(dict.fromkeys(
-                artist._figurecheck_y_column
-                for ax in fig.axes for artist in ax.get_children()
-                if hasattr(artist, "_figurecheck_y_column") and artist.get_visible()
-            ))
+            plotted = _plotted_columns(fig)
         finally:
             fig.clear()
         if session is not None:
@@ -2355,13 +2434,12 @@ def _render_app_page(
         <div class="controls-inner">
           <header class="controls-header">
           {brand_row(t('Settings'), t('Tutorials'), tour_button)}
-          <nav class="control-tabs" aria-label="FigureCheck controls">
-            <button class="tab-button" type="button" data-tab="data">{escape(t('Data'))}</button>
-            <button class="tab-button" type="button" data-tab="graph">{escape(t('Graph'))}</button>
-            <button class="tab-button" type="button" data-tab="fit">{escape(t('Fit'))}</button>
-            <button class="tab-button" type="button" data-tab="stats">{escape(t('Stats'))}</button>
-            <button class="tab-button" type="button" data-tab="review">{escape(t('Review'))}</button>
-            <button class="tab-button" type="button" data-tab="export">{escape(t('Export'))}</button>
+          <nav class="control-tabs" aria-label="Edit your graph">
+            <button class="tab-button" type="button" data-tab="data" title="Choose columns and error bars">{'Setup' if settings.language == 'English' else escape(t('Data'))}</button>
+            <button class="tab-button" type="button" data-tab="graph" title="Change titles, colors and scales">{'Style' if settings.language == 'English' else escape(t('Graph'))}</button>
+            <button class="tab-button" type="button" data-tab="fit" title="Add a line or curve">{escape(t('Fit'))}</button>
+            <button class="tab-button" type="button" data-tab="stats" title="Check for unusual points or compare data">{escape(t('Stats'))}</button>
+            <button class="tab-button" type="button" data-tab="export" title="Review and download your graph">{escape(t('Export'))}</button>
           </nav>
           </header>
 
@@ -2371,24 +2449,34 @@ def _render_app_page(
           </div>
           <div data-part="filter">{row_filter}</div>
           <section class="control-page" data-page="data">
-            <div class="data-actions">
-              <a class="button" data-icon="upload" href="/app">{escape(t('Open data file'))}</a>
-              <a class="button" href="/app?{urlencode([('sid', sid), ('analysis_id', uid), ('figure_id', figure_id), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
-            </div>
-
-            {workflow.tools(session or {}, uid)}
-            <fieldset class="control-section"><legend>X <span class="axis-hint">Horizontal axis</span></legend>
-              <div class="field-row"><label>{escape(t('Column'))}</label><select name="x_col">{_options(cols, spec.x_col)}</select></div>
-              <div class="field-row pro-only"><label>{escape(t('Function'))}</label><select name="x_transform">{_options(list(AXIS_TRANSFORMS), spec.x_transform)}</select></div>
-              <div class="field-row pro-only"><label>{escape(t('Combine with'))}</label><div class="color-line"><select name="x_calc_op">{_options(list(AXIS_OPERATIONS), spec.x_calc_op)}</select><select name="x_calc_col">{_options(cols, spec.x_calc_col or '', True)}</select></div></div>
-            </fieldset>
-
-            <fieldset class="control-section"><legend>Y <span class="axis-hint">Vertical axis</span></legend>
-              <div class="field-row"><label>{escape(t('Column'))}</label><select name="y_col">{_options(cols, spec.y_col)}</select></div>
-              <div class="field-row pro-only"><label>{escape(t('Function'))}</label><select name="y_transform">{_options(list(AXIS_TRANSFORMS), spec.y_transform)}</select></div>
-              <div class="field-row pro-only"><label>{escape(t('Combine with'))}</label><div class="color-line"><select name="y_calc_op">{_options(list(AXIS_OPERATIONS), spec.y_calc_op)}</select><select name="y_calc_col">{_options(cols, spec.y_calc_col or '', True)}</select></div></div>
-              <div class="field-row"><label>{escape(t('Error bars'))}</label><select name="yerr_col">{_options(cols, spec.yerr_col or '', True)}</select></div>
-              <p class="note">Optional: for 12 ± 0.5, choose a column containing 0.5, not 12.5.</p>
+            <section class="first-sheet">
+              <h2>Your first graph</h2>
+              <p>Enter or paste a pair of values per row. Put time in X and distance in Y, for example.</p>
+              <table aria-label="Example only"><thead><tr><th>Time (s)</th><th>Distance (m)</th></tr></thead>
+                <tbody><tr><td>0</td><td>0</td></tr><tr><td>1</td><td>3</td></tr><tr><td>2</td><td>6</td></tr></tbody></table>
+              <button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button>
+              <button class="inline-link" type="submit" form="first-example">Try a guided example in a new project</button>
+            </section>
+            <div class="plot-setup">
+              <fieldset class="control-section" id="series-editor">
+                <legend>What to plot</legend>
+                <p class="note" data-no-pairs>Choose two columns with numbers on the same rows, or check the visible range in Style.</p>
+                {_axis_setup("x", cols, spec)}
+                {_axis_setup("y", cols, spec)}
+                <div id="extra-series-list"></div>
+                <button type="button" class="button" id="add-series" data-icon="plus" aria-expanded="false" aria-controls="series-choices">Add another Y column</button>
+                <div id="series-choices" hidden>
+                  <p class="note">Each Y column gets its own color and can have its own fit.</p>
+                  <div class="checks" data-part="y-columns">{y_columns}</div>
+                  <button type="button" class="inline-link" data-open-workspace="data">Edit columns in the table</button>
+                </div>
+              </fieldset>
+              {research_data.source_panel(original_session or {})}
+              <details class="setup-option" id="error-columns"{' open' if spec.yerr_col or spec.xerr_col or spec.series_errors else ''}>
+                <summary>{escape(t('Error bars'))} <span>Measurement uncertainty</span></summary>
+                <p class="note">For 12 ± 0.5, choose the column containing 0.5. Leave blank if you have no uncertainty values.</p>
+                <div class="field-row"><label for="yerr">Y error: <span data-primary-y>{escape(spec.y_col)}</span></label><select name="yerr_col" id="yerr">{_options(cols, spec.yerr_col or '', True)}</select></div>
+                <div data-part="series-errors">{error_rows}</div>
               <details class="analysis-fold"{' open' if spec.xerr_col or spec.yerr_upper else ''}>
                 <summary>X and asymmetric errors</summary>
                 <div class="field-row"><label for="xerr">X error (± or −)</label><select name="xerr_col" id="xerr">{_options(cols, spec.xerr_col or '', True)}</select></div>
@@ -2396,66 +2484,75 @@ def _render_app_page(
                 <div class="field-row"><label for="yplus">Upper Y error (+)</label><select name="yerr_upper" id="yplus">{_options(cols, spec.yerr_upper or '', True)}</select></div>
                 <p class="note">For unequal errors such as −0.2 and +0.4, enter 0.2 in the usual error column and 0.4 in the upper one. Use the same units as your plotted values. X errors apply to all series.</p>
               </details>
-            </fieldset>
-
-            <fieldset class="control-section" id="series-editor"><legend>{escape(t('Series'))}</legend>
-              <div id="extra-series-list"></div>
-              <div data-part="series-errors">{error_rows}</div>
-              <button type="button" class="button" id="add-series" data-icon="plus" aria-expanded="false" aria-controls="series-choices">Add series</button>
-              <div id="series-choices" hidden>
-                <h3>More Y columns</h3>
-                <div class="checks" data-part="y-columns">{y_columns}</div>
-              </div>
+              </details>
+              <details class="setup-option pro-only"{' open' if spec.group_col else ''}>
+                <summary>Group by category <span>Use a different color for each group</span></summary>
               <div class="field-row pro-only"><label for="group-column">Group by column</label><select id="group-column" name="group_col" aria-describedby="group-hint">{_options(all_cols, spec.group_col or '', True)}</select></div>
               <p class="note pro-only" id="group-hint">Split the same X and Y points by category. For example, grouping by Treatment gives Control and Treated their own colors and fits.</p>
               <div id="merge-series" class="pro-only">
-              <div class="field-row"><label>{escape(t('Merge label'))}</label><input type="text" name="group_label" value="{escape(spec.group_label, quote=True)}" placeholder="Example: Animals"></div>
+              <div class="field-row"><label>{escape(t('Merge label'))}</label><input type="text" name="group_label" value="{escape(spec.group_label, quote=True)}" placeholder="Example: Treatment A"></div>
               <h3>{escape(t('Values for this merge group'))}</h3><div class="checks" data-part="group-values">{_group_value_checkboxes(df, spec)}</div>
               </div>
-              <details class="pro-only"><summary>{escape(t('Additional x columns'))}</summary><div class="checks" data-part="x-columns">{x_columns}</div></details>
-            </fieldset>
+              </details>
+              <details class="setup-option pro-only"{' open' if spec.x_cols else ''}>
+                <summary>Use different X columns</summary>
+                <p class="note">Each Y column uses the last selected X to its left in the table. All series share a scale.</p>
+                <div class="checks" data-part="x-columns">{x_columns}</div>
+              </details>
+              <details class="setup-option"{' open' if uid else ''}>
+                <summary>Process data <span>Calculations and history</span></summary>
+                <p class="note">Average repeated measurements or calculate new values while keeping your original table.</p>
+                {workflow.tools(session or {}, uid)}
+              </details>
+            </div>
+            <div class="data-actions">
+              <a class="button" data-icon="upload" href="/app">{escape(t('Open data file'))}</a>
+              <button type="button" class="button" data-icon="{'sparkles' if help_chat.enabled() else 'tutorials'}" data-help-chat>{'Ask AI' if help_chat.enabled() else 'Get help'}</button>
+            </div>
+            <details class="setup-option plot-setup">
+              <summary>More data options</summary>
+              <a class="button" href="/app?{urlencode([('sid', sid), ('analysis_id', uid), ('figure_id', figure_id), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
             <button class="button" data-icon="sheet" type="button" data-open-workspace="data">{escape(t('Open data table'))}</button>
             <button class="button pro-only" data-icon="reference" id="reference-button" type="button">{escape(t('Open reference graph PNG'))}</button>
             <input id="reference-file" type="file" accept=".png,image/png" hidden data-no-auto="true">
+            </details>
           </section>
 
           <section class="control-page" data-page="graph">
-            <fieldset class="control-section"><legend>{escape(t('Graph'))}</legend>
+            <fieldset class="control-section"><legend>Chart and labels</legend>
               <div class="field-row"><label>{escape(t('Type'))}</label><select name="graph_type">{_options(list(GRAPH_TYPES), spec.graph_type)}</select></div>
               <div class="field-row"><label>{escape(t('Title'))}</label><input type="text" name="title" value="{escape(spec.title, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>
             </fieldset>
-            <fieldset class="control-section legend-controls"><legend>Legend</legend>
+            <details class="setup-option legend-controls"><summary>Legend <span>Names and position</span></summary>
               <input type="hidden" name="legend_settings_present" value="1">
               <label class="check-row"><input type="checkbox" name="show_legend" value="1"{_checked_attr(spec.show_legend)}><span>Show legend</span></label>
               <label class="check-row"><input type="checkbox" name="show_data_legend" value="1"{_checked_attr(spec.show_data_legend)}><span>Show data in legend</span></label>
               <div class="field-row"><label>Data legend label</label><input type="text" name="data_label" value="{escape(spec.data_label, quote=True)}" placeholder="Data"></div>
               <div class="field-row"><label>Legend position</label><select name="legend_location">{_legend_options(spec.legend_location)}</select></div>
-            </fieldset>
-            <fieldset class="control-section"><legend>{escape(t('Visible data range'))}</legend>
+            </details>
+            <details class="setup-option"><summary>Range and axes <span>Zoom, reverse or use a log scale</span></summary>
+              <label class="check-row"><input type="checkbox" name="log_x" value="1"{_checked_attr(spec.log_x)}><span>{escape(t('Log x'))}</span></label>
+              <label class="check-row"><input type="checkbox" name="log_y" value="1"{_checked_attr(spec.log_y)}><span>{escape(t('Log y'))}</span></label>
+              <label class="check-row"><input type="checkbox" name="invert_y_axis" value="1"{_checked_attr(spec.invert_y_axis)}><span>{escape(t('Invert y-axis'))}</span></label>
               <div data-part="bounds">{x_range_control}{y_range_control}</div>
-            </fieldset>
-            <fieldset class="control-section"><legend>{escape(t('Canvas'))}</legend>
-              <div class="field-row"><label>{escape(t('Image width'))} (px)</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
-              <div class="field-row"><label>{escape(t('Image height'))} (px)</label><input type="number" name="height_px" value="{spec.height_px}" min="300" max="8000" step="100"></div>
-              <div class="field-row"><label>{escape(t('Font size'))}</label><input type="number" name="font_size" value="{spec.font_size}" min="8" max="48"></div>
-              <div class="field-row"><label>{escape(t('Plot size'))}</label><input type="number" name="scale" value="{spec.scale}" min="0.5" max="3" step="0.1"></div>
-            </fieldset>
-            <fieldset class="control-section"><legend>{escape(t('Series style'))}</legend>
+            </details>
+            <details class="setup-option"><summary>Colors and visible series</summary>
               <div class="field-row"><label>Data color</label><input type="color" name="data_color" value="{escape(spec.data_color, quote=True)}"></div>
               <div class="field-row"><label>Fit color</label><input type="color" name="fit_color" data-auto-color="{int(not spec.fit_color)}" value="{escape(spec.fit_color or spec.data_color, quote=True)}"></div>
               <div class="field-row pro-only"><label>Outlier color</label><input type="color" name="outlier_color" value="{escape(spec.outlier_color, quote=True)}"></div>
               <div class="field-row"><label>Excluded point color</label><input type="color" name="excluded_fit_color" value="{escape(spec.excluded_fit_color, quote=True)}"></div>
-            </fieldset>
-            <fieldset class="control-section"><legend>{escape(t('Axes and visibility'))}</legend>
-              <label class="check-row"><input type="checkbox" name="log_x" value="1"{_checked_attr(spec.log_x)}><span>{escape(t('Log x'))}</span></label>
-              <label class="check-row"><input type="checkbox" name="log_y" value="1"{_checked_attr(spec.log_y)}><span>{escape(t('Log y'))}</span></label>
-              <label class="check-row"><input type="checkbox" name="invert_y_axis" value="1"{_checked_attr(spec.invert_y_axis)}><span>{escape(t('Invert y-axis'))}</span></label>
               <label class="check-row pro-only"><input type="checkbox" name="facet_by_group" value="1"{_checked_attr(spec.facet_by_group)}{' disabled' if not spec.group_col else ''}><span>Separate groups into panels</span></label>
-              <p class="note pro-only">Choose Group by column in Data to fit each panel independently.</p>
+              <p class="note pro-only">Group by category in Setup to fit each panel independently.</p>
               <div><h3>{escape(t('Visible series'))}</h3><div class="checks" data-part="visibility">{series_visibility}</div></div>
-            </fieldset>
+            </details>
+            <details class="setup-option"><summary>Image and text size</summary>
+              <div class="field-row"><label>{escape(t('Image width'))} (px)</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
+              <div class="field-row"><label>{escape(t('Image height'))} (px)</label><input type="number" name="height_px" value="{spec.height_px}" min="300" max="8000" step="100"></div>
+              <div class="field-row"><label>{escape(t('Font size'))}</label><input type="number" name="font_size" value="{spec.font_size}" min="8" max="48"></div>
+              <div class="field-row"><label>{escape(t('Plot size'))}</label><input type="number" name="scale" value="{spec.scale}" min="0.5" max="3" step="0.1"></div>
+            </details>
           </section>
 
           <section class="control-page" data-page="fit">
@@ -2484,9 +2581,11 @@ def _render_app_page(
               <label class="check-row"><input type="checkbox" name="show_fit_point" value="1"{_checked_attr(spec.show_fit_point)}><span>Show required point on graph</span></label>
               <p class="note">The least-squares fit is constrained to pass exactly through this coordinate. Use X = 0 and Y = 0 for the origin.</p>
             </div>
+            <div data-has-fit>
             <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>
             <button class="button" type="button" data-copy-fit="{escape((fit.copy_text or fit.equation) if fit else '', quote=True)}"{' disabled' if fit is None else ''}>{escape(t('Copy fitted function'))}</button>
             <label class="check-row"><input type="checkbox" name="show_residuals" value="1"{_checked_attr(spec.show_residuals)}><span>{escape(t('Show residuals'))}</span></label>
+            </div>
             {research.model_tools(spec, model_table)}
             <div data-part="regression">{regression}</div>
             <div class="fit-diagnostics">
@@ -2496,10 +2595,12 @@ def _render_app_page(
           </section>
 
           <section class="control-page" data-page="stats">
-            <fieldset class="control-section"><legend>{escape(t('Analysis setup'))}</legend>
+            <fieldset class="control-section" id="analysis-setup"><legend>Analyze your data</legend>
               <div class="field-row"><label for="stats-series">{escape(t('Series to inspect'))}</label><select id="stats-series" name="analysis_series">{_series_select_options(choices, current_token)}</select></div>
+              <details class="axis-math pro-only"><summary>Which line to compare points with</summary>
               <div class="field-row pro-only"><label>{escape(t('Trend for residuals'))}</label><select name="stats_trend">{_options(['Linear trend', 'Selected fit model'], settings.stats_trend)}</select></div>
-              <p class="note">Only series currently visible on the graph are available.</p>
+                <p class="note">A residual is the vertical distance from a point to this line, positive above it and negative below it.</p>
+              </details>
             </fieldset>
             <div class="stats-subtabs">
               <button class="stats-subtab active" type="button" data-stats-tab="overview">{escape(t('Overview'))}</button>
@@ -2543,20 +2644,28 @@ def _render_app_page(
               <fieldset class="control-section"><legend>Removed outliers</legend>{removed_outliers}</fieldset>
             </div>
             <div class="stats-subpage pro-only" data-stats-page="compare">
-              <p class="note">Choose two visible series once. FigureCheck runs every comparison only on Series A and Series B.</p>
-              <fieldset class="control-section"><legend>{escape(t('Choose the two series'))}</legend>
-                <div class="field-row"><label>{escape(t('Series A'))}</label><select name="study_series_a">{_series_select_options(choices, settings.study_series_a)}</select></div>
-                <div class="field-row"><label>{escape(t('Series B'))}</label><select name="study_series_b">{_series_select_options(choices, settings.study_series_b)}</select></div>
+              <p class="note" data-compare-help>Choose another Y column in Setup or group the points by category. Both series need to be visible.</p>
+              <fieldset class="control-section" data-compare-series><legend>{escape(t('Choose the two series'))}</legend>
+                <div class="field-row"><label for="compare-a">{escape(t('Series A'))}</label><select name="study_series_a" id="compare-a">{_series_select_options(choices, settings.study_series_a)}</select></div>
+                <div class="field-row"><label for="compare-b">{escape(t('Series B'))}</label><select name="study_series_b" id="compare-b">{_series_select_options(choices, settings.study_series_b)}</select></div>
                 <label class="check-row"><input type="checkbox" name="paired_data" value="1"{_checked_attr(settings.paired_data)}><span>{escape(t('Data are intentionally matched'))}</span></label>
+                <p class="note">Check this only when each row deliberately pairs A with B, such as before and after for the same person. Leave it off for separate groups.</p>
               </fieldset>
               <div data-part="comparison">{comparison}</div>
             </div>
           </section>
 
-          <section class="control-page" data-page="review"><h2>{escape(t('Figure reviewer'))}</h2><div class="review-card"><ul class="review-list" data-part="review">{findings_html}</ul></div></section>
-
           <section class="control-page" data-page="export">
+            <h2>Download your graph</h2>
+            <div class="field-row"><label for="download-format">File type</label>
+              <select id="download-format" data-no-auto="true">{_options(list(EXPORT_FORMATS), settings.export_format)}</select>
+            </div>
+            <p class="note" id="format-hint"></p>
             <a class="button primary" href="/download?{short_query}" download="{escape(figure_download_name, quote=True)}" data-download-link data-download-name="{escape(figure_download_name, quote=True)}">{escape(t('Export figure'))} {escape(settings.export_format)}</a>
+            <details class="setup-option" id="figure-review" data-page="review">
+              <summary>Check before exporting</summary>
+              <div class="review-card"><ul class="review-list" data-part="review">{findings_html}</ul></div>
+            </details>
             <a class="button" href="/code?{short_query}" download="{escape(code_download_name, quote=True)}" data-download-link data-download-name="{escape(code_download_name, quote=True)}">{escape(t('Export Python code'))}</a>
             <a class="button pro-only" href="/stats.csv?{short_query}" download="{escape(stats_download_name, quote=True)}" data-download-link data-download-name="{escape(stats_download_name, quote=True)}">{escape(t('Export stat data'))}</a>
             <p class="note" id="download-status" role="status">Downloads are saved by your browser.</p>
@@ -2588,16 +2697,16 @@ def _render_app_page(
 
       <main class="workspace">
         <div id="preview-state" role="status" hidden></div>
-        <nav class="workspace-toolbar" aria-label="Workspace panels">
+        <nav class="workspace-toolbar" aria-label="Project views">
           <div class="workspace-tabs">
-            <button class="workspace-tab" type="button" data-workspace-tab="figure">{escape(t('Figure'))}</button>
-            <button class="workspace-tab" type="button" data-workspace-tab="data">{escape(t('Data table'))}</button>
+            <button class="workspace-tab" type="button" data-workspace-tab="figure" title="View your graph and inspect points">{escape(t('Figure'))}</button>
+            <button class="workspace-tab" type="button" data-workspace-tab="data" title="Edit measurements and formulas">{escape(t('Data table'))}</button>
             <button class="workspace-tab pro-only" type="button" data-workspace-tab="reference">{escape(t('Reference'))}</button>
             <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
           </div>
           <span class="workspace-toolbar-spacer"></span>
           {figures.toolbar(original_session, query)}
-          <button class="workspace-add-pane" id="workspace-add-pane" type="button" title="{escape(t('Add pane'))}">{escape(t('Add pane'))}</button>
+          <button class="workspace-add-pane" id="workspace-add-pane" type="button" title="Add a pane to see views side by side">{'Split view' if settings.language == 'English' else escape(t('Add pane'))}</button>
         </nav>
         <div class="phone-plot-tools" role="toolbar" aria-label="Figure view">
           <a class="brand-title" href="/" title="FigureCheck home"><img class="brand-mark" src="/favicon.png?v={WEB_VERSION}" alt="">FigureCheck</a>
@@ -2607,7 +2716,7 @@ def _render_app_page(
           <button type="button" data-phone-icon="more" data-plot-menu aria-label="Figure options" aria-haspopup="menu" title="Figure options"></button>
         </div>
         <div class="workspace-pane-grid" id="workspace-pane-grid">
-          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><img class="plot-preview" id="plot-preview" data-live-src="/plot?{short_query}" alt="Figure preview"></div></section>
+          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><div class="empty-plot"><h2>Your graph starts with two columns</h2><button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button></div><img class="plot-preview" id="plot-preview" data-live-src="/plot?{short_query}" alt="Figure preview"></div></section>
           {extra_figure_panes}
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{workflow.table_html(sheet, session["analysis_note"]) if uid and session else _data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
@@ -2644,10 +2753,12 @@ def _render_app_page(
         <button type="button" data-phone-view="figure" data-phone-icon="chart">{escape(t('Figure'))}</button>
         <button type="button" data-phone-view="data" data-phone-icon="sheet">{escape(t('Data table'))}</button>
         <button type="button" data-phone-view="controls" data-phone-icon="controls">{escape(t('Tools'))}</button>
+        <button type="button" data-help-chat data-phone-icon="{'sparkles' if help_chat.enabled() else 'tutorials'}">{'Ask AI' if help_chat.enabled() else 'Help'}</button>
         <button type="button" class="pro-only" data-phone-view="reference" data-phone-icon="reference">{escape(t('Reference'))}</button>
         <button type="button" class="pro-only" data-phone-view="results" data-phone-icon="results">{escape(t('Results'))}</button>
       </nav>
     </form>
+    <form id="first-example" method="post" action="/tutorial/start" target="_blank" rel="noopener"><input type="hidden" name="slug" value="getting-started"></form>
     {figures.DIALOG}
     {workflow.dialogs(sheet, spec, _first(query, 'practice_operation'))}
     <dialog class="studio-dialog" id="reading" aria-labelledby="reading-heading">
@@ -2941,6 +3052,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_tutorial_start(body)
             elif parsed.path == "/table":
                 self._handle_table(body)
+            elif parsed.path == "/table/window":
+                self._send_bytes(grid.window(body, SESSIONS), "application/json; charset=utf-8")
             elif parsed.path == "/table/autosave":
                 self._handle_table_autosave(body)
             elif parsed.path == "/reference":
@@ -2957,7 +3070,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            if parsed.path in {"/project/restore", "/project/import", "/project/snapshot", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
+            if parsed.path in {"/project/restore", "/project/import", "/project/snapshot", "/table/window", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
                 self._send_bytes(
                     json.dumps({"error": _friendly_error(exc)}).encode("utf-8"),
                     "application/json; charset=utf-8",
@@ -3026,9 +3139,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             if action == "remove_all"
             else query.get("selected_outlier_rows", [])
         )
-        workflow.editable(query)
-        _remove_outlier_rows(session, rows)
-        self._redirect(_outlier_action_location(query))
+        self._redirect(_change_outliers(session, query, rows))
 
     def _handle_restore_outliers(self, body: bytes) -> None:
         query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
@@ -3037,9 +3148,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             raise ValueError("The data session has expired. Open the data file again.")
         action = _first(query, "outlier_action", "restore_selected")
         rows = None if action == "restore_all" else set(query.get("restore_outlier_rows", []))
-        workflow.editable(query)
-        _restore_outlier_rows(session, rows)
-        self._redirect(_outlier_action_location(query))
+        self._redirect(_change_outliers(session, query, rows, restoring=True))
 
     def _handle_index(self, query: dict[str, list[str]]) -> None:
         sid = _first(query, "sid")
@@ -3093,7 +3202,7 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
             save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
         try:
             if download:
-                fig.savefig(buffer, **save_options)
+                _write_graph(fig, buffer, save_options)
             else:
                 _draw_preview(fig, buffer)
         finally:

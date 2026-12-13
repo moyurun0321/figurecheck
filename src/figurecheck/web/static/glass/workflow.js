@@ -20,15 +20,15 @@
     periodogram:"lomb-scargle-phase-folding", phase:"lomb-scargle-phase-folding", bootstrap:"bootstrap-a-slope"
   };
   const descriptions = {
-    repeats:"Group readings by equal X and calculate the mean, sample SD and SEM. Extra Y columns are treated as repeats of the same quantity.",
-    derivative:"Three-point differences on the actual X spacing. The two ends use one-sided estimates. Noise can grow rapidly.",
-    integral:"Signed area under Y versus X using trapezoids, starting from zero at the smallest X.",
-    interpolate:"Estimate Y between measured X values. No extrapolation or extra independent observations.",
+    repeats:"Choose measurements of the same thing in the same units. Equal X values are grouped. SD measures how spread out the readings are. SEM estimates uncertainty in their mean for independent trials.",
+    derivative:"Estimate how quickly Y changes as X increases. For example, position over time gives velocity. Each estimate uses three points, so noise can grow.",
+    integral:"Add up the area under the curve from the smallest X. Areas below zero subtract. For example, velocity over time gives change in position.",
+    interpolate:"Estimate Y between measured X values. These are estimates, not extra observations. The calculation stops at the outermost measurements.",
     baseline:"Subtract a known offset or the mean of observations in an X interval. Blank endpoints use the first X value.",
-    normalize:"Scale a signal without changing the original measurements.",
-    periodogram:"Use the units of X for both periods. Blank limits use twice the median time step and the full duration. The highest peak is a candidate, not proof of periodicity.",
-    phase:"Use a positive period and an epoch in the same units as X. The output phase runs from 0 up to, but not including, 1.",
-    bootstrap:"Resample paired X and Y rows with replacement. Assumes independent observations. Estimates the uncertainty of an ordinary straight line."
+    normalize:"Put signals of different sizes on a comparable scale while keeping the original readings.",
+    periodogram:"Look for repetition in unevenly spaced time readings. Use the time units of X. The highest peak suggests a possible repeating interval, not proof.",
+    phase:"Line up repeated cycles. Give the cycle length and a starting time in X units. Phase 0 means the start, and 0.5 is halfway through a cycle.",
+    bootstrap:"Check how sensitive the slope and intercept are to which points you measured. Resample whole rows, allowing repeats. Assumes independent observations."
   };
   function make(tag, text, parent) {
     const el = document.createElement(tag);

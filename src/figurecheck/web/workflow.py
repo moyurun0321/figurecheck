@@ -197,6 +197,9 @@ def request(body, sessions):
         raise ValueError("This session ended. Reopen a saved copy.")
     action = payload.get("action")
     current = key(query)
+    if action == "sheet":
+        from figurecheck.web import sheet_actions
+        return sheet_actions.request(session, query, payload)
     if action in ("plan-rows", "preview-rows", "append-rows", "undo-rows"):
         from figurecheck.web import append_rows
         return append_rows.request(session, query, payload)

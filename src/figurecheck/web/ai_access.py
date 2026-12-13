@@ -158,6 +158,8 @@ def _remote_ask(data, read_table):
     if graph := result.get("graph"):
         from urllib.parse import parse_qs
         query = parse_qs(urlsplit(graph["url"]).query, keep_blank_values=True)
+        from figurecheck.web import figures
+        query = figures.expand(temporary, query)
         sid = query.pop("sid")[0]
         if sid == "active" or sid not in temporary:
             return _result(400)

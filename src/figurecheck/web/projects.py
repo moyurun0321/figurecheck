@@ -25,7 +25,7 @@ PROJECT_QUERY_EXCLUSIONS = {
     "restore_fit_rows", "suggested_outlier_rows", "generated_by", "from_image",
     "selected_outlier_rows",
     "sid",
-    "table_action",
+    "table_action", "sheet_patch", "sheet_start", "sheet_height",
     "table_cell",
     "table_column",
     "table_row_position",
@@ -201,6 +201,12 @@ def serialize_web_project(
         "table_views": session.get("table_views", {}),
         "reference_png": b64encode(reference).decode("ascii") if reference else None,
     }
+    if session.get("row_order") and not removed.empty:
+        order = session["row_order"]
+        known = set(order)
+        payload["row_order"] = [*order, *(key for key in df.index.map(str) if key not in known)]
+    if session.get("data_origin"):
+        payload["data_origin"] = session["data_origin"]
     payload["integrity"] = {"algorithm": "sha256", "digest": _project_digest(payload)}
     return payload
 

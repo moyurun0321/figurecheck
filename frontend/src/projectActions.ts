@@ -29,7 +29,7 @@ export function typedRows(question:string): Block | null {
 }
 
 export function typedCell(question:string) {
-  const edit=/^(?:(?:please|can you|could you) )?(?:change|set|update|edit|replace) (?:cell )?([A-Z]{1,3}[1-9]\d{0,2})\s*(?:to|with|=)\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*[!?]?$/i.exec(question.trim());
+  const edit=/^(?:(?:please|can you|could you) )?(?:change|set|update|edit|replace) (?:cell )?([A-Z]{1,3}[1-9]\d{0,6})\s*(?:to|with|=)\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*[!?]?$/i.exec(question.trim());
   return edit && Number.isFinite(+edit[2]) && Math.abs(+edit[2])<=Number.MAX_SAFE_INTEGER ?
     {[edit[1].toUpperCase()]:edit[2]} : null;
 }

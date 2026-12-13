@@ -184,6 +184,11 @@ test('paste prioritizes cell data, preserves the first numeric row and leaves or
   const cells = pastedFile({ files:[file], getData: () => '1\t2\n3\t4\n' });
   assert.equal(cells.name, 'Pasted cells.tsv');
   assert.equal(await cells.text(), 'Column 1\tColumn 2\n1\t2\n3\t4');
+  const withBlanks = pastedFile({ files:[], getData: () => 'Time\tValue\n0\t1\n2\t\n' });
+  assert.equal(await withBlanks.text(), 'Time\tValue\n0\t1\n2\t');
+  const quoted = '"Time, s","Distance, m"\n0,0\n1,2';
+  assert.equal(await pastedFile({ files:[], getData:()=>quoted }).text(),quoted);
+  assert.equal(pastedFile({ files:[], getData:()=>'=IF(A1>0,1,0)' }),null);
   const pdf = {type:'application/pdf'};
   assert.equal(pastedFile({files:[], items:[{kind:'file', getAsFile: () => pdf}]}), pdf);
 });
@@ -199,9 +204,9 @@ test('common questions prioritize the action over a generic noun', () => {
     ['Show min and max gradients', /Automatic limits/],
     ['Export statistics as CSV', /Export stat data/],
     ['Download Python code', /Export Python code/],
-    ['Change the fit color', /Series style/],
+    ['Change the fit color', /Colors and visible series/],
     ['Rename my fitted line', /Fitted line label/],
-    ['How can I plot error bars?', /Y > Error bars/],
+    ['How can I plot error bars?', /Setup > Error bars/],
     ['Compare two groups', /Series A/],
   ]) assert.match(helpAnswer(question).answer, expected, question);
 });
@@ -213,7 +218,7 @@ test('follow-ups have context and only point to valid video steps', () => {
   const exclude = helpAnswer('Can I exclude it?', next);
   assert.match(exclude.answer, /Exclude checked from fit/);
   assert.match(helpAnswer('undo that', exclude).answer, /Restore checked/);
-  assert.match(helpAnswer('remove the legend', next).answer, /Graph > Legend/);
+  assert.match(helpAnswer('remove the legend', next).answer, /Style > Legend/);
   assert.match(helpAnswer('next', exclude).answer, /last step/);
   assert.equal(helpAnswer('Export a PDF', next).lesson, 'exporting');
   const unknown = helpAnswer('unrelated question', next);
@@ -293,6 +298,7 @@ test('specific edits and row previews stay local, can be cancelled and cannot si
   for (const command of ['append row (1, ,2)','add rows (1, 2) (3)','add points (1, =SUM(A2))','append row 1,2e340'])
     assert.equal(typedRows(command),null);
   assert.deepEqual(typedCell('please set cell C13 to -4.6'), {C13:'-4.6'});
+  assert.deepEqual(typedCell('set D1057 to 47'), {D1057:'47'});
   for (const command of ['set B1 to =1+2','update B1 to NaN','set B1 to 9007199254740993'])
     assert.equal(typedCell(command),null);
   assert.equal(appendIntent('Transcribe this into my current table'),true);
@@ -449,4 +455,79 @@ test('a named target is shown in the single proposal and history records only th
   assert.doesNotMatch(history[0].answer,/verified: applied/);
   assert.match(history[1].answer,/verified: applied/);
   assert.match(history[1].answer,/Offered download: PDF/);
+});
+
+test('a public time-series request keeps the matching clarification but no private spreadsheet',()=>{
+  const asked='gemerate a graph of tsunami warning issuances over the years';
+  assert.equal(route(asked,{},null),'research');
+  const research={intent:'research',question:asked,reply:{clarify:true,generated:true,answer:'Which agency?'}};
+  assert.equal(route('Japan JMA',{},null,research),'research');
+  assert.equal(route('I meant Japan JMA',{},null,research),'research');
+  assert.equal(route('Can you do that?',{},null,research),'research');
+  const opened={...research,reply:{...research.reply,openedGraph:true}};
+  assert.equal(route('Can you do that?',{},null,opened),'agent');
+  assert.equal(route('Please research',{},null,research),'research');
+  assert.equal(route('Fit my data',{},null,research),'plot');
+  assert.equal(route('How do I change the legend?',helpAnswer('legend'),null,research),'ask');
+  const history=conversation([research,
+    {question:'about cells',intent:'research',tableContext:true,reply:{answer:'secret'}},
+    {question:'Append row (2, 4)',intent:'research',reply:{answer:'private'}}],true,true);
+  assert.deepEqual(history,[{question:asked,answer:'Which agency?',web:true}]);
+  assert.equal(route('graph my data from 2010 to 2020',{},null),'plot');
+});
+
+test('an attached measurement file and its follow-ups do not turn into tutorials',()=>{
+  const file={name:'observations.tsv'};
+  const previous={question:'Plot it',intent:'plot',reply:{generated:true,clarify:true,answer:'Which trial?'}};
+  assert.equal(route('Trial 2',{},file,previous),'plot');
+  assert.equal(route('Pressure vs time',{},file),'plot');
+  assert.equal(route('Explain these columns',{},file),'ask');
+  for(const q of ['How should I interpret these results?', 'How can I read the residuals?', 'What do my points show?']) {
+    assert.equal(workspaceIntent(q, route(q,helpAnswer(q),null,previous),true,null),'agent', q);
+  }
+  assert.equal(workspaceIntent('Where is Export?', 'local', true, null),'local');
+  assert.match(helpAnswer('what is Combine with?').answer,/Calculate Y/);
+  assert.match(helpAnswer('What are the different tabs?').answer,/Style/);
+});
+
+test('a sourced dataset opens only after preview and consent; research payload omits session info',async t=>{
+  const original=globalThis.window;
+  t.after(()=>{if(original===undefined)delete globalThis.window;else globalThis.window=original;});
+  const graph={source:'Web research',url:'/app?sid='+'1'.repeat(32)+'&workspace=figure',
+    title:'Test',x:'Year',y:'A',ys:['A','B'],rows:2,kind:'Line',fit:'None'};
+  const reply={answer:'Public series [1]',sources:[{url:'https://example.org/public',title:'Dataset'}],
+    readings:{headers:['Year','A','B'],source:'table',rows:[[2001,2,3],[2002,4,5]]},graph};
+  globalThis.window={figurecheckPlot:{prepare:async share=>{assert.equal(share,false);return {stamp:'rev'};},stamp:()=>'rev'}};
+  t.mock.method(globalThis,'fetch',async (path,options)=>{
+    const body=JSON.parse(options.body);
+    assert.deepEqual(Object.keys(body).sort(),['history','intent','mode','question']);
+    return Response.json(reply);
+  });
+  const ask=approve=>askAssistant('luna','Research and graph annual observations',[],{},null,true,'private',
+    'research',new AbortController().signal,undefined,undefined,approve);
+  assert.equal((await ask(async()=>false)).graph,undefined);
+  const approved=await ask(async proposal=>{
+    assert.match(proposal.preview,/^\/plot\?sid=/);
+    assert.ok(proposal.changes.some(([name,val])=>name==='Vertical (Y)' && val==='A, B'));
+    assert.equal(proposal.sources.length,1);
+    return true;
+  });
+  assert.deepEqual(approved.graph,graph);
+  delete reply.sources;
+  assert.equal((await ask(()=>assert.fail())).graph,undefined);
+});
+
+test('newcomer questions stay local and measurements stay in the workspace', () => {
+  const prior = {intent:'agent',reply:{generated:true,answer:'Done.'}};
+  for (const q of ['What is combine with?', 'What are all of the different tabs??', 'How do I start?', 'How do I use autocomplete?']) {
+    const help = helpAnswer(q);
+    assert.ok(!help.unmatched,q);
+    assert.equal(route(q,help,null,prior),'local',q);
+  }
+  for (const q of ["What's the slope?", "What is the standard deviation of Y?", "Compare these series"]) {
+    assert.equal(workspaceIntent(q,route(q,helpAnswer(q),null),true,null),'agent',q);
+  }
+  for (const q of ["What is a standard deviation?", "Research standard deviation", "Compare published papers about these samples"]) {
+    assert.equal(workspaceIntent(q,'research',true,null),'research',q);
+  }
 });

@@ -205,7 +205,8 @@ def simulation_table(simulation):
                    for term, sd, lo, median, hi in simulation)
     return f"""<div class="table-window" tabindex="0"><table aria-label="Monte Carlo results"><thead>
         <tr><th>Term</th><th>SD</th><th>Median</th><th>Central 95%</th></tr></thead><tbody>{data}</tbody></table></div>
-        <p class="note">1,000 simulated measurements · seed 1741. Independent Gaussian draws use the lower or upper 1σ magnitude according to sign. These percentiles reflect measurement noise, not model error or systematic bias.</p>"""
+        <p class="note">SD measures how much each result varies. The middle 95% of simulated results fall in the range shown. This estimates the effect of measurement noise, not a wrong model or a systematic error.</p>
+        <details><summary>Simulation settings</summary><p>1,000 simulated measurements · seed 1741. Independent Gaussian draws use the lower or upper 1σ magnitude according to sign.</p></details>"""
 
 
 def influence_table(fit, clean):

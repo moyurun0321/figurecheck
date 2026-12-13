@@ -179,3 +179,34 @@ def test_revoke_remains_available_at_usage_limit(monkeypatch):
     assert call("/help/ask",{"question":"test"},"Bearer signed")[0] == 429
     assert call("/help/disconnect",{},"Bearer signed")[0] == 200
     assert call("/help/desktop",{"question":"check"},access)[0] == 401
+
+
+def test_desktop_imports_live_trial_formulas_and_cited_graphs_into_local_projects(monkeypatch):
+    from base64 import b64encode
+
+    identify(monkeypatch)
+    monkeypatch.setattr(offline_ai, "_call", lambda path, data, access="":
+                        call(path, data, "Desktop " + access if access else "", ""))
+    code = call("/help/pair", {"approve": True}, "Bearer signed")[1]["code"]
+    link = offline_ai._request({"action": "connect", "code": code})[1]
+    client = {"connection": link["connection"], "online": True}
+
+    def planner(*args, **kwargs):
+        assert kwargs == {"stage": "table"} and "Time,Run A,Run B" in args[4]
+        return {"action": "plot", "mode": "mean", "x": "Time", "y_label": "Distance",
+                "y": [{"column": c, "error": ""} for c in ("Run A", "Run B")]}
+
+    monkeypatch.setattr(help_chat, "_ask", planner)
+    table = b64encode(b"Time,Run A,Run B\n1,3,5\n2,5,7\n3,7,9").decode()
+    status, reply = offline_ai._request({**client, "intent": "plot", "question": "Plot mean distance",
+                                         "file": {"kind": "csv", "base64": table}})
+    assert status == 200 and "new_project" not in reply
+    local = app.SESSIONS[parse_qs(urlsplit(reply["graph"]["url"]).query)["sid"][0]]
+    assert local["df"]["Mean Distance"].tolist() == [4, 6, 8]
+    assert local["table_formulas"]["1", "Mean Distance"] == "=AVERAGE(B2,C2)"
+    status, reply = offline_ai._request({**client, "intent": "research",
+                                         "question": "Graph JMA tsunami warning issuances over the years"})
+    assert status == 200 and "new_project" not in reply
+    cited = app.SESSIONS[parse_qs(urlsplit(reply["graph"]["url"]).query)["sid"][0]]
+    assert cited is not local and "www.jma.go.jp" in cited["data_origin"]["sources"][0]["url"]
+    assert len(cited["df"]) == 12 and len(app.SESSIONS) == 2

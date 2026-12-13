@@ -638,3 +638,64 @@ def test_promises_need_an_action_and_answers_cannot_edit(monkeypatch):
     assert result["agent"]["steps"][0]["name"] == "Revise plan"
     assert "agent" not in help_chat._run_agent("Oh?", [], "luna", "", "", frame, state())
     assert not outputs
+
+def test_numeric_questions_use_verified_values_without_editing(monkeypatch):
+    frame = pd.DataFrame({"x": np.arange(1., 10.), "y": 7. - 2. * np.arange(1., 10.)})
+    monkeypatch.setattr(help_chat, "_reserve", lambda _: True)
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, stage, **kw:
+                        plan("statistics") if stage == "plan" else {"answer": "Slope = 45672."})
+
+    def reading(question, **kw):
+        reply = help_chat._run_agent(question, [], "luna", "", "", frame, state(**kw))
+        assert reply["agent"]["readOnly"] and not reply["agent"]["edits"]
+        assert "45672" not in json.dumps(reply)
+        return next((s["detail"] for s in reply["agent"]["steps"] if s["name"] == "FigureCheck calculation"), "")
+
+    line = reading("What are the slope, intercept and R²?", fit_model="Linear")
+    assert "Slope = -2" in line and "falls by 2" in line and "Y = 7" in line
+    assert "R² = 1" in line and "outside" in line
+    assert "No line was added" in reading("Calculate the slope")
+    assert "specific X" in reading("What is the slope?", fit_model="Polynomial", degree="2")
+    assert "X mean = 5" in reading("What is the mean of X?")
+    assert "Y median = -3" in reading("What is the median of Y?")
+    assert not reading("What does this mean?")
+    assert not reading("What is the maximum gradient?")
+
+
+def test_agent_and_stats_use_same_design_and_adjusted_tests(monkeypatch):
+    frame = pd.DataFrame({"x":[5,4,3,2,1,0], "before":[6.,3.,9.,3.,8.,2.], "after":[5.,7.,8.,3.,9.,4.]})
+    data = state(y_col="before", y_cols="after", paired_data=1)
+    def provider(*args, stage, **kwargs):
+        return (plan("compare_series", series=["before","after"], next="answer")
+                if stage == "plan" else {"answer": "Check the mean difference."})
+
+    monkeypatch.setattr(help_chat, "_ask", provider)
+    monkeypatch.setattr(help_chat, "_reserve", lambda _: True)
+    for prompt, matched in [("Compare the before and after series", True), ("Compare as independent samples", False),
+                            ("Compare using a paired t-test", True)]:
+        response = help_chat._run_agent(prompt, [], "luna", "", "", frame, data)
+        spec = app._spec_from_query(frame,parse_qs(data))
+        choices = app._series_choices(frame, spec)
+        metrics, tests = app._comparison_values(frame, spec, choices,
+            app.WebSettings(study_series_a=choices[0].token,study_series_b=choices[1].token, paired_data=matched))
+        result = response["agent"]
+        assert result["readOnly"] and not result["edits"]
+        label = "matched rows" if matched else "independent Y samples"
+        first = next(s["detail"] for s in result["steps"] if label in s["name"])
+        assert agent._number(dict(metrics)["Mean A − B"]) in first
+        assert ("Paired t" if matched else "Welch") in first
+        for _, _, p, _, q in tests:
+            assert any(f"p = {agent._number(p)}, adjusted q = {agent._number(q)}" in s["detail"]
+                       for s in result["steps"])
+
+    grouped = pd.DataFrame({"x": range(10), "y": range(10), "run": ["before","after"]*5})
+    with pytest.raises(help_graph.AttachmentError, match="share source rows"):
+        help_chat._run_agent("Compare using a paired t-test", [], "luna", "", "", grouped, state(group_col="run"))
+
+def test_comparison_does_not_inspect_an_unrelated_active_series():
+    frame = pd.DataFrame({"x":range(9), "y":range(9), "Group":["A"]*4 + ["B"]*4 + ["C"]})
+    query = state(group_col="Group", analysis_series=json.dumps(["y", "C"]))
+    request = help_chat._validated_plan(plan("compare_series", series=["A", "B"]), True, frame)
+    result = agent.execute(request, frame, query)
+    assert result["steps"][0]["name"].startswith("A vs B")
+    assert not result.get("metrics") and not result["edits"]

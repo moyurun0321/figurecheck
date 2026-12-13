@@ -118,7 +118,10 @@ export async function doFigureTask(task:Task, question:string, previous:Turn|und
   }
   if (download) changes.push(['Export',saveOnApply?'Download as PDF':'Updated PDF available']);
   if (Object.keys(edits).length) {
-    if (!await approve({title:publish?'Prepare a publication PDF?':'Show uncertainty bars?',changes,choice,
+    const renderPreview=plot.preview ? (column:string, abort:AbortSignal) =>
+      plot.preview!(errors ? {...edits,[errorField]:column} : edits,ready.revision,abort,
+        errors && errorField!=='xerr_col' ? [target] : []) : undefined;
+    if (!await approve({title:publish?'Prepare a publication PDF?':'Show uncertainty bars?',changes,choice,renderPreview,
         applyLabel:saveOnApply?'Apply & download PDF':'Apply'})) {
       return {answer:'No changes applied.'};
     }

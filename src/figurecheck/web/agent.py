@@ -16,7 +16,7 @@ from figurecheck.core.data import (
 from figurecheck.core.fitting import evaluate_manual_function, fit_curve, fit_series
 from figurecheck.core.reviewer import review_figure
 from figurecheck.core.statistics import (
-    compare_ks, compare_mann_whitney, compare_t_test, describe_xy, detect_xy_outliers,
+    describe_xy, detect_xy_outliers,
 )
 from figurecheck.web import help_graph
 from figurecheck.web.calculated import derive
@@ -127,7 +127,9 @@ For a publication PDF use publication plus export="PDF". For a plain download us
 Never refer users to Settings to export. A correction narrows or replaces the previous
 request. Do not repeat unrelated work. Ask rather than guessing if multiple actions fit.
 publication applies plot sizing and typography. compare_series requires series=[exact visible
-label A, exact visible label B], assumes independent samples, never choose arbitrary groups.
+label A, exact visible label B]. Use the matching design selected in Stats or explicitly requested by
+the user. Do not pair by position. If it is unclear whether measurements are matched, explain which
+assumption was used. Never choose arbitrary groups. The app supplies the actual p-values and correction.
 Use edits only for requested plot settings, as strings, true/false, #RRGGBB colors, numeric
 strings, exact column names. Use graph_type Scatter, Line or Error bar and fit_model Linear,
 Polynomial (degree=2 for quadratic), Logarithmic, Log-log linear, Power, Exponential, Gaussian,
@@ -196,21 +198,19 @@ def compare_fits(x, y, spec):
 
 
 def _cell_changes(cells, frame):
-    from figurecheck.web.app import TABLE_PREVIEW_ROWS
-
     if not isinstance(cells, list) or len(cells) > 50:
         raise ValueError("Select up to 50 cells at a time.")
     changes = {}
     for cell in cells:
         name, value = cell["address"], cell["value"]
-        match = re.fullmatch(r"([A-Z]{1,3})([1-9]\d{0,2})", name)
+        match = re.fullmatch(r"([A-Z]{1,3})([1-9]\d{0,6})", name)
         if not match or name in changes or type(value) not in (int, float) or not abs(value) <= 1e100:
             raise ValueError("Specify a distinct cell and finite number for each edit.")
         col = 0
         for letter in match[1]:
             col = col * 26 + ord(letter) - 64
-        if col > len(frame.columns) or int(match[2]) > min(TABLE_PREVIEW_ROWS, len(frame)):
-            raise ValueError("Use existing cells in the visible spreadsheet.")
+        if col > len(frame.columns) or int(match[2]) > len(frame):
+            raise ValueError("Use existing cells in this table.")
         changes[name] = str(value)
     return changes
 
@@ -283,6 +283,8 @@ def context(frame, state):
     except ValueError:
         return ("No valid active series. Use inspect_columns to check the table. Ask which X and Y to use "
                 "if the requested axes aren't clear. Do not analyze a hidden series.")
+    query = parse_qs(state, max_num_fields=4000)
+    paired = query.get("paired_data", [""])[0] == "1"
     inventory = []
     for c in choices[:80]:
         active = series_fits.select(spec, c.y_col, c.group) if spec.other_fits is not None else spec
@@ -291,6 +293,7 @@ def context(frame, state):
     return (f"Active series: {selected.label} (X={spec.x_col}, Y={selected.y_col}). "
             f"Primary Y: {spec.y_col}. Additional Y columns: {spec.y_cols}. "
             f"Visible series: {json.dumps(inventory, ensure_ascii=False)}. "
+            f"Comparison design: {'Matched rows' if paired else 'Independent observations'}. "
             f"X errors: {spec.xerr_col}. Linked result (no table writes): {bool(parse_qs(state).get('analysis_id'))}. "
             f"Y error columns: {[(c, spec.error_for(c)) for c in (spec.y_col, *spec.y_cols)]}. "
             f"Excluded from fit: {len(spec.excluded_fit_rows)} points. Reference layers: {spec.guides}. "
@@ -492,6 +495,39 @@ def _review_analysis(step, data, spec, fit, x, choices):
               if report.intervals else "No reliable parameter intervals available.")))
 
 
+def _compare_series(pair, data, spec, choices, matched, step):
+    """Use the same rows, tests and adjustment as Stats > Compare and the CSV export."""
+    from figurecheck.web.app import WebSettings, _comparison_values
+
+    if (not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1]
+            or any(sum(c.label == label for c in choices) != 1 for label in pair)):
+        raise ValueError("Select two distinct visible series by their exact labels.")
+    a, b = (next(c for c in choices if c.label == label) for label in pair)
+    settings = WebSettings(study_series_a=a.token, study_series_b=b.token, paired_data=matched)
+    metrics, results = _comparison_values(data, spec, choices, settings)
+    if not metrics:
+        raise help_graph.AttachmentError(results)
+    values = dict(metrics)
+    design = "matched rows" if matched else "independent Y samples"
+    names = ("Paired t", "Sign test") if matched else ("Welch", "Mann-Whitney", "KS", "Welch after the X trend")
+    delta = _number(values["Mean A − B"])
+    first = f"{names[0]} p = {_number(results[0][2])}, adjusted q = {_number(results[0][4])}."
+    counts = (f"{values['Matched rows']} pairs" if matched else
+              f"{values['A observations']} and {values['B observations']} observations")
+    detail = f"{counts}. Mean difference (first minus second) = {delta}. {first} "
+    if matched:
+        detail += "Pairs use the same original row."
+    else:
+        low, high = (_number(values[f"95% CI {s}"]) for s in ("lower", "upper"))
+        if "n/a" not in (low, high):
+            detail += f"95% interval for the difference: {low} to {high}. "
+        detail += "Use this comparison only for independent observations."
+    step(f"{a.label} vs {b.label} · {design}", detail)
+    for name, (label, _, p, note, q) in zip(names, results, strict=True):
+        step(f"{name}: {label}", f"p = {_number(p)}, adjusted q = {_number(q)}. {note}")
+    step("About adjusted q", "Benjamini-Hochberg adjustment covers the available tests in this comparison only.")
+
+
 def execute(plan, frame, state):
     """Dry-run the tool sequence. Only the browser commits approved changes."""
     tools = plan["tools"]
@@ -608,6 +644,11 @@ def execute(plan, frame, state):
                                        for k in ("x_col", "y_col", "group_col"))):
         raise ValueError("Target an existing series without changing axes or adding series.")
     data, spec, choices, selected, series = _plot_context(frame, state, patch)
+    if "compare_series" in tools and not patch and set(tools) <= {"compare_series", "inspect_columns"}:
+        # A different, possibly incomplete, third series may be active in the Fit tab.
+        matched = plan.get("paired", query.get("paired_data", [""])[0] == "1")
+        _compare_series(plan["series"], data, spec, choices, matched, step)
+        return report
     per_series = len(choices) > 1 and ("apply_best" in tools or bool(series_fits.NAMES.keys() & patch.keys()))
     if per_series and spec.group_col and any(k in patch and query.get(k) != [patch[k]] for k in ("group_col", "y_col")):
         raise help_graph.AttachmentError("Choose a group in Fit before changing its curve.")
@@ -639,19 +680,19 @@ def execute(plan, frame, state):
             step("Reference: " + label, f"{kind}: {start}" + (" to " + end if end else ""))
     if "statistics" in tools:
         stats = describe_xy(x, y)
+        # These values come from the selected series, not numbers generated in model prose.
+        report["metrics"] = {
+            "series": selected.y_col + (f" / {selected.group}" if selected.group else ""),
+            "count": len(y), "mean": _number(np.mean(y)), "sd": _number(np.std(y, ddof=1)),
+            "median": _number(np.median(y)), "pearson": _number(stats.pearson_r),
+            "x_mean": _number(np.mean(x)), "x_median": _number(np.median(x)),
+            "x_sd": _number(np.std(x, ddof=1)),
+        }
         step("Summarize data", f"Y mean {_number(np.mean(y))} · SD {_number(np.std(y, ddof=1))}"
              f" · Pearson r {_number(stats.pearson_r)} · Spearman ρ {_number(stats.spearman_r)}")
     if "compare_series" in tools:
-        pair = plan["series"]
-        by_label = {choice.label: choice for choice in choices}
-        if len(pair) != 2 or pair[0] == pair[1] or not set(pair).issubset(by_label):
-            raise ValueError("Select two distinct visible series by their exact labels.")
-        a, b = [series(by_label[label])[COMBINED_Y_COL].to_numpy(dtype=float) for label in pair]
-        step(f"{pair[0]} vs {pair[1]} · independent Y samples",
-             f"n = {len(a)}, {len(b)} · mean difference {_number(np.mean(a) - np.mean(b))}"
-             f" · Welch p {_number(compare_t_test(a, b).p_value)}"
-             f" · Mann-Whitney p {_number(compare_mann_whitney(a, b).p_value)}"
-             f" · KS p {_number(compare_ks(a, b).p_value)}. Unadjusted; not for matched pairs.")
+        matched = plan.get("paired", query.get("paired_data", [""])[0] == "1")
+        _compare_series(plan["series"], data, spec, choices, matched, step)
     if "compare_fits" in tools or "apply_best" in tools:
         if spec.regression_method != "Ordinary" and "apply_best" in tools:
             raise help_graph.AttachmentError("This comparison uses ordinary fits. Keep your weighting or choose Ordinary before applying a candidate.")
@@ -671,6 +712,21 @@ def execute(plan, frame, state):
     fit = fit_series(training, spec)
     if spec.fit_model != "None" and fit is None:
         raise ValueError("The chosen fit failed. Check its domain and constraints.")
+    if "metrics" in report:
+        metrics = report["metrics"]
+        if fit:
+            metrics.update(model=fit.model, r2=_number(fit.r_squared),
+                           rmse=_number(np.sqrt(np.mean(np.square(fit.residuals)))))
+        # A descriptive line can answer a slope question without drawing it or changing a fit.
+        line = fit
+        if not fit and np.ptp(x) > 0:
+            try:
+                line = fit_curve(x, y, "Linear")
+            except (ArithmeticError, ValueError, np.linalg.LinAlgError):
+                line = None  # A descriptive slope is optional, even for ill-conditioned data.
+        if line and (line.model == "Linear" or line.model == "Polynomial" and len(line.params) == 2):
+            metrics.update(slope=_number(line.params[0]), intercept=_number(line.params[1]),
+                           outside=bool(x.min() > 0 or x.max() < 0))
     if fit:
         metric = "log-space R²" if fit.model == "Log-log linear" else "R²"
         step("Verify " + spec.fit_model, f"{fit.equation} · {metric} {_number(fit.r_squared)} · training RMSE "

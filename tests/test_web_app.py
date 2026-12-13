@@ -234,10 +234,10 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=2.1.0">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=2.1.0">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=2.1.0">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=2.1.0" alt="" aria-hidden="true">FigureCheck' in html
+        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=2.2.0">' in html
+        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=2.2.0">' in html
+        assert '<link rel="apple-touch-icon" href="/favicon.png?v=2.2.0">' in html
+        assert '<img class="brand-mark" src="/favicon.png?v=2.2.0" alt="" aria-hidden="true">FigureCheck' in html
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -871,8 +871,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v2.1.0-figure.png" in app_html
-    assert "figurecheck-v2.1.0-plot.py" in app_html
+    assert "figurecheck-v2.2.0-figure.png" in app_html
+    assert "figurecheck-v2.2.0-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1128,7 +1128,9 @@ def test_web_table_formulas_calculate_and_remain_editable():
         session={"table_formulas": formulas},
     ).decode("utf-8")
     assert "data-cell-formula='=AVERAGE(A1:A2)'" in html
-    assert "placeholder='Value or formula'" in html
+    assert "placeholder='Value or formula, e.g. =AVERAGE(A1:A5)'" in html
+    assert "data-formula-functions=" in html
+    assert "STDEV.S" in html and "FORECAST.LINEAR" in html
 
 
 def test_web_spreadsheet_ignores_an_unused_trailing_column():
@@ -1218,7 +1220,7 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v2.1.0-plot.py"' in python_link
+    assert 'download="figurecheck-v2.2.0-plot.py"' in python_link
 
 
 def test_comparisons_only_use_chosen_series_and_export_adjustments():
@@ -1266,3 +1268,45 @@ def test_grouped_series_are_not_paired_by_position():
     choices = _series_choices(df, spec)
     assert "share source rows" in _comparison_html(df, spec, choices, WebSettings(paired_data=True))
     assert "Independent observations" in _comparison_html(df, spec, choices, WebSettings())
+
+def test_whole_column_formulas_include_imported_rows_beyond_editor():
+    original = pd.DataFrame({"time": range(300), "value": [1.] * 300})
+    original.at[299, "value"] = 5.
+    updated, _, formulas = _updated_table_from_query(original, {
+        "table_column": ["time", "value", "summary"],
+        "table_row_position": ["0", "1", "2", "3"],
+        "table_cell": ["0", "2", "=SUM(B:B)", "1", "1", "=B300", "2", "1", "=COUNT(B:B)", "3", "1", "=ISBLANK(G20)"],
+    })
+    assert updated["summary"].head(4).tolist() == [305., 5., 300., 1.]
+    assert len(formulas) == 4 and len(updated) == 300
+    assert original.iloc[0, 1] == 1 and original.iloc[-1, 1] == 5
+    assert updated.iloc[-1, 1] == 5
+
+
+@pytest.mark.parametrize("first", ["0,0", "1.5,1.5", "-4.3,2.2e-3"])
+def test_import_keeps_first_numeric_pair_even_when_repeated(first):
+    plain = f"{first}\n2,5\n4,8\n"
+    csv = _read_table_bytes("raw.csv", plain.encode())
+    tsv = _read_table_bytes("raw.tsv", plain.replace(",", "\t").encode())
+    assert csv.equals(tsv) and csv.shape == (3, 2)
+    assert csv.iloc[0].tolist() == list(map(float, first.split(",")))
+    assert list(csv.columns) == ["Column A", "Column B"]
+
+
+def test_import_keeps_first_pair_on_each_sheet():
+    payload = BytesIO()
+    with pd.ExcelWriter(payload) as writer:
+        pd.DataFrame([[0, 0], [1, 2]]).to_excel(writer, sheet_name="A", index=False, header=False)
+        pd.DataFrame([[3, 4], [5, 6]]).to_excel(writer, sheet_name="B", index=False, header=False)
+    frame = _read_table_bytes("raw.xlsx", payload.getvalue())
+    assert frame.values.tolist() == [["A", 0, 0], ["A", 1, 2], ["B", 3, 4], ["B", 5, 6]]
+
+
+def test_paste_with_group_name_at_the_front_uses_distinct_numeric_axes():
+    incoming = {"x_col": ["Group"], "y_col": ["Time"]}
+    table = pd.DataFrame({"Group": ["A", "B"], "Time": [1, 2], "Distance": [2, 4]})
+    spec = _spec_from_query(table, incoming)
+    assert (spec.x_col, spec.y_col) == ("Time", "Distance")
+    partial = table[["Group", "Time"]]
+    html = _render_app_page("partial", partial, incoming, "unfinished.csv").decode()
+    assert "data-sheet-cell" in html and 'data-has-points="0"' in html

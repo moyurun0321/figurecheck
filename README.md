@@ -1,4 +1,4 @@
-# FigureCheck v2.1.0
+# FigureCheck v2.2.0
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 
@@ -10,12 +10,13 @@ It needs an internet connection. The unsigned binary may cause a Windows publish
 ## What is included
 
 - Shared web and offline Windows workspace, with a separate legacy PySide6 client
-- Simple mode and a Pro toolset
+- Setup combines X, Y, extra series and their error bars. Style changes appearance, Fit and Stats analyze the measurements, and Export includes review. Simple mode keeps advanced tools out of the way.
 - Named project figures with separate fit settings for every visible series and group
 - Portable .figurecheck files, downloadable history, and linked calculations that update with their source
 - Custom regression with parameter bounds, fixed values, weighting, validation and interval estimates
 - Five-fold model comparison, asymmetric uncertainties, orthogonal line fitting and Monte Carlo propagation
 - Built-in local guidance and optional signed-in FigureCheck AI with attachment and edit review
+- AI spreadsheet plans select original columns, groups and error bars or add live trial means. Apply an editable graph, then ask about it, change a fit or compare series. Public web search is separate from the private table, and source links travel with research graphs.
 - Workspace mode switching from Settings without changing the current graph or data
 - Live interface translation in English, Japanese, Spanish, French, German,
   Mandarin, Cantonese, and Hindi
@@ -164,7 +165,7 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The public web build keeps the FigureCheck v2.1.0 interface and runs behind
+The public web build keeps the FigureCheck v2.2.0 interface and runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
@@ -196,11 +197,10 @@ The production sitemap is available at `https://figurecheck.app/sitemap.xml`, an
 - Custom nonlinear parameter intervals use a local approximation; strong correlations, boundaries or poor identifiability may make them unreliable. Monte Carlo propagation is for straight-line fits.
 - The visual 95% residual band is a descriptive +/- 1.96 residual-SD band, not a formal confidence or prediction interval.
 - Legacy `.xls` files are not supported; save them as `.xlsx` first.
-- The desktop editor previews the first 300 rows and the web editor previews the first 250 rows
-  to keep large datasets responsive; table updates preserve rows outside those previews.
-- The web grid grows up to 250 rows and 12,000 editable cells for new blocks.
-  Larger files can be imported; rows beyond the preview are preserved.
-  Supported formulas cover common arithmetic and summary functions, not the complete Excel formula language.
+- Web and Windows Offline show imported rows in blocks of 250. Enter an address or use Sheet actions > Find in table to jump to other rows. Calculations use the full table. The separate legacy PySide6 editor previews the first 300 rows.
+- Paste up to 2,000 rows within the 16,000-cell growth limit. Import larger files. Cut requires a continuous block with all rows loaded so formula references can be updated. Use the sheet menu to sort entire rows, insert rows or columns, or delete unused ones. Structural Undo keeps up to 12 recent steps (8 MB per session); reopen a portable backup for older changes.
+  Type `=` and a function prefix, or use the fx list. The editor supports point-and-click ranges, mixed/absolute references (F4), conditional and lookup functions, and descriptive and regression statistics. See [formula examples](https://figurecheck.app/tutorial/spreadsheet-formulas).
+  This is a subset of Excel syntax, not an Excel runtime. Workbooks import stored values, not macros or external references. Use text headers: a fully numeric first row is read as measurements.
 - Server sessions are temporary. Save a portable copy before clearing browser data. Files contain hidden and removed data, not the AI chat or temporary frozen previews.
 - Online AI quotas are shared between editions in one server process. They are not a provider billing cap.
 - Windows executables must be built on Windows, and public distribution still requires publisher code signing to avoid trust warnings.

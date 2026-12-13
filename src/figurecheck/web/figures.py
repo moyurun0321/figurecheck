@@ -286,7 +286,7 @@ def toolbar(session, query):
     current = (session or {}).get("figures", {}).get(key)
     name = current["name"] if current else _default_name(session or {}, query)
     return f"""<button class="workspace-add-pane figure-book" type="button" data-figures
-      title="Project figures" aria-haspopup="dialog"><span>Figures</span><strong data-figure-name>{escape(name)}</strong></button>"""
+      title="Manage graphs in this project" aria-haspopup="dialog" data-icon="chart"><strong data-figure-name>{escape(name)}</strong></button>"""
 
 
 DIALOG = """<dialog class="studio-dialog" id="project-figures" aria-labelledby="figures-title">

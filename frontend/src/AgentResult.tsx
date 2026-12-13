@@ -45,7 +45,11 @@ export function AgentResult({ report, approval, onBusy, onFinish, downloaded: in
     } finally { setBusy(false); onBusy(false); }
   }
   if (!report.steps.length && !report.export) return null;
+  const headline = report.steps.find(s=>s.name==='FigureCheck calculation') ??
+    report.steps.find(s=>s.name.includes('independent Y samples') || s.name.includes('matched rows') || s.name.includes('Gradient limits')) ??
+    report.steps.find(s=>s.name.startsWith('Verify ')) ?? report.steps.find(s=>s.name==='Summarize data');
   return <section className="agent-result" aria-label="FigureCheck results">
+    {headline && <div className="help-metric"><b>{headline.name.replace(/^Verify /, 'Checked fit: ')}</b>{headline.detail}</div>}
     {report.steps.length > 0 && <details className="agent-details">
       <summary><ListChecks size={17}/>Calculation details</summary>
       {report.steps.map((item, i) => <div className="agent-step" key={i}>
@@ -56,6 +60,7 @@ export function AgentResult({ report, approval, onBusy, onFinish, downloaded: in
       <thead><tr><th>Model</th><th>Validation RMSE</th></tr></thead>
       <tbody>{report.scores.map(s => <tr key={s.label}><td>{s.label}</td><td>{Number(s.rmse.toPrecision(5))}</td></tr>)}</tbody>
     </table>}
+    {!!report.scores?.length && <small>Lower validation RMSE means smaller prediction errors on held-out points. It does not prove a model is correct.</small>}
     {!!points.length && <fieldset>
       <legend>{actions && report.canExclude ? 'Exclude from fit only' : 'Potential outliers'}</legend>
       <div className="agent-list">{points.map(({ row, position, x, y }) => <label key={row}>
