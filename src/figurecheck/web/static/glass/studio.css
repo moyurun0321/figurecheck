@@ -33,3 +33,28 @@
   .field-row.guided-row { grid-template-columns:minmax(0,1fr) 24px; }
   .field-row.guided-row > :not(label,.context-help) { grid-column:1/-1; }
 }
+
+.regression-controls [hidden],.regression-results [hidden] { display:none!important; }
+.regression-controls { margin:8px 0; }
+.regression-controls [data-equation-fields]>label { font-weight:600; display:block; margin-bottom:5px; }
+#regression-expression { font-family:ui-monospace,Consolas,monospace; font-size:15px; }
+.reg-actions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.reg-actions button { padding:6px 8px; color:var(--accent); background:var(--accent-soft); border:1px solid transparent; border-radius:5px; font:inherit; cursor:pointer; }
+.reg-actions button:hover { border-color:var(--accent); }
+.coeff-row { display:grid; grid-template-columns:minmax(36px, .65fr) repeat(3,minmax(0,1fr)) 32px; gap:5px; align-items:center; margin-bottom:6px; }
+.coeff-row>* { overflow-wrap:anywhere; min-width:0; }
+.coeff-row input[type=number] { appearance:textfield; padding:5px 6px; min-height:34px; border-radius:5px; width:100%; }
+.coeff-row input::-webkit-inner-spin-button { appearance:none; }
+.coeff-row input[type=checkbox] { accent-color:var(--accent); height:20px; width:20px; }
+.coeff-row span { color:var(--muted); font-size:13px; font-weight:550; }
+.regression-results { border-top:1px solid var(--line); margin:16px 0 8px; padding-top:12px; font-size:14px; }
+.regression-results h3 { font-size:16px; margin:0 0 6px; }
+.regression-results details { padding:8px 0; border-top:1px solid var(--line); line-height:1.45; }
+.regression-results summary { cursor:pointer; font-weight:600; color:var(--accent); }
+.regression-results dl { display:grid; grid-template-columns:1fr auto; gap:6px 8px; }
+.regression-results dl dd { font-weight:640; margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+.table-window { overflow:auto; border:1px solid var(--line); border-radius:6px; margin:10px 0; }
+.table-window table { border-collapse:collapse; font:13px/1.4 system-ui,sans-serif; width:100%; font-variant-numeric:tabular-nums; color:var(--text); }
+.table-window :is(th,td) { text-align:left; white-space:nowrap; padding:7px; border-bottom:1px solid var(--line); }
+.table-window thead { color:var(--muted); background:var(--panel-soft); }
+.regression-results .warning,.fit-card .warning { color:var(--warning); background:var(--warning-bg); padding:8px; border-radius:5px; }

@@ -10,6 +10,7 @@ from scipy.interpolate import BSpline, PPoly
 from scipy.optimize import curve_fit
 
 from figurecheck.core.models import FitModel, FitResult
+from figurecheck.core.regression import custom_solver, summarize
 
 
 def _r_squared(y: np.ndarray, y_fit: np.ndarray) -> float | None:
@@ -459,6 +460,26 @@ def _fit_cubic_spline(
     return fit_x, fit_y, spline, boundaries
 
 
+def fit_series(clean, spec, *, strict=True):
+    """Use the exact plotted rows, in the same order, for the fit and its weights."""
+    from figurecheck.core.data import COMBINED_X_COL, COMBINED_Y_COL, COMBINED_YERR_COL
+
+    try:
+        sigma = None
+        if spec.regression_method == "Weighted" and spec.fit_model in {"Custom regression", "Linear", "Polynomial"}:
+            sigma = clean[COMBINED_YERR_COL].to_numpy(dtype=float, na_value=np.nan)
+        return fit_curve(
+            clean[COMBINED_X_COL].to_numpy(dtype=float), clean[COMBINED_Y_COL].to_numpy(dtype=float),
+            spec.fit_model, spec.polynomial_degree, spec.spline_boundaries, spec.manual_function,
+            spec.force_fit_point, spec.fit_point_x, spec.fit_point_y, spec.force_fit_slope, spec.fit_slope,
+            config=spec.custom_regression, sigma=sigma, diagnostics=True,
+        )
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+        if strict:
+            raise
+        return None
+
+
 def fit_curve(
     x_values: list[float] | np.ndarray,
     y_values: list[float] | np.ndarray,
@@ -471,6 +492,10 @@ def fit_curve(
     fit_point_y: float = 0.0,
     force_slope: bool = False,
     fit_slope: float = 0.0,
+    *,
+    config: str = "",
+    sigma: np.ndarray | None = None,
+    diagnostics: bool = False,
 ) -> FitResult | None:
     """Fit the selected model and return sorted fitted values and residuals."""
     if model == "None":
@@ -485,7 +510,14 @@ def fit_curve(
     if len(x) < 3:
         return None
 
-    order = np.argsort(x)
+    order = np.argsort(x, kind="stable")
+    report = None
+    if sigma is not None:
+        sigma = np.asarray(sigma, dtype=float)[finite][order]
+        if not np.all(np.isfinite(sigma)) or not np.all(sigma > 0):
+            raise ValueError("Select a positive Y standard uncertainty for every included point.")
+        if force_point:
+            raise ValueError("Turn off the required point before using uncertainty weighting.")
     x = x[order]
     y = y[order]
     curve_x = np.linspace(float(x[0]), float(x[-1]), max(400, min(1200, len(x) * 30)))
@@ -511,7 +543,7 @@ def fit_curve(
         if len(x) < 2:
             return None
         if required_point is None:
-            m, b = np.polyfit(x, y, 1)
+            m, b = np.polyfit(x, y, 1, w=None if sigma is None else 1 / sigma)
         else:
             required_x, required_y = required_point
             design = np.column_stack((x, np.ones_like(x)))
@@ -529,7 +561,7 @@ def fit_curve(
     elif model == "Polynomial":
         degree = max(2, min(int(polynomial_degree), len(x) - 1))
         if required_point is None:
-            coeffs = np.polyfit(x, y, degree)
+            coeffs = np.polyfit(x, y, degree, w=None if sigma is None else 1 / sigma)
         else:
             required_x, required_y = required_point
             center = float((np.min(x) + np.max(x)) / 2)
@@ -789,6 +821,24 @@ def fit_curve(
             )
         copy_text = "\n".join(pieces)
 
+    elif model == "Custom regression":
+        if force_point:
+            raise ValueError("Use a fixed parameter to constrain a custom regression.")
+        solution = custom_solver(x, y, curve_x, config, sigma)
+        y_fit, curve_y = solution["fitted"], solution["curve"]
+        params = tuple(map(float, solution["params"]))
+        report = summarize(y, y_fit, solution, sigma=sigma,
+                           method="Weighted nonlinear" if sigma is not None else "Nonlinear least squares")
+        labels = dict(zip(report.names, params))
+        def expanded(digits):
+            return "y = " + re.sub(
+                r"\b[a-zA-Z][a-zA-Z_0-9]*\b",
+                lambda m: f"({labels[m[0]]:.{digits}g})" if m[0] in labels else m[0],
+                solution["expression"],
+            )
+        equation = expanded(4)
+        copy_text = expanded(14)
+
     elif model == "Manual function":
         expression = _manual_expression_text(manual_function)
         try:
@@ -876,7 +926,15 @@ def fit_curve(
         else:
             copy_text = equation
 
+    if diagnostics and model in {"Linear", "Polynomial"} and required_point is None and len(params) <= 21:
+        names = ["m", "c"] if model == "Linear" else [f"x^{i}" if i else "constant" for i in reversed(range(len(params)))]
+        report = summarize(y, y_fit, {
+            "names": names, "params": params, "free": list(range(len(params))),
+            "design": np.vander(x, len(params)), "grid": np.vander(curve_x, len(params)),
+        }, sigma=sigma, method="Weighted least squares" if sigma is not None else "Ordinary least squares", linear=True)
+
     return FitResult(
+        report=report,
         model=model,
         params=params,
         x_sorted=[float(v) for v in x],

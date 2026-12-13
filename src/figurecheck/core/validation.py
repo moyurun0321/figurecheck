@@ -47,7 +47,7 @@ CERTIFIED = {
 }
 
 
-def _export_error(name, fit):
+def _export_error(name, fit, config=""):
     """Use only package-owned, fixed datasets, never request or user data."""
     from figurecheck.core.codegen import generate_matplotlib_script
     from figurecheck.core.models import FigureSpec
@@ -55,7 +55,7 @@ def _export_error(name, fit):
     from unittest.mock import patch
 
     csv = "x,y\n" + "".join(f"{x},{y}\n" for x, y in NIST[name])
-    spec = FigureSpec("x", "y", fit_model=fit.model, force_fit_point=fit.model == "Exponential")
+    spec = FigureSpec("x", "y", fit_model=fit.model, force_fit_point=fit.model == "Exponential", custom_regression=config)
     program = generate_matplotlib_script(None, spec, csv)
     namespace = {}
     with patch.object(plt, "show"):
@@ -81,6 +81,16 @@ def checks(*, exports=False) -> list[Check]:
         if exports:
             rows.append(Check("Python export", name + " max |difference|", 0.,
                               _export_error(name, fit) if fit else None, 1e-8))
+
+    for name, start in (("Misra1a", .0005), ("BoxBOD", .5)):
+        config = json.dumps({"expression": "a*(1-exp(-b*x))+c", "parameters": {
+            "a": {"start": 200}, "b": {"start": start, "min": 0}, "c": {"start": 0, "fixed": True}}})
+        x_data, y_data = zip(*NIST[name])
+        fitted = fit_curve(x_data, y_data, "Custom regression", config=config)
+        for (label, target), actual in zip(CERTIFIED[name], fitted.params[:2]):
+            rows.append(Check(name + " custom", label, target, actual, abs(target)*1.e-6))
+        if exports:
+            rows.append(Check("Python export", name + " custom", 0., _export_error(name, fitted, config), 1.e-8))
 
     stats = describe_values([1., 2., 3.])
     test = compare_t_test([1., 2., 3.], [2., 3., 4.])

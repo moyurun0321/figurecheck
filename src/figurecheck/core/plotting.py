@@ -17,7 +17,7 @@ from figurecheck.core.data import (
     included_fit_rows,
     y_series_columns,
 )
-from figurecheck.core.fitting import evaluate_manual_function, fit_curve
+from figurecheck.core.fitting import evaluate_manual_function, fit_series
 from figurecheck.core.models import FigureSpec, FitResult
 from figurecheck.core.statistics import detect_xy_outliers, gradient_uncertainty, trend_band
 
@@ -266,19 +266,7 @@ def _create_group_panel_figure(
         if yerr is not None:
             yerr = training[COMBINED_YERR_COL].to_numpy(dtype=float)
 
-        panel_fit = fit_curve(
-            x,
-            y,
-            spec.fit_model,
-            spec.polynomial_degree,
-            spec.spline_boundaries,
-            spec.manual_function,
-            spec.force_fit_point,
-            spec.fit_point_x,
-            spec.fit_point_y,
-            spec.force_fit_slope,
-            spec.fit_slope,
-        )
+        panel_fit = fit_series(training, spec, strict=False)
         if panel_fit is not None:
             first_fit = first_fit or panel_fit
             if (spec.analysis_group is None and selected_fit is None) or label == spec.analysis_group:
@@ -337,7 +325,7 @@ def _create_group_panel_figure(
     return fig, selected_fit or first_fit
 
 
-def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult | None]:
+def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult | None = None) -> tuple[Figure, FitResult | None]:
     """Create a Matplotlib figure from a FigureSpec."""
     if spec.yerr_col == "":
         spec = replace(spec, yerr_col=None)
@@ -377,19 +365,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
     y_series = y_series_columns(spec.y_col, spec.y_cols, analysis_y_col)
     hidden_series = set(spec.hidden_series)
 
-    fit = fit_curve(
-        x,
-        y,
-        spec.fit_model,
-        spec.polynomial_degree,
-        spec.spline_boundaries,
-        spec.manual_function,
-        spec.force_fit_point,
-        spec.fit_point_x,
-        spec.fit_point_y,
-        spec.force_fit_slope,
-        spec.fit_slope,
-    )
+    fit = selected_fit or fit_series(clean, spec, strict=False)
     scale = max(spec.scale, 0.1)
     font_size = _px_to_points(spec.font_size)
     scatter_size = 28 * scale * scale
@@ -573,21 +549,8 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec) -> tuple[Figure, FitResult
     if spec.fit_model != "None":
         for series_col, display_label, group_data, color, grouped_by_category in plotted_series:
             group_data = included_fit_rows(group_data, spec.excluded_fit_rows)
-            series_x = group_data[COMBINED_X_COL].to_numpy(dtype=float)
-            series_y = group_data[COMBINED_Y_COL].to_numpy(dtype=float)
-            series_fit = fit_curve(
-                series_x,
-                series_y,
-                spec.fit_model,
-                spec.polynomial_degree,
-                spec.spline_boundaries,
-                spec.manual_function,
-                spec.force_fit_point,
-                spec.fit_point_x,
-                spec.fit_point_y,
-                spec.force_fit_slope,
-                spec.fit_slope,
-            )
+            current = series_col == analysis_y_col and display_label == selected_display_label
+            series_fit = fit if current else fit_series(group_data, spec, strict=False)
             if series_fit is None:
                 continue
             curve, = main_ax.plot(

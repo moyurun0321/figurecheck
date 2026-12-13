@@ -214,6 +214,19 @@ EXPERIMENTS = (
 LABS = {lab.slug: lab for lab in EXPERIMENTS}
 
 
+def analysis_example(slug):
+    if slug == "custom-nonlinear-regression":
+        lab = LABS["rc-discharge-time-constant"]
+        frame, formulas, settings = example_sheet(lab)
+        settings.update(y_col=lab.columns[1], y_label=lab.columns[1], title="Voltage during discharge",
+                        fit_model="Custom regression", custom_regression=json.dumps({
+                            "expression": "a*exp(-x/tau)+c",
+                            "parameters": {"a": {"start": 5}, "tau": {"start": 2, "min": .0001}, "c": {"start": 0}},
+                        }))
+        return frame, formulas, settings
+    return None
+
+
 @lru_cache(maxsize=len(LABS))
 def lab_csv(slug):
     return LABS[slug].frame()[0].to_csv(index=False, float_format="%.15g").encode("utf-8-sig")

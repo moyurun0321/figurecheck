@@ -5,6 +5,7 @@ from pathlib import Path
 from textwrap import dedent
 
 from figurecheck.core.fitting import exponential_parameters, manual_function_python_expression
+from figurecheck.core.regression import custom_solver
 from figurecheck.core.models import FigureSpec
 
 
@@ -66,6 +67,7 @@ def generate_matplotlib_script(
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path, sep='\\t')"
         else:
             data_loader = f"table_path = {csv_path!r}\n        df = pd.read_csv(table_path)"
+    custom_source = getsource(custom_solver).strip().replace("\n", "\n            ") if spec.fit_model == "Custom regression" else "pass"
     exponential_source = getsource(exponential_parameters).strip().replace("\n", "\n            ") if spec.fit_model == "Exponential" else "pass"
     return dedent(
         f'''
@@ -454,7 +456,17 @@ def generate_matplotlib_script(
             )
             return result + correction
 
-        if fit_model == "Linear":
+        weighted = {spec.regression_method == "Weighted" and spec.fit_model in ("Linear", "Polynomial", "Custom regression")!r}
+        if weighted and (yerr is None or np.any(yerr <= 0) or not np.isfinite(yerr).all() or force_fit_point):
+            raise ValueError("Weighted fits need positive, known Y uncertainties and no forced point.")
+        weights = 1 / yerr if weighted else None
+        if fit_model == "Custom regression":
+            {custom_source}
+            solution = custom_solver(x, y, curve_x, {spec.custom_regression!r}, yerr if weighted else None)
+            baseline_y = solution["fitted"]
+            params = solution["params"]
+            ax.plot(curve_x, solution["curve"], color=fit_color, linewidth=fit_line_width, label=fit_label or solution["expression"])
+        elif fit_model == "Linear":
             if force_fit_point:
                 constraint_rows = [[fit_point_x, 1.0]]
                 constraint_values = [fit_point_y]
@@ -466,7 +478,7 @@ def generate_matplotlib_script(
                     constraint_rows, constraint_values
                 )
             else:
-                m, b = np.polyfit(x, y, 1)
+                m, b = np.polyfit(x, y, 1, w=weights)
             y_fit = m * x + b
             baseline_y = y_fit
             residual_label = "Fit"
@@ -498,7 +510,7 @@ def generate_matplotlib_script(
                 x_transform = np.polynomial.Polynomial([-center / x_scale, 1.0 / x_scale])
                 coeffs = np.asarray(normalized_polynomial(x_transform).coef[::-1], dtype=float)
             else:
-                coeffs = np.polyfit(x, y, degree)
+                coeffs = np.polyfit(x, y, degree, w=weights)
             y_fit = np.polyval(coeffs, x)
             baseline_y = y_fit
             residual_label = "Fit"

@@ -249,7 +249,33 @@ def _lab_guide(lab):
     )
 
 
-GUIDES = tuple(_lab_guide(lab) for lab in EXPERIMENTS) + GUIDES
+RESEARCH_GUIDES = (
+    ScienceGuide(
+        slug="custom-nonlinear-regression", title="How to fit a nonlinear equation with unknown coefficients",
+        category="Data analysis",
+        description="Estimate a capacitor’s time constant from voltage readings, with a bound on time and a test for an offset.",
+        answer="Write the equation as a function of x and name the coefficients. In Fit, choose Custom regression. Enter a*exp(-x/tau)+c. Start near the measured voltage range and keep tau positive. FigureCheck minimizes the sum of squared residuals.",
+        sections=(
+            ("Choose a starting point", "Here voltage falls from about 5 V to 1.85 V in two seconds. If the final voltage is near zero, that is about one time constant. Try a = 5, tau = 2 and c = 0. Put 0.0001 in the Min field for tau to keep the model defined during the search. These are guesses, not measurements."),
+            ("What does Fix do?", "If a separate calibration establishes that the voltage settles at zero, fix c at 0. Otherwise leave it free. A free offset and a long time constant can produce similar curves on a short time interval. Check the covariance and try different starts. If two answers look equally good, extend the measurement interval."),
+            ("Weight the right quantity", "Leave Estimation on Ordinary for independent errors of similar size in volts. With a known standard uncertainty for each voltage, set the Y uncertainty column and choose Weighted. A row with half the standard uncertainty has four times the weight. This is a different error model from fitting a straight line to log voltage."),
+            ("Check the result", "Open the raw voltage example below and select Show residuals. Look for runs of positive or negative errors. Try raising the starting tau to 8 s. Convergence from both starts is reassuring but it cannot prove the physical model or guarantee a global minimum."),
+        ),
+        example_title="What the offset tells you",
+        example="The nine simulated readings give tau = 1.969 s, with an approximate 95% interval of 1.897 to 2.041 s. The fitted offset is 0.019 V with an interval from −0.060 to 0.098 V. This example does not clearly distinguish that offset from zero. Intervals use local linearization and independent, constant-variance Gaussian errors.",
+        mistakes=("Letting the optimizer evaluate a zero time constant.", "Using a fixed coefficient just to shrink an interval.", "Interpreting an interval when a coefficient is stuck on its bound."),
+        practice_slug="custom-nonlinear-regression", practice_label="Fit the voltage measurements",
+        image=LABS["rc-discharge-time-constant"].image,
+        image_alt="The same measurements in log voltage, for comparison with the nonlinear fit in volts",
+        sources=(LABS["rc-discharge-time-constant"].source,
+                 ("SciPy: nonlinear least squares", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html"),
+                 ("SciPy: covariance and the effect of absolute uncertainties", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.curve_fit.html")),
+        related=("rc-discharge-time-constant", "choosing-error-bars-sd-sem-confidence-interval"),
+    ),
+)
+
+
+GUIDES = tuple(_lab_guide(lab) for lab in EXPERIMENTS) + RESEARCH_GUIDES + GUIDES
 _BY_SLUG = {guide.slug: guide for guide in GUIDES}
 
 

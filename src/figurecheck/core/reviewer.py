@@ -11,12 +11,12 @@ from figurecheck.core.data import (
     label_has_unit,
     likely_uncertainty_columns,
 )
-from figurecheck.core.fitting import fit_curve
-from figurecheck.core.models import FigureSpec, ReviewFinding
+from figurecheck.core.fitting import fit_series
+from figurecheck.core.models import FigureSpec, FitResult, ReviewFinding
 from figurecheck.core.overfitting import assess_fit_overfitting
 
 
-def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
+def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult | None = None) -> list[ReviewFinding]:
     """Return transparent figure-quality checks, supplemented by fit diagnostics."""
     findings: list[ReviewFinding] = []
 
@@ -112,20 +112,20 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
         )
         if spec.analysis_group is not None and COMBINED_GROUP_COL in selected_xy.columns:
             selected_xy = selected_xy[selected_xy[COMBINED_GROUP_COL].astype(str) == spec.analysis_group]
+        for column, low, high in ((COMBINED_X_COL, spec.x_range_min, spec.x_range_max),
+                                  (COMBINED_Y_COL, spec.y_range_min, spec.y_range_max)):
+            if low is not None:
+                selected_xy = selected_xy.loc[selected_xy[column] >= low]
+            if high is not None:
+                selected_xy = selected_xy.loc[selected_xy[column] <= high]
         selected_xy = included_fit_rows(selected_xy, spec.excluded_fit_rows)
-        fit = fit_curve(
-            selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
-            selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),
-            spec.fit_model,
-            spec.polynomial_degree,
-            spec.spline_boundaries,
-            spec.manual_function,
-            spec.force_fit_point,
-            spec.fit_point_x,
-            spec.fit_point_y,
-            spec.force_fit_slope,
-            spec.fit_slope,
-        )
+        fit = selected_fit or fit_series(selected_xy, spec, strict=False)
+        if not fit:
+            findings.append(ReviewFinding("warning", "Fit unavailable", "The selected rows could not support this model.",
+                                          "Check the fit settings, data domain and uncertainty columns."))
+        elif fit.report and fit.report.warning:
+            findings.append(ReviewFinding("warning", "Coefficient uncertainty", fit.report.warning,
+                                          "Check starting values and whether the data distinguish each term."))
 
         if fit is not None and fit.pearson_r is not None and abs(fit.pearson_r) < 0.75:
             findings.append(
@@ -158,29 +158,6 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec) -> list[ReviewFinding]:
         )
 
     if spec.fit_model in {"Polynomial", "Fourier"}:
-        analysis_y_col = spec.analysis_y_col or spec.y_col
-        analysis_yerr_col = spec.error_for(analysis_y_col)
-        selected_xy = clean_combined_xy(
-            df,
-            spec.x_col,
-            analysis_y_col,
-            x_cols=spec.x_cols,
-            yerr_col=analysis_yerr_col,
-            group_col=spec.group_col,
-            group_values=spec.group_values,
-            group_label=spec.group_label,
-            group_merge_rules=spec.group_merge_rules,
-            x_calc_op=spec.x_calc_op,
-            x_calc_col=spec.x_calc_col,
-            y_calc_op=spec.y_calc_op,
-            y_calc_col=spec.y_calc_col,
-            x_transform=spec.x_transform,
-            y_transform=spec.y_transform,
-        )
-        if spec.analysis_group is not None and COMBINED_GROUP_COL in selected_xy.columns:
-            selected_xy = selected_xy[selected_xy[COMBINED_GROUP_COL].astype(str) == spec.analysis_group]
-
-        selected_xy = included_fit_rows(selected_xy, spec.excluded_fit_rows)
         assessment = assess_fit_overfitting(
             selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
             selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),

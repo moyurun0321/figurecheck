@@ -10,7 +10,7 @@ import numpy as np
 from figurecheck.core.data import (
     COMBINED_ROW_LABEL_COL, COMBINED_X_COL, COMBINED_Y_COL, guess_label, included_fit_rows, numeric_columns,
 )
-from figurecheck.core.fitting import evaluate_manual_function, fit_curve
+from figurecheck.core.fitting import evaluate_manual_function, fit_curve, fit_series
 from figurecheck.core.reviewer import review_figure
 from figurecheck.core.statistics import (
     compare_ks, compare_mann_whitney, compare_t_test, describe_xy, detect_xy_outliers,
@@ -505,7 +505,7 @@ def execute(plan, frame, state):
             step("Comparison unavailable", "Need at least six distinct X values and a valid fit in every fold.")
     if spec.fit_model in ("Polynomial", "Fourier") and spec.polynomial_degree > 20:
         raise ValueError("Choose degree or terms of 20 or below for Agent Mode.")
-    fit = _fit(x, y, spec)
+    fit = fit_series(training, spec)
     if spec.fit_model != "None" and fit is None:
         raise ValueError("The chosen fit failed. Check its domain and constraints.")
     if fit:

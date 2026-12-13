@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("1.17.0", "Custom regression", "Fit your own equation with bounded and fixed parameters. Inspect coefficient intervals, covariance and convergence. Export the solver and the fitted statistics."),
     ("1.16.0", "First plots and reproducible checks", "Edit the example, paste a table, explore science labs and inspect a plotted point. The exponential fit now tries both growth and decay on the scale of the measurements."),
     ("1.15.1", "Product demo", "The 28-second demo supports phones, desktop and a transcript."),
     ("1.15.0", "A new home", "The editor moved to /app. The Windows launcher and web editor share an interface."),
@@ -33,7 +34,7 @@ def validation_html():
         f'<a href="https://www.itl.nist.gov/div898/strd/{kind}/data/LINKS/DATA/{name}.dat">{name}</a>'
         for name, kind in [("Norris", "lls"), ("Pontius", "lls"), ("Misra1a", "nls"), ("BoxBOD", "nls")]
     )
-    exported = ("The build ran four generated Python files and checked their predictions against FigureCheck at every observed X."
+    exported = ("The build ran generated Python files for built-in and custom regression and checked their predictions against FigureCheck at every observed X."
                 if data["exports"] else "This local report omits the separate Python export check. Run the build command below for that test.")
     return f"""<section class="public-hero"><span class="eyebrow">Numerical validation &middot; v{data['version']}</span>
     <h1>{count} of {len(rows)} checks passed</h1>

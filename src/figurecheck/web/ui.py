@@ -2993,7 +2993,7 @@ APP_JS = r"""
             ["graph", "[name=data_color]", "Series colors", "fit line"],
             ["graph", "[name=width_px]", "Figure size", "pixels font width height"],
             ["graph", "[name=facet_by_group]", "Separate panels", "split groups", "pro"],
-            ["fit", "[name=fit_model]", "Fit model", "spline polynomial degree fourier linear quadratic exponential gaussian manual function slope origin"],
+            ["fit", "[name=fit_model]", "Fit model", "spline polynomial degree fourier linear quadratic exponential gaussian manual function slope origin nonlinear custom regression weighted uncertainty"],
             ["fit", "[data-copy-fit]", "Copy fitted function", "equation"],
             ["fit", "[name=show_residuals]", "Show residuals", "errors"],
             ["stats", "[data-stats-tab=outliers]", "Outliers", "exclude restore remove"],
@@ -3201,7 +3201,7 @@ APP_JS = r"""
             "x_col", "y_col", "yerr_col", "group_col", "graph_type", "fit_model", "degree",
             "fit_point_x", "fit_point_y", "fit_slope", "force_fit_point", "force_fit_slope",
             "highlight_outliers", "stats_trend", "outlier_method", "gradient_mode", "show_gradient_bounds",
-            "x_transform", "y_transform", "x_calc_op", "y_calc_op", "guides",
+            "x_transform", "y_transform", "x_calc_op", "y_calc_op", "guides", "custom_regression", "regression_method",
             "show_fit_point", "show_legend", "show_data_legend", "show_residuals", "show_sd", "show_95",
             "log_x", "log_y", "invert_y_axis", "width_px", "height_px", "font_size", "scale",
             "data_color", "fit_color", "outlier_color", "excluded_fit_color",
@@ -3519,12 +3519,16 @@ APP_JS = r"""
             }[fitModel.value];
             guide.href = "/tutorial/" + (slug || "choosing-a-curve-fit") + "#watch";
             guide.textContent = "Watch: " + (slug ? fitModel.value + " fit" : "Choose a fit");
+            if (fitModel.value === "Custom regression") {
+                guide.textContent = "Worked example: nonlinear regression";
+                guide.href = "/science/custom-nonlinear-regression";
+            }
         }
         const applicable = fitModel.value === "Polynomial" || fitModel.value === "Fourier";
         complexity.hidden = !applicable;
         if (splineOptions) splineOptions.hidden = fitModel.value !== "Cubic spline";
         if (manualOptions) manualOptions.hidden = fitModel.value !== "Manual function";
-        const constraintAvailable = fitModel.value !== "None";
+        const constraintAvailable = !["None", "Custom regression"].includes(fitModel.value);
         if (pointToggle) pointToggle.hidden = !constraintAvailable;
         if (pointOptions) pointOptions.hidden = !constraintAvailable || !pointCheckbox?.checked;
         const slopeAvailable = pointCheckbox?.checked && ["Linear", "Polynomial", "Fourier", "Cubic spline"].includes(fitModel.value);
@@ -4032,6 +4036,7 @@ def page(
 </aside>
 <script src="/static/glass/updates.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/workbench.js?v={__version__}" data-web="{__version__}" defer></script>
+<script src="/static/glass/regression.js?v={__version__}" defer></script>
 <div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
   <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
 </div>

@@ -23,6 +23,7 @@ FitModel = Literal[
     "Fourier",
     "Cubic spline",
     "Manual function",
+    "Custom regression",
 ]
 Severity = Literal["error", "warning", "info"]
 AxisOperation = Literal["None", "+", "-", "*", "/"]
@@ -120,6 +121,8 @@ class FigureSpec:
     # (kind, expression or lower bound, upper bound, label, color)
     guides: tuple[tuple[str, str, str, str, str], ...] = ()
     series_errors: tuple[tuple[str, str], ...] = ()
+    custom_regression: str = ""
+    regression_method: str = "Ordinary"
 
     def error_for(self, y_col: str) -> str | None:
         return self.yerr_col if y_col == self.y_col else dict(self.series_errors).get(y_col)
@@ -135,6 +138,31 @@ class FigureSpec:
 
 
 @dataclass(frozen=True)
+class RegressionReport:
+    method: str
+    names: tuple[str, ...]
+    free: tuple[int, ...]
+    estimates: tuple[float, ...]
+    stderr: tuple[float, ...]
+    intervals: tuple[tuple[float, float], ...]
+    covariance: tuple[tuple[float, ...], ...]
+    dof: int
+    rmse: float
+    residual_sd: float | None
+    reduced_chi2: float | None
+    aicc: float | None
+    bic: float | None
+    rank: int
+    condition: float | None
+    evaluations: int
+    stop: str
+    warning: str
+    mean_band: tuple[float, ...]
+    prediction_band: tuple[float, ...]
+    cooks: tuple[float | None, ...]
+
+
+@dataclass(frozen=True)
 class FitResult:
     model: FitModel
     params: tuple[float, ...]
@@ -147,6 +175,7 @@ class FitResult:
     curve_x: list[float]
     curve_y: list[float]
     copy_text: str = ""
+    report: RegressionReport | None = None
 
 
 @dataclass(frozen=True)

@@ -24,7 +24,7 @@ import pandas as pd
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web import help_chat, help_graph
-from figurecheck.web import releases, home, transparency, inspect_plot, feedback
+from figurecheck.web import releases, home, transparency, inspect_plot, feedback, research
 from figurecheck.web.calculated import derive
 from figurecheck.core.classification_study import compare_series_distributions
 from figurecheck.core.codegen import generate_matplotlib_script
@@ -45,7 +45,7 @@ from figurecheck.core.data import (
     read_excel_workbook,
     y_series_columns,
 )
-from figurecheck.core.fitting import fit_curve
+from figurecheck.core.fitting import fit_series
 from figurecheck.core.formulas import SpreadsheetFormulaError, evaluate_spreadsheet_formulas
 from figurecheck.core.inference import infer_figure_spec
 from figurecheck.core.models import FigureSpec
@@ -60,7 +60,7 @@ from figurecheck.core.statistics import (
 )
 from figurecheck.desktop.translations import LANGUAGES, translate
 from figurecheck.web.lessons import MEDIA_PATH, media_response
-from figurecheck.web.labs import LABS, calculate_lab, example_sheet, lab_csv, measurements
+from figurecheck.web.labs import LABS, analysis_example, calculate_lab, example_sheet, lab_csv, measurements
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.science_guides import (
     render_about_page,
@@ -98,6 +98,7 @@ FIT_MODELS = (
     "Fourier",
     "Cubic spline",
     "Manual function",
+    "Custom regression",
 )
 OUTLIER_METHODS = (
     "Residual 1.5 IQR",
@@ -243,10 +244,12 @@ def _create_web_session(
 
 
 def _create_tutorial_session(slug: str, *, example: bool = False, edits: str = "", inputs: str = "") -> tuple[str, str]:
-    if slug in LABS:
-        lab = LABS[slug]
-        frame, formulas, settings = example_sheet(lab, measurements(lab, inputs) if inputs else None)
-        sid, _ = _create_web_session(frame, lab.title + ".csv", {"workspace_mode": "Pro"})
+    activity = analysis_example(slug)
+    if slug in LABS or activity:
+        frame, formulas, settings = activity or example_sheet(
+            LABS[slug], measurements(LABS[slug], inputs) if inputs else None
+        )
+        sid, _ = _create_web_session(frame, settings["title"] + ".csv", {"workspace_mode": "Pro"})
         SESSIONS[sid]["table_formulas"] = formulas
         return sid, "/app?" + urlencode({"sid": sid, "workspace_mode": "Pro", "settings_present": 1, **settings})
     practice = tutorial_practice(slug)
@@ -912,7 +915,11 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         polynomial_degree=_int_value(query, "degree", default_spec.polynomial_degree, 1, 999),
         spline_boundaries=_first(query, "spline_boundaries", default_spec.spline_boundaries),
         manual_function=_first(query, "manual_function", default_spec.manual_function),
-        force_fit_point=default_spec.force_fit_point if initial_request else _checked(query, "force_fit_point"),
+        custom_regression=_first(query, "custom_regression", "")[:4096],
+        regression_method=_choice(_first(query, "regression_method", "Ordinary"), ("Ordinary", "Weighted"), "Ordinary"),
+        force_fit_point=default_spec.force_fit_point if initial_request else (
+            _checked(query, "force_fit_point") and _first(query, "fit_model") != "Custom regression"
+        ),
         fit_point_x=_float_value(query, "fit_point_x", default_spec.fit_point_x, -1e300, 1e300),
         fit_point_y=_float_value(query, "fit_point_y", default_spec.fit_point_y, -1e300, 1e300),
         force_fit_slope=(
@@ -1048,6 +1055,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("degree", str(spec.polynomial_degree)),
         ("spline_boundaries", spec.spline_boundaries),
         ("manual_function", spec.manual_function),
+        ("custom_regression", spec.custom_regression),
+        ("regression_method", spec.regression_method),
         ("fit_point_x", str(spec.fit_point_x)),
         ("fit_point_y", str(spec.fit_point_y)),
         ("fit_slope", str(spec.fit_slope)),
@@ -1306,19 +1315,10 @@ def _gradient_uncertainty_result(
 def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
     clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
     clean = included_fit_rows(clean, spec.excluded_fit_rows)
-    fit = fit_curve(
-        clean[COMBINED_X_COL].to_numpy(dtype=float),
-        clean[COMBINED_Y_COL].to_numpy(dtype=float),
-        spec.fit_model,
-        spec.polynomial_degree,
-        spec.spline_boundaries,
-        spec.manual_function,
-        spec.force_fit_point,
-        spec.fit_point_x,
-        spec.fit_point_y,
-        spec.force_fit_slope,
-        spec.fit_slope,
-    )
+    try:
+        fit = fit_series(clean, spec)
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
+        return f'<p class="warning" role="alert">Fit unavailable: {escape(str(exc))}</p>', None
     if fit is None:
         if spec.force_fit_point:
             return (
@@ -1339,8 +1339,10 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
                 "are ordered, inside the data range, and supported by enough points.</p>",
                 None,
             )
+        if spec.fit_model != "None":
+            return "<p><b>Fit unavailable</b><br>Check the model domain and number of distinct points.</p>", None
         return "<p><b>Fit quality</b><br>No fitted line selected.</p>", None
-    quality = "Strong fit to the selected data." if (fit.r_squared or 0) >= 0.9 else "Inspect residuals and plot shape."
+    quality = "Check residuals before interpreting the fitted trend."
     html = (
         "<p><b>Fit quality</b></p>"
         f"<p>R<sup>2</sup> = {_fmt(fit.r_squared)} &nbsp;|&nbsp; Pearson r = {_fmt(fit.pearson_r)}</p>"
@@ -1578,8 +1580,8 @@ def _removed_outliers_html(session: dict[str, Any] | None) -> str:
     )
 
 
-def _review_html(df: pd.DataFrame, spec: FigureSpec) -> str:
-    findings = review_figure(df, spec)
+def _review_html(df: pd.DataFrame, spec: FigureSpec, fit=None) -> str:
+    findings = review_figure(df, spec, selected_fit=fit)
     if not findings:
         return "<li><b>No major issues found.</b><br><span>The current figure passes the available checks.</span></li>"
     return "".join(
@@ -2069,7 +2071,7 @@ def _render_app_page(
         query_string += "&" + urlencode({"plot_rows": _pack_rows(row_ids)})
     removed_outliers = _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
-    findings_html = _review_html(df, spec)
+    findings_html = _review_html(df, spec, fit)
     x_data_min, x_data_max = _axis_range_bounds(df, spec, "x")
     y_data_min, y_data_max = _axis_range_bounds(df, spec, "y")
     x_limits = _axis_range_limits(
@@ -2152,7 +2154,7 @@ def _render_app_page(
     if refresh:
         # Only send the new plot and its dependent results. The user's editor stays mounted.
         preview = _preview_spec(spec, query)
-        fig, _ = create_figure(df, preview)
+        fig, _ = create_figure(df, preview, selected_fit=fit)
         buffer = BytesIO()
         try:
             fig.savefig(buffer, format="png", dpi=preview.dpi)
@@ -2176,6 +2178,7 @@ def _render_app_page(
                 "study_series_b": _series_select_options(choices, settings.study_series_b),
             },
             "parts": {
+                "regression": research.results(fit),
                 "fit": fit_summary, "group-values": _group_value_checkboxes(df, spec),
                 "x-columns": x_columns, "y-columns": y_columns, "visibility": series_visibility,
                 "series-errors": error_rows,
@@ -2316,6 +2319,7 @@ def _render_app_page(
               <div class="field-row"><label>Spline region boundaries</label><input type="text" name="spline_boundaries" value="{escape(spec.spline_boundaries, quote=True)}" placeholder="Example: 0, 5, 10, 20"></div>
               <p class="note">Enter ordered X values to balance short and long regions. The first and last values set the fitted span. Leave blank for automatic regions.</p>
             </div>
+            {research.controls(spec)}
             <div class="fit-model-options" data-manual-function-options{' hidden' if spec.fit_model != 'Manual function' else ''}>
               <div class="field-row"><label>Function y =</label><input type="text" name="manual_function" value="{escape(spec.manual_function, quote=True)}" placeholder="Example: sin(x) + 0.5*x"></div>
               <p class="note">Use x with arithmetic, powers, sin, cos, tan, exp, ln/log, log10, sqrt, abs, pi, or e.</p>
@@ -2333,6 +2337,7 @@ def _render_app_page(
             <div class="field-row pro-only"><label>{escape(t('Fitted line label'))}</label><input type="text" name="fit_label" value="{escape(spec.fit_label, quote=True)}" placeholder="Leave blank for automatic equation label"></div>
             <button class="button" type="button" data-copy-fit="{escape((fit.copy_text or fit.equation) if fit else '', quote=True)}"{' disabled' if fit is None else ''}>{escape(t('Copy fitted function'))}</button>
             <label class="check-row"><input type="checkbox" name="show_residuals" value="1"{_checked_attr(spec.show_residuals)}><span>{escape(t('Show residuals'))}</span></label>
+            <div data-part="regression">{research.results(fit)}</div>
             <div class="fit-diagnostics">
               <p class="note">The machine-learning fit check estimates whether a polynomial or Fourier fit is underfitting or overfitting the selected data.</p>
               <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>
@@ -2560,6 +2565,7 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
     writer.writerow(["Rows", len(df)])
     writer.writerow(["Columns", len(df.columns)])
     writer.writerow(["Workspace mode", settings.workspace_mode])
+    research.write_regression(writer, fit)
     writer.writerow([])
     writer.writerow(["Metric", "Value"])
     for key, value in vars(stats).items():
