@@ -15,3 +15,12 @@ accesslog = "-"
 access_log_format = "%(m)s %(U)s %(s)s %(L)s"
 errorlog = "-"
 capture_output = True
+
+
+def post_worker_init(worker):
+    if os.getenv("OPENAI_API_KEY"):
+        from figurecheck.web.ai_limits import check_shared_store
+        if check_shared_store():
+            worker.log.info("FigureCheck: shared AI allowance check passed.")
+        else:
+            worker.log.error("FigureCheck: shared AI allowance check unavailable. Check storage configuration.")

@@ -11,11 +11,17 @@ from figurecheck import __version__, __build_timestamp__
 
 
 WINDOWS = Path(__file__).with_name("static") / "windows"
+MAC = WINDOWS.parent / "macos"
 
 
 @lru_cache(maxsize=1)
 def windows_release() -> dict[str, str]:
     return json.loads((WINDOWS / "release.json").read_text(encoding="ascii"))
+
+
+@lru_cache(maxsize=1)
+def mac_release() -> dict[str, str]:
+    return json.loads((MAC / "release.json").read_text(encoding="ascii"))
 
 
 def offline_release() -> dict[str, str] | None:
@@ -43,19 +49,19 @@ def offline_release() -> dict[str, str] | None:
 
 
 def release_info() -> bytes:
-    data = {"version": __version__, "build": __build_timestamp__, "windows": windows_release()}
+    data = {"version": __version__, "build": __build_timestamp__, "windows": windows_release(), "mac": mac_release()}
     if package := offline_release():
         data["offline_windows"] = package
     return json.dumps(data).encode()
 
 
-def download(checksum: bool = False) -> tuple[bytes, str, str]:
-    manifest = windows_release()
-    name = "FigureCheck-v" + manifest["version"] + ".exe"
-    data = (WINDOWS / "FigureCheck.exe").read_bytes()
+def download(checksum: bool = False, *, mac: bool = False) -> tuple[bytes, str, str]:
+    manifest = mac_release() if mac else windows_release()
+    name = "FigureCheck-v" + manifest["version"] + ("-mac.zip" if mac else ".exe")
+    data = (MAC / "FigureCheck.zip" if mac else WINDOWS / "FigureCheck.exe").read_bytes()
     digest = sha256(data).hexdigest()
     if manifest["sha256"] != digest:
-        raise ValueError("The Windows file failed verification. Please use the web app for now.")
+        raise ValueError("The launcher failed verification. Please use the web app for now.")
     if checksum:
         return f"{digest}  {name}\n".encode(), "text/plain; charset=utf-8", name + ".sha256.txt"
-    return data, "application/octet-stream", name
+    return data, "application/zip" if mac else "application/octet-stream", name

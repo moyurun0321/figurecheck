@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowUp, BookOpen, ChartSpline, Check, ChevronRight, Copy, Globe, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
+import { ArrowUp, BookOpen, ChartSpline, Check, ChevronLeft, ChevronRight, Copy, Globe, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
 import { askAssistant, attachmentId, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
@@ -166,10 +166,13 @@ function Chat({dialog, active, view, show}: {
   const [approval, setApproval] = useState<Approval>();
   const [destinations, setDestinations] = useState<string[]>([]);
   const [proposal, setProposal] = useState<(Proposal & {decide: (value: boolean) => void}) | null>(null);
-  const needsPreview = !!(proposal?.preview || proposal?.renderPreview);
+  const [previewIndex, setPreviewIndex] = useState(0);
+  const [archiveCombined, setArchiveCombined] = useState(false);
+  const selectedPreview = proposal?.previews?.[previewIndex];
+  const needsPreview = !!(proposal?.preview || selectedPreview || proposal?.renderPreview);
   useLayoutEffect(() => {
     setPreviewError('');
-    setPreviewImage(proposal?.preview || '');
+    setPreviewImage(selectedPreview?.src || proposal?.preview || '');
     setPreviewLoaded(false);
     if (!proposal?.renderPreview || (proposal.choice && !choice)) return;
     const pending = new AbortController();
@@ -183,7 +186,7 @@ function Chat({dialog, active, view, show}: {
       if (!pending.signal.aborted) setPreviewError(error instanceof Error ? error.message : 'Could not preview this change.');
     }).finally(()=>window.clearTimeout(limit));
     return () => { window.clearTimeout(limit); pending.abort(); };
-  }, [proposal, choice]);
+  }, [proposal, choice, selectedPreview]);
 
   function review(change: Proposal, signal: AbortSignal) {
     return new Promise<boolean>(resolve => {
@@ -197,6 +200,8 @@ function Chat({dialog, active, view, show}: {
         setProposal(null);
         resolve(value);
       }
+      setPreviewIndex(0);
+      setArchiveCombined(!!change.archive?.checked);
       setChoice(change.choice?.value || '');
       setDestinations(change.destination?.mapping.slice() || []);
       signal.addEventListener('abort',abort,{once:true});
@@ -437,7 +442,7 @@ function Chat({dialog, active, view, show}: {
       const destination = new URL(graph.url, window.location.origin);
       if (reply.generated) destination.searchParams.set('generated_by', reply.usedModel ?? mode);
       if (['Image transcription','Chart estimate'].includes(graph.source)) destination.searchParams.set('from_image', '1');
-      const graphSid = destination.searchParams.get('sid')!;
+      const graphSid = graph.workspace || destination.searchParams.get('sid')!;
       const related = file ? updated.filter(t=>t.attachmentId === attachmentId(file)) :
         action === 'research' ? updated.filter(t=>t.intent === 'research' && !t.tableContext) : updated;
       if (record(graphSid, related)) {
@@ -577,7 +582,7 @@ function Chat({dialog, active, view, show}: {
           {reply.clarify && filename && !file && i===turns.length-1 && <small>Reattach {filename} to continue this request.</small>}
           {reply.graph && <a href={reply.graph.url} onClick={() => {
             const destination = new URL(reply.graph!.url, window.location.origin);
-            record(destination.searchParams.get('sid')!, turns);
+            record(reply.graph!.workspace || destination.searchParams.get('sid')!, turns);
           }}>Open graph</a>}
           {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className="help-video"
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
@@ -585,6 +590,9 @@ function Chat({dialog, active, view, show}: {
             <CopyButton label="Copy response" value={() => replyText(reply)}/>
           </div>
           {!busy && i === turns.length - 1 && <div className="help-next">
+            {!!reply.figureCount && sid && !reply.graph && <button type="button" onClick={()=>{
+              show('minimized');document.querySelector<HTMLButtonElement>('[data-figures]')?.click();
+            }}><ChartSpline size={16}/>View all figures</button>}
             {reply.openedGraph && !reply.graph && sid && <>
               <button type="button" onClick={()=>{show('minimized');document.querySelector<HTMLButtonElement>('[data-workspace-tab=data]')?.click();}}>Edit table</button>
               <button type="button" onClick={()=>{show('minimized');window.figurecheckStudio?.go?.('fit','[name=fit_model]');}}>Try a fit</button>
@@ -607,8 +615,15 @@ function Chat({dialog, active, view, show}: {
       })}
       {pendingQuestion && <div className="help-turn"><Question text={pendingQuestion} filename={file?.name}/></div>}
       {needsPreview && <div className="help-preview" aria-live="polite">
+        {proposal?.previews && selectedPreview && <div className="help-preview-nav">
+          <button type="button" title="Previous figure" aria-label="Previous figure" disabled={!previewIndex}
+            onClick={()=>setPreviewIndex(i=>i-1)}><ChevronLeft size={18}/></button>
+          <strong>{selectedPreview.name} <small>({previewIndex+1}/{proposal.previews.length})</small></strong>
+          <button type="button" title="Next figure" aria-label="Next figure" disabled={previewIndex+1>=proposal.previews.length}
+            onClick={()=>setPreviewIndex(i=>i+1)}><ChevronRight size={18}/></button>
+        </div>}
         {previewError ? <p role="alert">{previewError}</p> :
-          previewImage ? <img key={choice} src={previewImage} width="1600" height="1000" alt="Proposed graph"
+          previewImage ? <img key={previewImage} src={previewImage} width="1600" height="1000" alt={selectedPreview?.name || "Proposed graph"}
             onLoad={()=>setPreviewLoaded(true)} onError={()=>setPreviewError('The preview could not be loaded. Cancel and retry.')}/> :
           <p role="status">{proposal?.choice && !choice ? 'Choose a column to preview the error bars.' : 'Drawing a preview…'}</p>}
       </div>}
@@ -672,9 +687,12 @@ function Chat({dialog, active, view, show}: {
           <dl tabIndex={0}>{proposal.changes.map(([term,value],i)=><React.Fragment key={i}>
              <dt>{term}</dt><dd>{value}</dd>
           </React.Fragment>)}</dl>
+          {proposal.archive && <label className="help-archive"><input type="checkbox" checked={archiveCombined}
+            onChange={e=>setArchiveCombined(e.target.checked)}/>Archive the combined graph (restorable)</label>}
           <button type="button" disabled={(needsPreview && (!previewLoaded || !!previewError)) || (!!proposal.choice && !choice) || !!proposal.destination && (destinations.includes('') ||
             new Set(destinations).size!==destinations.length)}
             onClick={()=>{
+              if(proposal.archive)proposal.archive.checked=archiveCombined;
               if(proposal.choice)proposal.choice.value=choice;
               if(proposal.destination)proposal.destination.mapping.splice(0,destinations.length,...destinations);
               proposal.decide(true);

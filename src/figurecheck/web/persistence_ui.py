@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
+
+from figurecheck import __version__
+from figurecheck.web.private_workspaces import script_tag
 
 
-SUPABASE_CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"
+SUPABASE_SDK = f"/static/glass/cloud.js?v={__version__}"
 
 
 def supabase_browser_config() -> dict[str, str]:
     url = os.getenv("FIGURECHECK_SUPABASE_URL", "").strip().rstrip("/")
     key = os.getenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "").strip()
-    if os.getenv("FIGURECHECK_OFFLINE") == "1" or not url.startswith("https://") or not key:
+    if os.getenv("FIGURECHECK_OFFLINE") == "1" or not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co", url):
+        return {"url": "", "publishableKey": ""}
+    if not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key):
         return {"url": "", "publishableKey": ""}
     return {"url": url, "publishableKey": key}
 
@@ -18,8 +24,8 @@ def supabase_browser_config() -> dict[str, str]:
 def persistence_head_html() -> str:
     config = supabase_browser_config()
     config_json = json.dumps(config, ensure_ascii=True).replace("</", "<\\/")
-    sdk = f'<script src="{SUPABASE_CDN}"></script>' if config["url"] else ""
-    return f"{sdk}<script>window.FIGURECHECK_SUPABASE={config_json};</script>"
+    sdk = f'<script src="{SUPABASE_SDK}"></script>' if config["url"] else ""
+    return f"{sdk}{script_tag()}window.FIGURECHECK_SUPABASE={config_json};</script>"
 
 
 def save_manager_html() -> str:
@@ -60,7 +66,7 @@ def save_manager_html() -> str:
       <section><h3>On this browser</h3><div class="save-list" id="local-save-list"></div></section>
       <section><h3>Cloud saves</h3><div class="save-list" id="cloud-save-list"></div></section>
     </div>
-    <p class="save-privacy">Autosaves are kept separately for each project. Before a new FigureCheck version replaces an autosave, the previous version is retained as a recovery copy. Cloud projects are private to the signed-in account. <a href="/tutorial/saving-work">Learn about saves</a>.</p>
+    <p class="save-privacy">Browser saves remain after sign-out. Delete local and cloud copies separately. Keep a .figurecheck backup. <a href="/about#privacy" target="_blank" rel="noopener">Privacy and limits</a> · <a href="/tutorial/saving-work" target="_blank" rel="noopener">Learn about saves</a>.</p>
   </section>
 </div>
 """ if not offline else """
@@ -262,7 +268,7 @@ PERSISTENCE_JS = r"""
         });
     }
     const sid = document.querySelector("input[name='sid']")?.value || "";
-    const requestedSid = new URLSearchParams(window.location.search).get("sid") || "";
+    const requestedSid = new URLSearchParams(window.location.search).has("view") || new URLSearchParams(window.location.search).has("sid");
     let authSession = null;
     let cloudClient = null;
     let lastProject = null;
@@ -284,7 +290,7 @@ PERSISTENCE_JS = r"""
         try {
             const stored = sessionStorage.getItem(AUTH_RETURN_KEY) || "/app";
             const destination = new URL(stored, window.location.origin);
-            if (destination.origin !== window.location.origin || destination.pathname === AUTH_CALLBACK_PATH) return "/app";
+            if (destination.origin !== window.location.origin || !["/", "/app", "/app/"].includes(destination.pathname)) return "/app";
             destination.hash = "";
             return destination.pathname + destination.search;
         } catch (_) {
@@ -530,7 +536,9 @@ PERSISTENCE_JS = r"""
             remove.setAttribute("aria-label", "Delete " + (project.name || "saved project"));
             remove.innerHTML = "&#215;";
             remove.addEventListener("click", async function () {
-                if (!window.confirm("Delete '" + (project.name || "this save") + "'?")) return;
+                const which = source === "cloud" ? "from your cloud account" : "from this browser";
+                if (!window.confirm("Delete '" + (project.name || "this save") + "' " + which +
+                    "? Other copies are kept. If this project is still open, it can save again.")) return;
                 try {
                     if (source === "cloud") {
                         const result = await cloudClient.from("figurecheck_projects").delete().eq("id", project.id);
@@ -555,7 +563,7 @@ PERSISTENCE_JS = r"""
             .from("figurecheck_projects")
             .select("id,name,updated_at")
             .order("updated_at", { ascending: false })
-            .limit(40);
+            .limit(200);
         if (result.error) throw result.error;
         return result.data || [];
     }
@@ -590,36 +598,38 @@ PERSISTENCE_JS = r"""
         }
     }
 
-    async function preserveCloudBeforeUpgrade(id, projectData) {
+    async function preserveCloudBeforeUpgrade(id, projectData, owner) {
         const existing = await cloudClient
             .from("figurecheck_projects")
             .select("id,name,updated_at,project_data")
             .eq("id", id)
             .maybeSingle();
         if (existing.error) throw existing.error;
+        if (owner !== authSession?.user?.id) throw new Error("The account changed. Reopen Saves.");
         if (!existing.data?.project_data || projectVersion(existing.data) === String(projectData.figurecheck_version || "unknown")) return;
         const backup = await cloudClient.from("figurecheck_projects").insert({
             id: crypto.randomUUID(),
-            user_id: authSession.user.id,
-            name: (existing.data.name || "FigureCheck project") + " (recovery before update)",
+            user_id: owner,
+            name: (String(existing.data.name || "FigureCheck project").slice(0, 91) + " (recovery before update)"),
             project_data: existing.data.project_data,
         });
-        if (backup.error) throw backup.error;
+        if (backup.error) throw new Error("Could not store a recovery copy. The prior cloud save is unchanged.");
     }
 
-    async function saveCloud(id, name, projectData, preserveUpgrade) {
-        if (!cloudClient || !authSession) return false;
+    async function saveCloud(id, name, projectData, preserveUpgrade, owner=authSession?.user?.id) {
+        if (!cloudClient || !owner || owner !== authSession?.user?.id) return false;
         validateProjectData(projectData);
         const serialized = JSON.stringify(projectData);
         if (new Blob([serialized]).size > CLOUD_LIMIT_BYTES) {
             throw new Error("This project is larger than the 8 MB cloud-save limit. It is still saved in this browser.");
         }
-        if (preserveUpgrade) await preserveCloudBeforeUpgrade(id, projectData);
+        if (preserveUpgrade) await preserveCloudBeforeUpgrade(id, projectData, owner);
+        if (owner !== authSession?.user?.id) throw new Error("The account changed. Reopen Saves.");
         const result = await cloudClient.from("figurecheck_projects").upsert(
-            { id: id, user_id: authSession.user.id, name: name, project_data: projectData },
+            { id: id, user_id: owner, name: name.slice(0, 120), project_data: projectData },
             { onConflict: "id" }
         );
-        if (result.error) throw result.error;
+        if (result.error) throw new Error(result.error.message || "Cloud save failed. Download a project file.");
         return true;
     }
 
@@ -642,6 +652,7 @@ PERSISTENCE_JS = r"""
 
     async function writeCurrent() {
         try {
+            const owner = authSession?.user?.id;
             const projectData = await fetchCurrentProject();
             if (leaving) return false;
             lastProject = projectData;
@@ -650,10 +661,10 @@ PERSISTENCE_JS = r"""
             await preserveLocalBeforeUpgrade(projectData);
             await localPut({ id: autosaveId(projectData), name: name + " (autosave)", updated_at: updatedAt, project_data: projectData });
             if (autosaveState) autosaveState.textContent = "Saved locally";
-            if (authSession) {
+            if (owner && owner === authSession?.user?.id) {
                 try {
-                    await saveCloud(projectData.project_id, name + " (autosave)", projectData, true);
-                    if (autosaveState) autosaveState.textContent = "Saved to cloud";
+                    const saved = await saveCloud(projectData.project_id, name + " (autosave)", projectData, true, owner);
+                    if (saved && autosaveState && owner === authSession?.user?.id) autosaveState.textContent = "Saved to cloud";
                 } catch (error) {
                     if (autosaveState) autosaveState.textContent = "Saved locally";
                     setStatus(
@@ -679,6 +690,7 @@ PERSISTENCE_JS = r"""
             }
             const name = (saveName?.value || titleField?.title || "Untitled graph").trim().slice(0, 120);
             if (!name) throw new Error("Enter a name for this project.");
+            const owner = authSession?.user?.id;
             const projectData = await fetchCurrentProject(name);
             lastProject = projectData;
             const id = crypto.randomUUID();
@@ -686,7 +698,7 @@ PERSISTENCE_JS = r"""
             await localPut({ id: id, name: name, updated_at: updatedAt, project_data: projectData });
             let cloudSaved = false;
             let cloudError = null;
-            try { cloudSaved = await saveCloud(id, name, projectData, false); }
+            try { cloudSaved = await saveCloud(id, name, projectData, false, owner || null); }
             catch (error) { cloudError = error; }
             await refreshLists();
             if (cloudError) {
@@ -1034,7 +1046,7 @@ PERSISTENCE_JS = r"""
             }
         } else if (!sid && requestedSid) {
             openManager();
-            setStatus("FigureCheck was updated or restarted. Your old server session ended, but browser and cloud recovery copies remain available here.");
+            setStatus("This private workspace isn't open in this browser or has expired. Check your saved work here or reopen the original file.");
         }
     }).catch(function (error) {
         openManager();

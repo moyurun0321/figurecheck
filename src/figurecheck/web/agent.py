@@ -15,6 +15,7 @@ from figurecheck.core.data import (
 )
 from figurecheck.core.fitting import evaluate_manual_function, fit_curve, fit_series
 from figurecheck.core.reviewer import review_figure
+from figurecheck.core.uncertainty import error_hints
 from figurecheck.core.statistics import (
     describe_xy, detect_xy_outliers,
 )
@@ -29,7 +30,7 @@ PLAN = help_graph._object({
     "answer": {"type": "string"},
     "needs_sol": {"type": "boolean"},
     "next": {"type": "string", "enum": ["inspect", "propose", "answer", "clarify"]},
-    "destination": {"type": "string", "enum": ["current", "new_figure"]},
+    "destination": {"type": "string", "enum": ["current", "new_figure", "separate_figures"]},
     "target": {"type": "string"},
     "error_bars": {"type": "array", "items": help_graph._object({
         "series": {"type": "string"}, "column": {"type": "string"},
@@ -74,7 +75,14 @@ For a broad goal, look at the evidence before choosing settings. Preserve choice
 After inspection return the WHOLE final proposal against the original state. Trial edits are
 discarded. Repeat relevant analysis tools in your final answer so the user sees the results. No invented units or uncertainties; don't silently replace the scientific model.
 Use next=clarify, empty actions and one specific question for genuinely ambiguous choices.
-Use destination=current unless explicitly asked to add a separate figure in this project.
+Use destination=current unless asked to create a separate figure or multiple figures in this project.
+For multiple distinct figures/graphs, splitting existing series, or one graph per quantity:
+next=propose, destination=separate_figures, series=[ALL exact Y column names in requested order],
+tools=[], target="", error_bars=[], edits=[] except shared x_col, x_label, graph_type, fit_model or degree
+when needed. The app creates one independent graph per Y on one shared table, with separate labels and
+error bars. Never add_series, duplicate one plot, or set a combined title instead. Identify columns by
+meaning and units. If an acceleration is already recorded in g, keep that column and its units, not m/s².
+Clarify if the requested quantities, number of figures or units cannot be matched.
 Use target="" for active series or the exact visible label for another existing series when
 inspecting or fitting it. Never change the primary Y just to select an existing series.
 Use xerr_col for X errors. Weight only on request with known standard uncertainties, not simply
@@ -611,13 +619,15 @@ def execute(plan, frame, state):
         choice = _decode_series_choice(query.get("analysis_series", [""])[0])
         analysis = choice[0] if choice else query.get("analysis_y_col", [""])[0]
         extra = analysis in query.get("y_cols", [])
-        if not extra and not query.get("yerr_col", [""])[0] and "yerr_col" not in patch:
-            # A single explicitly named uncertainty is unambiguous. Never pick among several.
-            errors = [c for c in numeric_columns(frame) if re.fullmatch(
-                r"(?:y[_ -]?)?(?:err(?:or)?|unc(?:ertainty)?|sigma)", c.strip(), re.I
-            ) and c not in (query.get("x_col", [""])[0], query.get("y_col", [""])[0])]
-            if len(errors) == 1:
-                patch["yerr_col"] = errors[0]
+        error_key = "yerr_for:" + analysis if extra else "yerr_col"
+        if not query.get(error_key, [""])[0] and error_key not in patch and "yerr_col" not in patch:
+            x = patch.get("x_col", query.get("x_col", [""])[0])
+            primary = patch.get("y_col", query.get("y_col", [""])[0])
+            ys = (primary, *patch.get("y_cols", query.get("y_cols", [])))
+            selected = analysis if extra else primary
+            error = error_hints(frame, numeric_columns(frame)).for_axes(x, ys).get(selected)
+            if error and all(patch.get(k, query.get(k, ["None"])[0]) in ("", "None") for k in ("y_transform", "y_calc_op")):
+                patch[error_key] = error
         if extra and "yerr_col" in patch and not plan.get("error_bars"):
             patch["yerr_for:" + analysis] = patch.pop("yerr_col")
         if extra and patch.get("yerr_for:" + analysis, query.get("yerr_for:" + analysis, [""])[0]):

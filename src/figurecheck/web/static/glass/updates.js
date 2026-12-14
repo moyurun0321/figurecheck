@@ -1,6 +1,15 @@
 (() => {
   const script = document.currentScript;
-  const key = 'figurecheck-windows-version';
+  const query = new URLSearchParams(location.search);
+  const mac = !query.has('windows') && (query.has('mac') ||
+    (/Mac/i.test(navigator.userAgentData?.platform || navigator.platform) && navigator.maxTouchPoints < 2));
+  const platform = mac ? 'mac' : 'windows';
+  const key = 'figurecheck-' + platform + '-version';
+  const resource = document.querySelector('[data-desktop-resource]');
+  if (resource && mac) {
+    resource.href = '/#mac';
+    resource.textContent = 'FigureCheck for Mac';
+  }
   const valid = version => typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version);
   const newer = (version, installed) => {
     if (!valid(version) || !valid(installed)) return false;
@@ -9,7 +18,7 @@
     const i = next.findIndex((n, i) => n !== current[i]);
     return i >= 0 && next[i] > current[i];
   };
-  const installed = new URLSearchParams(location.search).get('windows');
+  const installed = query.get(platform);
   let launcher = valid(installed) ? installed : null;
   try {
     if (launcher) sessionStorage.setItem(key, launcher);
@@ -17,14 +26,14 @@
   } catch { /* Storage is optional. */ }
   const banner = document.getElementById('release-notice');
   function display(release) {
-    const desktop = newer(release.windows?.version, launcher);
-    const version = desktop ? release.windows.version : release.version;
+    const desktop = newer(release[platform]?.version, launcher);
+    const version = desktop ? release[platform].version : release.version;
     if (!desktop && !newer(version, script.dataset.web)) return;
-    const dismissed = 'figurecheck-notice-' + (desktop ? 'windows-' : 'web-') + version;
+    const dismissed = 'figurecheck-notice-' + (desktop ? platform+'-' : 'web-') + version;
     try { if (sessionStorage.getItem(dismissed)) return; } catch { /* Private tab. */ }
-    banner.querySelector('span').textContent = (desktop ? 'Windows launcher' : 'FigureCheck') + ' v' + version + ' is available.';
+    banner.querySelector('span').textContent = (desktop ? (mac ? 'Mac' : 'Windows')+' launcher' : 'FigureCheck') + ' v' + version + ' is available.';
     const link = banner.querySelector('a');
-    link.href = desktop ? '/windows' : '/app';
+    link.href = desktop ? '/'+platform : '/app';
     link.textContent = desktop ? 'Download update' : 'Open in new tab';
     link.target = desktop ? '_self' : '_blank';
     banner.querySelector('button').onclick = () => {

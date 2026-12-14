@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from base64 import b64decode, b64encode
-from collections import OrderedDict
 from binascii import Error as Base64Error
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -24,7 +23,7 @@ PROJECT_QUERY_EXCLUSIONS = {
     "append_calculation", "undo_calculation", "source_stamp", "outlier_action", "restore_outlier_rows",
     "restore_fit_rows", "suggested_outlier_rows", "generated_by", "from_image",
     "selected_outlier_rows",
-    "sid",
+    "sid", "view", "access_token", "refresh_token", "code", "token", "authorization",
     "table_action", "sheet_patch", "sheet_start", "sheet_height",
     "table_cell",
     "table_column",
@@ -65,13 +64,12 @@ def _frame_json(df: pd.DataFrame) -> str:
     }, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=_portable_scalar)
 
 
-_encoded_frames = OrderedDict()
 _cache_lock = Lock()
-_CACHE_LIMIT = 24 * 1024 * 1024
+_CACHE_LIMIT = 2 * 1024 * 1024
 
 
-def _stored_frame(frame):
-    """Reuse expensive numeric conversions, with a bounded cache and a content check."""
+def _stored_frame(frame, session, slot):
+    """Reuse a numeric conversion only within the lifespan of its owner's workspace."""
     if frame.size < 4000 or not frame.columns.is_unique:
         return _frame_json(frame)
     digest = sha256(repr(list(frame.columns)).encode())
@@ -82,19 +80,13 @@ def _stored_frame(frame):
         digest.update(np.ascontiguousarray(column.to_numpy()))
     key = digest.digest()
     with _cache_lock:
-        saved = _encoded_frames.get(key)
-        if saved is not None:
-            _encoded_frames.move_to_end(key)
-            return saved
+        cached = session.get(slot)
+        if cached and cached[0] == key:
+            return cached[1]
     text = _frame_json(frame)
-    # Count actual string memory (some headings require multi-byte Unicode).
-    size = text.__sizeof__()
-    if size <= _CACHE_LIMIT:
+    if text.__sizeof__() <= _CACHE_LIMIT:
         with _cache_lock:
-            while _encoded_frames and (len(_encoded_frames) >= 16 or
-                    sum(entry.__sizeof__() for entry in _encoded_frames.values()) + size > _CACHE_LIMIT):
-                _encoded_frames.popitem(last=False)
-            _encoded_frames[key] = text
+            session[slot] = (key, text)
     return text
 
 
@@ -196,8 +188,8 @@ def serialize_web_project(
         "saved_at": datetime.now(UTC).isoformat(),
         "name": name,
         "filename": filename,
-        "table_json": _stored_frame(df),
-        "removed_outliers_json": _stored_frame(removed),
+        "table_json": _stored_frame(df, session, "_table_snapshot"),
+        "removed_outliers_json": _stored_frame(removed, session, "_removed_snapshot"),
         "table_formulas": formulas,
         "query": _saved_query(query),
         "figures": snapshot(session, query),

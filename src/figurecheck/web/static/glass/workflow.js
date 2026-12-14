@@ -195,8 +195,8 @@
   }
   document.querySelectorAll("[data-source-open]").forEach(b=>b.onclick=()=>switchTo(""));
   document.querySelectorAll("[data-download-table]").forEach(b=>b.onclick=()=>{
-    const params=new URLSearchParams(location.search);
-    location.assign("/analysis.csv?"+new URLSearchParams({sid:params.get("sid"),analysis_id:studio.values().get("analysis_id")}));
+    const params = new URL(document.getElementById("plot-preview").dataset.liveSrc, location.origin);
+    location.assign("/analysis.csv"+params.search);
   });
   dialog.querySelector("#download-log").onclick=()=>{
     if(!events)return;

@@ -1,5 +1,6 @@
 .venv/
 node_modules/
+supabase/.temp/
 .idea/
 __pycache__/
 *.pyc
@@ -12,6 +13,7 @@ scripts/src/
 src/*.egg-info/
 *.spec
 *.zip
+!src/figurecheck/web/static/macos/FigureCheck.zip
 *.sha256.txt
 *.png
 !src/figurecheck/web/static/examples/*.png

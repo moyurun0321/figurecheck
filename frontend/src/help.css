@@ -205,3 +205,11 @@
 @container (max-width:320px) {
   .help-docked .help-plan button { padding-inline:8px; margin-right:2px; }
 }
+
+.help-preview-nav { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:6px; }
+.help-preview-nav strong { font-size:14px; overflow-wrap:anywhere; }
+.help-preview-nav small { color:var(--muted); font-weight:400; white-space:nowrap; }
+.help-chat .help-preview-nav button { display:grid; place-items:center; width:36px; height:36px; flex-shrink:0; }
+.help-preview-nav button:disabled { opacity:.4; cursor:default; }
+.help-chat .help-plan .help-archive { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:13px; }
+.help-chat .help-archive input { width:17px; height:17px; flex:none; margin:0; }

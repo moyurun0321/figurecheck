@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from figurecheck.core.formulas import spreadsheet_column_name
+from figurecheck.core.uncertainty import error_hints
 
 COMBINED_X_COL = "__figurecheck_x__"
 COMBINED_Y_COL = "__figurecheck_y__"
@@ -70,7 +71,7 @@ def read_delimited(source: str | Path | IO[bytes], separator: str) -> pd.DataFra
     return _with_measurement_headers(read)
 
 
-def read_excel_workbook(source: str | Path | IO[bytes]) -> pd.DataFrame:
+def read_excel_workbook(source: str | Path | IO[bytes], *, check_size=None) -> pd.DataFrame:
     """Read every non-empty XLSX worksheet into one lossless table."""
     with pd.ExcelFile(source) as book:
         sheets = {
@@ -88,6 +89,8 @@ def read_excel_workbook(source: str | Path | IO[bytes]) -> pd.DataFrame:
         return usable[0][1].reset_index(drop=True)
 
     all_columns = {str(column) for _name, frame in usable for column in frame.columns}
+    if check_size:
+        check_size(sum(len(frame) for _, frame in usable), len(all_columns) + 1)
     worksheet_col = _worksheet_column_name(all_columns)
     combined: list[pd.DataFrame] = []
     for sheet_name, frame in usable:
@@ -476,21 +479,10 @@ def y_series_columns(y_col: str, y_cols: tuple[str, ...] = (), analysis_y_col: s
 
 
 def likely_uncertainty_columns(df: pd.DataFrame, y_col: str) -> list[str]:
-    """Guess columns that may represent uncertainty/error bars for a selected y column."""
-    tokens = ["err", "error", "unc", "uncert", "uncertainty", "sigma", "std", "sd"]
-    y_lower = y_col.lower()
-    guesses: list[str] = []
-    for col in df.columns:
-        c = str(col).lower()
-        if col == y_col:
-            continue
-        if any(token in c for token in tokens):
-            guesses.append(str(col))
-            continue
-        prefix = y_lower.split("_")[0]
-        if prefix and prefix in c and any(token in c for token in tokens):
-            guesses.append(str(col))
-    return guesses
+    """Report only plausible Y uncertainties, not a differently named measurement's errors."""
+    hints = error_hints(df, numeric_columns(df))
+    candidate = hints.matches.get(y_col, hints.y or hints.generic)
+    return [candidate] if candidate and candidate != y_col else []
 
 
 def guess_label(col: str) -> str:

@@ -1,6 +1,6 @@
 import type { Answer } from './help';
 import { clipboardBlock } from './clipboard';
-import { appendIntent, appendReadings, readingLines, addFigure, newFigureIntent, typedRows, typedCell, undoProject, type UndoReceipt, type Destination } from './projectActions';
+import { appendIntent, appendReadings, readingLines, addFigure, addFigures, describeFigures, type FigureSet, type PlannedFigure, newFigureIntent, typedRows, typedCell, undoProject, type UndoReceipt, type Destination } from './projectActions';
 
 export type Mode = 'local' | 'luna' | 'terra' | 'sol';
 export type CellChange = { address: string; before: string; after: string };
@@ -10,6 +10,7 @@ type PlotEdits = Record<string, string | string[]>;
 export type AgentReport = {
   plotted?: string[];
   newFigure?: boolean;
+  figureSet?: FigureSet;
   seriesLabels?: string[];
   canExclude?: boolean;
   readOnly?: boolean;
@@ -35,11 +36,12 @@ export type Reply = Answer & {
   location?:string;
   clarify?:boolean;
   openedGraph?:boolean;
+  figureCount?:number;
   undoReceipt?:UndoReceipt;
   undoCells?:string;
   showTable?:boolean;
-  graph?: { url: string; title: string; rows: number; source: string; x: string; y: string; fit: string; domain?: [number, number];
-    ys?:string[]; group?:string; kind?:string; errors?:Record<string,string>; calculation?:string; missing?:Record<string,number>; missingErrors?:Record<string,number> };
+  graph?: { url: string; workspace?:string; title: string; rows: number; source: string; x: string; y: string; fit: string; domain?: [number, number];
+    figures?:PlannedFigure[]; ys?:string[]; group?:string; kind?:string; errors?:Record<string,string>; calculation?:string; missing?:Record<string,number>; missingErrors?:Record<string,number> };
 };
 
 export type Action = 'undo' | 'redo';
@@ -159,7 +161,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
   if (!file && research && !/\b(my|our|attached) (table|dataset|file|data)\b/.test(q)) return 'research';
   if (readOnlyQuestion(q) && (personal || file || /\b(this|these)\b|^(use |using |do not |don't |read.only)/.test(q)) && !tutorial) return 'ask';
   if (file && !readOnlyQuestion(q) && !tutorial &&
-      (prior?.reply.clarify || /\b(?:draw|make|plot|graph|chart|visuali[sz]e|fit|vs|versus|against)\b/.test(q))) return 'plot';
+      (prior?.reply.clarify || /\b(?:draw|make|plots?|graphs?|charts?|figures?|split|separate|visuali[sz]e|fit|vs|versus|against)\b/.test(q))) return 'plot';
   const curve = previous?.outcome?.startsWith('Theoretical curve:');
   const inChat = previous?.generated || previous?.applied || curve;
   const plotThread = inChat && (prior?.intent === 'plot' || previous?.applied || curve);
@@ -171,7 +173,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
     && (/\b(theoretical|example|sample|ideal)\s+(graph|plot|curve|figure)\b/.test(q)
       || /\b(y|f\s*\(\s*x\s*\))\s*=\s*.+/.test(q))) return 'plot';
   const command = q.replace(/^(?:(?:can you|could you|would you|please|i want you to|now|also|then|let's|instead|just),? )+/, '');
-  const edit = /^(prepare|download|export|change|modify|adjust|make|draw|create|generate|graph|plot|fit|refit|add|set|turn|switch|move|remove|hide|include|rename|label|colou?r|swap|flip|invert|update|edit|apply|use|enable|disable|increase|decrease|put|show|try|fix|zoom|replace)\b/.test(command)
+  const edit = /^(separate|split|prepare|download|export|change|modify|adjust|make|draw|create|generate|graph|plot|fit|refit|add|set|turn|switch|move|remove|hide|include|rename|label|colou?r|swap|flip|invert|update|edit|apply|use|enable|disable|increase|decrease|put|show|try|fix|zoom|replace)\b/.test(command)
     || /\b(can|could|would) you (make|edit|change|plot|fit|draw|set|add|update|create)\b/.test(q)
     || /\b(instead|should be|want (a|the|my)|through the origin)\b/.test(q)
     || (previous?.clarify && !!previous.outcome && !readOnlyQuestion(command))
@@ -247,6 +249,8 @@ async function attachment(file: File) {
 export type Proposal = {
   title: string; changes: [string,string][]; applyLabel?:string; destination?:Destination;
   preview?: string; sources?: Reply['sources'];
+  previews?: {name:string;src:string}[];
+  archive?: {checked:boolean};
   renderPreview?: (choice:string, signal:AbortSignal)=>Promise<string>;
   choice?: {label:string; options:string[]; value:string};
 };
@@ -393,7 +397,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       ...(appending && {destination:'append'}),
       ...(!web && {
         lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
-        settings: current && prepared ? JSON.stringify(prepared.settings) : undefined, state: share ? prepared?.state : undefined,
+        settings: share && current && prepared ? JSON.stringify(prepared.settings) : undefined, state: share ? prepared?.state : undefined,
         startup: startup ? JSON.stringify(Object.fromEntries(['workspace_mode','language','theme'].map(k=>[k,startup.get(k)]))) : undefined,
       }) }),
   });
@@ -422,7 +426,11 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   }
   const proposeFigure = async (edits:PlotEdits):Promise<Reply> => {
     if (!prepared || !plot) return stale;
-    const name=String(edits.title || question).trim().slice(0,95);
+    const source=new URLSearchParams(prepared.state);
+    const y=edits.y_col || source.get('y_col'), x=edits.x_col || source.get('x_col');
+    const fallback=y && x ? y+' vs '+x : 'New figure';
+    const title=String(edits.title || '').trim();
+    const name=(title && title!==question.trim() ? title : fallback).slice(0,95);
     if(!await approve?.({title:'Add a figure to this project?',changes:[
       ['New figure',name],['Data','Same measurements. Keep the current graph.'],...previewEdits(edits).changes.filter(([k])=>k!=='Graph title')]}))return declined;
     if(signal.aborted || prepared?.stamp!==plot?.stamp())return stale;
@@ -444,6 +452,11 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       report.readOnly = true;
       reply.outcome = evidence.join('\n');
       return reply;
+    }
+    if (report.figureSet) {
+      progress?.('Checking each figure...');
+      const batch = await addFigures(report.figureSet,prepared.stamp,signal,approve);
+      return {...batch,generated:reply.generated,usedModel:reply.usedModel};
     }
     const separate = report.newFigure ?? newFigureIntent(question);
     if(separate && (report.cells || column)){
@@ -505,29 +518,36 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   } else if ((intent === 'plot' || intent === 'agent' || web) && !readOnlyQuestion(question) &&
       ((!current && intent === 'plot') || data.graph?.source === 'Theoretical curve' ||
        (web && ['Web research','Published table'].includes(data.graph?.source) && data.readings && data.sources?.length)) &&
-      /^\/(?:app)?\?sid=[a-f0-9]{32}&/.test(data.graph?.url)) {
+      (/^\/(?:app)?\?sid=[a-f0-9]{32}&/.test(data.graph?.url) ||
+        (/^\/app\?view=[a-zA-Z0-9_-]{20}$/.test(data.graph?.url) && /^[a-f0-9]{32}$/.test(data.graph.workspace)))) {
     if (prepared && plot && prepared.stamp !== plot.stamp()) {
       return {answer: 'The workspace changed. Ask for the graph again.'};
     }
     if (!signal.aborted && (!plot || prepared || await plot.prepare(false))) {
       const graph = data.graph as NonNullable<Reply['graph']>;
       const { source, title, rows, domain, x, y, ys, errors, missing } = graph;
-      const changes:[string,string][] = [['Source',source],['Graph',title],['Rows',String(rows)],
-        ['Horizontal (X)', x || 'x'], ['Vertical (Y)', ys?.join(', ') || y || 'y']];
+      const batch=graph.figures?.length ? describeFigures(graph.figures,graph.workspace || new URL(graph.url,location.origin).searchParams.get('sid')!) : null;
+      const changes:[string,string][] = batch ? [['Table',source+' · '+rows+' rows shared across all figures'], ...batch.changes] :
+        [['Source',source],['Graph',title],['Rows',String(rows)],['Horizontal (X)', x || 'x'], ['Vertical (Y)', ys?.join(', ') || y || 'y']];
       if (graph.calculation) changes.push(['Calculation', graph.calculation]);
       if (graph.group) changes.push(['Group by', graph.group]);
-      for (const [col,err] of Object.entries(errors || {})) changes.push([col + ' error',err]);
-      if (graph.fit && graph.fit !== 'None') changes.push(['Fit',graph.fit]);
+      if (!batch) {
+        for (const [col,err] of Object.entries(errors || {})) changes.push([col + ' error',err]);
+        if (graph.fit && graph.fit !== 'None') changes.push(['Fit',graph.fit]);
+      }
       for (const [col,count] of Object.entries(missing || {})) changes.push([col,count + ' incomplete rows not drawn']);
       for (const [col,count] of Object.entries(graph.missingErrors || {})) changes.push([col,count + ' missing error sizes; points kept']);
       if (web && source === 'Web research') changes.push(['Check','AI-transcribed values. Verify against the source before using.']);
       if (data.readings) changes.push(...readingLines(data.readings));
-      if (!await approve?.({title:'Open a new editable graph?',changes, sources:data.sources,
-        preview:graph.url.replace(/^\/(app)?\?/, '/plot?')})) return declined;
+      if (!await approve?.({title:batch ? 'Open '+batch.previews.length+' figures in one project?' : 'Open a new editable graph?',
+        changes, sources:data.sources, previews:batch?.previews,
+        applyLabel:batch ? 'Open '+batch.previews.length+' figures' : undefined,
+        preview:batch ? undefined : graph.url.replace(/^\/(app)?\?/, '/plot?')})) return declined;
       if (signal.aborted || (plot && (prepared?.stamp ?? initialStamp) !== plot.stamp())) return stale;
       reply.graph = graph;
       reply.openedGraph = true;
-      reply.outcome = (web ? 'Opened editable graph: ' : '') + source + ': ' + title +
+      if (batch) reply.figureCount=batch.previews.length;
+      reply.outcome = (batch ? 'Opened '+batch.previews.length+' separate figures: ' : web ? 'Opened editable graph: ' : '') + source + ': ' + title +
         (domain ? ' (x = ' + domain.join(' to ') + ')' : '') + ', ' + rows + ' rows. X: ' + x + '. Y: ' + (ys?.join(', ') || y) + '.';
     }
   }

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
-from figurecheck.web import help_chat
+from figurecheck.web import help_chat, private_workspaces
 from figurecheck.web.lessons import MEDIA_REVISION
 from figurecheck.web.appearance import GLASS_CSS, PHONE_CSS, SHEET_CSS
 from figurecheck.web.persistence_ui import (
@@ -1232,6 +1232,71 @@ APP_JS = r"""
         return name;
     }
 
+    // Only update a binding when its measurement or suggestion changes. A saved "None"
+    // or hand-picked column must survive normal redraws and edits to measurement values.
+    let errorHints = JSON.parse(form?.dataset.errorHints || '{"columns":[],"matches":{}}');
+    function errorBindings(hints) {
+        if (!form) return [];
+        const value = name => form.elements.namedItem(name)?.value || "";
+        const selected = name => Array.from(form.querySelectorAll("input[name='" + name + "']"))
+            .filter(input => input.checked || input.type === "hidden").map(input => input.value);
+        const xs = [value("x_col"), ...selected("x_cols")];
+        const ys = [value("y_col"), ...selected("y_cols")];
+        const blocked = new Set([...xs, ...ys, value("group_col")]);
+        const binding = (axis, col, field, fallback) => {
+            const raw = [value(axis + "_transform"), value(axis + "_calc_op")].every(v => !v || v === "None");
+            const suggested = Object.hasOwn(hints.matches, col) ? hints.matches[col] : fallback;
+            const error = raw && !blocked.has(suggested) && (axis === "y" || xs.length === 1) ? suggested || "" : "";
+            return {col, field, error};
+        };
+        return [binding("x", xs[0], "xerr_col", hints.x), ...ys.map((col, i) => binding("y", col,
+            i ? "yerr_for:" + col : "yerr_col", i ? "" : hints.y || (ys.length === 1 ? hints.generic : "")))];
+    }
+    let priorBindings = errorBindings(errorHints);
+    function matchErrorColumns(next = errorHints, renames = {}) {
+        if (!form || !next) return;
+        errorHints = next;
+        const bindings = errorBindings(next);
+        const oldName = name => Object.hasOwn(renames, name) ? renames[name] : name;
+        let added = false;
+        const write = (control, value) => {
+            if (!control || control.value === value) return;
+            control.value = value;
+            control.dispatchEvent(new Event("input", {bubbles:true}));
+        };
+        for (const {col, field, error} of bindings) {
+            const old = priorBindings.find(b => b.field === field ||
+                (field.startsWith("yerr_for:") && b.field.startsWith("yerr_for:") && oldName(b.col) === col));
+            let control = form.elements.namedItem(field);
+            const same = old && oldName(old.col) === col;
+            if (same && (oldName(old.error) === error || (control?.value && control.value !== oldName(old.error)))) continue;
+            if (!control && error && field.startsWith("yerr_for:")) {
+                // Extra-series selectors arrive with the next render. Include the binding in that request.
+                control = document.createElement("input");
+                control.type = "hidden";
+                control.name = field;
+                control.dataset.sheetGeneratedRole = "series-error";
+                form.append(control);
+            }
+            if (!same) write(form.elements.namedItem(field === "xerr_col" ? "xerr_upper" :
+                field === "yerr_col" ? "yerr_upper" : "yerr_plus:" + col), "");
+            write(control, error);
+            if (error && control?.value === error) added = true;
+        }
+        priorBindings = bindings;
+        const kind = form.elements.namedItem("graph_type");
+        if (added) {
+            write(kind, "Error bar");
+            const panel = document.getElementById("error-columns");
+            if (panel) {
+                panel.open = true;
+                if (form.elements.namedItem("xerr_col")?.value) panel.querySelector(".analysis-fold").open = true;
+            }
+        } else if (kind?.value === "Error bar" && !bindings.some(b => form.elements.namedItem(b.field)?.value)) {
+            write(kind, "Scatter");
+        }
+    }
+
     function setupSpreadsheet() {
         const editor = document.querySelector(".table-editor");
         const formula = document.getElementById("sheet-formula-input");
@@ -1987,11 +2052,16 @@ APP_JS = r"""
             const previousY = ySelect?.value || "";
             let names = selectedColumnNames();
             if (role === "chart") {
-                if (!names.length) {
-                    // Never silently turn an assigned uncertainty or grouping column into a Y series.
-                    const reserved = new Set(Array.from(form.querySelectorAll(
-                        "select[name$='err_col'],select[name$='err_upper'],select[data-error-series],select[name='group_col']"
-                    ), field => field.value).filter(Boolean));
+                const reserved = new Set([...errorHints.columns, ...Array.from(form.querySelectorAll(
+                    "select[name$='err_col'],select[name$='err_upper'],select[data-error-series],select[name='group_col']"
+                ), field => field.value).filter(Boolean)]);
+                if (names.length) {
+                    names = names.filter(name => !reserved.has(name));
+                    if (!names.length) {
+                        showInlineError("Select measurement columns. Error sizes are shown as bars, not separate lines.");
+                        return;
+                    }
+                } else {
                     const positions = headers.map((header, index) => index).filter(col =>
                         (!fromCells || (col >= range.left && col <= range.right)) &&
                         numericNames.has(columnName(col)) && !reserved.has(columnName(col)) &&
@@ -2024,10 +2094,6 @@ APP_JS = r"""
                 const subset = fromCells && (firstRow > 0 || savedRows > grid.length ||
                     grid.some((line, row) => (row < range.top || row > range.bottom) && line.some(cell => raw(cell).trim())));
                 if (plottedField) plottedField.value = subset ? packRows(keys) : "";
-                if (names.includes(selectControl("yerr_col")?.value)) {
-                    setSelectValue("yerr_col", "");
-                    if (selectControl("graph_type")?.value === "Error bar") setSelectValue("graph_type", "Scatter");
-                }
                 updateAxisText("x", previousX, names[0]);
                 updateAxisText("y", previousY, names[1]);
                 updateAutomaticTitle(previousX, previousY, names[0], names[1]);
@@ -2078,6 +2144,7 @@ APP_JS = r"""
             }
 
             if (role !== "uncertainty") {
+                matchErrorColumns();
                 resetAxisRanges();
                 const visibilityFlag = form.querySelector("input[name='series_visibility_present']");
                 if (visibilityFlag) visibilityFlag.disabled = true;
@@ -2679,9 +2746,12 @@ APP_JS = r"""
             const x = selectControl("x_col").value, y = selectControl("y_col").value;
             numericNames = new Set(result.numeric);
             const candidates = result.numeric.length >= 2 ? result.numeric : result.columns;
-            const nextX = candidates.includes(x) ? x : candidates[0];
-            const nextY = !candidates.includes(y) || (x !== nextX && nextX === y) ?
-                candidates.find(name => name !== nextX) : y;
+            const measurements = candidates.filter(col => !result.error_hints?.columns.includes(col));
+            const axes = measurements.length >= 2 ? measurements : candidates;
+            const keep = col => axes.includes(col) || (candidates.includes(col) && errorHints.columns.includes(col));
+            const nextX = keep(x) ? x : axes[0];
+            const nextY = !keep(y) || (x !== nextX && nextX === y) ?
+                axes.find(name => name !== nextX) : y;
             for (const select of form.querySelectorAll("select[name$='_col'], select[name$='err_upper'], select[name^='yerr_plus:'], select[data-error-series]")) {
                 const allowed = new Set(select.name === "group_col" ? result.columns : candidates);
                 allowed.delete(select.dataset.errorSeries);
@@ -2701,6 +2771,7 @@ APP_JS = r"""
                 resetAxisRanges();
                 form.querySelector("[name=series_visibility_present]").disabled = true;
             }
+            matchErrorColumns(result.error_hints, result.renames);
             syncAxisMath(true);
             paintSelection();
         }
@@ -2768,7 +2839,7 @@ APP_JS = r"""
                 applyRenames(result.renames);
                 if (result.location) {
                     const location = new URL(result.location, window.location.origin);
-                    for (const name of location.searchParams.has("plot_state") ? [] : ["x_label", "y_label", "title"]) {
+                    for (const name of location.searchParams.has("plot_state") || location.searchParams.has("view") ? [] : ["x_label", "y_label", "title"]) {
                         const input = form.querySelector("input[name='" + name + "']");
                         if (input) location.searchParams.set(name, input.value);
                     }
@@ -3900,7 +3971,7 @@ APP_JS = r"""
             ["graph", "[name=legend_location]", "Legend position", "key"],
             ["graph", "[name=x_range_min]", "X and Y range", "zoom bounds"],
             ["graph", "[name=log_x]", "Logarithmic axes", "log scale"],
-            ["graph", "[name=data_color]", "Series colors", "fit line"],
+            ["graph", "[data-series-ink]", "Series colors", "data color fit line"],
             ["graph", "[name=width_px]", "Figure size", "pixels font width height"],
             ["graph", "[name=facet_by_group]", "Separate panels", "split groups", "pro"],
             ["fit", "[name=fit_model]", "Fit model", "spline polynomial degree fourier linear quadratic exponential gaussian manual function slope origin nonlinear custom regression weighted uncertainty"],
@@ -4139,6 +4210,7 @@ APP_JS = r"""
         lastParts = result.parts;
         form.querySelectorAll("[data-sheet-generated-role]").forEach(input => input.remove());
         form.querySelector("[name=series_visibility_present]").disabled = false;
+        priorBindings = errorBindings(errorHints);
         syncSeriesEditor();
         syncFitComplexityControl();
         const check = form.querySelector(".fit-card[data-state]");
@@ -4821,6 +4893,7 @@ APP_JS = r"""
                     second.dispatchEvent(new Event("input", {bubbles:true}));
                 }
                 syncAxisMath(true);
+                if (target.name !== "analysis_series" && target.name !== "visible_series") matchErrorColumns();
                 if (target.name.endsWith("_calc_op") && target.value !== "None" &&
                     !form.querySelector("[name=" + axis + "_calc_col]").value) return;
                 resetAxisRanges();
@@ -5063,7 +5136,8 @@ APP_JS = r"""
         payload.append("referencefile", referenceInput.files[0]);
         const sid = document.querySelector("input[name='sid']")?.value || "";
         try {
-            const response = await fetch("/reference?sid=" + encodeURIComponent(sid), { method: "POST", body: payload });
+            payload.append("sid", sid);
+            const response = await fetch("/reference", { method: "POST", body: payload });
             if (!response.ok) throw new Error(await response.text());
             window.location.reload();
         } catch (error) {
@@ -5167,10 +5241,12 @@ def page(
     if lightweight and canonical_path and canonical_path.startswith("/tutorial/"):
         styles += LESSON_CSS
     offline = os.getenv("FIGURECHECK_OFFLINE") == "1"
+    script = private_workspaces.script_tag()
+    analytics = "" if offline or not lightweight else GOOGLE_TAG.replace("<script>", script)
     persistence_head = "" if lightweight else persistence_head_html()
     editor_css = "" if lightweight else f'<link rel="stylesheet" href="/static/glass/document.css?v={__version__}">'
     if lightweight:
-        footer = f'<script>{PUBLIC_JS}</script><script defer src="/static/glass/learning.js?v={__version__}"></script>'
+        footer = f'{script}{PUBLIC_JS}</script><script defer src="/static/glass/learning.js?v={__version__}"></script>'
     else:
         footer = f"""{save_manager_html()}
 <aside id="release-notice" hidden role="status">
@@ -5179,6 +5255,7 @@ def page(
 <script src="/static/glass/updates.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/workbench.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/document.js?v={__version__}" defer></script>
+<script src="/static/glass/pane-resize.js?v={__version__}" defer></script>
 <script src="/static/glass/series-fits.js?v={__version__}" defer></script>
 <script src="/static/glass/regression.js?v={__version__}" defer></script>
 <script src="/static/glass/workflow.js?v={__version__}" defer></script>
@@ -5186,13 +5263,13 @@ def page(
 <div class="busy-overlay" id="busy-overlay" role="status" aria-live="polite">
   <div class="busy-box"><span id="busy-text">Working...</span><div class="busy-line"></div></div>
 </div>
-<script>{APP_JS}</script>
-<script>{PERSISTENCE_JS}</script>"""
+{script}{APP_JS}</script>
+{script}{PERSISTENCE_JS}</script>"""
     return f"""<!doctype html>
 <html lang="en" data-theme="{safe_theme}" style="--ui-scale:{safe_scale / 100:.2f}">
 <head>
-{'' if offline else GOOGLE_TAG}
-{THEME_BOOTSTRAP}
+{analytics}
+{THEME_BOOTSTRAP.replace("<script>", script)}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">

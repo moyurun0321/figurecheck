@@ -196,3 +196,73 @@ def test_group_fit_cannot_borrow_points_from_other_groups():
     with pytest.raises(help_graph.AttachmentError, match=r"Left \(A\)"):
         graph_draft.build(_plan(fit="Linear"), data, app._create_web_session, app.SESSIONS, {}, "luna")
     assert not app.SESSIONS
+
+def _telemetry():
+    return pd.DataFrame({
+        "t_plus_s": range(149), "height_km": [i / 2 for i in range(149)],
+        "speed_km_h": [2 * i for i in range(149)], "g_force_g": [1 + i / 100 for i in range(149)],
+        "err height_km": [0.01] * 149,
+    })
+
+
+def _telemetry_plan():
+    return _plan(x="t_plus_s", group="", x_error="", y_label="",
+                 y=[{"column": col, "error": ""} for col in ("height_km", "speed_km_h", "g_force_g")])
+
+
+@pytest.mark.parametrize("question", [
+    "make three figures, height, speed, and acceleration",
+    "in different graphs in the same project",
+    "one chart per measurement",
+])
+def test_attachment_produces_independent_figures_even_if_model_suggests_overlay(monkeypatch, question):
+    original = _telemetry()
+    attached = {"kind": "csv", "base64": b64encode(original.to_csv(index=False).encode()).decode()}
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: _telemetry_plan())
+    result = _ask(file=attached, question=question, history=[
+        {"question": "make three figures", "answer": "Preview not applied.", "web": False}])
+    graph = result["graph"]
+    session, query = _session(graph)
+    columns = list(original)[1:4]
+    assert [v["y"] for v in graph["figures"]] == columns
+    assert [v["yError"] for v in graph["figures"]] == ["err height_km", "", ""]
+    assert len({v["name"] for v in graph["figures"]}) == 3
+    assert len(session["df"]) == 149 and len(session["figures"]) == 3
+    for row, col in zip(session["figures"].values(), columns):
+        spec = app._spec_from_query(original, row["query"])
+        assert spec.x_col == "t_plus_s" and spec.y_col == col and not spec.y_cols
+    restored = projects.serialize_web_project(session, query)
+    assert projects.restore_web_project(restored)[0].shape == original.shape
+    assert len(restored["figures"]) == 3
+
+
+def test_split_visible_graph_is_reviewed_atomic_and_undoable():
+    from urllib.parse import urlencode
+
+    frame = _telemetry()
+    result = graph_draft.build(_telemetry_plan(), frame, app._create_web_session, app.SESSIONS, {}, "luna",
+                               question="Show all three on the same graph")
+    session, query = _session(result["graph"])
+    question = "can you separate the three data points into different figures"
+    report = help_chat._run_agent(question, [], "luna", "", None, frame, urlencode(query, doseq=True))
+    plan = report["agent"]["figureSet"]
+    assert plan["combined"] and not plan["keep"] and plan["ys"] == list(frame)[1:4]
+    preview = json.loads(figures.request(session, query, {"action": "preview-figures", "plan": plan}))
+    assert len(preview["figures"]) == 3 and len(figures.snapshot(session, query)) == 1
+    apply = {"action": "add-figures", "plan": plan, "stamp": preview["stamp"], "archive": True}
+    with pytest.raises(ValueError, match="Preview"):
+        figures.request(session, {**query, "log_y": ["1"]}, apply)
+    assert len(figures.snapshot(session, query)) == 1
+    added = json.loads(figures.request(session, query, apply))
+    assert len(added["created"]) == 3 and sum(not f["archived"] for f in added["figures"]) == 3
+    active = parse_qs(urlsplit(added["location"]).query, keep_blank_values=True)
+    undo = json.loads(figures.request(session, active, {"action": "undo-add-figure", "receipt": added["receipt"]}))
+    assert [f["id"] for f in undo["figures"] if not f["archived"]] == ["main"]
+    assert session["figures"]["main"]["query"]["y_cols"] == ["speed_km_h", "g_force_g"]
+    pd.testing.assert_frame_equal(frame, _telemetry())
+
+
+def test_explicit_count_mismatch_asks_instead_of_inventing_or_silently_combining():
+    result = graph_draft.build(_telemetry_plan(), _telemetry(), app._create_web_session, app.SESSIONS, {},
+                               "luna", question="create four figures")
+    assert result["clarify"] and not app.SESSIONS

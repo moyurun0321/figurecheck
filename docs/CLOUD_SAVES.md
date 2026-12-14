@@ -45,7 +45,10 @@ directly to save-list, save, update, and delete requests.
 - On the first save from a newer FigureCheck release, the previous-version autosave is copied to
   a visible recovery record before the current autosave is updated.
 - Named saves are written locally and, when signed in, to Supabase.
-- Cloud saves are limited to 8 MB each to avoid unexpectedly large browser database writes.
+- Cloud storage allows 8 MiB per project, up to 200 saves and 100 MiB per account,
+  including recovery copies. The database measures the serialized JSON, so a file near
+  the limit may require a local copy. The database never deletes projects to make space.
+  Over-limit projects can still be read, renamed or reduced.
 - Browser projects can restore up to the separately configured project-package limit, which is
   64 MB in the production service.
 - A project includes the full working table, formulas, removed-outlier history, graph controls,
@@ -54,3 +57,21 @@ directly to save-list, save, update, and delete requests.
 Active Render sessions are intentionally temporary. If a deployment ends a session, FigureCheck
 recognizes the stale session URL and opens Saved work so the user can restore a browser or cloud
 copy. See `docs/DATA_SAFETY.md` for the compatibility and migration rules.
+
+## Database upgrades
+
+Apply the dated migrations in order. Check the live schema and migration history before
+running a script: do not replay changes already installed via the dashboard. Back up and
+verify restoration on an isolated database first. The storage migration removes only
+TRUNCATE, REFERENCES and TRIGGER from the signed-in role and adds a transactional quota
+check. Confirm RLS, four owner-only policies (including both update checks), no anonymous
+access, and signed-in CRUD. Never inspect the contents of a user's saves for these checks.
+
+For shared online AI, provision a separate non-admin, non-BYPASSRLS login
+`figurecheck_usage` with inheritance, securely set its password and apply the allowance
+migration. Its only app role should be `figurecheck_limiter`. Test that it can call
+`figurecheck_private.claim_ai_allowance`, cannot read projects or accounts, and browser
+roles cannot access the private schema. Keep the private schema out of the Data API.
+Attempts contain only SHA-256 buckets and timestamps; entries expire from the rolling
+window after 24 hours and are removed by subsequent checks. Never use a database owner
+or service-role credential for accounting. See [deployment](WEB_DEPLOYMENT.md).

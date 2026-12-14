@@ -166,7 +166,7 @@ def _snapshot(frame, formulas):
 
 def request(session, query, payload):
     """Keep a bounded history for structural changes; normal cell undo stays in the editor."""
-    from figurecheck.core.data import numeric_columns
+    from figurecheck.web.app import _column_info
 
     workflow.editable(query)
     with sheet.WRITE_LOCK:
@@ -202,7 +202,7 @@ def request(session, query, payload):
         receipt = uuid4().hex
         response = sheet.window_data(result, updated, session.get("removed_outliers"),
                                      min(max(int(payload.get("start", 0)), 0), len(result) - 1))
-        response.update(columns=list(result), rows=len(result), numeric=numeric_columns(result),
+        response.update(**_column_info(result), rows=len(result),
                         receipt=receipt, version=version, has_data=bool(result.notna().any().any()))
         body = json.dumps(response, ensure_ascii=False).encode()
         if session["df"] is not source:

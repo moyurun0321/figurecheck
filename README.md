@@ -1,11 +1,13 @@
-# FigureCheck v2.3.0
+# FigureCheck v2.3.1
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 
 Visit [FigureCheck](https://figurecheck.app/) or go straight to the [workspace](https://figurecheck.app/app).
 The [portable Windows launcher](https://figurecheck.app/windows) opens that same online
 workspace in an Edge or Chrome app window, falling back to your default browser.
-It needs an internet connection. The unsigned binary may cause a Windows publisher warning.
+The [Mac download](https://figurecheck.app/mac) is a universal launcher for the online workspace.
+Both launchers need internet. They are not publisher-signed; Windows and macOS may block them.
+The browser workspace is available without installing a launcher.
 
 ## What is included
 
@@ -102,6 +104,13 @@ Run `./scripts/build_web_windows.ps1 -PublishAssets` from PowerShell on Windows.
 It compiles the portable launcher, packages the brand icon, and records a SHA-256
 checksum in the release manifest. See the [deployment notes](docs/WEB_DEPLOYMENT.md).
 
+## Build the online Mac launcher
+
+Run `python scripts/build_web_macos.py --publish-assets` with Go available on PATH and
+Pillow installed. This builds a universal macOS application for Apple silicon and Intel,
+packages its icon, and checks the executable and archive before publishing the ZIP.
+It is not an offline build or an Apple-notarized distribution.
+
 ## Build the offline Windows workspace
 
 Use 64-bit Windows with the build dependencies above. From the repository root, run:
@@ -165,7 +174,7 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The v2.3.0 workspace opens a blank table at full width. Paste values or open a file,
+The v2.3.1 workspace opens a blank table at full width. Paste values or open a file,
 select measurements, then choose **Insert > Chart** or **Make chart**. Double-click
 the chart to edit it, or use **Split view** to keep the data visible. The name at
 the top is the project name, independent of the figure title and the original file.
@@ -209,7 +218,7 @@ The production sitemap is available at `https://figurecheck.app/sitemap.xml`, an
   Type `=` and a function prefix, or use the fx list. The editor supports point-and-click ranges, mixed/absolute references (F4), conditional and lookup functions, and descriptive and regression statistics. See [formula examples](https://figurecheck.app/tutorial/spreadsheet-formulas).
   This is a subset of Excel syntax, not an Excel runtime. Workbooks import stored values, not macros or external references. Use text headers: a fully numeric first row is read as measurements.
 - Server sessions are temporary. Save a portable copy before clearing browser data. Files contain hidden and removed data, not the AI chat or temporary frozen previews.
-- Online AI quotas are shared between editions in one server process. They are not a provider billing cap.
+- Online AI quotas use shared storage across editions and service restarts. They are not a provider billing cap.
 - Windows executables must be built on Windows, and public distribution still requires publisher code signing to avoid trust warnings.
 
 See [release checks and roadmap](docs/ROADMAP.md).

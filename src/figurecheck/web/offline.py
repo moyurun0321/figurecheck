@@ -61,8 +61,8 @@ def local_only(application, port, quit_server):
     host = f"{ADDRESS}:{port}"
 
     def serve(environ, respond):
-        def message(status, data):
-            respond(status, [("Content-Type", "application/json"), ("Content-Length", str(len(data))),
+        def message(status, data, start=respond):
+            start(status, [("Content-Type", "application/json"), ("Content-Length", str(len(data))),
                              ("Cache-Control", "no-store")])
             return [data]
 
@@ -88,23 +88,18 @@ def local_only(application, port, quit_server):
             quit_server()
             return message("200 OK", b"{}")
         if path == "/offline/ai" and method == "POST":
-            from figurecheck.web import offline_ai
-            status, body = offline_ai.respond(environ)
-            return message(f"{status.value} {status.phrase}", body)
+            from figurecheck.web import offline_ai, private_workspaces
+
+            def connected(request, start):
+                status, body = offline_ai.respond(request)
+                return message(f"{status.value} {status.phrase}", body, start)
+
+            return private_workspaces.secure(connected)(environ, respond)
         if path.startswith("/help/") or path in ("/feedback", "/auth/callback"):
             return message("404 Not Found", b"{}")
-        if method == "POST" and (not re.fullmatch(r"[0-9]{1,9}", environ.get("CONTENT_LENGTH", ""))):
+        if method == "POST" and not re.fullmatch(r"[0-9]{1,9}", environ.get("CONTENT_LENGTH", "")):
             return message("400 Bad Request", b"{}")
-
-        def headers(status, values, *a):
-            if any(k.lower() == "content-security-policy" for k, _ in values):
-                values = [(k, v) for k, v in values if k.lower() != "content-security-policy"]
-                values.append(("Content-Security-Policy",
-                               "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                               "script-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'self'; "
-                               "base-uri 'self'; frame-ancestors 'none'"))
-            return respond(status, values, *a)
-        return application(environ, headers)
+        return application(environ, respond)
     return serve
 
 
@@ -129,6 +124,8 @@ def main():
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     os.environ["OMP_NUM_THREADS"] = "1"
     for name in ("OPENAI_API_KEY", "FIGURECHECK_SUPABASE_URL", "FIGURECHECK_SUPABASE_PUBLISHABLE_KEY",
+                 "FIGURECHECK_AI_LIMIT_DATABASE_URL", "FIGURECHECK_AI_LIMIT_DB", "FIGURECHECK_AI_LIMIT_CA",
+                 "FIGURECHECK_AI_LIMIT_PASSWORD",
                  "FIGURECHECK_WINDOWS_DOWNLOAD_URL", "FIGURECHECK_BUILD_CHECKS"):
         os.environ.pop(name, None)
     from figurecheck.web import releases

@@ -1,6 +1,8 @@
 import type { Approve, Readings, Reply } from './assistant';
 
-type UndoReceipt = { receipt:string; kind:'rows'|'figure'; description:string };
+type UndoReceipt = { receipt:string; kind:'rows'|'figure'|'figures'; description:string };
+export type FigureSet = {ys:string[]; edits:{field:string;value:string}[]; keep:boolean};
+export type PlannedFigure = {name:string; x:string; y:string; xError:string; yError:string; fit:string; preview:string};
 type Block = {headers:string[]; rows:number[][]};
 export type Destination = {columns:[string,string][]; mapping:string[]; headers:string[]};
 export type { UndoReceipt };
@@ -55,7 +57,7 @@ async function project(action:string, body:object, signal:AbortSignal) {
 function nextView(result:{location:string;receipt?:string}, description:string, kind:UndoReceipt['kind']):Reply {
   const url = new URL(result.location,location.origin);
   if(url.origin!==location.origin || url.pathname!=='/app' ||
-      url.searchParams.get('sid')!==new URLSearchParams(location.search).get('sid'))throw Error('Unexpected project location.');
+      (!url.searchParams.has('view') && url.searchParams.get('sid')!==window.figurecheckStudio?.values().get('sid')))throw Error('Unexpected project location.');
   return {answer:description, applied:true, location:url.pathname+url.search, outcome:description,
     undoReceipt:result.receipt ? {kind,receipt:result.receipt,description} : undefined};
 }
@@ -87,6 +89,42 @@ export async function appendReadings(readings:Readings, stamp:string, signal:Abo
   return nextView(result,'Added '+kind+' to rows '+first+'–'+last+' in '+mapping.join(', ')+'.','rows');
 }
 
+export function describeFigures(figures:PlannedFigure[], sid:string) {
+  const changes:[string,string][]=[];
+  const previews=figures.map((figure,i)=>{
+    const url=new URL(figure.preview,location.origin);
+    if(url.origin!==location.origin || url.pathname!=='/plot' || (!url.searchParams.has('view') && url.searchParams.get('sid')!==sid))
+      throw Error('Unexpected figure preview. Nothing changed.');
+    const details=[figure.y+' vs '+figure.x];
+    if(figure.xError)details.push('X error: '+figure.xError);
+    if(figure.yError)details.push('Y error: '+figure.yError);
+    if(figure.fit && figure.fit!=='None')details.push('Fit: '+figure.fit);
+    changes.push(['Figure '+(i+1),details.join(' · ')]);
+    return {name:figure.name,src:url.pathname+url.search};
+  });
+  return {previews,changes};
+}
+
+export async function addFigures(plan:FigureSet, stamp:string, signal:AbortSignal, approve?:Approve):Promise<Reply> {
+  const source=await project('preview-figures',{plan},signal);
+  const figures:PlannedFigure[]=source.figures;
+  const count=figures.length;
+  const sid=window.figurecheckStudio!.values().get('sid')!;
+  const {previews,changes}=describeFigures(figures,sid);
+  const archive=source.combined ? {checked:!plan.keep} : undefined;
+  const stale=()=>signal.aborted || window.figurecheckPlot?.stamp()!==stamp;
+  if(stale())throw Error('The project changed. Preview these figures again.');
+  if(!await approve?.({title:'Create '+count+' separate figures?',changes:[
+    ['Data','One shared, editable table. Each graph has its own settings.'], ...changes,
+    ...(!archive ? [['Current graph','Keep it in the project.'] as [string,string]] : [])],
+    previews,archive,applyLabel:'Create '+count+' figures'}))return {answer:'No figures added.'};
+  if(stale())throw Error('The project changed. Preview these figures again.');
+  const result=await project('add-figures',{plan,stamp:source.stamp,archive:!!archive?.checked},signal);
+  return {...nextView(result,'Created '+count+' separate figures: '+figures.map(f=>f.y).join(', ')+
+    '. They share the same table. '+(archive?.checked?'The combined graph is in the archive.':'The original graph is unchanged.'),'figures'),
+    figureCount:count};
+}
+
 export async function addFigure(edits:Record<string,string|string[]>, name:string, signal:AbortSignal) {
   const result = await project('add-figure',{edits,name},signal);
   return nextView(result,'Created “'+name+'” in this project. The previous figure is unchanged.','figure');
@@ -94,12 +132,13 @@ export async function addFigure(edits:Record<string,string|string[]>, name:strin
 
 export async function undoProject(item:UndoReceipt,signal:AbortSignal,approve?:Approve) {
   const undoRows=item.kind==='rows';
+  const batch=item.kind==='figures';
   const plot = window.figurecheckPlot;
   const before=await plot?.prepare(false);
-  if(!await approve?.({title:undoRows?'Undo the last import?':'Archive the new figure?',
+  if(!await approve?.({title:undoRows?'Undo the last import?':batch?'Archive the new figures?':'Archive the new figure?',
       changes:[['Last change',item.description],['Result',undoRows?'Restore the table before this import.':'Return to the previous figure.']]}))
     return {answer:'Nothing changed.'};
   if (!before || plot?.stamp()!==before.stamp)throw Error('Your project changed. Check it before undoing.');
   const result=await project(undoRows?'undo-rows':'undo-add-figure',{receipt:item.receipt},signal);
-  return nextView(result,undoRows?'Restored the table before this import.':'Archived the new figure.',item.kind);
+  return nextView(result,undoRows?'Restored the table before this import.':batch?'Archived the new figures and reopened the original.':'Archived the new figure.',item.kind);
 }

@@ -9,6 +9,8 @@ from html import escape
 from http import HTTPStatus
 from pathlib import Path
 
+from figurecheck.web.private_workspaces import script_tag
+
 
 _ROOT = Path(__file__).with_name("static") / "lessons"
 LESSONS = json.loads((_ROOT / "index.json").read_text(encoding="utf-8"))
@@ -201,7 +203,7 @@ def video_player(slug: str) -> str:
           <a href="{base}.mp4?v={MEDIA_REVISION}" download>Download MP4</a>
         </div>
       </div>
-      <script>
+      {script_tag()}
         (() => {{
           const video = document.getElementById("lesson-video");
           const chapters = document.querySelector(".lesson-chapters");

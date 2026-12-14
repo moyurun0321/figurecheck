@@ -12,6 +12,7 @@ async function visit(browser,phone) {
   });
   const page=await context.newPage(),errors=[],movies=[];
   page.setDefaultTimeout(11000);
+  page.setDefaultNavigationTimeout(30000);
   await context.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   page.on("request",r=>{if(r.url().includes(".mp4"))movies.push(r.url());});
   page.on("pageerror",e=>errors.push(e.message));

@@ -53,7 +53,7 @@ VSVersionInfo(
         "--hidden-import", "sklearn.ensemble._forest", "--hidden-import", "sklearn.tree._tree",
         "--hidden-import", "sklearn.tree._classes", "--hidden-import", "openpyxl", "--hidden-import", "pandas.io.json",
     ]
-    for name in ("PySide6", "PyQt6", "PyQt5", "IPython", "pytest", "tkinter"):
+    for name in ("PySide6", "PyQt6", "PyQt5", "IPython", "pytest", "tkinter", "psycopg", "psycopg_binary"):
         args.extend(["--exclude-module", name])
     for pkg in ("scikit-learn","pandas","numpy","scipy","matplotlib"):
         args.extend(["--copy-metadata",pkg])

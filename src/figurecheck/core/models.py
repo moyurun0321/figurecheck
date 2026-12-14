@@ -128,6 +128,8 @@ class FigureSpec:
     data_color: str = "#1f77b4"
     fit_color: str = ""
     series_colors: tuple[tuple[str, str], ...] = ()
+    # Stable overrides survive renaming the legend, toggling visibility and adding/removing other series.
+    data_colors: tuple[tuple[str, str | None, str | None, str], ...] = ()
     hidden_series: tuple[str, ...] = ()
     outlier_color: str = "#d62728"
     selected_outlier_color: str = "#ff9f1c"

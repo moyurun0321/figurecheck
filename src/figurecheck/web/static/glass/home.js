@@ -1,4 +1,8 @@
 (() => {
+  const mac = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform) && navigator.maxTouchPoints < 2;
+  document.querySelectorAll('[data-windows-only]').forEach(el=>el.hidden=mac);
+  document.querySelectorAll('[data-mac-only]').forEach(el=>el.hidden=!mac);
+  if (mac && location.hash === '#mac') document.getElementById('mac')?.scrollIntoView();
   const demo = document.getElementById('demo');
   const watch = document.getElementById('watch-demo');
   const video = demo.querySelector('video');

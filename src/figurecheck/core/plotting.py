@@ -97,19 +97,16 @@ def _px_to_points(px: int) -> float:
     return px * 72 / 96
 
 
-def _series_color(spec: FigureSpec, series_col: str, series_index: int) -> str:
+def series_color(spec: FigureSpec, column: str, group: str | None, label: str, series_index: int) -> str:
+    for y, category, split, color in spec.data_colors:
+        if (column, group, spec.group_col) == (y, category, split):
+            return color
     configured = dict(spec.series_colors)
-    if series_col in configured:
-        return configured[series_col]
+    if label in configured:
+        return configured[label]
     if series_index == 0:
         return spec.data_color
     return DEFAULT_SERIES_COLORS[series_index % len(DEFAULT_SERIES_COLORS)]
-
-
-def _fit_color(spec: FigureSpec, series_col: str, series_index: int, analysis_y_col: str) -> str:
-    if series_col == analysis_y_col and spec.fit_color:
-        return spec.fit_color
-    return _series_color(spec, series_col, series_index)
 
 
 def _fit_label(
@@ -228,13 +225,13 @@ def _create_group_panel_figure(
         return None
 
     hidden = set(spec.hidden_series)
-    grouped: list[tuple[str, pd.DataFrame]] = []
-    for group, group_data in clean.groupby(COMBINED_GROUP_COL, sort=True, dropna=False):
+    grouped = []
+    for index, (group, group_data) in enumerate(clean.groupby(COMBINED_GROUP_COL, sort=True, dropna=False)):
         label = str(group)
         display_label = f"{series_col}: {label}" if spec.y_cols else label
         if label in hidden or display_label in hidden or series_col in hidden:
             continue
-        grouped.append((label, group_data))
+        grouped.append((label, group_data, index))
     if not grouped:
         return None
 
@@ -253,8 +250,8 @@ def _create_group_panel_figure(
     selected_fit: FitResult | None = None
     first_fit: FitResult | None = None
 
-    for panel_index, ((label, group_data), ax) in enumerate(zip(grouped, axes, strict=False)):
-        color = _series_color(spec, label, panel_index)
+    for (label, group_data, index), ax in zip(grouped, axes, strict=False):
+        color = series_color(spec, series_col, label, label, index)
         panel = spec.for_series(series_col, label)
         _plot_data_points(ax, group_data, panel, color, spec.data_label.strip() or "Data", series_col, label)
         training = included_fit_rows(group_data, panel.excluded_fit_rows)
@@ -424,11 +421,11 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
 
         for label, group_data in grouped_series:
             display_label = f"{series_col}: {label}" if grouped_by_category and len(y_series) > 1 else label
+            group_key = label if grouped_by_category else None
+            color = series_color(spec, series_col, group_key, display_label, plot_index)
+            plot_index += 1
             if display_label in hidden_series or series_col in hidden_series:
                 continue
-            color = _series_color(spec, display_label, plot_index)
-            plot_index += 1
-            group_key = label if grouped_by_category else None
             series_spec = spec.for_series(series_col, group_key)
             plotted_series.append((series_col, display_label, group_data, color, group_key, series_spec))
             legend_label = display_label

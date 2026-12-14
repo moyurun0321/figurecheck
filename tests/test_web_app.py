@@ -223,7 +223,7 @@ def test_web_graph_tab_offers_group_panels_and_pdf_export():
     assert "Export figure PDF" in html
 
 
-def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
+def test_google_tag_only_on_public_pages_not_private_workspace():
     df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 2, 3]})
     pages = [
         _render_upload_page().decode("utf-8"),
@@ -232,10 +232,13 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         render_tutorial_page("getting-started").decode("utf-8"),
     ]
 
-    for html in pages:
-        assert "<head>\n<!-- Google tag (gtag.js) -->" in html
-        assert html.count("G-G0658477EP") == 2
-        assert html.count("https://www.googletagmanager.com/gtag/js") == 1
+    for i, html in enumerate(pages):
+        if i < 2:
+            assert "G-G0658477EP" not in html
+        else:
+            assert "<head>\n<!-- Google tag (gtag.js) -->" in html
+            assert html.count("G-G0658477EP") == 2
+            assert html.count("https://www.googletagmanager.com/gtag/js") == 1
         assert f'<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v={__version__}">' in html
         assert f'<link rel="shortcut icon" type="image/png" href="/favicon.ico?v={__version__}">' in html
         assert f'<link rel="apple-touch-icon" href="/favicon.png?v={__version__}">' in html
@@ -267,7 +270,7 @@ def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatc
     assert "preserveLocalBeforeUpgrade" in app_html
     assert "preserveCloudBeforeUpgrade" in app_html
     assert "projectData.project_id" in app_html
-    assert "FigureCheck was updated or restarted" in startup_html
+    assert "private workspace isn't open in this browser or has expired" in startup_html
     assert "window.figurecheckSaveTableOnly" in app_html
     assert "validateProjectData" in app_html
     assert "signInWithOAuth" in app_html
@@ -280,7 +283,8 @@ def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatc
     assert ".save-account-row .button[hidden] { display: none !important; }" in app_html
     assert "signInButton.hidden = true;" in app_html
     assert "signOutButton.hidden = false;" in app_html
-    assert "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" in app_html
+    assert "/static/glass/cloud.js?v=" in app_html
+    assert "cdn.jsdelivr.net" not in app_html
     assert "https://example.supabase.co" in app_html
     assert "sb_publishable_test" in app_html
     assert "sb_secret" not in app_html
@@ -293,7 +297,7 @@ def test_save_manager_omits_supabase_sdk_when_cloud_is_not_configured(monkeypatc
     html = _render_upload_page().decode("utf-8")
 
     assert 'id="save-manager"' in html
-    assert "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" not in html
+    assert "/static/glass/cloud.js" not in html
     assert '"publishableKey": ""' in html
 
 

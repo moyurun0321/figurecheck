@@ -1,5 +1,6 @@
 """No real sign-in, customer information or paid model calls are used in these tests."""
-from collections import deque
+import os
+import sqlite3
 from io import BytesIO
 import json
 from urllib.parse import parse_qs, urlsplit
@@ -15,12 +16,17 @@ def isolate(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.delenv("FIGURECHECK_OFFLINE", raising=False)
     monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: {"answer": "A test.", "edits": [], "graph": None})
-    monkeypatch.setattr(help_chat, "_attempts", deque())
-    monkeypatch.setattr(help_chat, "_advanced", deque())
     monkeypatch.setattr(app, "SESSIONS", {})
-    for attr in ("_codes", "_sessions", "_limits"):
+    for attr in ("_codes", "_sessions"):
         monkeypatch.setattr(ai_access, attr, {})
     monkeypatch.setattr(offline_ai, "_links", {})
+
+
+def _charges():
+    # One global and one account entry are reserved together for each call.
+    with sqlite3.connect(os.environ["FIGURECHECK_AI_LIMIT_DB"]) as db:
+        return db.execute("SELECT count(*) FROM attempts WHERE bucket=?",
+                          (ai_access.digest("requests:global"),)).fetchone()[0]
 
 
 def call(path, payload, auth="", site="same-origin"):
@@ -37,7 +43,7 @@ def identify(monkeypatch):
 
 def test_unverified_anonymous_and_malformed_identities_are_denied(monkeypatch):
     monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", "https://test.supabase.co")
-    monkeypatch.setenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "public")
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
     user = {"role": "authenticated", "id": "a"*32, "email_confirmed_at": "date"}
     auth = "Bearer test.body.signature"
 
@@ -49,7 +55,7 @@ def test_unverified_anonymous_and_malformed_identities_are_denied(monkeypatch):
 
         def request(self, method, path, headers):
             assert (method, path) == ("GET", "/auth/v1/user")
-            assert headers == {"Authorization": auth, "apikey": "public", "Accept": "application/json"}
+            assert headers == {"Authorization": auth, "apikey": "sb_publishable_test", "Accept": "application/json"}
 
         def getresponse(self):
             return self
@@ -68,7 +74,7 @@ def test_unverified_anonymous_and_malformed_identities_are_denied(monkeypatch):
                     {"role": "anon", "user_metadata": {"role": "authenticated"}}):
         user.update(changes)
         assert call("/help/ask", {"question": "test"}, auth)[0] == 401
-    assert len(help_chat._attempts) == 1
+    assert _charges() == 1
 
 
 def test_connection_is_short_single_use_and_same_account_limit(monkeypatch):
@@ -93,7 +99,7 @@ def test_connection_is_short_single_use_and_same_account_limit(monkeypatch):
         assert call("/help/desktop", {"question":"test"}, access)[0] == 200
     assert call("/help/ask", {"question":"test"}, "Bearer signed")[0] == 429
     assert call("/help/desktop", {"question":"test"}, access)[0] == 429
-    assert len(help_chat._attempts) == 6
+    assert _charges() == 6
     now[0] += 1801
     assert call("/help/desktop", {"question":"test"}, access)[0] == 401
 
@@ -166,6 +172,10 @@ def test_explicit_browser_consent_and_research_isolation(monkeypatch):
     assert "private" in calls[0][0]
     assert call("/help/ask",{**body,"intent":"research","consent":True},"Bearer signed")[0] == 200
     assert calls[1] == ("","",[])
+    unshared = {"question": "Explain the legend", "workspace": sid,
+                "settings": json.dumps({"title": "Private project"})}
+    assert call("/help/ask", unshared, "Bearer signed")[0] == 200
+    assert "Private project" not in calls[-1][0] and "private" not in calls[-1][0]
 
 
 def test_revoke_remains_available_at_usage_limit(monkeypatch):

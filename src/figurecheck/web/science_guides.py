@@ -480,7 +480,7 @@ def _schema(guide: ScienceGuide) -> dict[str, object]:
     return {
         "@context": "https://schema.org",
         "@graph": [
-            {"@type": "Article", "headline": guide.title, "description": guide.description, "url": url, "dateModified": _modified_date(), "author": {"@type": "Organization", "name": "FigureCheck Editorial Team", "url": "https://figurecheck.app/about"}, "publisher": {"@type": "Organization", "name": "FigureCheck", "url": "https://figurecheck.app/"}, "image": f"https://figurecheck.app/static/examples/{guide.image}", "isPartOf": {"@type": "CollectionPage", "name": "FigureCheck science guides", "url": "https://figurecheck.app/science"}},
+            {"@type": "Article", "headline": guide.title, "description": guide.description, "url": url, "dateModified": _modified_date(), "author": {"@type": "Organization", "name": "FigureCheck", "url": "https://figurecheck.app/about"}, "publisher": {"@type": "Organization", "name": "FigureCheck", "url": "https://figurecheck.app/"}, "image": f"https://figurecheck.app/static/examples/{guide.image}", "isPartOf": {"@type": "CollectionPage", "name": "FigureCheck science guides", "url": "https://figurecheck.app/science"}},
             {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "FigureCheck", "item": "https://figurecheck.app/"}, {"@type": "ListItem", "position": 2, "name": "Science guides", "item": "https://figurecheck.app/science"}, {"@type": "ListItem", "position": 3, "name": guide.title, "item": url}]},
         ],
     }
@@ -511,7 +511,7 @@ def render_science_guide(slug: str) -> bytes | None:
       <div class="breadcrumbs"><a href="/science">Science guides</a> / {escape(guide.category)}</div>
       <article class="science-article">
         <header class="article-hero"><span class="eyebrow">{escape(guide.category)}</span><h1>{escape(guide.title)}</h1><p>{escape(guide.description)}</p>
-          <div class="article-byline">FigureCheck &middot; <a href="#sources">Sources and methods</a></div>
+          <div class="article-byline">FigureCheck &middot; <a href="#sources">Sources and methods</a> &middot; <a href="/about#ai-use">How we use AI</a></div>
         </header>
         <div class="answer-box"><strong>Short answer</strong><p>{escape(guide.answer)}</p></div>
         <figure class="science-figure"><img src="/static/examples/{escape(guide.image, quote=True)}" alt="{escape(guide.image_alt, quote=True)}" loading="eager"><figcaption>{escape(guide.image_alt)}. Example created with FigureCheck.</figcaption></figure>
@@ -539,19 +539,34 @@ def render_about_page() -> bytes:
     body = f"""
     <main class="public-shell">{_header()}
       <section class="public-hero"><span class="eyebrow">About FigureCheck</span><h1>Clearer scientific graphs and more honest analysis</h1><p>FigureCheck is a no-code plotting and analysis application designed to help people inspect data, communicate uncertainty, and make defensible figures.</p></section>
+      <section class="editorial-note" id="ai-use">
+        <h2>How FigureCheck uses AI</h2>
+        <p><strong>Building FigureCheck.</strong> Moyuru Nakamori uses OpenAI&rsquo;s ChatGPT and Codex to help write and test code, draft science guides and worked examples, and produce tutorial videos. AI can make mistakes. Check the linked sources and calculations before relying on an example.</p>
+        <p><strong>Ask AI is optional.</strong> When you send a request to OpenAI, it receives your message, relevant chat history and any files you attach. FigureCheck asks before sharing your current table and graph settings. Uncheck &ldquo;Share current table&rdquo; to stop sharing them in future requests. Review proposed edits before applying them, especially numbers read from an image.</p>
+        <p><strong>Plotting and calculations.</strong> You can graph data, fit curves and run statistical tests without sending your table to OpenAI. FigureCheck uses numerical methods for these results. Its machine-learning fit checks are estimates, not proof that a model is right or wrong.</p>
+      </section>
       <div class="public-grid">
         <section class="public-card"><h2>Who builds FigureCheck?</h2><p>Moyuru Nakamori created FigureCheck for students who want to move from measurements to a finished plot without writing a script. The original desktop plotter grew into a web workspace with an editable table, model fitting, diagnostics, and Python export.</p><a href="/changelog">Development history and known issues</a></section>
         <section class="public-card"><h2>How do the numbers hold up?</h2><p>See the reference observations, numerical tolerances and results for this release, including where a check does not establish accuracy.</p><a href="/validation">View numerical checks</a></section>
         <section class="public-card"><h2>Editorial standards</h2><ul><li>Explain established methods in plain language without inventing certainty.</li><li>Use authoritative educational, institutional, and standards sources.</li><li>Separate what a method calculates from what a result scientifically proves.</li><li>Show assumptions, limitations, and common misuse alongside formulas.</li><li>Update the sitemap and page metadata when public guides are added.</li></ul></section>
         <aside class="public-card"><h2>Scope and limitations</h2><p>FigureCheck is an educational and analytical aid, not a substitute for expert review, laboratory protocols, course requirements, or journal guidance. Statistical output depends on data quality, study design, and model assumptions.</p></aside>
       </div>
-      <section class="editorial-note"><h2>How content is produced</h2><p>Guides are written and maintained by the FigureCheck Editorial Team, checked against the sources linked on each page, and paired with hands-on examples where FigureCheck can help. We do not claim credentials or endorsements that have not been independently established.</p></section>
+      <section class="editorial-note" id="privacy">
+        <h2>Where your data goes</h2>
+        <p><strong>In the web editor.</strong> The server processes your table and figures, even as a guest. A private browser cookie connects your tabs to your workspace. A copied link alone cannot reopen it. Temporary work expires after two hours without activity or 24 hours in total, and can end sooner if the server restarts.</p>
+        <p><strong>On your device.</strong> Saves remain in this browser profile after sign-out. Anyone using this profile may be able to open them. Use a separate profile on a shared computer. The Windows offline edition processes graphs locally. Connecting to AI and checking for updates are optional.</p>
+        <p><strong>When signed in.</strong> Google sign-in enables private cloud saves through Supabase. Each project can include your full table, removed points, formulas, reference image, figures and history. Cloud limits are 8 MiB per save, 100 MiB and 200 saves per account, including recovery copies. Reaching a limit pauses cloud saving; it does not remove old projects.</p>
+        <p><strong>Backups and removal.</strong> Download a .figurecheck file for an independent backup. A cloud copy is not a backup of a deleted save. In Saves, delete browser and cloud copies separately, including any recovery copies. Close a project before deleting its autosave to avoid creating it again. Clear chat separately in Ask AI. Clearing site data removes local saves and preferences, not cloud copies.</p>
+        <p><strong>Online assistance.</strong> Sharing starts checked, but the first request that needs measurements asks for confirmation. Web search uses your question and search conversation, not your open table. Requests use OpenAI with response storage disabled; provider processing and retention rules still apply. Usage limits use hashed counters and timestamps for a rolling day. Expired entries are cleared on the next reservation.</p>
+        <p><strong>Site activity.</strong> Public pages use Google Analytics. The editor and sign-in callback do not load it. Hosting providers may retain request metadata. Problem reports go to the server log only when you send one. Keep private information out of reports and chat.</p>
+      </section>
+      <section class="editorial-note"><h2>Sources and responsibility</h2><p>FigureCheck is responsible for the material published here. Our guides link to references so you can check the methods, assumptions and limits for yourself. We do not claim credentials or endorsements that have not been independently established.</p></section>
       {_footer()}
     </main>"""
     return page(
         "About FigureCheck and Our Editorial Standards",
         body,
-        description="Learn how FigureCheck develops science guides, checks sources, communicates limitations, and supports clear scientific data analysis.",
+        description="Learn who builds FigureCheck, how AI assists development and science guides, what Ask AI shares with OpenAI, and how to check numerical results.",
         canonical_path="/about",
         og_type="website",
         structured_data={"@context": "https://schema.org", "@type": "AboutPage", "name": "About FigureCheck", "url": "https://figurecheck.app/about", "mainEntity": {"@type": "Organization", "name": "FigureCheck", "url": "https://figurecheck.app/"}},

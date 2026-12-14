@@ -7,6 +7,7 @@ import pandas as pd
 
 from figurecheck.core.data import guess_label, numeric_columns
 from figurecheck.core.models import FigureSpec
+from figurecheck.core.uncertainty import error_hints
 
 
 @dataclass
@@ -17,23 +18,24 @@ class AutoFigureResult:
 
 
 def infer_figure_spec(df: pd.DataFrame, csv_path: str | None = None) -> AutoFigureResult:
-    """
-    Guess a reasonable first graph setup from column names and numeric patterns.
-
-    This is intentionally rule-based for now.
-    Later, this can call an AI model only when confidence is low.
-    """
-    cols = numeric_columns(df)
-
+    """Choose measurements before matching their uncertainty columns."""
+    numeric = numeric_columns(df)
+    hints = error_hints(df, numeric)
+    reserved = set(hints.columns)
+    cols = [c for c in numeric if c not in reserved]
     if len(cols) < 2:
-        raise ValueError("Auto-detect needs at least two numeric columns.")
+        raise ValueError("Auto-detect needs two numeric measurements in addition to any error columns.")
 
     reasons: list[str] = []
     confidence = 0.35
 
     x_col = _guess_x_column(df, cols, reasons)
     y_col = _guess_y_column(df, cols, x_col, reasons)
-    yerr_col = _guess_uncertainty_column(cols, y_col, reasons)
+    matches = hints.for_axes(x_col, (y_col,))
+    xerr_col, yerr_col = matches.get(x_col), matches.get(y_col)
+    for axis, column, error in (("X", x_col, xerr_col), ("Y", y_col, yerr_col)):
+        if error:
+            reasons.append(f"Using '{error}' for {axis} error bars on '{column}'.")
 
     if x_col:
         confidence += 0.2
@@ -41,7 +43,7 @@ def infer_figure_spec(df: pd.DataFrame, csv_path: str | None = None) -> AutoFigu
     if y_col:
         confidence += 0.2
 
-    if yerr_col:
+    if matches:
         confidence += 0.15
 
     x_label = guess_label(x_col)
@@ -49,7 +51,7 @@ def infer_figure_spec(df: pd.DataFrame, csv_path: str | None = None) -> AutoFigu
 
     title = _make_title(x_col, y_col, csv_path)
 
-    graph_type = "Error bar" if yerr_col else "Scatter"
+    graph_type = "Error bar" if matches else "Scatter"
 
     invert_y_axis = _looks_like_magnitude(y_col)
 
@@ -59,6 +61,7 @@ def infer_figure_spec(df: pd.DataFrame, csv_path: str | None = None) -> AutoFigu
     spec = FigureSpec(
         x_col=x_col,
         y_col=y_col,
+        xerr_col=xerr_col,
         yerr_col=yerr_col,
         graph_type=graph_type,
         fit_model="None",
@@ -102,6 +105,10 @@ def _guess_x_column(df: pd.DataFrame, cols: list[str], reasons: list[str]) -> st
         "period",
     ]
 
+    for col in cols:
+        if _clean(col) == "x":
+            reasons.append(f"Selected '{col}' because it is labeled X.")
+            return col
     for word in priority_words:
         for col in cols:
             if word in _clean(col):
@@ -139,8 +146,12 @@ def _guess_y_column(
         "mass",
     ]
 
-    possible = [col for col in cols if col != x_col and not _looks_like_uncertainty(col)]
+    possible = [col for col in cols if col != x_col]
 
+    for col in possible:
+        if _clean(col) == "y":
+            reasons.append(f"Selected '{col}' because it is labeled Y.")
+            return col
     for word in priority_words:
         for col in possible:
             if word in _clean(col):
@@ -155,49 +166,6 @@ def _guess_y_column(
     return cols[1]
 
 
-def _guess_uncertainty_column(
-    cols: list[str],
-    y_col: str,
-    reasons: list[str],
-) -> str | None:
-    y_clean = _clean(y_col)
-
-    uncertainty_words = [
-        "err",
-        "error",
-        "uncertainty",
-        "unc",
-        "sigma",
-        "std",
-        "stdev",
-        "sd",
-    ]
-
-    # Strong match: y column name plus error marker
-    for col in cols:
-        c = _clean(col)
-
-        if col == y_col:
-            continue
-
-        if y_clean in c and any(word in c for word in uncertainty_words):
-            reasons.append(f"Selected '{col}' as y-error because it appears to match '{y_col}'.")
-            return col
-
-    # General match: any uncertainty-looking numeric column
-    for col in cols:
-        c = _clean(col)
-
-        if col == y_col:
-            continue
-
-        if any(word in c for word in uncertainty_words):
-            reasons.append(f"Selected '{col}' as y-error because its name looks like an uncertainty column.")
-            return col
-
-    return None
-
-
 def _make_title(x_col: str, y_col: str, csv_path: str | None) -> str:
     y_label = guess_label(y_col)
     x_label = guess_label(x_col)
@@ -209,24 +177,6 @@ def _make_title(x_col: str, y_col: str, csv_path: str | None) -> str:
             return f"{y_label} vs {x_label}"
 
     return f"{y_label} vs {x_label}"
-
-
-def _looks_like_uncertainty(col: str) -> bool:
-    c = _clean(col)
-
-    return any(
-        word in c
-        for word in [
-            "err",
-            "error",
-            "uncertainty",
-            "unc",
-            "sigma",
-            "std",
-            "stdev",
-            "sd",
-        ]
-    )
 
 
 def _looks_like_magnitude(col: str) -> bool:

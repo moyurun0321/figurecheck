@@ -90,16 +90,23 @@ def _request(data):
         if frame.size > 200_000:
             return 413, {"error": "This table is too large for AI. Nothing was sent."}
         args.update(measurements=projects._frame_json(frame), consent=True, state=urlencode(state, doseq=True))
-    elif data.get("workspace"):
-        args["editing"] = True
+    else:
+        args.pop("settings", None)
+        if data.get("workspace"):
+            args["editing"] = True
     status, result = _call("/help/desktop", args, access)
     if status == 401:
         with _lock:
             _links.pop(local, None)
     if status == 200 and result.get("graph"):
         # A graph must refer to a new, validated local session, never a URL from the network.
-        _, location = _restore_web_session(result.pop("new_project"), independent=True)
+        sid, location = _restore_web_session(result.pop("new_project"), independent=True)
         result["graph"]["url"] = location
+        result["graph"]["workspace"] = sid
+        views = SESSIONS[sid].get("figures", {})
+        if len(views) > 1:
+            from figurecheck.web.figure_sets import descriptors
+            result["graph"]["figures"] = descriptors(SESSIONS[sid], sid, views.values())
     return status, result
 
 

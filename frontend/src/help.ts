@@ -52,7 +52,7 @@ const topics: Topic[] = [
     answer: 'Use Style > Legend to change Data legend label, hide Data or move the legend. To rename the fitted curve, use Fit > Fitted line label. Leave it blank for the automatic equation.',
     lesson: 'better-graphs', step: 3 },
   { match: /\b(colou?rs?|markers?)\b(?! groups)/,
-    answer: 'Under Style > Colors and visible series, choose Data color or Fit color. In Pro, you can also change the outlier color.' },
+    answer: 'Open Style > Colors and visible series. In the row for your series, choose its Data or Fit color. The return arrow makes the fit match the data again.' },
   { match: /\b(csv|xlsx?|tsv|excel|import\w*|upload\w*|open (a |my )?file)\b(?! (?:export|download))/,
     answer: 'On the start screen, choose your CSV, TSV or XLSX file and select Open data file. Convert old .xls files to .xlsx first. In Setup, check the X and Y columns.',
     lesson: 'csv-to-scatter-plot' },

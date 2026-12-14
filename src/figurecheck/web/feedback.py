@@ -21,7 +21,8 @@ def record(body, site):
     message = fields.get("message")
     if not isinstance(message, str) or not 5 <= len(message.strip()) <= 1600:
         raise ValueError("Describe the problem in 5 to 1,600 characters.")
-    if re.search(r"sk-[a-zA-Z0-9_-]{12,}|[?&]sid=|[\w.+-]+@[\w.-]+\.", message):
+    if re.search(r"sk-[a-zA-Z0-9_-]{12,}|(?:sid|view|code|token|cookie|authorization|fc-browser)\s*(?:=|:|%3D)"
+                 r"|\b[a-f0-9]{32}\b|[\w.+-]+@[\w.-]+\.", message, re.I):
         raise ValueError("Remove keys, email addresses and private workspace links.")
     details = fields.get("diagnostics", "")
     if not isinstance(details, str) or not re.fullmatch(r"(?:v\d+\.\d+\.\d+ / (?:Simple|Pro) / (?:phone|desktop))?", details):

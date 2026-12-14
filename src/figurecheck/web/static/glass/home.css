@@ -31,6 +31,7 @@ body:has(.home) a:hover { text-decoration:underline; text-underline-offset:4px; 
 .home a.home-demo { background:var(--paper); color:var(--ink); border:1px solid var(--line-strong); }
 .home a.home-demo small { font-size:14px; font-weight:500; color:var(--soft-ink); }
 .home a.home-primary:hover,.home a.home-demo:hover { transform:translateY(-2px); box-shadow:0 4px 12px #0366c720; text-decoration:none; }
+.home [data-mac-only][hidden],.home [data-windows-only][hidden] { display:none; }
 .home-shortcuts { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:0 18px; margin-top:8px; }
 .home .home-shortcuts a { display:inline-flex; align-items:center; min-height:44px; gap:6px; font-size:15px; font-weight:600; }
 .home-shortcuts small { color:var(--soft-ink); font-size:13px; font-weight:500; font-variant-numeric:tabular-nums; }

@@ -7,9 +7,9 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qs
 import json
+import os
 
-from matplotlib import pyplot as plt
-
+from figurecheck.core.data import blank_data_table
 from figurecheck.core.formulas import SpreadsheetFormulaError
 from figurecheck.core.plotting import create_figure
 from figurecheck.web.app import (
@@ -44,9 +44,10 @@ from figurecheck.web.app import (
     _stats_csv,
     _table_error_location,
     _windows_download_url,
-    blank_data_table,
 )
-from figurecheck.web import ai_access, home, releases, transparency, feedback, workflow, figures, sheet
+from figurecheck.web import ai_access, home, releases, transparency, feedback, workflow, figures, sheet, private_workspaces
+from figurecheck.web.persistence_ui import supabase_browser_config
+from figurecheck.web import resource_limits
 from figurecheck.web.lessons import MEDIA_PATH, media_response
 from figurecheck.web.labs import LABS, PRACTICE, calculate_lab, lab_csv
 from figurecheck.web.science_guides import (
@@ -74,25 +75,24 @@ class UploadTooLargeError(ValueError):
 def _security_headers(content_type: str, cache_control: str) -> list[tuple[str, str]]:
     headers = [
         ("Cache-Control", cache_control),
-        ("Referrer-Policy", "strict-origin-when-cross-origin"),
+        ("Referrer-Policy", "strict-origin"),
+        ("Cross-Origin-Resource-Policy", "same-origin"),
         ("X-Content-Type-Options", "nosniff"),
         ("X-Frame-Options", "DENY"),
         ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
     ]
     if content_type.startswith("text/html"):
-        headers.append(
-            (
-                "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data: https://*.google-analytics.com "
-                "https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com "
-                "https://cdn.jsdelivr.net; "
-                "connect-src 'self' https://*.google-analytics.com https://analytics.google.com "
-                "https://www.googletagmanager.com https://*.supabase.co; "
-                "form-action 'self'; frame-ancestors 'none'; "
-                "base-uri 'self'",
-            )
-        )
+        offline = os.getenv("FIGURECHECK_OFFLINE") == "1"
+        public = not offline and not private_workspaces.private_page()
+        analytics = " https://*.google-analytics.com https://www.googletagmanager.com" if public else ""
+        cloud = supabase_browser_config()["url"] if not offline else ""
+        scripts = " https://www.googletagmanager.com" if public else ""
+        connect = (analytics + " https://analytics.google.com" if public else "") + (" " + cloud if cloud else "")
+        headers.append(("Content-Security-Policy",
+                        f"default-src 'self'; img-src 'self' data:{analytics}; style-src 'self' 'unsafe-inline'; "
+                        f"script-src 'self' 'nonce-{private_workspaces.nonce()}'{scripts}; script-src-attr 'none'; "
+                        f"connect-src 'self'{connect}; form-action 'self'; frame-ancestors 'none'; "
+                        "object-src 'none'; base-uri 'none'"))
     return headers
 
 
@@ -125,7 +125,7 @@ def _redirect(start_response: StartResponse, location: str) -> Iterable[bytes]:
         b"",
         "text/plain; charset=utf-8",
         status=HTTPStatus.SEE_OTHER,
-        extra_headers=[("Location", location)],
+        extra_headers=[("Location", private_workspaces.private_url(location))],
     )
 
 
@@ -135,12 +135,17 @@ def _request_body(environ: dict[str, Any], limit: int | None = None) -> bytes:
         content_length = int(raw_length)
     except ValueError as exc:
         raise ValueError("The upload size could not be read.") from exc
+    if content_length < 0:
+        raise ValueError("Invalid upload size.")
     limit = _max_upload_bytes() if limit is None else limit
     if content_length > limit:
         raise UploadTooLargeError(
             f"That upload is too large. The current limit is {limit // (1024 * 1024)} MB."
         )
-    return environ["wsgi.input"].read(content_length)
+    body = environ["wsgi.input"].read(content_length)
+    if len(body) != content_length:
+        raise ValueError("The upload was interrupted. Please send the full file again.")
+    return body
 
 
 def _session_spec(query: dict[str, list[str]]):
@@ -155,7 +160,13 @@ def _session_spec(query: dict[str, list[str]]):
 
 def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     path = environ.get("PATH_INFO", "/")
-    query = figures.expand(SESSIONS, parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True))
+    raw = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True, max_num_fields=5000)
+    try:
+        query = figures.expand(SESSIONS, raw)
+    except ValueError:
+        if path not in {"/", "/app", "/app/"}:
+            raise
+        query = {"sid": ["expired"]}
 
     if path.startswith("/static/glass/"):
         asset = load_glass_asset(path.removeprefix("/static/glass/"))
@@ -198,6 +209,10 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
 
     if path == "/release.json":
         return _response(start_response, releases.release_info(), "application/json; charset=utf-8")
+
+    if path in {"/mac", "/mac.sha256"}:
+        payload, mime, filename = releases.download(path == "/mac.sha256", mac=True)
+        return _response(start_response, payload, mime, filename=filename)
 
     if path in {"/windows", "/windows.sha256"}:
         checksum = path == "/windows.sha256"
@@ -314,21 +329,24 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
         else:
             render_spec = _preview_spec(spec, query)
             matplotlib_format = "png"
-        fig, _ = create_figure(session["df"], render_spec)
-        buffer = BytesIO()
-        save_options: dict[str, Any] = {
-            "format": matplotlib_format,
-            "dpi": render_spec.dpi,
-        }
-        if matplotlib_format == "jpeg":
-            save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
-        try:
-            if path == "/download":
-                _write_graph(fig, buffer, save_options)
-            else:
-                _draw_preview(fig, buffer)
-        finally:
-            plt.close(fig)
+        if render_spec.width_px * render_spec.height_px > resource_limits.MAX_PIXELS:
+            raise ValueError("Choose a smaller image size, up to 16 megapixels (for example, 4000 by 3000).")
+        with resource_limits.RENDER_LOCK:
+            fig, _ = create_figure(session["df"], render_spec)
+            buffer = BytesIO()
+            save_options: dict[str, Any] = {
+                "format": matplotlib_format,
+                "dpi": render_spec.dpi,
+            }
+            if matplotlib_format == "jpeg":
+                save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
+            try:
+                if path == "/download":
+                    _write_graph(fig, buffer, save_options)
+                else:
+                    _draw_preview(fig, buffer)
+            finally:
+                fig.clear()
         mime = {
             "png": "image/png",
             "jpeg": "image/jpeg",
@@ -398,12 +416,27 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
             environ.get("HTTP_AUTHORIZATION", ""),
             sessions=SESSIONS, read_table=_read_table_bytes, create_session=_create_web_session,
         )
+        if status == 200 and path == "/help/ask":
+            reply = json.loads(payload)
+            if graph := reply.get("graph"):
+                url = graph["url"]
+                if "?sid=" in url:
+                    graph["workspace"] = _first(parse_qs(url.split("?", 1)[1]), "sid")
+                    graph["url"] = private_workspaces.private_url(url)
+                else:
+                    graph["workspace"] = _first(figures.expand(SESSIONS, parse_qs(url.split("?", 1)[1])), "sid")
+                payload = json.dumps(reply).encode()
         return _response(start_response, payload, "application/json; charset=utf-8", status=status)
     body = _request_body(
         environ,
         _max_project_bytes() if path in {"/project/restore", "/project/import"} else None,
     )
 
+    if path == "/app":
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=5000)
+        if not SESSIONS.get(_first(query, "sid")):
+            raise ValueError("This workspace is unavailable. Reopen it from Saves.")
+        return _redirect(start_response, figures.location(SESSIONS[_first(query, "sid")], query))
     if path == "/analysis":
         return _response(start_response, workflow.request(body, SESSIONS), "application/json")
     if path == "/feedback":
@@ -433,7 +466,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         return _redirect(start_response, location)
 
     if path == "/tutorial/start":
-        fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        fields = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=50000)
         _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1",
                                                edits=_first(fields, "example_y"), inputs=_first(fields, "measurements"))
         return _redirect(start_response, location)
@@ -442,11 +475,15 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         response = _restore_response(body, independent=path == "/project/import")
         return _response(start_response, response, "application/json; charset=utf-8")
     if path == "/project/snapshot":
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        raw = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=5000)
+        query = figures.expand(SESSIONS, raw)
+        for field in ("copy_name", "project_name"):
+            if field in raw:
+                query[field] = raw[field]
         return _response(start_response, _project_snapshot(query), "application/json; charset=utf-8")
 
     if path == "/table":
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=50000)
         try:
             _, _, location, _ = _apply_table_query(query)
         except (SpreadsheetFormulaError, ValueError) as exc:
@@ -456,20 +493,20 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
     if path == "/table/window":
         return _response(start_response, sheet.window(body, SESSIONS), "application/json; charset=utf-8")
     if path == "/table/autosave":
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=50000)
         payload = _save_sheet(query)
         return _response(start_response, payload, "application/json; charset=utf-8")
 
     if path == "/reference":
-        query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
-        session = SESSIONS.get(_first(query, "sid"))
+        files, fields = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)
+        session = SESSIONS.get(fields.get("sid", ""))
         if session is None:
             raise ValueError("The data session has expired. Open the data file again.")
-        files, _ = _parse_multipart(environ.get("CONTENT_TYPE", ""), body)
         filename, payload = files.get("referencefile", ("", b""))
         if not filename.lower().endswith(".png") or not payload:
             raise ValueError("Choose a PNG reference graph.")
-        session["reference"] = payload
+        resource_limits.reference_png(payload)
+        SESSIONS.attach_reference(fields["sid"], payload)
         return _response(
             start_response,
             b"Reference graph opened.",
@@ -477,7 +514,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         )
 
     if path == "/remove":
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=50000)
         sid = _first(query, "sid")
         session = SESSIONS.get(sid)
         if session is None:
@@ -493,7 +530,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
         return _redirect(start_response, _change_outliers(session, query, rows))
 
     if path == "/restore-outliers":
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=50000)
         session = SESSIONS.get(_first(query, "sid"))
         if session is None:
             raise ValueError("The data session has expired. Open the data file again.")
@@ -509,6 +546,7 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
     )
 
 
+@private_workspaces.secure
 def application(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
     method = environ.get("REQUEST_METHOD", "GET").upper()
     try:
@@ -517,7 +555,7 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
             result = media_response(path, environ.get("HTTP_RANGE", ""))
             start_response(f"{result.status.value} {result.status.phrase}", list(result.headers.items()))
             return [] if method == "HEAD" else result.chunks()
-        if method == "HEAD" and path in {"/", "/app", "/windows", "/windows.sha256", "/release.json"}:
+        if method == "HEAD" and path in {"/", "/app", "/windows", "/windows.sha256", "/mac", "/mac.sha256", "/release.json"}:
             _get(environ, start_response)
             return []
         if method == "GET":
@@ -540,7 +578,7 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
         )
     except Exception as exc:
         path = environ.get("PATH_INFO", "/")
-        if method == "GET" and path in {"/download", "/code", "/stats.csv", "/project.json"}:
+        if method == "GET" and path in {"/plot", "/analysis.csv", "/reference-image", "/download", "/code", "/stats.csv", "/project.json"}:
             return _response(
                 start_response,
                 _friendly_error(exc).encode("utf-8"),

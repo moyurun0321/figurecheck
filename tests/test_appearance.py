@@ -30,7 +30,7 @@ def test_glass_materials_cover_workspace_and_public_pages_with_self_hosted_runti
             assert GLASS_CSS in css.decode()
         else:
             assert GLASS_CSS in html
-        assert html.count('id=G-G0658477EP') == 1
+        assert html.count('id=G-G0658477EP') == int('/static/glass/public.css?v=' in html)
         assert html.count('/static/glass/glass.js?v=') == 1
         assert html.count('/static/glass/glass.css?v=') == 1
     for safeguard in ("prefers-reduced-motion", "forced-colors", "@supports not", ":focus-visible"):

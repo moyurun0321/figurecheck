@@ -68,7 +68,7 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
             )
         )
 
-    if spec.graph_type != "Error bar" and not spec.yerr_col and not spec.series_errors:
+    if spec.graph_type != "Error bar" and not spec.yerr_col and not spec.xerr_col and not spec.series_errors:
         guesses = likely_uncertainty_columns(df, spec.y_col)
         if guesses:
             findings.append(

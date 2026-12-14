@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.3.1", "Private workspaces and more control over your figures", 'Your project now requires the original browser session. A copied address cannot open a private table. Reopen saved copies from Saves. Ask AI for one graph per measurement in a shared project and review the set before applying. Resize split panes, adjust each series color in Style and match clearly labeled uncertainty, unc, error and err columns to the axes. See <a href="/about#ai-use">how FigureCheck uses AI</a>. The Windows and Mac launchers open the same online editor.'),
     ("2.3.0", "Start with a spreadsheet and learn as you go", 'Try a graph on the homepage or open a blank table. Select cells, then choose Insert &gt; Chart. Double-click a figure to edit it, or keep the sheet beside it with Split view. Name a project independently from its graph and reopen recent work on this device. The <a href="/tutorial">video library</a> now includes 59 short lessons with captions and practice data. Watch a step while you work, from <a href="/tutorial/average-trials">averaging trials</a> to <a href="/tutorial/compare-curve-predictions">comparing curves</a>.'),
     ("2.2.0", "From measurements to an editable graph", 'Start with a file, paste values or type in a blank sheet. Setup now groups each Y series with its graph settings. Style changes appearance; Export includes the final checks. Use <a href="/tutorial/spreadsheet-formulas">formula suggestions</a>, fill, sort and search across table pages. In FigureCheck AI, preview columns or extracted measurements, apply an editable graph and follow up with fits or questions. Review sourced web tables against their references.'),
     ("2.1.0", "Try options before changing a graph", "FigureCheck AI can inspect a table, compare fits and use the results to propose a change. Ask for a specific visible series by name, or keep a separate figure. Check the proposed settings and choose Apply or Cancel. Changes to a graph can be undone."),
@@ -85,9 +86,9 @@ def changelog_html():
     return f"""<section class="public-hero"><span class="eyebrow">FigureCheck releases</span><h1>What's changed</h1>
     <p>Recent improvements to FigureCheck on the web and Windows.</p></section>
     <div class="article-copy">{entries}<section id="known-issues"><h2>Known limitations</h2>
-    <ul><li>The Windows online launcher needs internet access. The separate offline edition runs locally, with optional online AI. Both Windows builds are unsigned.</li>
-    <li>AI can make mistakes. Review values and destinations before applying edits. Online usage limits are shared between web and Windows and reset on a server restart.</li>
-    <li>Temporary server sessions can expire after deployment. Reopen a saved copy from Saves. Save locally before changing browser profiles. Unsaved edits cannot be recovered by a server restart.</li>
+    <ul><li>The Windows and Mac launchers need internet access. The separate Windows offline edition runs locally, with optional online AI. Downloads are not publisher-signed. The Mac launcher is not Apple-notarized.</li>
+    <li>AI can make mistakes. Review values and destinations before applying edits. Online usage limits are shared between web and Windows and persist across server restarts.</li>
+    <li>Temporary server sessions end after two hours of inactivity, after 24 hours, or when the service restarts. Reopen a saved copy from Saves. Save locally before changing browser profiles. Unsaved edits cannot be recovered by a server restart.</li>
     <li>Project files contain hidden columns and removed rows. Browser chat and temporary frozen previews are not part of a project.</li>
     <li>Linked tables are recalculated from the original. Periodogram peaks are candidates, not significance tests. Bootstrap intervals assume independent rows.</li>
     <li>Image transcription may misread digits or units. Compare the table with the original before fitting.</li>

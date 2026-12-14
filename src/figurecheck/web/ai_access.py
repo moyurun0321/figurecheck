@@ -1,7 +1,6 @@
 """Authentication and a short-lived, AI-only capability for the Windows client."""
 from __future__ import annotations
 
-from collections import deque
 from contextvars import ContextVar
 from hashlib import sha256
 from http import HTTPStatus
@@ -15,18 +14,16 @@ from time import monotonic
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from figurecheck.web import help_chat, projects
+from figurecheck.web import ai_limits, help_chat, projects
 from figurecheck.web.persistence_ui import supabase_browser_config
 
 PATHS = (help_chat.PATH, "/help/pair", "/help/connect", "/help/desktop", "/help/disconnect")
-DAY = 86400
 PAIR_SECONDS = 180
 SESSION_SECONDS = 1800
 LOCK = Lock()
 AUTH_SLOTS = BoundedSemaphore(3)
 _codes: dict[str, tuple[float, str]] = {}
 _sessions: dict[str, tuple[float, str]] = {}
-_limits: dict[tuple[str, str], deque] = {}
 _subject = ContextVar("figurecheck_subject", default="")
 
 
@@ -60,30 +57,20 @@ def _web_user(authorization):
 
 
 def _limit(action, subject, minute, day):
-    """Charge both editions to the same user. One process owns all limits."""
-    now = monotonic()
-    with LOCK:
-        key = (action, subject)
-        if key not in _limits and len(_limits) >= 4096:
-            for old in list(_limits):
-                if not _limits[old] or _limits[old][-1] <= now - DAY:
-                    del _limits[old]
-            if len(_limits) >= 4096:
-                return False
-        log = _limits.setdefault(key, deque())
-        while log and log[0] <= now - DAY:
-            log.popleft()
-        if len(log) >= day or (len(log) >= minute and log[-minute] > now - 60):
-            return False
-        log.append(now)
-        return True
+    return ai_limits.reserve((action, subject, minute, day))
 
 
 def allow_attempt(advanced):
+    # All retries, including automatic model upgrades, must pay the same allowance.
     user = _subject.get()
-    if not user:
-        return True  # Internal calls only; both HTTP handlers require identity before dispatch.
-    return _limit("requests", user, 6, 36) and (not advanced or _limit("advanced", user, 2, 6))
+    rules = [("requests", "global", 10, 200)]
+    if user:
+        rules.append(("requests", user, 6, 36))
+    if advanced:
+        rules.append(("advanced", "global", 10, 30))
+        if user:
+            rules.append(("advanced", user, 2, 6))
+    return ai_limits.reserve(*rules)
 
 
 def _result(status, **data):
@@ -146,6 +133,9 @@ def _remote_ask(data, read_table):
         data["workspace"] = "active"
         temporary["active"] = {}
 
+    if not data.get("table"):
+        data.pop("settings", None)
+
     def create(frame, name, settings):
         key = uuid4().hex
         temporary[key] = {"df": frame, "filename": name, "settings": settings, "table_formulas": {}}
@@ -165,6 +155,8 @@ def _remote_ask(data, read_table):
             return _result(400)
         result["new_project"] = projects.serialize_web_project(temporary[sid], query)
         del graph["url"]
+        # The offline client builds its own preview URLs from the restored project.
+        graph.pop("figures", None)
     return _result(200, **result)
 
 
@@ -228,6 +220,8 @@ def endpoint(path, stream, length, content_type, site, authorization, *, session
                 return _result(400, error="Reopen the active project.")
             if data.get("table") and consent is not True:
                 return _result(403, error="Confirm sharing the active table first.")
+            if not data.get("table"):
+                data.pop("settings", None)
             if data.get("state") and not data.get("table"):
                 return _result(403, error="Choose Share current table to send analysis settings.")
             return _dispatch(data, sessions, read_table, create_session)

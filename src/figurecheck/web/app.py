@@ -5,8 +5,8 @@ from dataclasses import dataclass, replace
 from email.parser import BytesParser
 from email.policy import default
 from html import escape
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import ThreadingMixIn
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import textwrap
 import uuid
 import webbrowser
@@ -25,9 +26,9 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.core import series_fits
-from figurecheck.web import ai_access, help_chat, help_graph, research_data, sheet as grid
+from figurecheck.web import help_chat, help_graph, private_workspaces, research_data, resource_limits, sheet as grid
 from figurecheck.web.agent import PUBLICATION_SETTINGS
-from figurecheck.web import releases, home, transparency, inspect_plot, feedback, research, workflow, figures
+from figurecheck.web import home, inspect_plot, research, workflow, figures
 from figurecheck.web.calculated import derive
 from figurecheck.core.classification_study import benjamini_hochberg, compare_series_distributions
 from figurecheck.core.comparison import CANDIDATES, study
@@ -38,7 +39,7 @@ from figurecheck.core.data import (
     COMBINED_ROW_LABEL_COL,
     COMBINED_X_COL,
     COMBINED_Y_COL,
-    blank_data_table,
+    blank_data_table as blank_data_table,
     clean_combined_xy,
     error_arrays,
     included_fit_rows,
@@ -50,12 +51,13 @@ from figurecheck.core.data import (
     y_series_columns,
 )
 from figurecheck.core.fitting import fit_series
-from figurecheck.core.formulas import SpreadsheetFormulaError, evaluate_spreadsheet_formulas
+from figurecheck.core.formulas import evaluate_spreadsheet_formulas
 from figurecheck.core.sheet_functions import FUNCTIONS
 from figurecheck.core.inference import infer_figure_spec
+from figurecheck.core.uncertainty import error_hints
 from figurecheck.core.models import FIT_MODELS, FigureSpec
 from figurecheck.core.overfitting import assess_fit_overfitting
-from figurecheck.core.plotting import create_figure
+from figurecheck.core.plotting import create_figure, series_color
 from figurecheck.core.reviewer import review_figure
 from figurecheck.core.statistics import (
     GradientUncertainty,
@@ -65,30 +67,16 @@ from figurecheck.core.statistics import (
     gradient_uncertainty,
 )
 from figurecheck.desktop.translations import LANGUAGES, translate
-from figurecheck.web.lessons import MEDIA_PATH, media_response, video_shelf
-from figurecheck.web.labs import LABS, PRACTICE, analysis_example, calculate_lab, example_sheet, lab_csv, measurements
-from figurecheck.web.seo import robots_txt, sitemap_xml
-from figurecheck.web.science_guides import (
-    render_about_page,
-    render_science_guide,
-    render_science_index,
-)
-from figurecheck.web.tutorials import (
-    load_example_image,
-    render_tutorial_index,
-    render_tutorial_page,
-    tutorial_practice,
-    tutorial_tour_steps,
-)
-from figurecheck.web.tools import render_tool_page, render_tools_index
-from figurecheck.web.ui import brand_row, build_label, load_favicon_png, page, site_header
-from figurecheck.web.appearance import load_glass_asset
+from figurecheck.web.lessons import video_shelf
+from figurecheck.web.labs import LABS, analysis_example, example_sheet, measurements
+from figurecheck.web.tutorials import tutorial_practice, tutorial_tour_steps
+from figurecheck.web.ui import brand_row, build_label, page, site_header
 from figurecheck.web.projects import restore_web_project, serialize_web_project
 
 WEB_VERSION = __version__
 BUILD_TIMESTAMP = __build_timestamp__
 
-SESSIONS: dict[str, dict[str, Any]] = {}
+SESSIONS = private_workspaces.workspaces
 
 GRAPH_TYPES = ("Scatter", "Line", "Error bar")
 OUTLIER_METHODS = (
@@ -177,13 +165,19 @@ class AxisRangeLimits:
 def _read_table_bytes(filename: str, payload: bytes) -> pd.DataFrame:
     suffix = Path(filename).suffix.lower()
     if suffix == ".xlsx":
-        df = read_excel_workbook(BytesIO(payload))
+        resource_limits.check_workbook(payload)
+        df = read_excel_workbook(BytesIO(payload), check_size=resource_limits.dimensions)
     elif suffix == ".xls":
         raise ValueError("Legacy .xls files are not supported. Save the workbook as .xlsx and upload it again.")
     elif suffix in {".tsv", ".tab", ".csv"}:
-        df = read_delimited(BytesIO(payload), "," if suffix == ".csv" else "\t")
+        separator = "," if suffix == ".csv" else "\t"
+        resource_limits.check_delimited(payload, separator)
+        df = read_delimited(BytesIO(payload), separator)
     else:
         raise ValueError("Choose a CSV, TSV, TAB, or XLSX data file.")
+    resource_limits.dimensions(*df.shape)
+    if any(len(str(name)) > 512 for name in df.columns):
+        raise ValueError("Use short column headings (up to 512 characters).")
     cleaned = df.dropna(how="all").dropna(axis=1, how="all")
     if cleaned.empty:
         raise ValueError("The selected file does not contain any usable rows.")
@@ -203,6 +197,8 @@ def _create_web_session(
     df: pd.DataFrame,
     filename: str,
     fields: dict[str, str],
+    *,
+    restored: dict | None = None,
 ) -> tuple[str, str]:
     mode, language, theme = _startup_choices(fields)
     sid = uuid.uuid4().hex
@@ -213,6 +209,7 @@ def _create_web_session(
         "table_formulas": {},
         "settings": {"workspace_mode": mode, "language": language, "theme": theme},
         "removed_outliers": pd.DataFrame(columns=df.columns),
+        **(restored or {}),
     }
     location = "/app?" + urlencode(
         {
@@ -291,9 +288,8 @@ def _restore_web_session(payload: object, *, independent: bool = False) -> tuple
                      "table_error": ["This linked view needs attention. Your original measurements are available."]}
             query.pop("figure_id", None)
     fields = {key: values[-1] for key, values in query.items() if values}
-    sid, _ = _create_web_session(df, filename, fields)
+    sid, _ = _create_web_session(df, filename, fields, restored=pending)
     session = SESSIONS[sid]
-    session.update(pending)
     query["sid"] = [sid]
     query.setdefault("workspace", ["figure"])
     return sid, figures.location(session, query)
@@ -524,6 +520,12 @@ def _clean_table_query(
         if chosen := _decode_series_choice(_first(query, key)):
             column, group = chosen
             cleaned[key] = [_encode_series_choice(rename_map.get(column, column), group)]
+    if rename_map and "data_colors" in cleaned:
+        entries = _parse_colors(_first(query, "data_colors"))
+        cleaned["data_colors"] = [json.dumps([
+            (rename_map.get(col, col), group, rename_map.get(split, split), color)
+            for col, group, split, color in entries
+        ], ensure_ascii=False, separators=(",", ":"))]
     if rename_map and "series_fits" in cleaned:
         cleaned["series_fits"] = [series_fits.encode(series_fits.parse(_first(query, "series_fits"), rename_map))]
     old_x, old_y = _first(query, "x_col"), _first(query, "y_col")
@@ -566,6 +568,8 @@ def _apply_table_query(
             source, query, session.get("table_formulas"),
             preserve_blank_rows=preserve_blank_rows, removed=session.get("removed_outliers"),
         )
+    if updated.size > source.size:
+        resource_limits.dimensions(*updated.shape)
     if source is not session["df"]:
         raise ValueError("The table changed. Your edits have not been applied.")
     workflow.update_columns(session, rename_map, updated.columns)
@@ -602,6 +606,11 @@ def _save_sheet(query: dict[str, list[str]]) -> bytes:
         return _commit_sheet(query)
 
 
+def _column_info(df: pd.DataFrame) -> dict:
+    numeric = numeric_columns(df)
+    return {"columns": list(df.columns), "numeric": numeric, "error_hints": error_hints(df, numeric).payload()}
+
+
 def _commit_sheet(query: dict[str, list[str]]) -> bytes:
     start = max(int(_first(query, "sheet_start", "0")), 0)
     stop = start + min(max(int(_first(query, "sheet_height", str(grid.PAGE))), 1), grid.MAX_BLOCK_ROWS)
@@ -611,6 +620,8 @@ def _commit_sheet(query: dict[str, list[str]]) -> bytes:
             raise ValueError("Reopen your table to calculate a column.")
         original = session["df"]
         updated, history = _calculation_change(session, query)
+        if updated.size > original.size:
+            resource_limits.dimensions(*updated.shape)
         preview = []
         if "undo_calculation" not in query:
             preview = ["" if pd.isna(v) else str(v) for v in updated.iloc[start:stop, -1]]
@@ -620,7 +631,7 @@ def _commit_sheet(query: dict[str, list[str]]) -> bytes:
         workflow.record(session, "Calculated column" if preview else "Undo calculated column",
                         _first(query, "append_calculation") if preview else str(original.columns[-1]), "column")
         session.update(df=updated, agent_columns=history)
-        return json.dumps({"ok": True, "columns": list(updated.columns), "numeric": numeric_columns(updated),
+        return json.dumps({"ok": True, **_column_info(updated),
                            "version": grid.version(updated, session.get("table_formulas", {})),
                            "undo": history[-1][0] if preview else "", "rows": len(updated), "values": preview}).encode()
     session, _, location, renames = _apply_table_query(query, preserve_blank_rows=True)
@@ -635,7 +646,7 @@ def _commit_sheet(query: dict[str, list[str]]) -> bytes:
     return json.dumps({
         "ok": True, "version": grid.version(df, session["table_formulas"]),
         "location": location, "renames": renames, "results": results, "has_data": _has_table_data(df),
-        "columns": df.columns.map(str).tolist(), "numeric": numeric_columns(df), "rows": len(df),
+        **_column_info(df), "rows": len(df),
     }).encode("utf-8")
 
 
@@ -763,6 +774,28 @@ def _parse_group_merge_rules(encoded_rules: list[str]) -> tuple[tuple[str, tuple
 
 def _format_group_merge_rule(label: str, values: tuple[str, ...]) -> str:
     return f"{label}::{'||'.join(values)}"
+
+
+def _parse_colors(raw: str) -> tuple:
+    if not raw:
+        return ()
+    try:
+        entries = json.loads(raw)
+        if not isinstance(entries, list) or len(entries) > 5000:
+            raise ValueError
+        colors = {}
+        for entry in entries:
+            if not isinstance(entry, list) or len(entry) != 4:
+                raise ValueError
+            y, group, split, color = entry
+            if not isinstance(y, str) or not isinstance(color, str) or not re.fullmatch("#[0-9a-fA-F]{6}", color):
+                raise ValueError
+            if any(value is not None and not isinstance(value, str) for value in (group, split)):
+                raise ValueError
+            colors[y, group, split] = color
+        return tuple((*key, color) for key, color in colors.items())
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ValueError("Check the saved series colors. Use a six-digit hex color for each series.") from exc
 
 
 def _encode_series_choice(y_col: str, group: str | None) -> str:
@@ -936,9 +969,6 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
     group_label = _first(query, "group_label")
     group_merge_rules = _parse_group_merge_rules(query.get("group_merge_rules", []))
 
-    yerr_col = _first(query, "yerr_col", default_spec.yerr_col or "")
-    if yerr_col not in cols:
-        yerr_col = ""
     x_calc_op = _choice(_first(query, "x_calc_op", default_spec.x_calc_op), tuple(AXIS_OPERATIONS), "None")
     x_calc_col = _first(query, "x_calc_col", default_spec.x_calc_col or "")
     if x_calc_col not in cols:
@@ -950,6 +980,23 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
     x_transform = _choice(_first(query, "x_transform", default_spec.x_transform), tuple(AXIS_TRANSFORMS), "None")
     y_transform = _choice(_first(query, "y_transform", default_spec.y_transform), tuple(AXIS_TRANSFORMS), "None")
 
+    # Saved settings (including an empty error selector) take priority over suggestions.
+    defaults = {}
+    if "settings_present" not in query and "graph_type" not in query:
+        if initial_request and not y_cols:
+            defaults = {x_col: default_spec.xerr_col or "", y_col: default_spec.yerr_col or ""}
+        else:
+            defaults = error_hints(df, cols).for_axes(x_col, (y_col, *y_cols))
+    auto_x = x_transform == x_calc_op == "None" and not x_cols
+    auto_y = y_transform == y_calc_op == "None"
+    xerr = _first(query, "xerr_col", defaults.get(x_col, "") if auto_x else "")
+    yerr = _first(query, "yerr_col", defaults.get(y_col, "") if auto_y else "")
+    xerr = xerr if xerr in cols and xerr != x_col else None
+    yerr = yerr if yerr in cols and yerr != y_col else None
+    series_errors = tuple((col, error) for col in y_cols
+                          if (error := _first(query, "yerr_for:" + col, defaults.get(col, "") if auto_y else ""))
+                          in cols and error != col)
+    kind = "Error bar" if xerr or yerr or series_errors else "Scatter"
     spec = FigureSpec(
         x_col=x_col,
         y_col=y_col,
@@ -970,8 +1017,8 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         y_calc_col=y_calc_col or None,
         x_transform=x_transform,  # type: ignore[arg-type]
         y_transform=y_transform,  # type: ignore[arg-type]
-        yerr_col=yerr_col or None,
-        xerr_col=_choice(_first(query, "xerr_col"), tuple(cols), "") or None,
+        yerr_col=yerr,
+        xerr_col=xerr,
         xerr_upper=_choice(_first(query, "xerr_upper"), tuple(cols), "") or None,
         yerr_upper=_choice(_first(query, "yerr_upper"), tuple(cols), "") or None,
         series_upper_errors=tuple((col, up) for col in y_cols
@@ -982,9 +1029,8 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         compare_show_lines=_checked(query, "compare_show_lines"),
         compare_show_residuals=_checked(query, "compare_show_residuals"),
         simulate_measurements=_checked(query, "simulate_measurements"),
-        series_errors=tuple((col, error) for col in y_cols
-                            if (error := _first(query, "yerr_for:" + col)) in cols and error != col),
-        graph_type=_choice(_first(query, "graph_type", default_spec.graph_type), GRAPH_TYPES, "Scatter"),  # type: ignore[arg-type]
+        series_errors=series_errors,
+        graph_type=_choice(_first(query, "graph_type", kind), GRAPH_TYPES, "Scatter"),  # type: ignore[arg-type]
         other_fits=series_fits.parse(_first(query, "series_fits")) if "series_fits" in query else None,
         fit_model=_choice(_first(query, "fit_model", "None"), FIT_MODELS, "None"),  # type: ignore[arg-type]
         polynomial_degree=_int_value(query, "degree", default_spec.polynomial_degree, 1, 999),
@@ -1068,6 +1114,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         excluded_fit_color=_first(query, "excluded_fit_color", default_spec.excluded_fit_color),
         table_highlight_rows=_sheet_rows(query, "marked_rows") or tuple(query.get("table_highlight_rows", [])),
         data_color=_first(query, "data_color", "#1f77b4"),
+        data_colors=_parse_colors(_first(query, "data_colors")),
         fit_color=_first(query, "fit_color"),
         outlier_color=_first(query, "outlier_color", "#d62728"),
         hidden_series=tuple(query.get("hidden_series", [])),
@@ -1215,6 +1262,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     ]:
         if enabled:
             pairs.append((key, "1"))
+    if spec.data_colors:
+        pairs.append(("data_colors", json.dumps(spec.data_colors, ensure_ascii=False, separators=(",", ":"))))
     if spec.other_fits is not None:
         pairs.append(("series_fits", series_fits.encode(spec.other_fits)))
     if settings is not None:
@@ -1317,7 +1366,7 @@ def _series_choices(df: pd.DataFrame, spec: FigureSpec, *, visible_only: bool = 
         grouped = bool(spec.group_col and COMBINED_GROUP_COL in clean.columns)
         groups: list[str | None]
         if grouped:
-            groups = [str(value) for value in pd.unique(clean[COMBINED_GROUP_COL])]
+            groups = sorted(str(value) for value in pd.unique(clean[COMBINED_GROUP_COL]))
         else:
             groups = [None]
         for group in groups:
@@ -1327,6 +1376,27 @@ def _series_choices(df: pd.DataFrame, spec: FigureSpec, *, visible_only: bool = 
                 continue
             choices.append(SeriesChoice(_encode_series_choice(y_col, group), display, y_col, group))
     return tuple(choices)
+
+
+def _series_style_rows(df: pd.DataFrame, spec: FigureSpec) -> str:
+    rows = []
+    for i, choice in enumerate(_series_choices(df, spec, visible_only=False)):
+        label = escape(choice.label, quote=True)
+        name = escape(choice.y_col, quote=True) if not choice.group else label
+        visible = choice.label not in spec.hidden_series and choice.y_col not in spec.hidden_series
+        color = series_color(spec, choice.y_col, choice.group, choice.label, i)
+        fit = spec.for_series(choice.y_col, choice.group).fit_color
+        rows.append(f"""
+            <div class="series-appearance" data-color-series="{escape(choice.token, quote=True)}">
+              <label class="check-row"><input type="checkbox" name="visible_series" value="{label}"{_checked_attr(visible)}>
+                <span>{name}</span></label>
+              <input type="color" data-series-ink aria-label="Data color: {name}" title="Data color: {name}" value="{escape(color, quote=True)}">
+              <input type="color" data-curve-ink aria-label="Fit color: {name}" title="Fit color: {name}"
+                     value="{escape(fit or color, quote=True)}" data-linked="{int(not fit)}">
+              <button type="button" data-link-ink data-phone-icon="undo" aria-label="Match fit to data: {name}"
+                      title="Match fit to data: {name}"{' disabled' if not fit else ''}></button>
+            </div>""")
+    return "".join(rows) or "<p class='muted'>No plotted series.</p>"
 
 
 def _plot_series_keys(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, ...]:
@@ -2111,7 +2181,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
         <nav class="startup-resources" aria-label="Resources">
           <form action="/tutorial/start" method="post"><button class="inline-link" name="slug" value="getting-started">Try a guided example</button></form>
           <a href="/science">Science labs</a>
-          <a href="/#windows">FigureCheck for Windows</a>
+          <a href="/#windows" data-desktop-resource>FigureCheck for Windows</a>
           <a href="/tutorial" data-help-chat>Help chat</a>
         </nav>
         <p class="build-note">FigureCheck {'Offline' if os.getenv("FIGURECHECK_OFFLINE") == "1" else 'Web'} {escape(build_label())}</p>
@@ -2159,7 +2229,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
 
 
 def _inspect_figure(body: bytes) -> bytes:
-    query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    query = private_workspaces.workspaces.resolve(parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=5000))
     session = SESSIONS.get(_first(query, "sid"))
     if not session:
         raise ValueError("The data session has expired.")
@@ -2183,7 +2253,7 @@ def _inspect_figure(body: bytes) -> bytes:
 
 
 def _refresh_figure(body: bytes) -> bytes:
-    query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    query = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=5000)
     sid = _first(query, "sid")
     session = SESSIONS.get(sid)
     if not session:
@@ -2307,6 +2377,9 @@ def _render_app_page(
     if row_ids:
         query_string += "&" + urlencode({"plot_rows": _pack_rows(row_ids)})
     short_query = figures.compact(original_session, query_string)
+    auto_query = figures.compact(original_session, urlencode([
+        ("sid", sid), ("analysis_id", uid), ("figure_id", figure_id), *_settings_pairs(settings)
+    ])) if not refresh else ""
     removed_outliers = "" if refresh else _removed_outliers_html(session)
     comparison = _comparison_html(df, spec, choices, settings)
     selected_rows = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
@@ -2390,16 +2463,11 @@ def _render_app_page(
         "figure",
     )
 
-    series_visibility = "".join(
-        "<label class='check-row'>"
-        f"<input type='checkbox' name='visible_series' value='{escape(choice.label, quote=True)}'"
-        f"{_checked_attr(choice.label not in spec.hidden_series and choice.y_col not in spec.hidden_series)}>"
-        f"<span>{escape(choice.label)}</span></label>"
-        for choice in _series_choices(df, replace(spec, hidden_series=()), visible_only=False)
-    ) or "<p class='muted'>No plotted series.</p>"
+    series_visibility = _series_style_rows(df, spec)
     errors = dict(spec.series_errors)
     x_columns = _checkboxes("x_cols", cols, spec.x_cols,
-                            {spec.x_col, spec.y_col, spec.yerr_col or "", *spec.y_cols, *errors.values()})
+                            {spec.x_col, spec.y_col, spec.xerr_col, spec.yerr_col, spec.xerr_upper, spec.yerr_upper,
+                             *spec.y_cols, *errors.values()})
     error_rows = "".join(
         f'<div class="field-row"><label for="series-error-{i}">{escape(t("Error bars"))}: {escape(col)}</label>'
         f'<select id="series-error-{i}" name="yerr_for:{escape(col, quote=True)}" data-error-series="{escape(col, quote=True)}">'
@@ -2412,13 +2480,14 @@ def _render_app_page(
     if refresh:
         # Only send the new plot and its dependent results. The user's editor stays mounted.
         preview = _preview_spec(spec, query)
-        fig, _ = create_figure(df, preview, selected_fit=fit, comparison=models)
         buffer = BytesIO()
-        try:
-            _draw_preview(fig, buffer)
-            plotted = _plotted_columns(fig)
-        finally:
-            fig.clear()
+        with resource_limits.RENDER_LOCK:
+            fig, _ = create_figure(df, preview, selected_fit=fit, comparison=models)
+            try:
+                _draw_preview(fig, buffer)
+                plotted = _plotted_columns(fig)
+            finally:
+                fig.clear()
         if session is not None:
             session["settings"] = dict(_settings_pairs(settings))
         return json.dumps({
@@ -2457,7 +2526,8 @@ def _render_app_page(
     )
 
     body = f"""
-    <form class="app-shell" id="figure-form" method="get" action="/app"
+    <form class="app-shell" id="figure-form" method="post" action="/app"
+          data-error-hints="{escape(json.dumps(error_hints(sheet, cols).payload()), quote=True)}"
           data-publication="{escape(json.dumps(PUBLICATION_SETTINGS), quote=True)}"
           data-has-data="{int(has_data)}" data-has-points="{int(has_points)}">
       <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
@@ -2516,7 +2586,7 @@ def _render_app_page(
               {research_data.source_panel(original_session or {})}
               <details class="setup-option" id="error-columns"{' open' if spec.yerr_col or spec.xerr_col or spec.series_errors else ''}>
                 <summary>{escape(t('Error bars'))} <span>Measurement uncertainty</span></summary>
-                <p class="note">For 12 ± 0.5, choose the column containing 0.5. Leave blank if you have no uncertainty values.</p>
+                <p class="note">For 12 ± 0.5, use the column containing 0.5. Names like “Time error” or “unc Time” match automatically. Choose None to remove the bars.</p>
                 <div class="field-row"><label for="yerr">Y error: <span data-primary-y>{escape(spec.y_col)}</span></label><select name="yerr_col" id="yerr">{_options(cols, spec.yerr_col or '', True)}</select></div>
                 <div data-part="series-errors">{error_rows}</div>
               <details class="analysis-fold"{' open' if spec.xerr_col or spec.yerr_upper else ''}>
@@ -2553,7 +2623,7 @@ def _render_app_page(
             </div>
             <details class="setup-option plot-setup">
               <summary>More data options</summary>
-              <a class="button" href="/app?{urlencode([('sid', sid), ('analysis_id', uid), ('figure_id', figure_id), *_settings_pairs(settings)])}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
+              <a class="button" href="/app?{auto_query}" data-show-busy="Auto-detecting graph setup...">{escape(t('Auto-detect graph setup'))}</a>
             <button class="button" data-icon="sheet" type="button" data-open-workspace="data">{escape(t('Open data table'))}</button>
             <button class="button pro-only" data-icon="reference" id="reference-button" type="button">{escape(t('Open reference graph PNG'))}</button>
             <input id="reference-file" type="file" accept=".png,image/png" hidden data-no-auto="true">
@@ -2581,13 +2651,15 @@ def _render_app_page(
               <div data-part="bounds">{x_range_control}{y_range_control}</div>
             </details>
             <details class="setup-option"><summary>Colors and visible series</summary>
-              <div class="field-row"><label>Data color</label><input type="color" name="data_color" value="{escape(spec.data_color, quote=True)}"></div>
-              <div class="field-row"><label>Fit color</label><input type="color" name="fit_color" data-auto-color="{int(not spec.fit_color)}" value="{escape(spec.fit_color or spec.data_color, quote=True)}"></div>
+              <input type="hidden" name="data_color" value="{escape(spec.data_color, quote=True)}">
+              <input type="hidden" name="data_colors" value="{escape(json.dumps(spec.data_colors, ensure_ascii=False, separators=(',', ':')), quote=True)}">
+              <input type="hidden" name="fit_color" data-auto-color="{int(not spec.fit_color)}" value="{escape(spec.fit_color or spec.data_color, quote=True)}">
+              <div class="series-appearance series-heading"><span>{escape(t('Visible series'))}</span><span>Data</span><span>Fit</span></div>
+              <div class="series-inks" data-part="visibility">{series_visibility}</div>
               <div class="field-row pro-only"><label>Outlier color</label><input type="color" name="outlier_color" value="{escape(spec.outlier_color, quote=True)}"></div>
               <div class="field-row"><label>Excluded point color</label><input type="color" name="excluded_fit_color" value="{escape(spec.excluded_fit_color, quote=True)}"></div>
               <label class="check-row pro-only"><input type="checkbox" name="facet_by_group" value="1"{_checked_attr(spec.facet_by_group)}{' disabled' if not spec.group_col else ''}><span>Separate groups into panels</span></label>
               <p class="note pro-only">Group by category in Setup to fit each panel independently.</p>
-              <div><h3>{escape(t('Visible series'))}</h3><div class="checks" data-part="visibility">{series_visibility}</div></div>
             </details>
             <details class="setup-option"><summary>Image and text size</summary>
               <div class="field-row"><label>{escape(t('Image width'))} (px)</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
@@ -2769,7 +2841,7 @@ def _render_app_page(
           <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><div class="empty-plot"><h2>Your graph starts with two columns</h2><button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button></div><img class="plot-preview" id="plot-preview" data-live-src="/plot?{short_query}" alt="Figure preview"></div></section>
           {extra_figure_panes}
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{workflow.table_html(sheet, session["analysis_note"]) if uid and session else _data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
-          <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?sid={escape(sid, quote=True)}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
+          <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?{short_query}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
           <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div class="all-results">
               <div data-part="regression">{regression}</div>
               <h3>Model comparison</h3><div data-part="model-table">{model_table}</div>
@@ -2842,6 +2914,11 @@ def _render_app_page(
 
 
 def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, tuple[str, bytes]], dict[str, str]]:
+    boundary = re.search(r'(?:^|;)\s*boundary=(?:"([^"]{1,70})"|([^\s;]{1,70}))', content_type)
+    if (not content_type.lower().startswith("multipart/form-data;") or not boundary
+            or "\r" in content_type or "\n" in content_type
+            or body.count(b"--" + (boundary[1] or boundary[2]).encode()) > 40):
+        raise ValueError("Choose one file and try again.")
     message = BytesParser(policy=default).parsebytes(
         b"Content-Type: " + content_type.encode("utf-8") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body
     )
@@ -2878,8 +2955,11 @@ def _friendly_error(exc: Exception) -> str:
         return "The calculation produced values that are too large. Try a smaller range or another function."
     if isinstance(exc, KeyError):
         return "A selected column is no longer available. Reopen the file or choose another column."
-    text = str(exc).strip()
-    return text or "FigureCheck could not complete that action. Please review the selected options."
+    if isinstance(exc, ValueError) and not isinstance(exc, (UnicodeError, json.JSONDecodeError)):
+        message = str(exc).strip()
+        if message and len(message) <= 540 and not re.search(r"sid=|view=|[A-Za-z]:\\|/home/|/app/src/", message):
+            return message
+    return "FigureCheck could not complete that action. Please check the file or selected options."
 
 
 def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, settings: WebSettings) -> bytes:
@@ -2933,440 +3013,15 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
     return output.getvalue().encode("utf-8-sig")
 
 
-class PreviewServer(ThreadingHTTPServer):
-    # Several browser tabs can open their bundles, posters and captions at once.
+class PreviewServer(ThreadingMixIn, WSGIServer):
+    daemon_threads = True
     request_queue_size = 64
 
 
-class FigureCheckHandler(BaseHTTPRequestHandler):
-    server_version = f"FigureCheckWeb/{WEB_VERSION}"
-
-    def handle(self) -> None:
-        try:
-            super().handle()
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-            # Navigating away and seeking a video can both cancel an in-flight response.
-            self.close_connection = True
-
-    def _send_lesson(self, path: str) -> None:
-        result = media_response(path, self.headers.get("Range", ""))
-        self.send_response(result.status)
-        for key, value in result.headers.items():
-            self.send_header(key, value)
-        self.end_headers()
-        if self.command == "GET":
-            for block in result.chunks():
-                self.wfile.write(block)
-
-    def do_HEAD(self) -> None:
-        path = urlparse(self.path).path
-        if path.startswith(MEDIA_PATH):
-            self._send_lesson(path)
-        else:
-            self.send_error(HTTPStatus.NOT_IMPLEMENTED)
-
-    def do_GET(self) -> None:
-        try:
-            parsed = urlparse(self.path)
-            query = figures.expand(SESSIONS, parse_qs(parsed.query, keep_blank_values=True))
-            if parsed.path.startswith(MEDIA_PATH):
-                self._send_lesson(parsed.path)
-            elif parsed.path == "/plot":
-                self._handle_plot(query, download=False)
-            elif parsed.path == "/download":
-                self._handle_plot(query, download=True)
-            elif parsed.path == "/code":
-                self._handle_code(query)
-            elif parsed.path == "/stats.csv":
-                self._handle_stats(query)
-            elif parsed.path == "/analysis.csv":
-                context, _, _ = self._session_spec(query)
-                if not workflow.key(query):
-                    raise ValueError("Open a linked table first.")
-                self._send_bytes(context["df"].to_csv(index=False, float_format="%.15g").encode("utf-8-sig"),
-                                 "text/csv; charset=utf-8", "processed.csv")
-            elif parsed.path == "/project.json":
-                self._handle_project_json(query)
-            elif parsed.path == "/sitemap.xml":
-                self._send_bytes(sitemap_xml(), "application/xml; charset=utf-8")
-            elif parsed.path == "/robots.txt":
-                self._send_bytes(robots_txt(), "text/plain; charset=utf-8")
-            elif parsed.path in {"/favicon.png", "/favicon.ico"}:
-                self._send_bytes(
-                    load_favicon_png(),
-                    "image/png",
-                    cache_control="public, max-age=604800",
-                )
-            elif parsed.path == "/reference-image":
-                self._handle_reference_image(query)
-            elif parsed.path == "/release.json":
-                self._send_bytes(releases.release_info(), "application/json; charset=utf-8")
-            elif parsed.path in {"/windows", "/windows.sha256"}:
-                self._handle_windows_download(parsed.path == "/windows.sha256")
-            elif parsed.path.startswith("/static/glass/"):
-                asset = load_glass_asset(parsed.path.removeprefix("/static/glass/"))
-                if asset is None:
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                else:
-                    self._send_bytes(asset[0], asset[1], cache_control="public, max-age=3600")
-            elif parsed.path.startswith("/examples/") and parsed.path.endswith(".csv"):
-                slug = parsed.path[10:-4]
-                if slug not in LABS and slug not in PRACTICE:
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                else:
-                    self._send_bytes(lab_csv(slug), "text/csv; charset=utf-8", slug + ".csv")
-            elif parsed.path.startswith("/static/examples/"):
-                payload = load_example_image(parsed.path.removeprefix("/static/examples/"))
-                if payload is None:
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                else:
-                    self._send_bytes(
-                        payload,
-                        "image/png",
-                        cache_control="public, max-age=31536000, immutable",
-                    )
-            elif parsed.path == "/tutorial":
-                self._send_html(render_tutorial_index(), cache_control="public, max-age=300, stale-while-revalidate=86400")
-            elif parsed.path.startswith("/tutorial/"):
-                payload = render_tutorial_page(parsed.path.removeprefix("/tutorial/"))
-                if payload is None:
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                else:
-                    self._send_html(payload, cache_control="public, max-age=300, stale-while-revalidate=86400")
-            elif parsed.path == "/tools":
-                self._send_html(render_tools_index(), cache_control="public, max-age=300, stale-while-revalidate=86400")
-            elif parsed.path.startswith("/tools/"):
-                payload = render_tool_page(parsed.path.removeprefix("/tools/"))
-                if payload is None:
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                else:
-                    self._send_html(payload, cache_control="public, max-age=300, stale-while-revalidate=86400")
-            elif parsed.path == "/science":
-                self._send_html(render_science_index(), cache_control="public, max-age=300, stale-while-revalidate=86400")
-            elif parsed.path.startswith("/science/"):
-                payload = render_science_guide(parsed.path.removeprefix("/science/"))
-                if payload is None:
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                else:
-                    self._send_html(payload, cache_control="public, max-age=300, stale-while-revalidate=86400")
-            elif parsed.path == "/about":
-                self._send_html(render_about_page(), cache_control="public, max-age=300, stale-while-revalidate=86400")
-            elif parsed.path in {"/validation", "/changelog", "/validation.json"}:
-                self._send_bytes(*transparency.document(parsed.path))
-            elif parsed.path == "/healthz":
-                self._send_bytes(
-                    json.dumps(
-                        {"status": "ok", "version": WEB_VERSION, "build": BUILD_TIMESTAMP}
-                    ).encode("utf-8"),
-                    "application/json; charset=utf-8",
-                )
-            elif parsed.path == "/" and home.is_home(query):
-                self._send_html(home.render())
-            elif parsed.path in {"/", "/app", "/app/", "/auth/callback"}:
-                self._handle_index(query)
-            else:
-                self.send_error(HTTPStatus.NOT_FOUND)
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-            self.close_connection = True
-        except Exception as exc:
-            parsed = urlparse(self.path)
-            if parsed.path in {"/download", "/code", "/stats.csv", "/project.json"}:
-                self._send_bytes(
-                    _friendly_error(exc).encode("utf-8"),
-                    "text/plain; charset=utf-8",
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-            else:
-                self._send_html(_render_upload_page(_friendly_error(exc)), HTTPStatus.INTERNAL_SERVER_ERROR)
-
-    def do_POST(self) -> None:
-        parsed = urlparse(self.path)
-        if parsed.path in ai_access.PATHS:
-            status, payload = ai_access.endpoint(
-                parsed.path, self.rfile, self.headers.get("Content-Length", "0"),
-                self.headers.get("Content-Type", ""), self.headers.get("Sec-Fetch-Site", ""),
-                self.headers.get("Authorization", ""),
-                sessions=SESSIONS, read_table=_read_table_bytes, create_session=_create_web_session,
-            )
-            self._send_bytes(payload, "application/json; charset=utf-8", status=status)
-            return
-        try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-            request_limit = (
-                _max_project_bytes()
-                if parsed.path in {"/project/restore", "/project/import"}
-                else _max_upload_bytes()
-            )
-            if content_length > request_limit:
-                raise ValueError(
-                    f"That upload is too large. The current limit is "
-                    f"{request_limit // (1024 * 1024)} MB."
-                )
-            body = self.rfile.read(content_length)
-            if parsed.path == "/analysis":
-                self._send_bytes(workflow.request(body, SESSIONS), "application/json")
-            elif parsed.path == "/inspect":
-                self._send_bytes(_inspect_figure(body), "application/json; charset=utf-8")
-            elif parsed.path == "/feedback":
-                self._send_bytes(feedback.record(body, self.headers.get("Sec-Fetch-Site")), "application/json")
-            elif parsed.path == "/lab/calculate":
-                self._send_bytes(calculate_lab(body), "application/json")
-            elif parsed.path == "/example/preview":
-                self._send_bytes(home.preview(body), "application/json; charset=utf-8")
-            elif parsed.path == "/refresh":
-                self._send_bytes(_refresh_figure(body), "application/json; charset=utf-8")
-            elif parsed.path == "/upload":
-                self._handle_upload(body)
-            elif parsed.path == "/new":
-                self._handle_new(body)
-            elif parsed.path == "/tutorial/start":
-                self._handle_tutorial_start(body)
-            elif parsed.path == "/table":
-                self._handle_table(body)
-            elif parsed.path == "/table/window":
-                self._send_bytes(grid.window(body, SESSIONS), "application/json; charset=utf-8")
-            elif parsed.path == "/table/autosave":
-                self._handle_table_autosave(body)
-            elif parsed.path == "/reference":
-                self._handle_reference_upload(parse_qs(parsed.query), body)
-            elif parsed.path == "/remove":
-                self._handle_remove(body)
-            elif parsed.path == "/restore-outliers":
-                self._handle_restore_outliers(body)
-            elif parsed.path in {"/project/restore", "/project/import"}:
-                self._send_bytes(_restore_response(body, independent=parsed.path == "/project/import"), "application/json")
-            elif parsed.path == "/project/snapshot":
-                query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-                self._send_bytes(_project_snapshot(query), "application/json")
-            else:
-                self.send_error(HTTPStatus.NOT_FOUND)
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-            self.close_connection = True
-        except Exception as exc:
-            if parsed.path in {"/project/restore", "/project/import", "/project/snapshot", "/table/window", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
-                self._send_bytes(
-                    json.dumps({"error": _friendly_error(exc)}).encode("utf-8"),
-                    "application/json; charset=utf-8",
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-            else:
-                self._send_html(_render_upload_page(_friendly_error(exc)), HTTPStatus.BAD_REQUEST)
-
-    def _handle_upload(self, body: bytes) -> None:
-        files, fields = _parse_multipart(self.headers.get("Content-Type", ""), body)
-        if "datafile" not in files:
-            raise ValueError("No uploaded data file was found.")
-        filename, payload = files["datafile"]
-        df = _read_table_bytes(filename, payload)
-        _, location = _create_web_session(df, filename, fields)
-        self._redirect(location)
-
-    def _handle_new(self, body: bytes) -> None:
-        _, fields = _parse_multipart(self.headers.get("Content-Type", ""), body)
-        _, location = _create_web_session(blank_data_table(), "Untitled table", fields)
-        self._redirect(location)
-
-    def _handle_tutorial_start(self, body: bytes) -> None:
-        fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        _, location = _create_tutorial_session(_first(fields, "slug"), example=_first(fields, "example") == "1",
-                                               edits=_first(fields, "example_y"), inputs=_first(fields, "measurements"))
-        self._redirect(location)
-
-    def _handle_table(self, body: bytes) -> None:
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        try:
-            _, _, location, _ = _apply_table_query(query)
-        except (SpreadsheetFormulaError, ValueError) as exc:
-            self._redirect(_table_error_location(query, exc))
-            return
-        self._redirect(location)
-
-    def _handle_table_autosave(self, body: bytes) -> None:
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        self._send_bytes(_save_sheet(query), "application/json; charset=utf-8")
-
-    def _handle_reference_upload(self, query: dict[str, list[str]], body: bytes) -> None:
-        sid = _first(query, "sid")
-        session = SESSIONS.get(sid)
-        if session is None:
-            raise ValueError("The data session has expired. Open the data file again.")
-        files, _ = _parse_multipart(self.headers.get("Content-Type", ""), body)
-        filename, payload = files.get("referencefile", ("", b""))
-        if Path(filename).suffix.lower() != ".png" or not payload:
-            raise ValueError("Choose a PNG reference graph.")
-        session["reference"] = payload
-        self._send_bytes(b"Reference graph opened.", "text/plain; charset=utf-8")
-
-    def _handle_remove(self, body: bytes) -> None:
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        sid = _first(query, "sid")
-        session = SESSIONS.get(sid)
-        if session is None:
-            raise ValueError("The data session has expired. Open the data file again.")
-        action = _first(query, "outlier_action", "remove_selected")
-        if _update_fit_exclusions(query, session):
-            self._redirect(_outlier_action_location(query))
-            return
-        rows = set(
-            session.get("suggested_outlier_rows", ())
-            if action == "remove_all"
-            else query.get("selected_outlier_rows", [])
-        )
-        self._redirect(_change_outliers(session, query, rows))
-
-    def _handle_restore_outliers(self, body: bytes) -> None:
-        query = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        session = SESSIONS.get(_first(query, "sid"))
-        if session is None:
-            raise ValueError("The data session has expired. Open the data file again.")
-        action = _first(query, "outlier_action", "restore_selected")
-        rows = None if action == "restore_all" else set(query.get("restore_outlier_rows", []))
-        self._redirect(_change_outliers(session, query, rows, restoring=True))
-
-    def _handle_index(self, query: dict[str, list[str]]) -> None:
-        sid = _first(query, "sid")
-        session = SESSIONS.get(sid)
-        if not session:
-            settings = _settings_from_query(query)
-            self._send_html(
-                _render_upload_page(
-                    mode=settings.workspace_mode,
-                    language=settings.language,
-                    theme=settings.theme,
-                )
-            )
-            return
-        settings = _settings_from_query(query, session)
-        session["settings"] = {
-            "workspace_mode": settings.workspace_mode,
-            "language": settings.language,
-            "theme": settings.theme,
-            "ui_scale": settings.ui_scale,
-            "export_format": settings.export_format,
-            "export_dpi": settings.export_dpi,
-            "jpeg_quality": settings.jpeg_quality,
-        }
-        self._send_html(_render_app_page(sid, session["df"], query, session.get("filename"), session))
-
-    def _session_spec(
-        self, query: dict[str, list[str]]
-    ) -> tuple[dict[str, Any], FigureSpec, WebSettings]:
-        sid = _first(query, "sid")
-        session = SESSIONS.get(sid)
-        if not session:
-            raise ValueError("The data session has expired. Open the data file again.")
-        session = workflow.view(session, query)
-        spec = _spec_from_query(session["df"], query, session.get("filename"))
-        return {**session, "df": _plot_rows(session["df"], query)}, spec, _settings_from_query(query, session)
-
-    def _handle_plot(self, query: dict[str, list[str]], download: bool) -> None:
-        session, spec, settings = self._session_spec(query)
-        if download:
-            render_spec = replace(spec, dpi=settings.export_dpi)
-            output_format = settings.export_format.casefold()
-            matplotlib_format = "jpeg" if output_format == "jpeg" else output_format
-        else:
-            render_spec = _preview_spec(spec, query)
-            matplotlib_format = "png"
-        fig, _ = create_figure(session["df"], render_spec)
-        buffer = BytesIO()
-        save_options: dict[str, Any] = {"format": matplotlib_format, "dpi": render_spec.dpi}
-        if matplotlib_format == "jpeg":
-            save_options["pil_kwargs"] = {"quality": settings.jpeg_quality}
-        try:
-            if download:
-                _write_graph(fig, buffer, save_options)
-            else:
-                _draw_preview(fig, buffer)
-        finally:
-            fig.clear()
-        mime = {
-            "png": "image/png",
-            "jpeg": "image/jpeg",
-            "svg": "image/svg+xml",
-            "pdf": "application/pdf",
-        }[matplotlib_format]
-        filename = f"figurecheck-v{WEB_VERSION}-figure.{matplotlib_format}"
-        self._send_bytes(buffer.getvalue(), mime, filename if download else None)
-
-    def _handle_code(self, query: dict[str, list[str]]) -> None:
-        session, spec, _ = self._session_spec(query)
-        source = workflow.code(session, spec)
-        self._send_bytes(source, "text/x-python; charset=utf-8", f"figurecheck-v{WEB_VERSION}-plot.py")
-
-    def _handle_stats(self, query: dict[str, list[str]]) -> None:
-        session, spec, settings = self._session_spec(query)
-        payload = _stats_csv(session["df"], session.get("filename"), spec, settings)
-        self._send_bytes(payload, "text/csv; charset=utf-8", f"figurecheck-v{WEB_VERSION}-statistics.csv")
-
-    def _handle_project_json(self, query: dict[str, list[str]]) -> None:
-        self._send_bytes(_project_snapshot(query), "application/json; charset=utf-8")
-
-    def _handle_reference_image(self, query: dict[str, list[str]]) -> None:
-        session = SESSIONS.get(_first(query, "sid"))
-        if not session or not session.get("reference"):
-            self.send_error(HTTPStatus.NOT_FOUND, "Reference graph not found")
-            return
-        self._send_bytes(session["reference"], "image/png")
-
-    def _handle_windows_download(self, checksum: bool = False) -> None:
-        download_url = _windows_download_url()
-        if not download_url:
-            self._send_bytes(*releases.download(checksum))
-            return
-        self.send_response(HTTPStatus.FOUND)
-        self.send_header("Location", download_url + ".sha256.txt" if checksum else download_url)
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-
-    def _redirect(self, location: str) -> None:
-        self.send_response(HTTPStatus.SEE_OTHER)
-        self.send_header("Location", location)
-        self.end_headers()
-
-    def _send_html(
-        self,
-        payload: bytes,
-        status: HTTPStatus = HTTPStatus.OK,
-        cache_control: str = "no-store",
-    ) -> None:
-        self._send_bytes(payload, "text/html; charset=utf-8", status=status, cache_control=cache_control)
-
-    def _send_bytes(
-        self,
-        payload: bytes,
-        content_type: str,
-        filename: str | None = None,
-        status: HTTPStatus = HTTPStatus.OK,
-        cache_control: str = "no-store",
-    ) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", cache_control)
-        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        if content_type.startswith("text/html"):
-            self.send_header(
-                "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data: https://*.google-analytics.com "
-                "https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com "
-                "https://cdn.jsdelivr.net; "
-                "connect-src 'self' https://*.google-analytics.com https://analytics.google.com "
-                "https://www.googletagmanager.com https://*.supabase.co; "
-                "form-action 'self'; frame-ancestors 'none'; "
-                "base-uri 'self'",
-            )
-        if filename:
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-        self.end_headers()
-        self.wfile.write(payload)
-
-    def log_message(self, format: str, *args: Any) -> None:
-        return
+class QuietHandler(WSGIRequestHandler):
+    def log_message(self, *args):
+        # Never log URLs, browser credentials, or private settings in local development.
+        pass
 
 
 def main() -> None:
@@ -3376,7 +3031,9 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
-    server = PreviewServer((args.host, args.port), FigureCheckHandler)
+    # Serve the exact same authorization and response headers as production.
+    from figurecheck.web.wsgi import application
+    server = make_server(args.host, args.port, application, server_class=PreviewServer, handler_class=QuietHandler)
     url = f"http://{args.host}:{args.port}"
     print(f"FigureCheck Web v{WEB_VERSION} ({BUILD_TIMESTAMP}) running at {url}")
     if not args.no_browser:

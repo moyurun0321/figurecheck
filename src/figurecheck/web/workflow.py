@@ -190,7 +190,7 @@ def request(body, sessions):
         raise ValueError("Could not read the analysis request.") from None
     if not isinstance(payload, dict) or not isinstance(payload.get("query"), str):
         raise ValueError("Open the project before processing data.")
-    query = parse_qs(payload["query"], keep_blank_values=True, max_num_fields=5000)
+    query = figures.expand(sessions, parse_qs(payload["query"], keep_blank_values=True, max_num_fields=5000))
     sid = query.get("sid", [""])[0]
     session = sessions.get(sid)
     if not session:
@@ -203,7 +203,7 @@ def request(body, sessions):
     if action in ("plan-rows", "preview-rows", "append-rows", "undo-rows"):
         from figurecheck.web import append_rows
         return append_rows.request(session, query, payload)
-    if action == "figures" or (isinstance(action, str) and action.endswith("-figure")):
+    if action in ("figures", "preview-figures", "add-figures") or (isinstance(action, str) and action.endswith("-figure")):
         return figures.request(session, query, payload)
     if action == "history":
         return json.dumps({"history": session.get("analysis_history", []),

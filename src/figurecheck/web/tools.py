@@ -3,6 +3,7 @@ from __future__ import annotations
 from html import escape
 
 from figurecheck.web.labs import LABS
+from figurecheck.web.private_workspaces import script_tag
 from figurecheck.web.ui import build_label, page, site_header
 
 
@@ -145,7 +146,7 @@ def _uncertainty_calculator() -> str:
         </section>
       </div>
       <section class="tutorial-cta"><div><strong>Plot uncertainty in FigureCheck</strong><p class="note">Use a guided dataset to add uncertainty columns and error bars.</p></div><form method="post" action="/tutorial/start"><input type="hidden" name="slug" value="uncertainty-calculations"><button class="button" type="submit" data-analytics-event="tool_try_example" data-analytics-label="uncertainty">Try the example</button></form></section>
-      <script>
+      """ + script_tag() + """
       (function(){
         function number(id){return document.getElementById(id).valueAsNumber}
         document.getElementById('unc-calculate').addEventListener('click',function(){var value=number('unc-value'),unc=number('unc-absolute'),out=document.getElementById('unc-result');out.textContent=!Number.isFinite(value)||!Number.isFinite(unc)||unc<0?'Enter a measured value and a nonnegative uncertainty.':value===0?'Percentage uncertainty is undefined when the measured value is zero.':'Percentage uncertainty: '+(100*unc/Math.abs(value)).toPrecision(4)+'%';});

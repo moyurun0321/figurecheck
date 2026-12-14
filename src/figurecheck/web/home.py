@@ -8,7 +8,7 @@ from figurecheck import __version__
 from figurecheck.core.fitting import fit_curve
 from figurecheck.web import help_chat
 from figurecheck.web.lessons import COVER, MEDIA_PATH, PORTRAIT, PROMO, promo_metadata, video_shelf
-from figurecheck.web.releases import offline_release, windows_release
+from figurecheck.web.releases import mac_release, offline_release, windows_release
 from figurecheck.web.tutorials import tutorial_practice
 from figurecheck.web.ui import page, site_header
 
@@ -111,7 +111,9 @@ def render() -> bytes:
           </div>
           <div class="home-shortcuts">
             {ai}
-            <a href="/windows" data-analytics-event="download_windows" title="Download for Windows (.exe)">
+            <a href="/mac" data-mac-only hidden data-analytics-event="download_mac" title="Mac preview, online launcher (.zip)">
+              <span data-phone-icon="download"></span>Download for Mac <small>Preview</small></a>
+            <a href="/windows" data-windows-only data-analytics-event="download_windows" title="Download for Windows (.exe)">
               <span data-phone-icon="download"></span>Download for Windows</a>
           </div>
         </div>
@@ -169,7 +171,15 @@ def render() -> bytes:
             <strong>Read the stars</strong><span>Why do brighter Cepheids have smaller magnitudes?</span></a>
         </div>
       </section>
-      <section class="home-windows" id="windows">
+      <section class="home-windows" id="mac" data-mac-only hidden>
+        <div><h2>FigureCheck for Mac <small>Preview</small></h2>
+        <p>Unzip and open FigureCheck.app to launch the online workspace. Requires internet and macOS 13 or later.</p>
+        <p>Apple silicon and Intel &middot; v{mac_release()["version"]} &middot; Not Apple-notarized or tested on a Mac yet.
+        If macOS blocks the launcher, <a href="/app">use the web app</a>.
+        <a href="/mac.sha256">SHA-256 checksum</a></p></div>
+        <a class="home-primary" href="/mac"><span data-phone-icon="download"></span>Download for Mac (.zip)</a>
+      </section>
+      <section class="home-windows" id="windows" data-windows-only>
         <div><h2>FigureCheck for Windows</h2>
         <p>Launch the same online workspace in a dedicated Edge or Chrome window. An internet connection is required.</p>
         <p>Portable .exe &middot; v{version} &middot; Unsigned, so Windows may show a publisher warning.
@@ -188,7 +198,7 @@ def render() -> bytes:
         "FigureCheck | Free Scientific Graph Maker and Curve Fitting Tool", body,
         canonical_path="/", og_type="website", lightweight=True,
         image_path="/static/examples/scientific-scatter-plot-with-error-bars.png",
-        description="Make scientific graphs online or on Windows. Plot spreadsheets, fit curves, add error bars and export publication-ready figures with FigureCheck.",
+        description="Make scientific graphs online, on Windows or on Mac. Plot spreadsheets, fit curves, add error bars and export publication-ready figures with FigureCheck.",
         structured_data={"@context": "https://schema.org", "@type": "WebSite",
                          "name": "FigureCheck", "url": "https://figurecheck.app/",
                          "video": promo_metadata()},

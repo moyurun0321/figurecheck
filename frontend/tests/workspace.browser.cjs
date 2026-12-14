@@ -37,12 +37,15 @@ async function check(browser, mobile) {
     const start = await page.request.post(root+'/upload',{multipart:{
       workspace_mode:'Simple', datafile:{name:'trials.csv',mimeType:'text/csv',buffer:table}
     },maxRedirects:0});
-    const project = new URL(start.headers().location,root);
-    project.searchParams.set('x_col','Time');
-    project.searchParams.set('y_col','Trial 1');
-    if(asks.length>1) project.searchParams.set('y_cols','Trial 2');
+    const initial = await page.request.get(new URL(start.headers().location,root).href);
+    const sid = (await initial.text()).match(/<input type="hidden" name="sid" value="([a-f0-9]{32})"/)[1];
+    const saved = await page.request.post(root+'/app',{form:{
+      sid,x_col:'Time',y_col:'Trial 1',...(asks.length>1?{y_cols:'Trial 2'}:{})
+    },maxRedirects:0});
+    const project = new URL(saved.headers().location,root);
+    assert.match(project.search,/^\?view=[a-zA-Z0-9_-]{20}$/);
     return route.fulfill({json:{mode:'luna',answer:'The trials are ready.',graph:{
-      url:project.pathname+project.search,source:'Spreadsheet',title:'Trials',rows:4,x:'Time',
+      url:project.pathname+project.search,workspace:sid,source:'Spreadsheet',title:'Trials',rows:4,x:'Time',
       y:'Trial 1',ys:asks.length>1?['Trial 1','Trial 2']:['Trial 1'],fit:'None'
     }}});
   });

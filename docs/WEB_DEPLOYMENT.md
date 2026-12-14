@@ -9,7 +9,7 @@ Docker image, Render Blueprint, and a `/healthz` endpoint for deployment.
 - The shared FigureCheck workspace and scientific calculations
 - File-free project creation through the editable built-in data table
 - The editable demonstration at / and the workspace at /app
-- A Windows download action at `/windows`
+- Online launchers at `/windows` and `/mac` with corresponding `.sha256` routes
 - A machine-readable health check at `/healthz`
 - A 25 MB request limit with friendly error pages
 - Browser security headers and a non-root container user
@@ -58,7 +58,7 @@ Render, then follow the DNS records provided for that service. Preserve mail,
 authentication, and other unrelated records. Verify HTTPS and the Supabase OAuth
 return URL before switching traffic.
 
-## 4. Connect the Windows download
+## 4. Connect the online downloads
 
 The home page at `/` links to the workspace at `/app`. A small Windows launcher opens
 the same workspace with the browser's normal profile and web storage. It does not sync
@@ -75,6 +75,11 @@ The file is unsigned. If signing it in the future, update the hash **after** sig
 Check `/windows` and `/windows.sha256` against that hash after deployment. Leave
 `FIGURECHECK_WINDOWS_DOWNLOAD_URL` unset unless mirroring that same file with
 a corresponding `.sha256.txt` sidecar on an HTTPS host.
+
+The macOS link is shown to Mac users. Build with `python scripts/build_web_macos.py --publish-assets`
+and commit both files in `static/macos/`. Verify the universal archive and its checksum.
+This launcher is unsigned and not notarized; review it on a Mac before recommending it.
+Neither online launcher contains local research data or server credentials.
 
 For Google Search Console ownership verification, add only the token from Google's meta tag:
 
@@ -119,10 +124,17 @@ See [OFFLINE.md](OFFLINE.md).
   is checked against the original graph before review. Advanced calls have additional limits of
   2 per minute and 6 per day. Global attempt limits are 10 per minute and 200 per
   day, including at most 30 advanced calls. Local help remains available.
-  One Gunicorn worker owns this state. Restarting resets quotas and pairings.
-  Do not scale to multiple workers or replicas without a shared atomic limiter,
-  session store and revocation store. Set separate billing controls with your
-  provider: request limits do not guarantee a money ceiling.
+  Production counts are stored atomically in PostgreSQL, independently of the
+  web process. Store only the dedicated limiter password in the service's
+  FIGURECHECK_AI_LIMIT_PASSWORD for the configured FigureCheck project, or
+  configure FIGURECHECK_AI_LIMIT_DATABASE_URL for your own restricted login.
+  Require a verified TLS connection. For non-Render multi-host deployments set
+  FIGURECHECK_REQUIRE_SHARED_AI_LIMITS=1. Without shared storage Render denies
+  paid requests. Local development uses a file-backed SQLite database.
+  Check the startup log for "shared AI allowance check passed" after each deploy.
+  The probe checks a private test bucket, not a customer's allowance.
+  Keep one web worker: pairings and temporary workspaces are still process-local.
+  Set separate provider billing controls. Request limits are not a spending cap.
 - Keep account tokens, documents, prompt bodies and analysis rows out of deployment
   logs. Test with synthetic examples. Verify that disconnect, expiry, missing
   configuration and provider timeouts all preserve the local project.

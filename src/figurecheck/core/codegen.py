@@ -302,9 +302,12 @@ def generate_matplotlib_script(
         fit_color_override = {spec.fit_color!r}
         outlier_color = {spec.outlier_color!r}
         series_color_map = {dict(spec.series_colors)!r}
+        data_colors = {repr({(y, g, s): color for y, g, s, color in spec.data_colors})}
         series_colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#8c564b", "#17becf"]
 
-        def series_color(series_col, series_index):
+        def series_color(series_col, series_index, key=None):
+            if key in data_colors:
+                return data_colors[key]
             if series_col in series_color_map:
                 return series_color_map[series_col]
             if series_index == 0:
@@ -414,10 +417,10 @@ def generate_matplotlib_script(
                 series_yerr = error_pair(group_data, series_errors.get(series_col), upper_errors.get(series_col))
                 series_xerr = error_pair(group_data, x_error, x_plus)
                 display_label = f"{{series_col}}: {{label}}" if group_col and len(y_cols) > 1 else label
+                color = series_color(display_label, plot_index, (*series_key, group_col))
+                plot_index += 1
                 if display_label in hidden_series or series_col in hidden_series:
                     continue
-                color = series_color(display_label, plot_index)
-                plot_index += 1
                 if current:
                     fit_color = fit_color_override or color
                 elif options.get("fit_model", "None") != "None":

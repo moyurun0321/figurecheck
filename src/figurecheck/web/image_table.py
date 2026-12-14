@@ -16,7 +16,8 @@ Do not collapse repeated trials, compute means, infer missing digits, or invent 
 Select x and y using ZERO-BASED column indices. Follow explicit axis choices. Otherwise use the independent
 variable on X. For repeated measurements of one quantity, put ALL trial column indices in y and use
 mode=mean unless asked for individual trials. FigureCheck calculates the mean. Use mode=series for
-distinct series or a single Y. Include clear, unique headers and axis labels with units.
+distinct series on one plot or a single Y. Use mode=figures to create separate graphs in one project,
+one per requested Y with shared X. Include clear, unique headers and axis labels with units.
 Set x_error to the index of a clearly stated absolute X uncertainty column or -1. For each Y,
 put the index of its absolute uncertainty column or -1 in y_errors. Never combine trial errors
 or include error sizes as Y series. For a mean leave all y_errors at -1.
@@ -39,7 +40,7 @@ FORMAT = {
         "x_error": {"type": "integer"}, "y_errors": {"type": "array", "items": {"type": "integer"}},
         "kind": graph_draft.FORMAT["schema"]["properties"]["kind"],
         "fit": graph_draft.FORMAT["schema"]["properties"]["fit"], "degree": {"type": "integer"},
-        "mode": {"type": "string", "enum": ["mean", "series"]},
+        "mode": {"type": "string", "enum": ["mean", "series", "figures"]},
         "x_label": _TEXT, "y_label": _TEXT, "note": _TEXT,
         "rows": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
     }),
@@ -72,12 +73,12 @@ def readings(result, *, single=False):
     return {"headers": headers, "rows": rows, "source": result["source"], "note": labels[3]}
 
 
-def build(result, create_session, sessions, preferences, model):
+def build(result, create_session, sessions, preferences, model, *, question=""):
     """The model supplies measurements, never formulas or navigation targets."""
     data = readings(result)
     headers, rows = data["headers"], data["rows"]
     x, ys = result.get("x"), result.get("y")
-    if (not isinstance(ys, list) or not ys or result.get("mode") not in ("series", "mean")
+    if (not isinstance(ys, list) or not ys or result.get("mode") not in ("series", "mean", "figures")
             or any(type(i) is not int or not 0 <= i < len(headers) for i in [x, *ys])
             or len(set([x, *ys])) != 1 + len(ys)):
         raise AttachmentError("Which columns should be X and Y?")
@@ -96,7 +97,7 @@ def build(result, create_session, sessions, preferences, model):
         **{k: result[k] for k in ("title", "x_label", "y_label", "mode", "kind", "fit", "degree") if k in result},
     }
     response = graph_draft.build(plan, pd.DataFrame(rows, columns=headers), create_session, sessions,
-                                 preferences, model, source=source)
+                                 preferences, model, source=source, question=question)
     response["readings"] = data
     response["answer"] += (" " + data["note"]) if data["note"] else ""
     if result["source"] == "chart":

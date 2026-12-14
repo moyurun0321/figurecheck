@@ -7,6 +7,7 @@ from pathlib import Path
 from figurecheck import __build_timestamp__
 from figurecheck.web.lessons import LESSONS, MEDIA_PATH, MEDIA_REVISION, duration, video_metadata, video_player
 from figurecheck.web.ui import build_label, page, site_header
+from figurecheck.web.private_workspaces import script_tag
 from figurecheck.web.walkthroughs import PRO_TASKS, TASKS
 
 
@@ -2042,7 +2043,7 @@ def render_tutorial_index() -> bytes:
         </article>
       </div>
     </main>
-    {TUTORIAL_SEARCH_JS}
+    {TUTORIAL_SEARCH_JS.replace("<script>", script_tag())}
     """
     return page(
         "Scientific plotting tutorials and practical guides | FigureCheck",

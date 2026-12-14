@@ -41,7 +41,11 @@ def test_database_migrations_do_not_contain_destructive_table_operations() -> No
     )
     for migration in migrations.glob("*.sql"):
         sql = migration.read_text(encoding="utf-8")
-        assert not forbidden.search(sql), f"Destructive database operation in {migration.name}"
+        # Removing the inherited table-clearing privilege is not a table operation.
+        checked = re.sub(r"(?i)\brevoke\s+truncate\s*,\s*trigger\s*,\s*references\s+on\s+table\s+"
+                         r"public\.figurecheck_projects\s+from\s+authenticated\s*;", "", sql)
+        assert not forbidden.search(checked), f"Destructive database operation in {migration.name}"
+    assert forbidden.search("truncate public.figurecheck_projects;")
 
 
 def test_data_safety_policy_documents_recovery_and_compatibility() -> None:
@@ -49,3 +53,28 @@ def test_data_safety_policy_documents_recovery_and_compatibility() -> None:
     assert "stable project ID" in policy
     assert "recovery save" in policy
     assert "Old project schemas must remain readable" in policy
+
+def test_online_launchers_match_checksums_and_both_mac_architectures():
+    import hashlib
+    from io import BytesIO
+    import plistlib
+    import struct
+    from zipfile import ZipFile
+    from figurecheck.web import releases
+
+    for mac in (False, True):
+        payload, _, name = releases.download(mac=mac)
+        checksum, _, _ = releases.download(True, mac=mac)
+        assert checksum.decode().strip() == hashlib.sha256(payload).hexdigest() + "  " + name
+        if not mac:
+            assert payload.startswith(b"MZ")
+            continue
+        with ZipFile(BytesIO(payload)) as package:
+            assert package.testzip() is None
+            path = "FigureCheck.app/Contents/"
+            info = plistlib.loads(package.read(path + "Info.plist"))
+            binary = package.getinfo(path + "MacOS/" + info["CFBundleExecutable"])
+            assert binary.external_attr >> 16 & 0o111
+            program = package.read(binary)
+            assert struct.unpack_from(">II", program) == (0xcafebabe, 2)
+            assert {struct.unpack_from(">I", program, offset)[0] for offset in (8, 28)} == {0x01000007, 0x0100000c}

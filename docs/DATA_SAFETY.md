@@ -24,3 +24,22 @@ FigureCheck treats user measurements and saved projects as irreplaceable input. 
 ## Limits
 
 Browser data can still be removed when a user clears site storage, uses private browsing, or loses the device. Cross-device durability requires signing in so Supabase cloud autosave is active. No application can guarantee recovery from account deletion, deliberate save deletion, provider-wide loss, or storage corruption without an independent backup.
+
+## Temporary workspaces and restore checks
+
+A private browser cookie is required for the editor, graph previews, analysis, downloads
+and project actions. The short view in an address is not a sharing link or a backup.
+Keep access logs query-free. The worker discards temporary workspaces after two idle
+hours or 24 hours total. A restart ends those sessions, not saved projects.
+
+Before upgrading, export a synthetic project with formulas, a removed row, an error
+column and multiple figures. Reopen the previous release's file in the new release,
+verify the table and every figure, then test saving, closing and restoring the new file
+in a fresh browser. Test pasting the editor and export links in an unrelated browser:
+neither should disclose the project. When rolling back, retain newer saves unchanged
+and restore a compatible recovery copy under a new name.
+
+Check backup availability and recovery objectives separately with the database provider.
+Browser recovery copies and downloads are not a service-wide backup. Do not claim
+point-in-time recovery without a successful restore drill on separate infrastructure.
+Never practice restoration by overwriting the production database.

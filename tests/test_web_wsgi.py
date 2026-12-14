@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime
+from hashlib import sha256
 from io import BytesIO
 import json
 from urllib.parse import parse_qs, urlencode, urlparse
 import xml.etree.ElementTree as ET
 
 import pandas as pd
+import pytest
 
+from figurecheck.web import private_workspaces as private
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web.app import SESSIONS, _pack_rows, _sheet_rows
 from figurecheck.web.lessons import LESSONS, MEDIA_PATH, MEDIA_REVISION, video_metadata
@@ -15,6 +18,25 @@ from figurecheck.web.science_guides import science_guide_slugs, science_image_pa
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_practice, tutorial_slugs
 from figurecheck.web.tools import tool_slugs
 from figurecheck.web.wsgi import application
+
+
+_COOKIE = "a" * 43
+
+
+@pytest.fixture(autouse=True)
+def browser_session(monkeypatch):
+    # Directly seeded tables belong to the same browser as the WSGI client.
+    owner = sha256(_COOKIE.encode()).hexdigest()
+    token = private._scope.set(private.Scope(owner, "test-nonce", "/app", False))
+    monkeypatch.setattr(SESSIONS, "_items", {})
+    try:
+        yield
+    finally:
+        private._scope.reset(token)
+
+
+def _view(location):
+    return SESSIONS.resolve(parse_qs(urlparse(location).query))
 
 
 def _request(
@@ -39,6 +61,9 @@ def _request(
         "CONTENT_LENGTH": str(len(body)),
         "CONTENT_TYPE": content_type,
         "HTTP_RANGE": byte_range,
+        "HTTP_COOKIE": f"__Host-fc-browser={_COOKIE}",
+        "HTTP_HOST": "figurecheck.app",
+        "wsgi.url_scheme": "https",
         "wsgi.input": BytesIO(body),
     }
     payload = b"".join(application(environ, start_response))
@@ -300,7 +325,7 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
     for kind, content in (("xlsx", excel.getvalue()), ("csv", frame.to_csv(index=False).encode()),
                           ("tsv", frame.to_csv(index=False, sep="\t").encode())):
         result = ask(file={"kind": kind, "base64": b64encode(content).decode()})
-        sid = parse_qs(urlparse(result["graph"]["url"]).query)["sid"][0]
+        sid = _view(result["graph"]["url"])["sid"][0]
         assert len(SESSIONS.pop(sid)["df"]) == 25
         assert "24,25" in calls[-1]["input"][0]["content"][1]["text"]
         assert calls[-1]["text"]["format"]["strict"] and "tools" not in calls[-1]
@@ -313,7 +338,7 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
         imported = ask(file={"kind": kind, "base64": b64encode(content).decode()})
         assert calls[-1]["text"]["format"]["name"] == "visual_data"
         assert imported["graph"]["source"] == "Image transcription"
-        SESSIONS.pop(parse_qs(urlparse(imported["graph"]["url"]).query)["sid"][0])
+        SESSIONS.pop(_view(imported["graph"]["url"])["sid"][0])
         part["text"] = json.dumps({"answer": "Document", "graph": None, "edits": []})
     turns = [{"question": f"question {i}", "answer": f"answer {i}", "web": False} for i in range(40)]
     turns.append({"question": "I want a quadratic figure",
@@ -330,7 +355,7 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
         assert calls[-1]["input"][-1]["content"][0]["text"] == question
         assert not calls[-1]["store"]
         assert result["graph"]["title"] == "y = x²"
-        query = parse_qs(urlparse(result["graph"]["url"]).query)
+        query = _view(result["graph"]["url"])
         assert query["graph_type"] == ["Line"]
         plotted = SESSIONS.pop(query["sid"][0])["df"]
         assert len(plotted) == 401 and plotted["x"].iloc[[0, -1]].tolist() == [-5, 5]
@@ -370,13 +395,13 @@ def test_fit_exclusion_actions_keep_source_data_and_can_be_restored():
                           "selected_outlier_rows": "12", "outlier_action": "exclude_fit"}).encode()
         status, headers, _ = _request("/remove", method="POST", body=body)
         assert status.startswith("303")
-        query = parse_qs(urlparse(headers["Location"]).query)
+        query = _view(headers["Location"])
         assert query["excluded_fit_rows"] == ["12"]
         pd.testing.assert_frame_equal(SESSIONS[sid]["df"], df)
         query["outlier_action"] = ["restore_fit_all"]
         status, headers, _ = _request("/remove", method="POST", body=urlencode(query, doseq=True).encode())
         assert status.startswith("303")
-        assert "excluded_fit_rows" not in parse_qs(urlparse(headers["Location"]).query)
+        assert "excluded_fit_rows" not in _view(headers["Location"])
         pd.testing.assert_frame_equal(SESSIONS[sid]["df"], df)
     finally:
         SESSIONS.pop(sid, None)
@@ -406,9 +431,10 @@ def test_production_root_has_windows_download_and_security_headers():
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["X-Frame-Options"] == "DENY"
     assert "default-src 'self'" in headers["Content-Security-Policy"]
-    assert "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com" in headers["Content-Security-Policy"]
-    assert "https://cdn.jsdelivr.net" in headers["Content-Security-Policy"]
-    assert "https://*.supabase.co" in headers["Content-Security-Policy"]
+    assert "script-src 'self' 'nonce-" in headers["Content-Security-Policy"]
+    assert "script-src-attr 'none'" in headers["Content-Security-Policy"]
+    assert "https://*.supabase.co" not in headers["Content-Security-Policy"]
+    assert headers["Strict-Transport-Security"] == "max-age=31536000"
     assert "connect-src 'self' https://*.google-analytics.com" in headers["Content-Security-Policy"]
 
 
@@ -478,6 +504,7 @@ def test_science_guides_have_useful_content_sources_and_structured_data():
         assert "Worked example" in html
         assert "Common mistakes to avoid" in html
         assert "Sources and further reading" in html
+        assert 'href="/about#ai-use"' in html
         assert "Try this in FigureCheck" in html
         assert 'action="/tutorial/start"' in html
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
@@ -491,6 +518,12 @@ def test_science_guides_have_useful_content_sources_and_structured_data():
     about = payload.decode("utf-8")
     assert status == "200 OK"
     assert "Editorial standards" in about
+    assert 'id="ai-use"' in about
+    assert "ChatGPT and Codex" in about
+    assert "Ask AI is optional" in about
+    assert "asks before sharing your current table" in about
+    assert "without sending your table to OpenAI" in about
+    assert "FigureCheck Editorial Team" not in about
     assert "We do not claim credentials or endorsements" in about
 
 
@@ -528,27 +561,22 @@ def test_google_site_verification_meta_is_optional_and_escaped(monkeypatch):
 
 
 def test_tutorial_practice_actions_open_configured_editable_sessions():
-    created: list[str] = []
-    try:
-        for slug in tutorial_slugs():
-            body = urlencode({"slug": slug}).encode("utf-8")
-            status, headers, _ = _request("/tutorial/start", method="POST", body=body)
-            location = headers["Location"]
-            query = parse_qs(urlparse(location).query)
-            sid = query["sid"][0]
-            practice = tutorial_practice(slug)
+    for slug in tutorial_slugs():
+        body = urlencode({"slug": slug}).encode("utf-8")
+        status, headers, _ = _request("/tutorial/start", method="POST", body=body)
+        location = headers["Location"]
+        query = _view(location)
+        sid = query["sid"][0]
+        practice = tutorial_practice(slug)
 
-            assert status == "303 See Other"
-            assert practice is not None
-            assert query["active_tab"] == [dict(practice.query)["active_tab"]]
-            assert query["workspace_mode"] == [practice.mode]
-            assert list(SESSIONS[sid]["df"].columns) == list(practice.columns)
-            assert len(SESSIONS[sid]["df"]) == len(practice.rows)
-            assert SESSIONS[sid]["tutorial_slug"] == slug
-            created.append(sid)
-    finally:
-        for sid in created:
-            SESSIONS.pop(sid, None)
+        assert status == "303 See Other"
+        assert practice is not None
+        assert query["active_tab"] == [dict(practice.query)["active_tab"]]
+        assert query["workspace_mode"] == [practice.mode]
+        assert list(SESSIONS[sid]["df"].columns) == list(practice.columns)
+        assert len(SESSIONS[sid]["df"]) == len(practice.rows)
+        assert SESSIONS[sid]["tutorial_slug"] == slug
+        SESSIONS.pop(sid)
 
 
 def test_production_sitemap_lists_only_stable_public_pages():
@@ -645,7 +673,7 @@ def test_promotional_example_uses_same_wave_fit_in_editor_and_preserves_tutorial
         sid, location = _create_tutorial_session(wave["slug"], example=demo)
         try:
             assert urlparse(location).path == "/app"
-            assert parse_qs(urlparse(location).query)["degree"] == [expected]
+            assert _view(location)["degree"] == [expected]
         finally:
             SESSIONS.pop(sid, None)
 
@@ -719,7 +747,7 @@ def test_project_restore_uses_its_separate_larger_request_limit(monkeypatch):
 
     status, payload = request_with_length(1536 * 1024)
     assert status.startswith("400 ")
-    assert "valid JSON" in payload
+    assert "upload was interrupted" in payload
 
     status, payload = request_with_length(9 * 1024 * 1024)
     assert status.startswith("413 ")
@@ -750,7 +778,7 @@ def test_production_blank_table_can_be_created_and_edited_without_upload():
 
     assert status == "303 See Other"
     location = str(headers["Location"])
-    sid = parse_qs(urlparse(location).query)["sid"][0]
+    sid = _view(location)["sid"][0]
     assert SESSIONS[sid]["df"].isna().all().all()
 
     cells: list[str] = []
@@ -775,7 +803,7 @@ def test_production_blank_table_can_be_created_and_edited_without_upload():
         "X": [1.0, 2.0, 3.0],
         "Y": [10.0, 20.0, 30.0],
     }
-    assert "workspace=data" in str(headers["Location"])
+    assert _view(headers["Location"])["workspace"] == ["data"]
 
     status, headers, payload = _request(f"/plot?sid={sid}&x_col=X&y_col=Y")
     assert status == "200 OK"
@@ -820,7 +848,7 @@ def test_production_outlier_removal_matches_string_and_numeric_row_labels():
     assert status == "303 See Other"
     assert list(SESSIONS[sid]["df"].index) == [10, 12]
     assert list(SESSIONS[sid]["removed_outliers"].index) == [11]
-    assert "active_tab=stats" in str(headers["Location"])
+    assert _view(headers["Location"])["active_tab"] == ["stats"]
 
     restore_body = urlencode(
         [
@@ -876,8 +904,9 @@ def test_production_table_error_stays_in_the_active_project():
 
     assert status == "303 See Other"
     location = str(headers["Location"])
-    assert f"sid={sid}" in location
-    assert "table_error=" in location
+    assert "sid=" not in location
+    assert _view(location)["sid"] == [sid]
+    assert "table_error" in _view(location)
 
 
 def test_production_figure_download_returns_a_named_file():
@@ -943,12 +972,12 @@ def test_production_table_formula_calculates_and_reports_friendly_errors():
         "Y": [10.0, 3.0],
     }
     assert SESSIONS[sid]["table_formulas"] == {("1", "Y"): "=AVERAGE(A1:A2)"}
-    assert "table_error" not in str(headers["Location"])
+    assert "table_error" not in _view(headers["Location"])
 
     bad_body = body.replace(b"%3DAVERAGE%28A1%3AA2%29", b"%3D1%2F0")
     status, headers, _ = _request("/table", method="POST", body=bad_body)
     assert status == "303 See Other"
-    assert "table_error=" in str(headers["Location"])
+    assert "table_error" in _view(headers["Location"])
     assert SESSIONS[sid]["df"].to_dict(orient="list") == {
         "X": [2.0, 4.0],
         "Y": [10.0, 3.0],
@@ -989,11 +1018,12 @@ def test_production_table_autosave_returns_json_and_preserves_last_valid_table()
     result = json.loads(payload)
     assert result["ok"] is True
     assert result["renames"] == {"X": "Time", "Y": "Signal"}
-    assert "y_range_min=1.25" in result["location"]
-    assert "y_range_max=10" in result["location"]
-    assert "x_col=Time" in result["location"]
-    assert "y_col=Signal" in result["location"]
-    assert "workspace=data" in result["location"]
+    target = _view(result["location"])
+    assert target["y_range_min"] == ["1.25"]
+    assert target["y_range_max"] == ["10"]
+    assert target["x_col"] == ["Time"]
+    assert target["y_col"] == ["Signal"]
+    assert target["workspace"] == ["data"]
     assert SESSIONS[sid]["df"].to_dict(orient="list") == {
         "Time": [1.0, 2.0],
         "Signal": [3.0, 4.0],
@@ -1028,7 +1058,7 @@ def test_sheet_growth_preserves_ids_and_returns_formula_values():
     assert result["columns"] == ["Time", "Height", "Column C", "Signal"]
     assert result["results"] == [[2, 2, "12.0"]]
     assert result["rows"] == 3
-    query = parse_qs(urlparse(result["location"]).query)
+    query = _view(result["location"])
     assert query["title"] == ["Height vs Time"]
     assert query["x_label"] == ["Time (s)"]
     assert query["y_label"] == ["Height"]
@@ -1062,8 +1092,9 @@ def test_plot_rows_affects_graph_and_exports_but_not_table_or_saved_project():
     status, _, html = _request("/?" + query)
     assert status == "200 OK"
     assert b"Plotting 3 of 4 rows" in html and b"Row 4, Y" in html
-    assert b"plot_rows=%5B5%2C10%2C20%5D" in html
-    assert b"marked_rows=%5B10%2C20%5D" in html
+    assert b'plot_rows=%5B' not in html and b'marked_rows=%5B' not in html
+    assert b'name="plot_rows" value="[5,10,20]"' in html
+    assert b"name='marked_rows' value='[10,20]'" in html
     status, _, code = _request("/code?" + query)
     assert status == "200 OK"
     assert b"10001" not in code
@@ -1107,7 +1138,7 @@ def test_production_project_package_restores_after_original_session_is_gone():
 
     assert status == "200 OK"
     result = json.loads(payload)
-    restored_query = parse_qs(urlparse(result["location"]).query)
+    restored_query = _view(result["location"])
     restored_sid = restored_query["sid"][0]
     assert restored_query["title"] == ["Saved graph"]
     pd.testing.assert_frame_equal(
@@ -1134,7 +1165,7 @@ def test_named_copy_keeps_original_file_and_figure_titles_separate(monkeypatch):
     status, _, data = _request("/project/import", method="POST", body=snapshot, content_type="application/json")
     assert status == "200 OK"
     location = json.loads(data)["location"]
-    sid = parse_qs(urlparse(location).query)["sid"][0]
+    sid = _view(location)["sid"][0]
     try:
         assert SESSIONS[sid]["project_id"] != copy["project_id"]
         assert SESSIONS[sid]["project_name"] == fields["copy_name"]
@@ -1161,7 +1192,7 @@ def test_processing_guides_open_the_documented_calculation_and_share_source():
     from figurecheck.web.labs import PRACTICE, practice_recipe
     from figurecheck.core.processing import run
     from figurecheck.web.app import SESSIONS
-    from urllib.parse import urlsplit, parse_qs
+    from urllib.parse import urlsplit
     import pandas as pd
 
     sitemap = _request("/sitemap.xml")[2].decode()
@@ -1173,7 +1204,7 @@ def test_processing_guides_open_the_documented_calculation_and_share_source():
         assert status == "200 OK"
         status, headers, _ = _request("/tutorial/start", method="POST", body=urlencode({"slug":slug}).encode())
         location = headers["Location"]
-        query = parse_qs(urlsplit(location).query)
+        query = _view(location)
         key = query["sid"][0]
         try:
             assert query["practice_operation"] == [slug]
@@ -1203,9 +1234,9 @@ def test_multi_figure_long_project_restores_and_exports_only_requested_data():
                                content_type="application/json")
     assert status == "200 OK"
     url = json.loads(body)["location"]
-    assert len(url) < 150 and "plot_state=" in url
+    assert len(url) < 150 and "?view=" in url and "sid=" not in url
     query = urlparse(url).query
-    fresh = parse_qs(query)["sid"][0]
+    fresh = _view(url)["sid"][0]
     try:
         assert SESSIONS[sid]["project_id"] != SESSIONS[fresh]["project_id"]
         assert json.loads(_request("/project.json?"+query)[2])["query"]["title"] == [title]
@@ -1217,7 +1248,7 @@ def test_multi_figure_long_project_restores_and_exports_only_requested_data():
                 assert "Linear" in content.decode()
         post = _request("/project/snapshot", method="POST", body=urlencode({**data, "sid":[fresh]},doseq=True).encode())
         assert post[0]=="200 OK" and json.loads(post[2])["query"]["title"]==[title]
-        assert _request("/download?"+query.replace(fresh,sid))[0].startswith("400")
+        assert _request("/download?" + query + "x")[0].startswith("400")
     finally:
         SESSIONS.pop(sid)
         SESSIONS.pop(fresh)
@@ -1292,7 +1323,7 @@ def test_sheet_windows_and_portable_project_keep_cross_page_formulas():
     del SESSIONS[sid]
     status, _, response = _request("/project/restore", method="POST", body=artifact, content_type="application/json")
     assert status == "200 OK"
-    session = SESSIONS[parse_qs(urlparse(json.loads(response)["location"]).query)["sid"][0]]
+    session = SESSIONS[_view(json.loads(response)["location"])["sid"][0]]
     assert session["table_formulas"] == {("1000","Y"):formula}
     assert session["df"].shape == frame.shape and session["df"].iat[1000,1] == 2000
     assert session["df"].iat[1000,2] == "=literal"

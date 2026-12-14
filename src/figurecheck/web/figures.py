@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlencode
 from uuid import uuid4
 
 from figurecheck.web.projects import _saved_query
+from figurecheck.web import private_workspaces
 
 
 KEY = re.compile(r"main|[0-9a-f]{16}|linked-[0-9a-f]{16}")
@@ -85,6 +86,11 @@ def restore(session, payload, query):
 
 def compact(session, encoded):
     """Keep long query strings out of GET request lines; state is private to this session."""
+    if private_workspaces.protected() and session is not None:
+        values = parse_qs(encoded, keep_blank_values=True, max_num_fields=5000)
+        # Desktop requests first build a project on an isolated staging store.
+        if private_workspaces.workspaces.get(values.get("sid", [""])[-1]) is not None:
+            return private_workspaces.workspaces.remember(encoded)
     if len(encoded) < 3100 or session is None:
         return encoded
     query = parse_qs(encoded, keep_blank_values=True)
@@ -100,6 +106,8 @@ def compact(session, encoded):
 
 
 def expand(sessions, query):
+    if "view" in query:
+        return private_workspaces.workspaces.resolve(query)
     if "plot_state" not in query:
         return query
     session = sessions.get((query.get("sid") or [""])[-1])
@@ -223,15 +231,37 @@ def request(session, query, payload):
         result = {}
         if action == "undo-add-figure":
             saved = session.get("_figure_undo")
-            if (not saved or payload.get("receipt") != saved[0] or active != saved[1] or
-                    saved[2] not in figures or figures[saved[2]]["archived"]):
-                raise ValueError("Open the newly created figure before undoing this change.")
-            figures[active] = {**figures[active], "archived": True}
-            key = saved[2]
+            if (not saved or payload.get("receipt") != saved["receipt"] or active not in saved["created"]
+                    or not all(k in figures for k in [saved["original"], *saved["created"]])):
+                raise ValueError("Open one of the new figures before undoing this change.")
+            key = saved["original"]
+            if figures[key]["archived"] and not saved["archived"]:
+                raise ValueError("Restore the original figure before undoing this change.")
+            for created in saved["created"]:
+                figures[created] = {**figures[created], "archived": True}
+            figures[key] = {**figures[key], "archived": False}
             action = "open-figure"
-            changed = "Archived new figure and returned to"
-            session.pop("_figure_undo", None)
-        if action in ("duplicate-figure", "new-figure", "add-figure"):
+            changed = "Restored original figure"
+        if action in ("preview-figures", "add-figures"):
+            from figurecheck.web import figure_sets
+            plan = payload.get("plan")
+            views, stamp, combined = figure_sets.prepare(session, query, plan)
+            if len(figures) + len(views) > MAX_FIGURES:
+                raise ValueError("These figures would exceed the project limit of 120, including archived figures.")
+            if action == "preview-figures":
+                return json.dumps({"figures": figure_sets.descriptors(session, query["sid"][0], views),
+                                   "combined": combined, "stamp": stamp}).encode()
+            if payload.get("stamp") != stamp:
+                raise ValueError("The data or settings changed. Preview the figures again before applying.")
+            archive = combined and payload.get("archive") is True
+            if archive:
+                figures[active] = {**figures[active], "archived": True}
+            created = {uuid4().hex[:16]: view for view in views}
+            figures.update(created)
+            key = next(iter(created))
+            result.update(receipt=uuid4().hex, created=list(created))
+            changed = f"Created {len(views)} figures"
+        elif action in ("duplicate-figure", "new-figure", "add-figure"):
             if len(figures) >= MAX_FIGURES:
                 raise ValueError("Up to 120 figures are supported per project, including archived figures.")
             key = uuid4().hex[:16]
@@ -254,7 +284,7 @@ def request(session, query, payload):
             changed = "Archived figure" if archive else "Restored figure"
         elif action not in ("open-figure", "compare-figure", "figures"):
             raise ValueError("Unknown figure action.")
-        if action in ("open-figure", "new-figure", "duplicate-figure", "compare-figure", "add-figure"):
+        if action in ("open-figure", "new-figure", "duplicate-figure", "compare-figure", "add-figure", "add-figures"):
             target = _target_query(figures, key, query)
             workflow.view(session, target)
             if action == "compare-figure":
@@ -264,8 +294,11 @@ def request(session, query, payload):
                 result["current"] = "/plot?" + compact(session, urlencode(query, doseq=True))
             else:
                 result["location"] = location(session, target)
-        if action == "add-figure":
-            session["_figure_undo"] = (result["receipt"], key, active)
+        if action in ("add-figure", "add-figures"):
+            session["_figure_undo"] = {"receipt": result["receipt"], "created": result.get("created", [key]),
+                                       "original": active, "archived": figures[active]["archived"]}
+        elif payload.get("action") == "undo-add-figure":
+            session.pop("_figure_undo", None)
         if changed:
             workflow.record(session, changed, figures[key]["name"], "figure")
         session["figures"] = figures
