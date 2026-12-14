@@ -44,7 +44,7 @@ def _with_measurement_headers(read) -> pd.DataFrame:
     """An all-numeric first row is data. Read it again to undo pandas' duplicate-name suffixes."""
     frame = read(header=0)
     names = [str(label).strip() for label in frame.columns]
-    if len(names) >= 2 and all(
+    if names and all(
         re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:\.\d+)?", name) for name in names
     ):
         frame = read(header=None)

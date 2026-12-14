@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 
 from figurecheck.core import series_fits
+from figurecheck.core.charts import chart_samples
+from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS, SUMMARY_CHARTS
 from figurecheck.core.data import (
     COMBINED_ROW_LABEL_COL, COMBINED_X_COL, COMBINED_Y_COL, guess_label, included_fit_rows, numeric_columns,
 )
@@ -19,6 +21,7 @@ from figurecheck.core.uncertainty import error_hints
 from figurecheck.core.statistics import (
     describe_xy, detect_xy_outliers,
 )
+from figurecheck.core import chart_summary
 from figurecheck.web import help_graph
 from figurecheck.web.calculated import derive
 
@@ -139,7 +142,12 @@ label A, exact visible label B]. Use the matching design selected in Stats or ex
 the user. Do not pair by position. If it is unclear whether measurements are matched, explain which
 assumption was used. Never choose arbitrary groups. The app supplies the actual p-values and correction.
 Use edits only for requested plot settings, as strings, true/false, #RRGGBB colors, numeric
-strings, exact column names. Use graph_type Scatter, Line or Error bar and fit_model Linear,
+strings, exact column names. For categories use graph_type Column (vertical) or Bar (horizontal),
+x_col=category label column (may be text), y_col=numeric column. Each row is a separate bar.
+For Histogram or Box plot use y_col for the raw measurements, no x_col, group_col for optional groups.
+For Histogram optionally set histogram_bins to 1-100 and histogram_percent to true for relative frequency.
+On these four charts use statistics or review, not fits, XY tools, guides or gradients.
+For XY plots use graph_type Scatter, Line or Error bar and fit_model Linear,
 Polynomial (degree=2 for quadratic), Logarithmic, Log-log linear, Power, Exponential, Gaussian,
 Sine, Fourier or Cubic spline. Never fabricate a measurement or remove a point. Only propose
 numeric cells explicitly requested by the user in A1 notation, first data row=1, no header.
@@ -292,6 +300,12 @@ def context(frame, state):
         return ("No valid active series. Use inspect_columns to check the table. Ask which X and Y to use "
                 "if the requested axes aren't clear. Do not analyze a hidden series.")
     query = parse_qs(state, max_num_fields=4000)
+    if spec.graph_type in SUMMARY_CHARTS:
+        categories = f"Category names: {spec.x_col}. " if spec.graph_type in BAR_CHARTS else ""
+        return (f"{spec.graph_type}. {categories}Values: {spec.y_col}, additional: {spec.y_cols}. "
+                f"Visible series: {[c.label for c in choices]}. Group by: {spec.group_col}. "
+                f"Histogram bins: {spec.histogram_bins or 'automatic'}, percent: {spec.histogram_percent}. "
+                "Summarize the values themselves. No XY fit or correlation on this chart.")
     paired = query.get("paired_data", [""])[0] == "1"
     inventory = []
     for c in choices[:80]:
@@ -428,7 +442,9 @@ def _add_series(frame, query, patch, names):
     spec = _spec_from_query(frame, query)
     if any(k in patch and patch[k] != (getattr(spec, k) or "") for k in ("x_col", "y_col", "group_col")):
         raise ValueError("Keep the current axes and grouping when adding series.")
-    if not set(names) <= set(numeric_columns(frame)) - {spec.x_col, *spec.x_cols}:
+    kind = patch.get("graph_type", spec.graph_type)
+    reserved = set() if kind in DISTRIBUTIONS else {spec.x_col, *spec.x_cols}
+    if not set(names) <= set(numeric_columns(frame)) - reserved:
         raise ValueError("An additional Y series must be a numeric column distinct from X.")
     extras = list(dict.fromkeys(c for c in (*spec.y_cols, *names) if c != spec.y_col))
     if not extras:
@@ -437,7 +453,7 @@ def _add_series(frame, query, patch, names):
     # Match by column and group rather than label to preserve intentionally hidden series.
     data = _plot_rows(frame, query)
     visible = {c.token for c in _series_choices(data, spec)}
-    combined = replace(spec, y_cols=tuple(extras), y_range_min=None, y_range_max=None)
+    combined = replace(spec, graph_type=kind, y_cols=tuple(extras), y_range_min=None, y_range_max=None)
     choices = _series_choices(data, combined, visible_only=False)
     patch["y_cols"] = extras
     patch["visible_series"] = [c.label for c in choices if c.token in visible or c.y_col in names]
@@ -536,6 +552,30 @@ def _compare_series(pair, data, spec, choices, matched, step):
     step("About adjusted q", "Benjamini-Hochberg adjustment covers the available tests in this comparison only.")
 
 
+def _summarize_chart(data, spec, tools, choices, step):
+    samples, edges = chart_samples(data, spec)
+    if not samples:
+        raise ValueError("Choose a column that contains numbers.")
+    if edges is not None:
+        unit = "percent per series" if spec.histogram_percent else "counts"
+        step("Histogram", f"{len(edges) - 1} equal intervals from {_number(edges[0])} to {_number(edges[-1])} · {unit}")
+    for sample in samples:
+        values = sample.values
+        detail = f"{len(values)} values · median {_number(np.median(values))} · mean {_number(np.mean(values))}"
+        if "statistics" in tools and len(values) > 1:
+            detail += f" · sample SD {_number(np.std(values, ddof=1))}"
+        if sample.box:
+            detail += f" · middle half {_number(sample.box['q1'])} to {_number(sample.box['q3'])}"
+            detail += f" · {len(sample.box['fliers'])} outside the whiskers, still included"
+        if sample.counts is not None and "statistics" in tools:
+            detail += " · counts from left to right: " + ", ".join(map(str, sample.counts))
+        step(spec.graph_type + ": " + sample.name, detail)
+    if "outliers" in tools and spec.graph_type != "Box plot":
+        step("Unusual values", "Choose Box plot to see values outside the whiskers. No rows were excluded.")
+    if "review" in tools or "publication" in tools:
+        _review_analysis(step, data, spec, None, None, choices)
+
+
 def execute(plan, frame, state):
     """Dry-run the tool sequence. Only the browser commits approved changes."""
     tools = plan["tools"]
@@ -566,7 +606,18 @@ def execute(plan, frame, state):
         else:
             request["name"] = existing
             calculation = None
-    patch = help_graph.validated_edits(plan["edits"], frame) if plan["edits"] else {}
+    old_kind = query.get("graph_type", ["Scatter"])[0]
+    patch = help_graph.validated_edits(plan["edits"], frame, current_kind=old_kind) if plan["edits"] else {}
+    kind = patch.get("graph_type", old_kind)
+    if kind in SUMMARY_CHARTS:
+        if patch.get("fit_model", "None") != "None" or plan.get("guides") or patch.get("xerr_col"):
+            raise ValueError("Choose Scatter or Line to use fits, X errors or reference lines.")
+        if kind in DISTRIBUTIONS and (patch.get("yerr_col") or plan.get("error_bars")):
+            raise ValueError("Choose a column, bar or scatter chart to show measurement errors.")
+        if set(tools) - {"inspect_columns", "statistics", "review", "publication", "add_series", "outliers"}:
+            raise ValueError("Choose a scatter plot to use tools for paired X and Y data.")
+    if kind != "Histogram" and ("histogram_percent" in patch or "histogram_bins" in patch):
+        raise ValueError("Choose Histogram to adjust bins or percentages.")
     if axis == "series":
         additions = [*additions, request["name"]]
         if request["name"] == query.get("y_col", [""])[0] and not query.get("y_cols"):
@@ -608,9 +659,9 @@ def execute(plan, frame, state):
             if col not in (primary, *extras) or (err and (err not in numeric or err == col)):
                 raise ValueError("Choose a plotted Y column and an existing numeric uncertainty column.")
             patch["yerr_col" if col == primary else "yerr_for:" + col] = err
-            if err:
+            if err and kind not in BAR_CHARTS:
                 patch["graph_type"] = "Error bar"
-    if patch.get("xerr_col") or patch.get("yerr_col"):
+    if kind not in BAR_CHARTS and (patch.get("xerr_col") or patch.get("yerr_col")):
         patch["graph_type"] = "Error bar"
     gradients = "gradients" in tools or patch.get("show_gradient_bounds") == "true"
     if gradients:
@@ -654,6 +705,14 @@ def execute(plan, frame, state):
                                        for k in ("x_col", "y_col", "group_col"))):
         raise ValueError("Target an existing series without changing axes or adding series.")
     data, spec, choices, selected, series = _plot_context(frame, state, patch)
+    if kind != old_kind and (kind in SUMMARY_CHARTS or old_kind in SUMMARY_CHARTS):
+        labels = chart_summary.labels(kind, spec.x_col, "Values" if spec.y_cols else spec.y_col, spec.histogram_percent)
+        if labels is None:
+            labels = (f"{spec.y_col} vs {spec.x_col}", spec.x_col, spec.y_col)
+        for key, label in zip(("title", "x_label", "y_label"), labels):
+            patch.setdefault(key, label)
+    if kind == "Histogram" and "histogram_percent" in patch:
+        patch.setdefault("y_label", "Percent" if spec.histogram_percent else "Count")
     if "compare_series" in tools and not patch and set(tools) <= {"compare_series", "inspect_columns"}:
         # A different, possibly incomplete, third series may be active in the Fit tab.
         matched = plan.get("paired", query.get("paired_data", [""])[0] == "1")
@@ -671,6 +730,9 @@ def execute(plan, frame, state):
             spec.data_label if c.y_col == spec.y_col and c.group is None and spec.data_label != "Data" else c.label
             for c in choices
         ]
+    if spec.graph_type in SUMMARY_CHARTS:
+        _summarize_chart(data, spec, tools, choices, step)
+        return report
     clean = series(selected)
     training = included_fit_rows(clean, spec.excluded_fit_rows)
     x = training[COMBINED_X_COL].to_numpy(dtype=float)

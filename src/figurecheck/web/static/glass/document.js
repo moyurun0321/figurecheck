@@ -46,7 +46,8 @@
   }
   form.querySelectorAll("[data-jump]").forEach(button=>button.addEventListener("click",()=>{
     const tab = button.dataset.jump;
-    show(tab, {data:"#yerr",graph:"[name=title]",fit:"[name=fit_model]"}[tab]);
+    if (tab === "type") show("data", "#chart-type");
+    else show(tab, {data:"#yerr",graph:"[name=title]",fit:"[name=fit_model]"}[tab]);
   }));
   const download = () => show("export");
   $("[data-doc-export]").addEventListener("click",download);

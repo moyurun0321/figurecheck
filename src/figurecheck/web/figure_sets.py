@@ -8,8 +8,11 @@ import re
 from urllib.parse import parse_qs, urlencode
 
 from figurecheck.core import series_fits
+from figurecheck.core.charts import chart_samples
+from figurecheck.core.models import DISTRIBUTIONS, SUMMARY_CHARTS
 from figurecheck.core.data import axis_expression_label, numeric_columns, series_x_column_for_y
 from figurecheck.core.uncertainty import error_hints
+from figurecheck.core import chart_summary
 from figurecheck.web import help_graph
 
 MAX_BATCH = 25
@@ -98,11 +101,14 @@ def proposal(frame, state, selected, *, edits=None, count=None, keep=False):
                          f"I found {len(ys)}: {', '.join(ys[:MAX_BATCH])}.")
     if not 2 <= len(ys) <= MAX_BATCH or len(ys) != len(set(ys)):
         raise ValueError(f"Choose 2 to {MAX_BATCH} different Y columns, one per figure.")
-    patch = help_graph.validated_edits(edits, frame) if edits else {}
+    patch = help_graph.validated_edits(edits, frame, current_kind=spec.graph_type) if edits else {}
     if patch.keys() - {"x_col", "x_label", "fit_model", "degree", "graph_type"}:
         raise ValueError("Choose a shared X column, graph type and optional fit for the separate figures.")
     x = patch.get("x_col", spec.x_col)
-    if not set(ys) <= set(numeric_columns(frame)) or x in ys:
+    kind = patch.get("graph_type", spec.graph_type)
+    if kind in SUMMARY_CHARTS and patch.get("fit_model", "None") != "None":
+        raise ValueError("Choose Scatter or Line to use a fit.")
+    if not set(ys) <= set(numeric_columns(frame)) or (kind not in DISTRIBUTIONS and x in ys):
         raise ValueError("Select different numeric X and Y columns for the figures.")
     # Only offer to archive an exact split of a combined view, never an unrelated figure.
     combined = (len(ys) > 1 and set(ys) == set(visible) == {spec.y_col, *spec.y_cols} and x == spec.x_col)
@@ -126,8 +132,10 @@ def prepare(session, query, plan):
     data = _plot_rows(frame, query)
     views = []
     for i, y in enumerate(ys, 1):
-        horizontal = (series_x_column_for_y(frame, x, y, spec.x_cols) if x == spec.x_col and y in plotted else x)
-        if horizontal == y:
+        kind = patch.get("graph_type", spec.graph_type)
+        shared = x == spec.x_col and y in plotted and kind not in SUMMARY_CHARTS
+        horizontal = series_x_column_for_y(frame, x, y, spec.x_cols) if shared else x
+        if kind not in DISTRIBUTIONS and horizontal == y:
             raise ValueError("Use a different horizontal column for " + y + ".")
         same_x = horizontal == spec.x_col
         existing = y in plotted and x == spec.x_col
@@ -137,8 +145,11 @@ def prepare(session, query, plan):
             item = replace(item, **{field: getattr(series_fits.DEFAULT, field) for field in series_fits.NAMES.values()})
         xerr = spec.xerr_col if same_x else matches.get(horizontal)
         yerr = spec.error_for(y) if existing else matches.get(y)
-        kind = patch.get("graph_type", spec.graph_type)
-        if kind == "Error bar" and not (xerr or yerr):
+        if kind in SUMMARY_CHARTS:
+            xerr = None
+            if kind in DISTRIBUTIONS:
+                yerr = None
+        elif kind == "Error bar" and not (xerr or yerr):
             kind = "Scatter"
         elif not existing and (xerr or yerr) and "graph_type" not in patch:
             kind = "Error bar"
@@ -160,7 +171,12 @@ def prepare(session, query, plan):
                        polynomial_degree=int(patch.get("degree", item.polynomial_degree)),
                        other_fits=tuple(f for f in item.other_fits or () if f.key[0] == y) if item.other_fits is not None else None,
                        guides=(), show_gradient_bounds=False, selected_outlier_rows=())
-        if len(_clean_series(data, item, y, None)) < 2:
+        if kind in SUMMARY_CHARTS:
+            title, xlabel, ylabel = chart_summary.labels(kind, horizontal, ylabel, item.histogram_percent)
+            item = replace(item, title=title, x_label=xlabel, y_label=ylabel, fit_model="None")
+            if not chart_samples(data, item)[0]:
+                raise ValueError(f"Choose a column with numbers for {y}. No figures were added.")
+        elif len(_clean_series(data, item, y, None)) < 2:
             raise ValueError(f"Choose at least two paired values for {horizontal} and {y}. No figures were added.")
         if item.fit_model != "None" and not _fit_summary(data, item)[1]:
             raise ValueError(f"The fit for {y} is unavailable. Check its range or remove the fit.")

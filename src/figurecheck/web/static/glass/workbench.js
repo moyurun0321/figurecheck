@@ -42,11 +42,11 @@
       const rows = text.split(/\r?\n/);
       const sep = rows[0].includes('\t') ? '\t' : ',';
       const headers = rows[0].split(sep);
-      if (headers.length < 2 || rows.length < 2 || !text) {
-        error.hidden = false; error.textContent = "Paste two columns and two or more rows, separated by commas or tabs."; return;
+      if (rows.length < 2 || !text) {
+        error.hidden = false; error.textContent = "Paste a list of measurements or a table with at least two rows."; return;
       }
       const numeric = headers.filter(n => n.trim() && Number.isFinite(Number(n)));
-      if (numeric.length >= 2) text = headers.map((_,i)=>i===0?"X":i===1?"Y":"Column "+(i+1)).join(sep) + '\n' + text;
+      if (numeric.length && numeric.length === headers.length) text = headers.map((_,i)=>i===0?"X":i===1?"Y":"Column "+(i+1)).join(sep) + '\n' + text;
       const data = new DataTransfer();
       data.items.add(new File([text],sep === '\t' ? 'Pasted data.tsv' : 'Pasted data.csv',{type:'text/plain'}));
       const picker = $('#file-select');
@@ -57,7 +57,8 @@
     document.addEventListener('paste',e=>{
       if (e.target.closest('input,textarea,dialog,[contenteditable=true]')) return;
       const text = e.clipboardData?.getData('text/plain');
-      if (!text || !text.includes('\n') || !/[,\t]/.test(text)) return;
+      if (!text || !text.includes('\n')) return;
+      if (!/[,\t]/.test(text) && !text.trim().split(/\r?\n/).slice(1).every(n=>Number.isFinite(Number(n)))) return;
       e.preventDefault(); input.value=text; $('#paste-open').click();
     });
   }
@@ -136,10 +137,14 @@
     if(result.kind==='fit'){
       show(result.title,result.detail+(result.params.length?'\n\nParameters: '+result.params.map(number).join(', '):''));
       action('Fit settings',()=>studio.go('fit','[name=fit_model]'));
-    } else if(result.kind==='point'){
+    } else if(result.kind==='bin'||result.kind==='box'){
+      show(result.title,result.detail);
+      action('View summary',()=>studio.go('stats'));
+    } else if(result.kind==='bar'||result.kind==='point'){
       const extra=result.excluded?'\nExcluded from fitting':Number.isFinite(result.residual)?'\nResidual: '+number(result.residual):'';
       const err=value=>Array.isArray(value)?' (−'+number(value[0])+', +'+number(value[1])+')':Number.isFinite(value)?' ± '+number(value):'';
-      show(result.series+' · Row '+result.row,result.xColumn+': '+number(result.x)+err(result.xUncertainty)+'\n'+result.yColumn+': '+number(result.y)+err(result.uncertainty)+extra);
+      if(result.kind==='bar') show(result.title+' · Row '+result.row,result.detail);
+      else show(result.series+' · Row '+result.row,result.xColumn+': '+number(result.x)+err(result.xUncertainty)+'\n'+result.yColumn+': '+number(result.y)+err(result.uncertainty)+extra);
       action('Show row',async()=>{
         $('[data-workspace-tab=data]').click();
         if (window.figurecheckSheet) {
@@ -153,6 +158,7 @@
           target.focus();
         } else show('Row '+result.row,'Open Original measurements to view the source table.');
       });
+      if(result.kind==='bar') return;
       action(result.excluded?'Include row in fits':'Exclude row from fits',()=>{
         const fields=form.querySelector('[data-part=excluded]');
         if (result.excluded) {

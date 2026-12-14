@@ -8,7 +8,7 @@ from figurecheck.core.fitting import exponential_parameters, manual_function_pyt
 from figurecheck.core.comparison import COLORS, compare_models, plot_bands, plot_comparison, propagate_measurements
 from figurecheck.core.regression import custom_solver, orthogonal_line, summarize
 from figurecheck.core.statistics import GradientUncertainty, _linear_fit, gradient_uncertainty
-from figurecheck.core.models import FigureSpec, RegressionReport
+from figurecheck.core.models import SUMMARY_CHARTS, FigureSpec, RegressionReport
 
 
 def generate_matplotlib_script(
@@ -23,7 +23,7 @@ def generate_matplotlib_script(
     y_cols = tuple(dict.fromkeys((spec.y_col, *spec.y_cols, analysis_y_col)))
     manual_expression = (
         manual_function_python_expression(spec.manual_function)
-        if spec.fit_model == "Manual function"
+        if spec.fit_model == "Manual function" and spec.graph_type not in SUMMARY_CHARTS
         else "x"
     )
     guide_lines = []
@@ -77,6 +77,8 @@ def generate_matplotlib_script(
         if analysis_rows is not None:
             prepare += f"df = df.loc[{analysis_rows!r}].copy()"
         prepare = prepare.replace("\n", "\n        ")
+    if spec.graph_type in SUMMARY_CHARTS:
+        return _chart_script(spec, data_loader, row_labels, prepare)
     additional = {
         (entry.column, entry.group): dict(entry.settings)
         for entry in spec.other_fits or ()
@@ -964,3 +966,54 @@ def generate_matplotlib_script(
         plt.show()
         '''
     ).strip() + "\n"
+
+def _chart_script(spec, data_loader, row_labels, prepare):
+    """Keep bins, grouping, error sizes and rendering identical without importing FigureCheck."""
+    from figurecheck.core import charts, data
+
+    functions = (data.apply_axis_transform, data.compute_axis_values, data.apply_group_merge_rules,
+                 charts.series_color, charts.Sample, charts.series_keys, charts.chart_samples,
+                 charts.bar_positions, charts._ticks, charts.draw_chart)
+    settings = {key: getattr(spec, key) for key in (
+        "graph_type", "x_col", "y_col", "y_cols", "group_col", "group_label", "group_values", "group_merge_rules",
+        "y_transform", "y_calc_col", "y_calc_op", "yerr_col", "yerr_upper", "series_errors", "series_upper_errors",
+        "data_label", "data_color", "data_colors", "series_colors", "hidden_series", "histogram_bins",
+        "histogram_percent", "x_label", "y_label", "title", "show_legend", "show_data_legend", "legend_location",
+        "scale", "font_size", "table_highlight_rows", "table_highlight_color",
+    )}
+    # The script only uses the Y uncertainty fields.
+    settings.update(xerr_col=None, xerr_upper=None)
+    header = dedent(f"""
+        from __future__ import annotations
+        from dataclasses import dataclass
+        from io import StringIO
+        from types import SimpleNamespace
+        import math
+        import textwrap
+        import matplotlib.pyplot as plt
+        from matplotlib.cbook import boxplot_stats
+        from matplotlib.ticker import MaxNLocator, PercentFormatter
+        import numpy as np
+        import pandas as pd
+
+        {data_loader}
+        {f"df.index = {row_labels!r}" if row_labels is not None else ""}
+        {prepare}
+
+        BAR_CHARTS = {charts.BAR_CHARTS!r}
+        DEFAULT_SERIES_COLORS = {charts.DEFAULT_SERIES_COLORS!r}
+        AXIS_OPERATIONS = {data.AXIS_OPERATIONS!r}
+        AXIS_TRANSFORMS = {data.AXIS_TRANSFORMS!r}
+
+        class FigureSpec(SimpleNamespace):
+    """).lstrip()
+    methods = getsource(FigureSpec.error_columns) + "\n" + getsource(FigureSpec.error_for)
+    run = dedent(f"""
+        spec = FigureSpec(**{settings!r})
+        samples, edges = chart_samples(df, spec)
+        fig, ax = plt.subplots(figsize=({spec.width_px / spec.dpi!r}, {spec.height_px / spec.dpi!r}),
+                               dpi={spec.dpi!r}, constrained_layout=True)
+        draw_chart(ax, df, spec, samples, edges)
+        plt.show()
+    """)
+    return header + methods + "\n\n" + "\n\n".join(map(getsource, functions)) + "\n" + run

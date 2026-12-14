@@ -153,14 +153,17 @@ def remember_table(session, query, next_query):
 def _edited_view(session, query, edits):
     """Create an independent figure on the same measurements; never take navigation from AI."""
     from figurecheck.web import help_graph, workflow
+    from figurecheck.core.charts import chart_samples
     from figurecheck.core.data import numeric_columns
+    from figurecheck.core.models import SUMMARY_CHARTS
     from figurecheck.web.app import _spec_from_query, _fit_summary, _plot_rows, _series_choices
 
     if not isinstance(edits, dict) or len(edits) > 64:
         raise ValueError("Choose plot settings for the new figure.")
     frame = workflow.view(session, query)["df"]
     fields = [{"field": k, "value": v} for k, v in edits.items() if k in help_graph.FIELDS]
-    patch = help_graph.validated_edits(fields, frame) if fields else {}
+    kind = query.get("graph_type", ["Scatter"])[0]
+    patch = help_graph.validated_edits(fields, frame, current_kind=kind) if fields else {}
     extras = {k: v for k, v in edits.items() if k not in patch}
     if any(k not in ("y_cols", "visible_series", "guides") and not k.startswith("yerr_for:") for k in extras):
         raise ValueError("Choose supported graph settings for the new figure.")
@@ -210,9 +213,11 @@ def _edited_view(session, query, edits):
     spec = _spec_from_query(frame, source)
     visible = _plot_rows(frame, source)
     choices = _series_choices(visible, spec)
+    if spec.graph_type in SUMMARY_CHARTS and not chart_samples(visible, spec)[0]:
+        raise ValueError("Choose a column that contains numbers.")
     if (not choices or ("y_cols" in extras and list(spec.y_cols) != extras["y_cols"])
             or ("visible_series" in extras and set(extras["visible_series"]) != {c.label for c in choices})
-            or (spec.fit_model != "None" and not _fit_summary(visible, spec)[1])):
+            or (spec.graph_type not in SUMMARY_CHARTS and spec.fit_model != "None" and not _fit_summary(visible, spec)[1])):
         raise ValueError("Check the data and requested fit before creating a second figure.")
     return source
 

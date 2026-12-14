@@ -352,3 +352,24 @@ body:has(.app-shell), body:has(.upload-page) { background:var(--desk-bg); color:
 }
 .series-appearance button[data-link-ink]:disabled { color:var(--muted); opacity:.38; cursor:default; }
 .series-appearance button[data-link-ink]:enabled:hover { background:var(--accent-soft); }
+
+/* Rows of labels and distributions have no X-Y fit or residuals. Keep their settings
+   mounted so returning to the original plot restores the previous analysis. */
+.app-shell:not([data-chart-kind="Histogram"]) [data-histogram-tools],
+.app-shell[data-chart-kind="Box plot"] .legend-controls,
+.app-shell[data-chart-layout=xy] [data-summary-only],
+.app-shell[data-chart-layout=distribution] :is(.axis-column:has(#x-column),#error-columns,
+    [data-jump=data],[data-sheet-role=uncertainty],[data-sheet-role=x],[data-mark-rows]),
+.app-shell:not([data-chart-layout=xy]) :is([data-xy-only],[data-axis-math=x],[data-jump=fit],
+    .control-tabs [data-tab=fit],.fit-card,.stats-subtabs,#analysis-setup,.stats-subpage:not([data-stats-page=overview]),
+    [data-stats-page=overview] > details,.series-appearance [data-curve-ink],.series-appearance [data-link-ink],
+    .series-heading span:last-child,.all-results > h3) { display:none !important; }
+.app-shell:not([data-chart-layout=xy]) .stats-subpage[data-stats-page=overview] { display:block; }
+.app-shell:not([data-chart-layout=xy]) .series-appearance { grid-template-columns:minmax(0,1fr) 46px; }
+.app-shell:not([data-chart-layout=xy]) .control-tabs { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.app-shell .chart-purpose { color:var(--muted); margin:0 0 12px; line-height:1.45; }
+.app-shell [data-histogram-tools] { border-bottom:1px solid var(--line); padding-bottom:9px; margin-bottom:12px; }
+.app-shell [data-histogram-tools] .check-row { margin:8px 0 2px; }
+.app-shell .metric-grid .metric { overflow-wrap:anywhere; }
+.app-shell [data-part=chart-results] { max-width:660px; padding:12px; margin-inline:auto; }
+.app-shell [data-part=chart-results] h3 { margin:18px 0 8px; }

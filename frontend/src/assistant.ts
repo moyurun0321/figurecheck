@@ -160,6 +160,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
       (previous?.clarify || previous?.sources || previous?.generated)) return 'research';
   if (!file && research && !/\b(my|our|attached) (table|dataset|file|data)\b/.test(q)) return 'research';
   if (readOnlyQuestion(q) && (personal || file || /\b(this|these)\b|^(use |using |do not |don't |read.only)/.test(q)) && !tutorial) return 'ask';
+  if (!tutorial && !readOnlyQuestion(q) && /\b(?:histograms?|box ?plots?|(?:bar|column) (?:charts?|graphs?|plots?))\b/.test(q)) return 'plot';
   if (file && !readOnlyQuestion(q) && !tutorial &&
       (prior?.reply.clarify || /\b(?:draw|make|plots?|graphs?|charts?|figures?|split|separate|visuali[sz]e|fit|vs|versus|against)\b/.test(q))) return 'plot';
   const curve = previous?.outcome?.startsWith('Theoretical curve:');
@@ -268,7 +269,7 @@ function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
     x_transform:'X function',y_transform:'Y function',spline_boundaries:'Spline regions',
     outlier_iqr_multiplier:'Outlier distance (IQR)', confidence_band:'Confidence band for the mean',
     prediction_band:'Prediction band for a new point', y_cols:'Additional Y series', yerr_col:'Y error', x_col:'X', y_col:'Y',
-    visible_series:'Visible series', fit_model:'Fit', graph_type:'Graph type', force_fit_point:'Require point',
+    visible_series:'Visible series', fit_model:'Fit', graph_type:'Chart type', histogram_bins:'Number of bins', histogram_percent:'Percent per series', force_fit_point:'Require point',
     title:'Graph title', x_label:'X-axis title', y_label:'Y-axis title', fit_label:'Fit label', degree:'Degree / terms' };
   for (const [key, value] of Object.entries(edits)) {
     if (key === 'analysis_series') {

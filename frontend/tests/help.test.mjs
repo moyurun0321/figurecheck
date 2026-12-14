@@ -531,3 +531,16 @@ test('newcomer questions stay local and measurements stay in the workspace', () 
     assert.equal(workspaceIntent(q,'research',true,null),'research',q);
   }
 });
+
+test('distribution and category questions get offline help and plotting requests reach the editor', () => {
+  for (const kind of ['histogram','bar chart','column chart','box plot']) {
+    const q = 'How do I make a ' + kind + '?';
+    const local = helpAnswer(q);
+    assert.match(local.answer, /Setup/);
+    assert.equal(route(q,local,null),'local');
+    const request = kind + ' of Mass';
+    const base = route(request, helpAnswer(request), null);
+    assert.equal(base, 'plot');
+    assert.equal(workspaceIntent(request,base,true,null), 'agent');
+  }
+});

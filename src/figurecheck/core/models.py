@@ -3,7 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal, get_args
 
-GraphType = Literal["Scatter", "Line", "Error bar"]
+GraphType = Literal["Scatter", "Line", "Error bar", "Column", "Bar", "Histogram", "Box plot"]
+GRAPH_TYPES = get_args(GraphType)
+BAR_CHARTS = ("Column", "Bar")
+DISTRIBUTIONS = ("Histogram", "Box plot")
+SUMMARY_CHARTS = BAR_CHARTS + DISTRIBUTIONS
 OutlierMethod = Literal[
     "Residual 1.5 IQR",
     "Residual 3 z-score",
@@ -151,6 +155,8 @@ class FigureSpec:
     # None preserves the shared-model semantics of legacy figures. An empty tuple
     # means the selected series is the only one with an editable fit.
     other_fits: tuple[SeriesFit, ...] | None = None
+    histogram_bins: int = 0  # 0 selects the count from the data.
+    histogram_percent: bool = False
 
     def for_series(self, column: str, group: str | None) -> FigureSpec:
         if self.other_fits is None or (

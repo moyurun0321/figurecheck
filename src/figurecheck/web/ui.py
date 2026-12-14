@@ -1184,7 +1184,7 @@ APP_JS = r"""
             const review = document.getElementById("figure-review");
             if (review) review.open = true;
         }
-        if (form?.dataset.hasData === "0") name = "data";
+        if (form?.dataset.hasData === "0" || (name === "fit" && form?.dataset.chartLayout !== "xy")) name = "data";
         if (document.getElementById("active-tab")?.value !== name) {
             document.querySelector(".controls")?.scrollTo(0, 0);
         }
@@ -1235,6 +1235,101 @@ APP_JS = r"""
     // Only update a binding when its measurement or suggestion changes. A saved "None"
     // or hand-picked column must survive normal redraws and edits to measurement values.
     let errorHints = JSON.parse(form?.dataset.errorHints || '{"columns":[],"matches":{}}');
+    const chartType = form?.querySelector("#chart-type");
+    const styleType = form?.querySelector("#style-chart-type");
+    const distribution = type => type === "Histogram" || type === "Box plot";
+    const barChart = type => type === "Column" || type === "Bar";
+    const chartLayout = type => distribution(type) ? "distribution" : barChart(type) ? "bars" : "xy";
+    const chartPurpose = {
+        "Scatter": "Each dot pairs two measurements from the same row.",
+        "Line": "Connect measurements in order of X, for example over time.",
+        "Error bar": "Show the uncertainty around each measurement.",
+        "Column": "Compare values side by side, one column per row.",
+        "Bar": "Compare values horizontally. Long category names fit on the left.",
+        "Histogram": "Group numbers into equal intervals. Bar height shows how often values occur.",
+        "Box plot": "Compare the median and spread of one or more columns.",
+    };
+    function assignControl(control, value) {
+        if (!control || control.value === value) return;
+        control.value = value;
+        control.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+    function chartColumns() {
+        const all = Array.from(form.querySelector("[name=group_col]").options, option => option.value).filter(Boolean);
+        const numeric = JSON.parse(form.dataset.numeric || "[]");
+        return {all, numeric, choices:numeric.length >= 2 ? numeric : all};
+    }
+    function updateCategoryOptions(prefer) {
+        const x = form.elements.namedItem("x_col"), y = form.elements.namedItem("y_col");
+        const {all, numeric, choices} = chartColumns();
+        const bars = barChart(chartType.value);
+        const options = bars || distribution(chartType.value) ? all : choices;
+        const firstLabel = all.find(name => !numeric.includes(name) && name !== form.elements.namedItem("group_col").value);
+        const value = prefer && bars && firstLabel ? firstLabel : options.includes(x.value) ? x.value :
+            options.find(name => name !== y.value && !errorHints.columns.includes(name)) || options[0];
+        if (options.length !== x.length || options.some((name,i)=>x.options[i].value !== name)) {
+            x.replaceChildren(...options.map(name=>new Option(name,name)));
+            x.dispatchEvent(new Event("input", {bubbles:true}));
+        }
+        assignControl(x, value);
+    }
+    function chartText(kind, x, y) {
+        const extras = form.querySelectorAll('input[name=y_cols]:checked, input[type=hidden][name=y_cols]');
+        if (extras.length && chartLayout(kind) !== "xy") {
+            const names = [y, ...Array.from(extras, el=>el.value)];
+            const unit = names[0].match(/\s*(\([^()]+\)|\[[^\[\]]+\])$/)?.[1];
+            y = names.every(name=>unit && name.endsWith(unit)) ? "Values " + unit : "Values";
+        }
+        if (kind === "Histogram") return ["Distribution of " + y, y, form.elements.namedItem("histogram_percent").checked ? "Percent" : "Count"];
+        if (kind === "Box plot") return ["Distribution of " + y, "", y];
+        if (barChart(kind)) {
+            if (x === y) x = "Row";
+            return [y+" by "+x, ...(kind === "Bar" ? [y,x] : [x,y])];
+        }
+        return [y+" vs "+x, x, y];
+    }
+    let previousText;
+    function syncChartType(changed=false) {
+        if (!chartType) return;
+        const kind = chartType.value;
+        const old = form.dataset.chartKind;
+        const layout = chartLayout(kind);
+        if (changed && layout !== chartLayout(old)) {
+            resetAxisRanges();
+            form.querySelector("[name=series_visibility_present]").disabled = true;
+        }
+        form.dataset.chartKind = kind;
+        form.dataset.chartLayout = layout;
+        assignControl(styleType, kind);
+        const x = form.elements.namedItem("x_col"), y = form.elements.namedItem("y_col");
+        const label = form.querySelector("label[for=x-column]");
+        const yLabel = form.querySelector("label[for=y-column]");
+        const setText = (el,text) => { if (el && el.textContent !== text) el.textContent=text; };
+        setText(label,barChart(kind) ? (x.value === y.value ? "Labels by row" : "Category labels") : "Horizontal (X)");
+        setText(yLabel,layout === "xy" ? "Vertical (Y)" : "Values");
+        setText(form.querySelector("[data-chart-purpose]"),chartPurpose[kind]);
+        setText(form.querySelector("[data-no-pairs]"),form.dataset.chartError || (layout === "xy" ?
+            "Choose two columns with numbers on the same rows, or check the visible range in Style." :
+            "Choose a column with numbers and check that at least one series is visible in Style."));
+        setText(form.querySelector("[data-chart-empty]"), layout === "xy" ? "Start with measurements" :
+            "Choose a column of values");
+        setText(form.querySelector("[data-series-hint]"),layout === "xy" ?
+            "Each Y column gets its own color and can have its own fit." : "Choose measurements in the same units.");
+        const next = chartText(kind,layout === "xy" ? axisNames.x || x.value : x.value,axisNames.y || y.value);
+        if (changed && previousText) {
+            ["title","x_label","y_label"].forEach((key,i)=>{
+                const field = form.elements.namedItem(key);
+                const normalize = s => s.replaceAll("_"," ").trim().toLowerCase();
+                if (normalize(field.value) === normalize(previousText[i])) assignControl(field,next[i]);
+            });
+        }
+        previousText = next;
+        if (layout !== "xy" && form.querySelector('[data-tab="fit"].active')) activateControlTab("data");
+    }
+    styleType?.addEventListener("change",()=>{
+        chartType.value = styleType.value;
+        chartType.dispatchEvent(new Event("change",{bubbles:true}));
+    });
     function errorBindings(hints) {
         if (!form) return [];
         const value = name => form.elements.namedItem(name)?.value || "";
@@ -1285,8 +1380,9 @@ APP_JS = r"""
         }
         priorBindings = bindings;
         const kind = form.elements.namedItem("graph_type");
-        if (added) {
+        if (added && chartLayout(kind?.value) === "xy") {
             write(kind, "Error bar");
+            syncChartType();
             const panel = document.getElementById("error-columns");
             if (panel) {
                 panel.open = true;
@@ -1335,6 +1431,7 @@ APP_JS = r"""
         const tableSaveDelay = 2000;
         let lastTableEditAt = 0;
         let graphLocation = "";
+        let firstPasteWidth = 0;
         let selectedColumns = [];
         let columnSelectionAnchor = null;
 
@@ -2011,7 +2108,8 @@ APP_JS = r"""
             if (!current || current === previousY + " vs " + previousX) title.value = nextY + " vs " + nextX;
         }
 
-        let numericNames = new Set(Array.from(selectControl("x_col")?.options || [], option => option.value));
+        let numericNames = new Set(form.dataset.numeric ? JSON.parse(form.dataset.numeric) :
+            Array.from(form.querySelectorAll("select[name=yerr_col] option"), option => option.value));
 
         function chooseErrorTarget(column, series) {
             if (series.length === 1) return series[0];
@@ -2064,24 +2162,42 @@ APP_JS = r"""
                 } else {
                     const positions = headers.map((header, index) => index).filter(col =>
                         (!fromCells || (col >= range.left && col <= range.right)) &&
-                        numericNames.has(columnName(col)) && !reserved.has(columnName(col)) &&
+                        columnName(col) && !reserved.has(columnName(col)) &&
                         grid.some((line, row) => (!fromCells || (row >= range.top && row <= range.bottom)) && line[col].value.trim()));
                     names = positions.map(columnName);
                 }
-                if (names.length === 1 && previousX && previousY) {
-                    names = names[0] === previousX ? [previousX, previousY] : [previousX, names[0]];
-                }
-                if (names.length < 2 || (fromCells && !keys.length)) {
-                    showInlineError("Enter values in at least two columns to make a chart.");
+                const numbers = names.filter(name => numericNames.has(name));
+                const categories = names.filter(name => !numericNames.has(name));
+                if (!numbers.length || (fromCells && !keys.length)) {
+                    showInlineError("Choose at least one column containing numbers.");
                     return;
                 }
+                const keepDistribution = distribution(chartType.value) && !categories.length;
+                let kind = chartType.value;
+                if (categories.length && (names.length === 2 || selectedColumns.length || fromCells || numbers.length === 1)) {
+                    if (categories.length > 1 && (selectedColumns.length || fromCells)) {
+                        showInlineError("Select one column of category labels and one or more columns of values.");
+                        return;
+                    }
+                    kind = barChart(kind) ? kind : "Column";
+                    names = [categories[0], ...numbers];
+                } else if (numbers.length === 1 || keepDistribution) {
+                    kind = keepDistribution ? kind : "Histogram";
+                    names = [previousX || numbers[0], ...numbers];
+                } else {
+                    names = numbers;
+                    if (distribution(kind)) kind = "Scatter";
+                }
+                assignControl(chartType,kind);
+                updateCategoryOptions(false);
             }
             if (!names.length) {
                 showInlineError("Enter data or a name in the selected column first.");
                 return;
             }
-            if (role !== "group" && !names.every(name => numericNames.has(name))) {
-                showInlineError("Choose numeric columns for the graph. Use Group by column for categories.");
+            if (role !== "group" && role !== "chart" && !(role === "x" && barChart(chartType.value)) &&
+                !names.every(name => numericNames.has(name))) {
+                showInlineError("Choose numbers for values, or a column of names for the categories of a bar chart.");
                 return;
             }
 
@@ -2094,9 +2210,13 @@ APP_JS = r"""
                 const subset = fromCells && (firstRow > 0 || savedRows > grid.length ||
                     grid.some((line, row) => (row < range.top || row > range.bottom) && line.some(cell => raw(cell).trim())));
                 if (plottedField) plottedField.value = subset ? packRows(keys) : "";
-                updateAxisText("x", previousX, names[0]);
-                updateAxisText("y", previousY, names[1]);
-                updateAutomaticTitle(previousX, previousY, names[0], names[1]);
+                if (chartLayout(chartType.value) === "xy" && form.dataset.chartLayout === "xy") {
+                    updateAxisText("x", previousX, names[0]);
+                    updateAxisText("y", previousY, names[1]);
+                    updateAutomaticTitle(previousX, previousY, names[0], names[1]);
+                }
+                syncAxisMath(false);
+                syncChartType(true);
             } else if (role === "x") {
                 if (names[0] === previousY) {
                     showInlineError("X and Y must be different. Select X and Y together, then choose Make chart.");
@@ -2107,16 +2227,18 @@ APP_JS = r"""
                 updateAxisText("x", previousX, names[0]);
                 updateAutomaticTitle(previousX, previousY, names[0], previousY);
             } else if (role === "y") {
-                if (names[0] === previousX) {
+                if (names[0] === previousX && !distribution(chartType.value)) {
                     showInlineError("X and Y must be different. Select X and Y together, then choose Make chart.");
                     return;
                 }
                 setSelectValue("y_col", names[0]);
                 setMultiValues("y_cols", selectedMultiValues("y_cols").filter(function (name) { return name !== names[0]; }));
-                updateAxisText("y", previousY, names[0]);
-                updateAutomaticTitle(previousX, previousY, previousX, names[0]);
+                if (form.dataset.chartLayout === "xy") {
+                    updateAxisText("y", previousY, names[0]);
+                    updateAutomaticTitle(previousX, previousY, previousX, names[0]);
+                }
             } else if (role === "series") {
-                const additions = names.filter(function (name) { return name !== previousX && name !== previousY; });
+                const additions = names.filter(name => (distribution(chartType.value) || name !== previousX) && name !== previousY);
                 setMultiValues("y_cols", selectedMultiValues("y_cols").concat(additions));
             } else if (role === "uncertainty") {
                 if (names.length !== 1) {
@@ -2138,11 +2260,13 @@ APP_JS = r"""
                 }
                 control.value = names[0];
                 control.dispatchEvent(new Event("input", {bubbles:true}));
-                setSelectValue("graph_type", "Error bar");
+                if (chartLayout(chartType?.value) === "xy") setSelectValue("graph_type", "Error bar");
             } else if (role === "group") {
                 setSelectValue("group_col", names[0]);
             }
 
+            syncAxisMath(false);
+            syncChartType(true);
             if (role !== "uncertainty") {
                 matchErrorColumns();
                 resetAxisRanges();
@@ -2657,9 +2781,12 @@ APP_JS = r"""
             const x = selectControl("x_col")?.value, y = selectControl("y_col")?.value;
             const nextX = Object.hasOwn(renames, x) ? renames[x] : x;
             const nextY = Object.hasOwn(renames, y) ? renames[y] : y;
-            updateAxisText("x", x, nextX);
-            updateAxisText("y", y, nextY);
-            updateAutomaticTitle(x, y, nextX, nextY);
+            if (chartLayout(chartType?.value) === "xy") {
+                updateAxisText("x", x, nextX);
+                updateAxisText("y", y, nextY);
+                updateAutomaticTitle(x, y, nextX, nextY);
+                previousText = [nextY + " vs " + nextX, nextX, nextY];
+            }
             form.querySelectorAll("select[data-error-series]").forEach(select => {
                 if (Object.hasOwn(renames, select.dataset.errorSeries)) {
                     select.dataset.errorSeries = renames[select.dataset.errorSeries];
@@ -2720,7 +2847,8 @@ APP_JS = r"""
             if (result.version) sheetVersion = result.version;
             updatePages();
             const size = document.querySelector("[data-table-size]");
-            if (size) size.textContent = savedRows.toLocaleString() + " rows, " + savedColumns + " columns";
+            if (size) size.textContent = savedRows.toLocaleString() + (savedRows === 1 ? " row, " : " rows, ") +
+                savedColumns + (savedColumns === 1 ? " column" : " columns");
             result.columns.forEach((name, col) => {
                 const field = fieldAt(col);
                 if (!field || field === document.activeElement) return;
@@ -2745,15 +2873,27 @@ APP_JS = r"""
             }
             const x = selectControl("x_col").value, y = selectControl("y_col").value;
             numericNames = new Set(result.numeric);
+            form.dataset.numeric = JSON.stringify(result.numeric);
             const candidates = result.numeric.length >= 2 ? result.numeric : result.columns;
             const measurements = candidates.filter(col => !result.error_hints?.columns.includes(col));
             const axes = measurements.length >= 2 ? measurements : candidates;
             const keep = col => axes.includes(col) || (candidates.includes(col) && errorHints.columns.includes(col));
-            const nextX = keep(x) ? x : axes[0];
-            const nextY = !keep(y) || (x !== nextX && nextX === y) ?
-                axes.find(name => name !== nextX) : y;
+            // A pasted block can be a list, names and values, or numeric pairs.
+            // Do this only on the first paste, not while a user is typing individual readings.
+            const first = result.columns.slice(0, firstPasteWidth);
+            firstPasteWidth = 0;
+            const numbers = first.filter(c => numericNames.has(c) && !result.error_hints?.columns.includes(c));
+            const category = first.find(c => !numericNames.has(c) && !result.error_hints?.columns.includes(c));
+            const single = numbers.length === 1 && chartType && form.dataset.chartLayout === "xy";
+            if (single) assignControl(chartType, category && result.rows <= 500 ? "Column" : "Histogram");
+            const bars = barChart(chartType?.value);
+            const nextX = single ? (bars ? category : numbers[0]) :
+                (bars && result.columns.includes(x)) || keep(x) ? x : axes[0];
+            const nextY = single ? numbers[0] : !keep(y) || (!distribution(chartType?.value) && nextX === y && !bars) ?
+                axes.find(name => name !== nextX) || axes[0] : y;
             for (const select of form.querySelectorAll("select[name$='_col'], select[name$='err_upper'], select[name^='yerr_plus:'], select[data-error-series]")) {
-                const allowed = new Set(select.name === "group_col" ? result.columns : candidates);
+                const allowed = new Set(select.name === "group_col" || (bars && select.name === "x_col") ?
+                    result.columns : candidates);
                 allowed.delete(select.dataset.errorSeries);
                 for (const option of Array.from(select.options)) {
                     if (option.value && !allowed.has(option.value)) option.remove();
@@ -2765,14 +2905,17 @@ APP_JS = r"""
                 select.dispatchEvent(new Event("input", {bubbles:true}));
             }
             if (x !== nextX || y !== nextY) {
-                updateAxisText("x", x, nextX);
-                updateAxisText("y", y, nextY);
-                updateAutomaticTitle(x, y, nextX, nextY);
+                if (chartLayout(chartType?.value) === "xy") {
+                    updateAxisText("x", x, nextX);
+                    updateAxisText("y", y, nextY);
+                    updateAutomaticTitle(x, y, nextX, nextY);
+                }
                 resetAxisRanges();
                 form.querySelector("[name=series_visibility_present]").disabled = true;
             }
             matchErrorColumns(result.error_hints, result.renames);
             syncAxisMath(true);
+            syncChartType(true);
             paintSelection();
         }
 
@@ -3312,14 +3455,15 @@ APP_JS = r"""
             }
             // Only infer headers on a fresh X/Y sheet; never consume a measurement in a populated table.
             const first = rows[0].map(value => value.trim());
-            const hasHeaders = !local && !firstRow && startRow === 0 && startColumn === 0 &&
-                rows.length > 1 && width >= 2 && first.length === width &&
-                first.every(value => value && !value.startsWith("=") && !Number.isFinite(Number(value))) &&
-                new Set(first).size === width && rows[1].filter(value => value.trim() && Number.isFinite(Number(value))).length >= 2 &&
+            const fresh = !local && !firstRow && startRow === 0 && startColumn === 0 && rows.length > 1 &&
                 savedColumns === 2 && columnName(0) === "X" && columnName(1) === "Y" &&
                 !grid.some(line => line.some(item => item.value.trim()));
+            const hasHeaders = fresh && first.length === width &&
+                first.every(value => value && !value.startsWith("=") && !Number.isFinite(Number(value))) &&
+                new Set(first).size === width && rows[1].some(value => value.trim() && Number.isFinite(Number(value)));
             const height = local ? copiedRange.values.length : rows.length - Number(hasHeaders);
             if (!grow(startRow + height, startColumn + (local ? copiedRange.values[0].length : width))) return;
+            if (fresh) firstPasteWidth = width;
             const changedHeaders = [];
             if (hasHeaders) {
                 rows.shift();
@@ -3819,7 +3963,9 @@ APP_JS = r"""
         const frozen = readFrozenFigure(targetPane);
         const preview = figurePreview(targetPane);
         const figureTab = document.querySelector(".workspace-tab[data-workspace-tab='figure']");
-        if (preview) preview.src = frozen?.dataUrl || liveImage || previewUrl(preview.dataset.liveSrc || preview.src);
+        if (preview && (frozen || liveImage || !form.dataset.chartError)) {
+            preview.src = frozen?.dataUrl || liveImage || previewUrl(preview.dataset.liveSrc || preview.src);
+        }
         document.querySelector("[data-workspace-page='" + targetPane + "']")?.classList.toggle("figure-frozen", Boolean(frozen));
         const anyFrozen = ["figure", "figure-2", "figure-3", "figure-4"].some(function (name) {
             return Boolean(readFrozenFigure(name));
@@ -3949,6 +4095,7 @@ APP_JS = r"""
             ["data", "[data-figures]", "Project figures", "multiple plots graphs duplicate rename archive compare new second graph"],
             ["fit", "#fit-series", "Fit one series", "switch select groups different lines separate"],
             ["data", "#add-series", "Add another Y column", "more y columns measurements plot add series"],
+            ["data", "#chart-type", "Chart type", "column bar frequency count histogram box plot distribution scatter line"],
             ["sheet", "chart", "Make chart", "plot graph selection range insert chart"],
             ["sheet", "function", "Spreadsheet functions", "excel formulas autocomplete average sum insert fx"],
             ["sheet", "find", "Find in table", "search values match"],
@@ -4094,7 +4241,8 @@ APP_JS = r"""
             before[axis] = label.value;
             const raw = old[axis] || "";
             const plain = raw.replaceAll("_", " ").trim().toLowerCase();
-            if (changed && raw !== expression && (label.value === raw || label.value === plain.charAt(0).toUpperCase() + plain.slice(1))) {
+            if (changed && chartLayout(chartType?.value) === "xy" && raw !== expression &&
+                (label.value === raw || label.value === plain.charAt(0).toUpperCase() + plain.slice(1))) {
                 label.value = expression;
                 label.dispatchEvent(new Event("input", {bubbles:true}));
             }
@@ -4107,7 +4255,7 @@ APP_JS = r"""
                 (form.querySelector("input[name='" + axis + "_cols']:checked") ? "Applies to each " + axis.toUpperCase() + " column. " : "") +
                 "Your table stays the same. Error bars must already be in the new units.";
         }
-        if (changed && title && title.value === before.y + " vs " + before.x) {
+        if (changed && title && chartLayout(chartType?.value) === "xy" && title.value === before.y + " vs " + before.x) {
             title.value = after.y + " vs " + after.x;
             title.dispatchEvent(new Event("input", {bubbles:true}));
         }
@@ -4142,6 +4290,7 @@ APP_JS = r"""
         if (!choices.hidden) choices.scrollIntoView({ block: "nearest" });
     });
     syncSeriesEditor();
+    syncChartType();
 
     let rendering = false;
     let queued = false;
@@ -4162,10 +4311,12 @@ APP_JS = r"""
         display.set("active_tab",params.get("active_tab"));
         display.set("workspace",params.get("workspace"));
         const search = "?" + display.toString();
+        const kind = params.get("graph_type");
         const roles = [
-            ["X", [params.get("x_col"), ...params.getAll("x_cols")]],
-            ["Y", [params.get("y_col"), ...params.getAll("y_cols")]],
-            ["Uncertainty", [params.get("yerr_col"), params.get("xerr_col"), params.get("xerr_upper"), params.get("yerr_upper"),
+            [barChart(kind) ? "Label" : "X", distribution(kind) ? [] : [params.get("x_col"), ...params.getAll("x_cols")]],
+            [chartLayout(kind) === "xy" ? "Y" : "Value", [params.get("y_col"), ...params.getAll("y_cols")]],
+            ["Uncertainty", distribution(kind) ? [] : [params.get("yerr_col"), params.get("yerr_upper"),
+                ...(barChart(kind) ? [] : [params.get("xerr_col"),params.get("xerr_upper")]),
                 ...params.getAll("y_cols").flatMap(y => [params.get("yerr_for:" + y), params.get("yerr_plus:" + y)])]],
             ["Group", [params.get("group_col")]],
         ];
@@ -4211,7 +4362,9 @@ APP_JS = r"""
         form.querySelectorAll("[data-sheet-generated-role]").forEach(input => input.remove());
         form.querySelector("[name=series_visibility_present]").disabled = false;
         priorBindings = errorBindings(errorHints);
+        form.dataset.chartError = "";
         syncSeriesEditor();
+        syncChartType();
         syncFitComplexityControl();
         const check = form.querySelector(".fit-card[data-state]");
         check.dataset.state = result.state;
@@ -4285,6 +4438,7 @@ APP_JS = r"""
         const graphFields = new Set([
             "title", "x_label", "y_label", "data_label", "fit_label", "legend_location",
             "x_col", "y_col", "yerr_col", "xerr_col", "group_col", "graph_type", "fit_model", "degree",
+            "histogram_bins", "histogram_percent",
             "fit_point_x", "fit_point_y", "fit_slope", "force_fit_point", "force_fit_slope",
             "highlight_outliers", "stats_trend", "outlier_method", "gradient_mode", "show_gradient_bounds",
             "confidence_band", "prediction_band", "spline_boundaries", "outlier_iqr_multiplier",
@@ -4421,7 +4575,8 @@ APP_JS = r"""
                         if (!graphFields.has(key) || typeof value !== "string") throw new Error("Unsupported change.");
                         const control = inputs(key)[0];
                         const addedAxis = column && key.endsWith("_col") && value === column.request.name;
-                        if (!control || (!addedAxis && control.options && !Array.from(control.options).some(o => o.value === value))) {
+                        const category = key === "x_col" && barChart(action.graph_type) && chartColumns().all.includes(value);
+                        if (!control || (!addedAxis && !category && control.options && !Array.from(control.options).some(o => o.value === value))) {
                             throw new Error("That option isn't available for this graph.");
                         }
                         keys.add(key);
@@ -4474,6 +4629,10 @@ APP_JS = r"""
                     const token = await window.figurecheckCells.changeColumn(column, removing);
                     column = {...column, token};
                 }
+                if (keys.has("graph_type")) {
+                    assignControl(chartType, values.get("graph_type"));
+                    updateCategoryOptions(false);
+                }
                 for (const key of keys) {
                     if (!graphFields.has(key) && !["group_label", "facet_by_group"].includes(key)) continue;
                     for (const control of inputs(key)) {
@@ -4487,6 +4646,7 @@ APP_JS = r"""
                     }
                 }
                 syncFitComplexityControl();
+                syncAxisMath(false);
                 applyPreview(result, image);
                 ++updateRevision;
                 if (restoring) stack.pop();
@@ -4537,7 +4697,10 @@ APP_JS = r"""
             applyPreview(result, image);
             previewStatus("");
         } catch (error) {
-            if (revision === updateRevision) previewStatus(error.message || "Could not refresh. Showing the previous figure.", true);
+            if (revision === updateRevision) {
+                form.dataset.chartError = error.message || "Could not refresh.";
+                previewStatus(form.dataset.chartError + (form.dataset.hasPoints === "1" ? " Showing the previous figure." : ""), true);
+            }
         } finally {
             window.clearTimeout(timeout);
             rendering = false;
@@ -4885,6 +5048,29 @@ APP_JS = r"""
         form.addEventListener("change", function (event) {
             const target = event.target;
             if (!(target instanceof HTMLElement) || target.dataset.noAuto === "true" || target.closest(".fc-react-owned")) return;
+            if (target.name === "histogram_bins" && target.value !== "") {
+                target.value = String(Math.min(100,Math.max(1,Math.round(Number(target.value)))));
+            }
+            if (target === chartType || target.name === "histogram_percent") {
+                if (target === chartType) {
+                    updateCategoryOptions(barChart(chartType.value) && form.dataset.chartLayout !== "bars");
+                    const x = form.elements.namedItem("x_col"), y = form.elements.namedItem("y_col");
+                    const {numeric} = chartColumns();
+                    if (chartLayout(chartType.value) === "xy" && (x.value === y.value || !numeric.includes(x.value))) {
+                        const other = numeric.find(name => name !== y.value && !errorHints.columns.includes(name));
+                        if (!other) {
+                            assignControl(chartType, form.dataset.chartKind);
+                            assignControl(styleType, form.dataset.chartKind);
+                            updateCategoryOptions(true);
+                            previewStatus("Add another numeric column in Data table to plot X against Y.",true);
+                            return;
+                        }
+                        assignControl(x,other);
+                    }
+                    syncAxisMath(false);
+                }
+                syncChartType(true);
+            }
             if (target.matches("select[name='x_col'], select[name='y_col'], select[name='group_col'], select[name='analysis_series'], input[name='x_cols'], input[name='y_cols'], input[name='visible_series'], select[name$='_transform'], select[name$='_calc_op'], select[name$='_calc_col']")) {
                 const axis = target.closest("[data-axis-math]")?.dataset.axisMath;
                 if (axis && target.name.endsWith("_calc_op") && target.value === "None") {
@@ -4893,6 +5079,7 @@ APP_JS = r"""
                     second.dispatchEvent(new Event("input", {bubbles:true}));
                 }
                 syncAxisMath(true);
+                syncChartType(true);
                 if (target.name !== "analysis_series" && target.name !== "visible_series") matchErrorColumns();
                 if (target.name.endsWith("_calc_op") && target.value !== "None" &&
                     !form.querySelector("[name=" + axis + "_calc_col]").value) return;
@@ -4922,9 +5109,9 @@ APP_JS = r"""
             if (target.matches("input[name='force_fit_slope']")) syncFitComplexityControl();
             if (target.matches("select[name='yerr_col'], select[name='xerr_col'], select[data-error-series]") && target.value) {
                 const graphType = form.querySelector("select[name='graph_type']");
-                if (graphType) {
-                    graphType.value = "Error bar";
-                    graphType.dispatchEvent(new Event("input", { bubbles: true }));
+                if (graphType && form.dataset.chartLayout === "xy") {
+                    assignControl(graphType, "Error bar");
+                    syncChartType();
                 }
             }
             scheduleSubmit("Updating figure...");
@@ -4973,7 +5160,7 @@ APP_JS = r"""
             closeSettings();
             activateControlTab(tab);
             if (phoneLayout.matches) showTools(true);
-            const node = form.querySelector(selector);
+            const node = selector ? form.querySelector(selector) : form.querySelector('[data-page="'+tab+'"]');
             if (node?.matches("[data-stats-tab]")) node.click();
             revealSetting(node);
             const row = node?.closest(".field-row,.check-row,.axis-range,.control-section") || node;
@@ -5019,6 +5206,7 @@ APP_JS = r"""
                 throw new Error("Resolve the spreadsheet error before exporting.");
             }
             if (rendering || updatePending) throw new Error("Finish updating the figure before exporting.");
+            if (form.dataset.chartError) throw new Error(form.dataset.chartError);
             const url = new URL(link.href);
             if (format) url.searchParams.set("export_format", format);
             const response = await fetch(url.href, { credentials: "same-origin" });

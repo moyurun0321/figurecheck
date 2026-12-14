@@ -4,6 +4,7 @@ from __future__ import annotations
 from math import isfinite
 import pandas as pd
 
+from figurecheck.core.models import DISTRIBUTIONS
 from figurecheck.web import graph_draft
 from figurecheck.web.help_graph import AttachmentError, _object, _TEXT
 
@@ -21,7 +22,9 @@ one per requested Y with shared X. Include clear, unique headers and axis labels
 Set x_error to the index of a clearly stated absolute X uncertainty column or -1. For each Y,
 put the index of its absolute uncertainty column or -1 in y_errors. Never combine trial errors
 or include error sizes as Y series. For a mean leave all y_errors at -1.
-Choose kind=Scatter for observations or Line for chronological series. Use fit=None unless the
+Choose kind=Scatter for observations or Line for chronological series. Use Column or Bar for numeric
+categories. For Histogram and Box plot list the raw numeric columns in y, choose x=-1, no errors and
+mode=series. Do not pass pre-counted frequencies as raw samples. Use fit=None unless the
 user requests a model, with degree=2 by default. Never infer a fit from a drawing.
 Use the caption: e.g. time for ten oscillations is not a period. Record any stated instrument uncertainties
 and their scope in note; don't include constant header uncertainties as measurements. Use empty note if none.
@@ -54,7 +57,7 @@ def readings(result, *, single=False):
         hint = note[:200] if isinstance(note, str) and note.isprintable() else ""
         raise AttachmentError("A reading is unclear. Nothing was added. " + (hint or "Please crop the table or provide a clearer image."))
     headers, rows = result.get("headers"), result.get("rows")
-    if (not isinstance(headers, list) or not (1 if single else 2) <= len(headers) <= 26
+    if (not isinstance(headers, list) or not (1 if single or result.get("kind") in DISTRIBUTIONS else 2) <= len(headers) <= 26
             or not all(isinstance(h, str) and h.strip() == h and h.isprintable() and 0 < len(h) <= 90
                        and not h.startswith(("=", "+", "-", "@")) for h in headers)
             or len(set(h.casefold() for h in headers)) != len(headers)):
@@ -78,9 +81,11 @@ def build(result, create_session, sessions, preferences, model, *, question=""):
     data = readings(result)
     headers, rows = data["headers"], data["rows"]
     x, ys = result.get("x"), result.get("y")
+    dist = result.get("kind") in DISTRIBUTIONS
     if (not isinstance(ys, list) or not ys or result.get("mode") not in ("series", "mean", "figures")
-            or any(type(i) is not int or not 0 <= i < len(headers) for i in [x, *ys])
-            or len(set([x, *ys])) != 1 + len(ys)):
+            or any(type(i) is not int or not 0 <= i < len(headers) for i in ys)
+            or len(set(ys)) != len(ys)
+            or (not dist and (type(x) is not int or not 0 <= x < len(headers) or x in ys))):
         raise AttachmentError("Which columns should be X and Y?")
     def error_col(index):
         if type(index) is not int or not -1 <= index < len(headers):
@@ -92,7 +97,7 @@ def build(result, create_session, sessions, preferences, model, *, question=""):
         raise AttachmentError("Check the uncertainty column for each Y series.")
     source = "Image transcription" if result["source"] == "table" else "Chart estimate"
     plan = {
-        "action": "plot", "x": headers[x], "x_error": error_col(result.get("x_error", -1)),
+        "action": "plot", "x": "" if dist else headers[x], "x_error": error_col(result.get("x_error", -1)),
         "y": [{"column": headers[idx], "error": error_col(error)} for idx, error in zip(ys, errors)],
         **{k: result[k] for k in ("title", "x_label", "y_label", "mode", "kind", "fit", "degree") if k in result},
     }

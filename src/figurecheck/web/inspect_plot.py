@@ -54,6 +54,13 @@ def inspect(df, spec, u, v, radius, *, locate=None):
                 axis = "y"
             if not box.contains(*target):
                 continue
+            readings = [patch._figurecheck_reading for patch in ax.patches
+                        if getattr(patch, "_figurecheck_reading", None) and patch.contains_point(target)]
+            if readings:
+                if len(readings) == 1:
+                    return readings[0]
+                return {"kind": "bin", "title": "Overlapping series",
+                        "detail": "\n\n".join(r["title"] + ": " + r["detail"] for r in readings)}
             fitted = {}
             for line in ax.lines:
                 meta = getattr(line, "_figurecheck_fit", None)

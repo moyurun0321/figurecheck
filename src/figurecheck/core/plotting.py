@@ -20,17 +20,9 @@ from figurecheck.core.data import (
     y_series_columns,
 )
 from figurecheck.core.fitting import evaluate_manual_function, fit_series
-from figurecheck.core.models import FigureSpec, FitResult
+from figurecheck.core.charts import create_chart, series_color
+from figurecheck.core.models import SUMMARY_CHARTS, FigureSpec, FitResult
 from figurecheck.core.statistics import detect_xy_outliers, gradient_uncertainty, trend_band
-
-DEFAULT_SERIES_COLORS = (
-    "#1f77b4",
-    "#ff7f0e",
-    "#2ca02c",
-    "#9467bd",
-    "#8c564b",
-    "#17becf",
-)
 
 
 def _draw_guides(ax, x, spec):
@@ -95,18 +87,6 @@ def _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=False, 
 
 def _px_to_points(px: int) -> float:
     return px * 72 / 96
-
-
-def series_color(spec: FigureSpec, column: str, group: str | None, label: str, series_index: int) -> str:
-    for y, category, split, color in spec.data_colors:
-        if (column, group, spec.group_col) == (y, category, split):
-            return color
-    configured = dict(spec.series_colors)
-    if label in configured:
-        return configured[label]
-    if series_index == 0:
-        return spec.data_color
-    return DEFAULT_SERIES_COLORS[series_index % len(DEFAULT_SERIES_COLORS)]
 
 
 def _fit_label(
@@ -323,6 +303,8 @@ def _create_group_panel_figure(
 
 def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult | None = None, comparison=None) -> tuple[Figure, FitResult | None]:
     """Create a Matplotlib figure from a FigureSpec."""
+    if spec.graph_type in SUMMARY_CHARTS:
+        return create_chart(df, spec), None
     if spec.yerr_col == "":
         spec = replace(spec, yerr_col=None)
 

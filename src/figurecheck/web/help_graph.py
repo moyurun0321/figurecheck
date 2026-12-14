@@ -15,6 +15,7 @@ from PIL import Image, UnidentifiedImageError
 
 from figurecheck.core.data import AXIS_TRANSFORMS, numeric_columns
 from figurecheck.core.fitting import evaluate_manual_function
+from figurecheck.core.models import BAR_CHARTS, GRAPH_TYPES
 
 
 FITS = ("None", "Linear", "Polynomial", "Log-log linear", "Logarithmic", "Exponential", "Power")
@@ -40,11 +41,11 @@ _CURVE = _object({"expression": _TEXT, "lower": {"type": "number"}, "upper": {"t
 _BOOL = {
     "show_gradient_bounds", "highlight_outliers", "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
     "force_fit_point", "show_fit_point", "force_fit_slope", "show_sd", "show_95",
-    "confidence_band", "prediction_band",
+    "confidence_band", "prediction_band", "histogram_percent",
 }
 _NUMERIC = {
     "outlier_iqr_multiplier": (0.5, 5), "degree": (1, 20), "font_size": (8, 48), "scale": (0.5, 3),
-    "width_px": (400, 8000), "height_px": (300, 8000),
+    "width_px": (400, 8000), "height_px": (300, 8000), "histogram_bins": (1, 100),
     **{key: (-1e100, 1e100) for key in (
         "fit_point_x", "fit_point_y", "fit_slope", "x_range_min", "x_range_max", "y_range_min", "y_range_max",
     )},
@@ -54,7 +55,7 @@ _CHOICES = {
     "gradient_mode": ("Automatic", "Manual"),
     "x_transform": AXIS_TRANSFORMS, "y_transform": AXIS_TRANSFORMS,
     "regression_method": ("Ordinary", "Weighted", "Orthogonal"),
-    "graph_type": KINDS,
+    "graph_type": GRAPH_TYPES,
     "stats_trend": ("Linear trend", "Selected fit model"),
     "outlier_method": ("Residual 1.5 IQR", "Residual 3 z-score", "Mahalanobis 97.5%", "Cook's distance"),
     "legend_location": ("best", "upper right", "upper left", "lower left", "lower right",
@@ -179,10 +180,11 @@ def edit_catalog() -> dict:
             "columns": sorted(_COLUMNS), "text": sorted(_LABELS), "#RRGGBB": sorted(_COLORS)}
 
 
-def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
+def validated_edits(edits: list, frame: pd.DataFrame, *, current_kind="Scatter") -> dict[str, str]:
     """Validate the whole change, never partially apply a malformed response."""
     if not isinstance(edits, list) or not 1 <= len(edits) <= len(FIELDS):
         raise ValueError
+    kind = next((e.get("value") for e in edits if isinstance(e, dict) and e.get("field") == "graph_type"), current_kind)
     patch = {}
     for edit in edits:
         if not isinstance(edit, dict) or edit.keys() != {"field", "value"}:
@@ -202,10 +204,11 @@ def validated_edits(edits: list, frame: pd.DataFrame) -> dict[str, str]:
             lower, upper = _NUMERIC[key]
             if not lower <= float(value) <= upper:
                 raise ValueError
-            if key in ("degree", "font_size", "width_px", "height_px"):
+            if key in ("degree", "font_size", "width_px", "height_px", "histogram_bins"):
                 value = str(int(value))
         if key in _COLUMNS and (value or key in ("x_col", "y_col")):
-            if value not in (frame.columns if key == "group_col" else numeric_columns(frame)):
+            labels = key == "group_col" or (key == "x_col" and kind in BAR_CHARTS)
+            if value not in (frame.columns if labels else numeric_columns(frame)):
                 raise ValueError(f"Select an existing column for {key}.")
         patch[key] = value
     for axis in ("x", "y"):

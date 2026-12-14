@@ -55,7 +55,8 @@ from figurecheck.core.formulas import evaluate_spreadsheet_formulas
 from figurecheck.core.sheet_functions import FUNCTIONS
 from figurecheck.core.inference import infer_figure_spec
 from figurecheck.core.uncertainty import error_hints
-from figurecheck.core.models import FIT_MODELS, FigureSpec
+from figurecheck.core import charts, chart_summary
+from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS, FIT_MODELS, GRAPH_TYPES, SUMMARY_CHARTS, FigureSpec
 from figurecheck.core.overfitting import assess_fit_overfitting
 from figurecheck.core.plotting import create_figure, series_color
 from figurecheck.core.reviewer import review_figure
@@ -78,7 +79,6 @@ BUILD_TIMESTAMP = __build_timestamp__
 
 SESSIONS = private_workspaces.workspaces
 
-GRAPH_TYPES = ("Scatter", "Line", "Error bar")
 OUTLIER_METHODS = (
     "Residual 1.5 IQR",
     "Residual 3 z-score",
@@ -217,7 +217,7 @@ def _create_web_session(
             "workspace_mode": mode,
             "language": language,
             "theme": theme,
-            "workspace": "figure" if df.notna().any().any() and len(numeric_columns(df)) >= 2 else "data",
+            "workspace": "figure" if df.notna().any().any() and numeric_columns(df) else "data",
         }
     )
     return sid, location
@@ -866,7 +866,7 @@ def _plotted_columns(fig) -> list[str]:
 
 def _write_graph(fig, buffer, options):
     if not _plotted_columns(fig):
-        raise ValueError("No points to download. Choose two columns with numbers on the same rows in Setup.")
+        raise ValueError("No points to download. Choose visible measurements in Setup and check your row selection.")
     fig.savefig(buffer, **options)
 
 
@@ -877,12 +877,15 @@ def _editor_columns(df: pd.DataFrame) -> list[str]:
 
 
 def _default_spec(df: pd.DataFrame, filename: str | None) -> FigureSpec:
+    if not len(df.columns):
+        raise ValueError("Choose a table with at least one column.")
     try:
         return infer_figure_spec(df, filename).spec
-    except Exception:
+    except ValueError:
         cols = _editor_columns(df)
-        if len(cols) < 2:
-            raise ValueError("Use two columns, one for horizontal values (X) and one for vertical values (Y).")
+        if len(cols) == 1:
+            return FigureSpec(cols[0], cols[0], graph_type="Histogram", title="Distribution of " + cols[0],
+                              x_label=cols[0], y_label="Count")
         return FigureSpec(
             x_col=cols[0],
             y_col=cols[1],
@@ -941,17 +944,21 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
 
     default_spec = _default_spec(df, filename)
     initial_request = not any(key in query for key in ("x_col", "y_col", "settings_present"))
+    suggested = default_spec.graph_type if initial_request else "Scatter"
+    kind = _choice(_first(query, "graph_type", suggested), GRAPH_TYPES, "Scatter")
+    distribution = kind in DISTRIBUTIONS
     x_col = _first(query, "x_col", default_spec.x_col)
     y_col = _first(query, "y_col", default_spec.y_col)
-    if x_col not in cols:
+    if x_col not in (all_cols if kind in BAR_CHARTS or distribution else cols):
         x_col = cols[0]
-        if y_col == x_col:
+        if y_col == x_col and len(cols) > 1 and not distribution:
             y_col = cols[1]
     if y_col not in cols:
-        y_col = next(col for col in cols if col != x_col)
+        y_col = next((c for c in cols if c != x_col), cols[0])
 
     x_cols = tuple(col for col in query.get("x_cols", []) if col in cols and col != x_col)
-    y_cols = tuple(col for col in query.get("y_cols", []) if col in cols and col not in {x_col, y_col})
+    y_cols = tuple(dict.fromkeys(col for col in query.get("y_cols", []) if col in cols and col != y_col
+                                 and (distribution or col != x_col)))
     analysis_y_col = _first(query, "analysis_y_col", y_col)
     analysis_group = _first(query, "analysis_group") or None
     encoded_analysis = _decode_series_choice(_first(query, "analysis_series"))
@@ -996,7 +1003,13 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
     series_errors = tuple((col, error) for col in y_cols
                           if (error := _first(query, "yerr_for:" + col, defaults.get(col, "") if auto_y else ""))
                           in cols and error != col)
-    kind = "Error bar" if xerr or yerr or series_errors else "Scatter"
+    if kind not in SUMMARY_CHARTS and "graph_type" not in query:
+        kind = "Error bar" if xerr or yerr or series_errors else "Scatter"
+    labels = chart_summary.labels(kind, x_col, "Values" if y_cols else y_col, _checked(query, "histogram_percent"))
+    if labels is None:
+        labels = (default_spec.title, default_spec.x_label, default_spec.y_label)
+        if default_spec.graph_type in SUMMARY_CHARTS:
+            labels = (f"{y_col} vs {x_col}", x_col, y_col)
     spec = FigureSpec(
         x_col=x_col,
         y_col=y_col,
@@ -1030,7 +1043,9 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         compare_show_residuals=_checked(query, "compare_show_residuals"),
         simulate_measurements=_checked(query, "simulate_measurements"),
         series_errors=series_errors,
-        graph_type=_choice(_first(query, "graph_type", kind), GRAPH_TYPES, "Scatter"),  # type: ignore[arg-type]
+        graph_type=kind,  # type: ignore[arg-type]
+        histogram_bins=_int_value(query, "histogram_bins", 0, 0, 100),
+        histogram_percent=_checked(query, "histogram_percent"),
         other_fits=series_fits.parse(_first(query, "series_fits")) if "series_fits" in query else None,
         fit_model=_choice(_first(query, "fit_model", "None"), FIT_MODELS, "None"),  # type: ignore[arg-type]
         polynomial_degree=_int_value(query, "degree", default_spec.polynomial_degree, 1, 999),
@@ -1063,9 +1078,9 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
             if "legend_settings_present" in query else default_spec.show_legend
         ),
         show_residuals=default_spec.show_residuals if initial_request else _checked(query, "show_residuals"),
-        title=_first(query, "title", default_spec.title),
-        x_label=_first(query, "x_label", default_spec.x_label),
-        y_label=_first(query, "y_label", default_spec.y_label),
+        title=_first(query, "title", labels[0]),
+        x_label=_first(query, "x_label", labels[1]),
+        y_label=_first(query, "y_label", labels[2]),
         dpi=100,
         scale=_float_value(query, "scale", 1.0, 0.5, 3.0),
         font_size=_int_value(query, "font_size", 16, 8, 48),
@@ -1188,6 +1203,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("xerr_upper", spec.xerr_upper or ""),
         ("yerr_upper", spec.yerr_upper or ""),
         ("graph_type", spec.graph_type),
+        ("histogram_bins", str(spec.histogram_bins or "")),
+        *([("histogram_percent", "1")] if spec.histogram_percent else []),
         ("fit_model", spec.fit_model),
         ("degree", str(spec.polynomial_degree)),
         ("spline_boundaries", spec.spline_boundaries),
@@ -1356,6 +1373,15 @@ def _clean_series(df: pd.DataFrame, spec: FigureSpec, y_col: str, group: str | N
 
 
 def _series_choices(df: pd.DataFrame, spec: FigureSpec, *, visible_only: bool = True) -> tuple[SeriesChoice, ...]:
+    if spec.graph_type in SUMMARY_CHARTS:
+        try:
+            _, keys = charts.series_keys(df, spec)
+        except ValueError:
+            # A saved grouping may exceed the limit. The renderer reports the cause without locking out the editor.
+            return ()
+        return tuple(SeriesChoice(_encode_series_choice(col, group), label, col, group)
+                     for col, group, label in keys
+                     if not visible_only or (col not in spec.hidden_series and label not in spec.hidden_series))
     choices: list[SeriesChoice] = []
     y_series = y_series_columns(spec.y_col, spec.y_cols, spec.analysis_y_col)
     hidden = set(spec.hidden_series)
@@ -1488,6 +1514,8 @@ def _gradient_uncertainty_result(
 
 
 def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
+    if spec.graph_type in SUMMARY_CHARTS:
+        return "", None
     clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
     clean = included_fit_rows(clean, spec.excluded_fit_rows)
     try:
@@ -1752,12 +1780,14 @@ def _comparison_html(df, spec, choices, settings):
 
 
 def _excluded_fit_html(df: pd.DataFrame, spec: FigureSpec) -> str:
-    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
-    excluded = clean.loc[clean[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
     fields = "".join(
         f'<input type="hidden" name="excluded_fit_rows" value="{escape(row, quote=True)}">'
         for row in spec.excluded_fit_rows
     )
+    if spec.graph_type in SUMMARY_CHARTS:
+        return fields
+    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+    excluded = clean.loc[clean[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
     points = "".join(
         "<label class='check-row'>"
         f"<input type='checkbox' name='restore_fit_rows' value='{escape(str(row[COMBINED_ROW_LABEL_COL]), quote=True)}' data-no-auto='true'>"
@@ -1986,11 +2016,13 @@ def _data_table_html(
     for position, column in enumerate(preview.columns):
         column_name = str(column)
         roles: list[str] = []
-        if column_name == spec.x_col or column_name in spec.x_cols:
-            roles.append("X")
+        if spec.graph_type not in DISTRIBUTIONS and (column_name == spec.x_col or column_name in spec.x_cols):
+            roles.append("Label" if spec.graph_type in BAR_CHARTS else "X")
         if column_name == spec.y_col or column_name in spec.y_cols:
-            roles.append("Y")
-        if (column_name in (spec.yerr_col, spec.xerr_col, spec.xerr_upper, spec.yerr_upper)
+            roles.append("Value" if spec.graph_type in SUMMARY_CHARTS else "Y")
+        if spec.graph_type not in DISTRIBUTIONS and (
+                column_name in (spec.yerr_col, spec.yerr_upper)
+                or (spec.graph_type not in BAR_CHARTS and column_name in (spec.xerr_col, spec.xerr_upper))
                 or column_name in dict(spec.series_upper_errors).values()
                 or column_name in dict(spec.series_errors).values()):
             roles.append("Uncertainty")
@@ -2188,7 +2220,7 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
       </section>
       <dialog class="studio-dialog" id="paste-dialog" aria-labelledby="paste-heading">
         <header><h2 id="paste-heading">Paste data</h2><button aria-label="Close" type="button" data-phone-icon="close" data-dismiss></button></header>
-        <label>Table with two or more numeric columns<textarea rows="7" id="paste-values" placeholder="Time,Distance&#10;0,0&#10;1,3&#10;2,6"></textarea></label>
+        <label>List of measurements or table<textarea rows="7" id="paste-values" placeholder="Time,Distance&#10;0,0&#10;1,3&#10;2,6"></textarea></label>
         <p role="alert" hidden></p>
         <button type="button" class="button primary" id="paste-plot">Plot data</button>
       </dialog>
@@ -2247,7 +2279,7 @@ def _inspect_figure(body: bytes) -> bytes:
     else:
         result = inspect_plot.inspect(data, spec, float(_first(query, "u")),
                                       float(_first(query, "v")), float(_first(query, "radius")))
-    if result.get("kind") == "point":
+    if result.get("kind") in ("point", "bar"):
         result["row"] = int(sheet.index.map(str).get_loc(result["key"])) + 1
     return json.dumps(result, allow_nan=False).encode()
 
@@ -2357,9 +2389,23 @@ def _render_app_page(
     stats_download_name = f"figurecheck-v{WEB_VERSION}-statistics.csv"
     cols = _editor_columns(sheet)
     all_cols = [str(column) for column in sheet.columns]
-    fit_summary, fit = _fit_summary(df, spec)
-    fit_check, fit_state = _fit_check_text(df, spec)
-    stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(df, spec, fit)
+    summary_chart = spec.graph_type in SUMMARY_CHARTS
+    chart_error = ""
+    if summary_chart:
+        try:
+            prepared = charts.chart_samples(df, spec)
+        except ValueError as exc:
+            if refresh:
+                raise
+            chart_error = str(exc)
+            prepared = ([], None)
+        fit_summary, fit, fit_check, fit_state = "", None, "", "none"
+        stats_overview = chart_summary.overview(prepared, spec)
+        outlier_candidates, suggested_outlier_rows = "", ()
+    else:
+        fit_summary, fit = _fit_summary(df, spec)
+        fit_check, fit_state = _fit_check_text(df, spec)
+        stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(df, spec, fit)
     if session is not None:
         session["suggested_outlier_rows"] = tuple(suggested_outlier_rows)
     suggested_row_set = set(suggested_outlier_rows)
@@ -2381,25 +2427,29 @@ def _render_app_page(
         ("sid", sid), ("analysis_id", uid), ("figure_id", figure_id), *_settings_pairs(settings)
     ])) if not refresh else ""
     removed_outliers = "" if refresh else _removed_outliers_html(session)
-    comparison = _comparison_html(df, spec, choices, settings)
-    selected_rows = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
-    train = included_fit_rows(selected_rows, spec.excluded_fit_rows)
-    has_points = bool(choices) and (
-        not selected_rows.empty or any(
-            not _clean_series(df, spec, choice.y_col, choice.group).empty
-            for choice in choices if choice.token != current_token
+    if summary_chart:
+        has_points = bool(prepared[0])
+        comparison = model_table = regression = simulated = ""
+    else:
+        comparison = _comparison_html(df, spec, choices, settings)
+        selected_rows = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+        train = included_fit_rows(selected_rows, spec.excluded_fit_rows)
+        has_points = bool(choices) and (
+            not selected_rows.empty or any(
+                not _clean_series(df, spec, choice.y_col, choice.group).empty
+                for choice in choices if choice.token != current_token
+            )
         )
-    )
+        models, simulation = study(train, spec)
+        if original_session is not None and "append_calculation" not in query and "undo_calculation" not in query:
+            workflow.record_fit(original_session, spec, fit, models, uid)
+        model_table = research.model_table(models, spec)
+        regression = research.results(fit) + research.influence_table(fit, train)
+        simulated = research.simulation_table(simulation)
     has_data = has_points or _has_table_data(sheet)
-    models, simulation = study(train, spec)
-    if original_session is not None and "append_calculation" not in query and "undo_calculation" not in query:
-        workflow.record_fit(original_session, spec, fit, models, uid)
-    model_table = research.model_table(models, spec)
-    regression = research.results(fit) + research.influence_table(fit, train)
-    simulated = research.simulation_table(simulation)
     findings_html = _review_html(df, spec, fit)
-    x_data_min, x_data_max = _axis_range_bounds(df, spec, "x")
-    y_data_min, y_data_max = _axis_range_bounds(df, spec, "y")
+    x_data_min, x_data_max = (0., 1.) if summary_chart else _axis_range_bounds(df, spec, "x")
+    y_data_min, y_data_max = (0., 1.) if summary_chart else _axis_range_bounds(df, spec, "y")
     x_limits = _axis_range_limits(
         x_data_min,
         x_data_max,
@@ -2463,7 +2513,9 @@ def _render_app_page(
         "figure",
     )
 
+    chart_options = _options(GRAPH_TYPES, spec.graph_type, labels={"Bar": "Horizontal bar"})
     series_visibility = _series_style_rows(df, spec)
+    group_options = "" if chart_error else _group_value_checkboxes(df, spec)
     errors = dict(spec.series_errors)
     x_columns = _checkboxes("x_cols", cols, spec.x_cols,
                             {spec.x_col, spec.y_col, spec.xerr_col, spec.yerr_col, spec.xerr_upper, spec.yerr_upper,
@@ -2476,13 +2528,17 @@ def _render_app_page(
         f'<select name="yerr_plus:{escape(col, quote=True)}">{_options(cols, dict(spec.series_upper_errors).get(col, ""), True)}</select></div>'
         for i, col in enumerate(spec.y_cols)
     )
-    y_columns = _checkboxes("y_cols", cols, spec.y_cols, {spec.x_col, *spec.x_cols, spec.y_col})
+    omit = {spec.y_col} if spec.graph_type in DISTRIBUTIONS else {spec.x_col, *spec.x_cols, spec.y_col}
+    y_columns = _checkboxes("y_cols", cols, spec.y_cols, omit)
     if refresh:
         # Only send the new plot and its dependent results. The user's editor stays mounted.
         preview = _preview_spec(spec, query)
         buffer = BytesIO()
         with resource_limits.RENDER_LOCK:
-            fig, _ = create_figure(df, preview, selected_fit=fit, comparison=models)
+            if summary_chart:
+                fig = charts.create_chart(df, preview, prepared)
+            else:
+                fig, _ = create_figure(df, preview, selected_fit=fit, comparison=models)
             try:
                 _draw_preview(fig, buffer)
                 plotted = _plotted_columns(fig)
@@ -2502,6 +2558,7 @@ def _render_app_page(
             },
             "parts": {
                 "regression": regression, "model-table": model_table, "simulation": simulated,
+                "chart-results": stats_overview if summary_chart else "",
                 "fit": fit_summary, "group-values": _group_value_checkboxes(df, spec),
                 "x-columns": x_columns, "y-columns": y_columns, "visibility": series_visibility,
                 "series-errors": error_rows,
@@ -2527,7 +2584,10 @@ def _render_app_page(
 
     body = f"""
     <form class="app-shell" id="figure-form" method="post" action="/app"
-          data-error-hints="{escape(json.dumps(error_hints(sheet, cols).payload()), quote=True)}"
+          data-chart-kind="{spec.graph_type}" data-chart-layout="{chart_summary.layout(spec.graph_type)}"
+          data-chart-error="{escape(chart_error, quote=True)}"
+          data-numeric="{escape(json.dumps(numeric_columns(sheet)), quote=True)}"
+          data-error-hints="{escape(json.dumps(error_hints(sheet, numeric_columns(sheet)).payload()), quote=True)}"
           data-publication="{escape(json.dumps(PUBLICATION_SETTINGS), quote=True)}"
           data-has-data="{int(has_data)}" data-has-points="{int(has_points)}">
       <input type="hidden" name="sid" value="{escape(sid, quote=True)}">
@@ -2565,20 +2625,32 @@ def _render_app_page(
           <section class="control-page" data-page="data">
             <section class="first-sheet">
               <h2>Your first graph</h2>
-              <p>Put the values you change in X and the measurements in Y. For example, time and distance.</p>
+              <p>Enter two numeric columns for a scatter plot, names and values for bars, or one list of measurements for a histogram.</p>
               <button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button>
               <button class="inline-link" type="submit" form="first-example">Try a guided example in a new project</button>
             </section>
             <div class="plot-setup">
               <fieldset class="control-section" id="series-editor">
                 <legend>What to plot</legend>
+                <div class="field-row chart-type-picker">
+                  <label for="chart-type">Chart type</label>
+                  <select name="graph_type" id="chart-type">{chart_options}</select>
+                </div>
+                <p class="note chart-purpose" data-chart-purpose aria-live="polite"></p>
+                <div data-histogram-tools>
+                  <div class="field-row"><label for="histogram-bins">Intervals (bins)</label>
+                    <input id="histogram-bins" name="histogram_bins" type="number" min="1" max="100" step="1"
+                           value="{spec.histogram_bins or ''}" placeholder="Automatic" aria-label="Number of histogram bins"></div>
+                  <label class="check-row"><input type="checkbox" name="histogram_percent" value="1"{_checked_attr(spec.histogram_percent)}>
+                    <span>Show percent instead of count</span></label>
+                </div>
                 <p class="note" data-no-pairs>Choose two columns with numbers on the same rows, or check the visible range in Style.</p>
-                {_axis_setup("x", cols, spec)}
+                {_axis_setup("x", all_cols if spec.graph_type in SUMMARY_CHARTS else cols, spec)}
                 {_axis_setup("y", cols, spec)}
                 <div id="extra-series-list"></div>
-                <button type="button" class="button" id="add-series" data-icon="plus" aria-expanded="false" aria-controls="series-choices">Add another Y column</button>
+                <button type="button" class="button" id="add-series" data-icon="plus" aria-expanded="false" aria-controls="series-choices">Add another <span data-xy-only>Y </span>column</button>
                 <div id="series-choices" hidden>
-                  <p class="note">Each Y column gets its own color and can have its own fit.</p>
+                  <p class="note" data-series-hint>Each Y column gets its own color and can have its own fit.</p>
                   <div class="checks" data-part="y-columns">{y_columns}</div>
                   <button type="button" class="inline-link" data-open-workspace="data">Edit columns in the table</button>
                 </div>
@@ -2587,12 +2659,12 @@ def _render_app_page(
               <details class="setup-option" id="error-columns"{' open' if spec.yerr_col or spec.xerr_col or spec.series_errors else ''}>
                 <summary>{escape(t('Error bars'))} <span>Measurement uncertainty</span></summary>
                 <p class="note">For 12 ± 0.5, use the column containing 0.5. Names like “Time error” or “unc Time” match automatically. Choose None to remove the bars.</p>
-                <div class="field-row"><label for="yerr">Y error: <span data-primary-y>{escape(spec.y_col)}</span></label><select name="yerr_col" id="yerr">{_options(cols, spec.yerr_col or '', True)}</select></div>
+                <div class="field-row"><label for="yerr"><span data-xy-only>Y error</span><span data-summary-only>Uncertainty</span>: <span data-primary-y>{escape(spec.y_col)}</span></label><select name="yerr_col" id="yerr">{_options(cols, spec.yerr_col or '', True)}</select></div>
                 <div data-part="series-errors">{error_rows}</div>
               <details class="analysis-fold"{' open' if spec.xerr_col or spec.yerr_upper else ''}>
-                <summary>X and asymmetric errors</summary>
-                <div class="field-row"><label for="xerr">X error (± or −)</label><select name="xerr_col" id="xerr">{_options(cols, spec.xerr_col or '', True)}</select></div>
-                <div class="field-row"><label for="xplus">Upper X error (+)</label><select name="xerr_upper" id="xplus">{_options(cols, spec.xerr_upper or '', True)}</select></div>
+                <summary><span data-xy-only>X and </span>Asymmetric errors</summary>
+                <div class="field-row" data-xy-only><label for="xerr">X error (± or −)</label><select name="xerr_col" id="xerr">{_options(cols, spec.xerr_col or '', True)}</select></div>
+                <div class="field-row" data-xy-only><label for="xplus">Upper X error (+)</label><select name="xerr_upper" id="xplus">{_options(cols, spec.xerr_upper or '', True)}</select></div>
                 <div class="field-row"><label for="yplus">Upper Y error (+)</label><select name="yerr_upper" id="yplus">{_options(cols, spec.yerr_upper or '', True)}</select></div>
                 <p class="note">For unequal errors such as −0.2 and +0.4, enter 0.2 in the usual error column and 0.4 in the upper one. Use the same units as your plotted values. X errors apply to all series.</p>
               </details>
@@ -2603,10 +2675,10 @@ def _render_app_page(
               <p class="note pro-only" id="group-hint">Split the same X and Y points by category. For example, grouping by Treatment gives Control and Treated their own colors and fits.</p>
               <div id="merge-series" class="pro-only">
               <div class="field-row"><label>{escape(t('Merge label'))}</label><input type="text" name="group_label" value="{escape(spec.group_label, quote=True)}" placeholder="Example: Treatment A"></div>
-              <h3>{escape(t('Values for this merge group'))}</h3><div class="checks" data-part="group-values">{_group_value_checkboxes(df, spec)}</div>
+              <h3>{escape(t('Values for this merge group'))}</h3><div class="checks" data-part="group-values">{group_options}</div>
               </div>
               </details>
-              <details class="setup-option pro-only"{' open' if spec.x_cols else ''}>
+              <details class="setup-option pro-only" data-xy-only{' open' if spec.x_cols else ''}>
                 <summary>Use different X columns</summary>
                 <p class="note">Each Y column uses the last selected X to its left in the table. All series share a scale.</p>
                 <div class="checks" data-part="x-columns">{x_columns}</div>
@@ -2632,7 +2704,7 @@ def _render_app_page(
 
           <section class="control-page" data-page="graph">
             <fieldset class="control-section"><legend>Chart and labels</legend>
-              <div class="field-row"><label>{escape(t('Type'))}</label><select name="graph_type">{_options(list(GRAPH_TYPES), spec.graph_type)}</select></div>
+              <div class="field-row"><label for="style-chart-type">Chart type</label><select id="style-chart-type" data-no-auto="true">{chart_options}</select></div>
               <div class="field-row"><label>{escape(t('Title'))}</label><input type="text" name="title" value="{escape(spec.title, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>
@@ -2644,7 +2716,7 @@ def _render_app_page(
               <div class="field-row"><label>Data legend label</label><input type="text" name="data_label" value="{escape(spec.data_label, quote=True)}" placeholder="Data"></div>
               <div class="field-row"><label>Legend position</label><select name="legend_location">{_legend_options(spec.legend_location)}</select></div>
             </details>
-            <details class="setup-option"><summary>Range and axes <span>Zoom, reverse or use a log scale</span></summary>
+            <details class="setup-option" data-xy-only><summary>Range and axes <span>Zoom, reverse or use a log scale</span></summary>
               <label class="check-row"><input type="checkbox" name="log_x" value="1"{_checked_attr(spec.log_x)}><span>{escape(t('Log x'))}</span></label>
               <label class="check-row"><input type="checkbox" name="log_y" value="1"{_checked_attr(spec.log_y)}><span>{escape(t('Log y'))}</span></label>
               <label class="check-row"><input type="checkbox" name="invert_y_axis" value="1"{_checked_attr(spec.invert_y_axis)}><span>{escape(t('Invert y-axis'))}</span></label>
@@ -2656,10 +2728,10 @@ def _render_app_page(
               <input type="hidden" name="fit_color" data-auto-color="{int(not spec.fit_color)}" value="{escape(spec.fit_color or spec.data_color, quote=True)}">
               <div class="series-appearance series-heading"><span>{escape(t('Visible series'))}</span><span>Data</span><span>Fit</span></div>
               <div class="series-inks" data-part="visibility">{series_visibility}</div>
-              <div class="field-row pro-only"><label>Outlier color</label><input type="color" name="outlier_color" value="{escape(spec.outlier_color, quote=True)}"></div>
-              <div class="field-row"><label>Excluded point color</label><input type="color" name="excluded_fit_color" value="{escape(spec.excluded_fit_color, quote=True)}"></div>
-              <label class="check-row pro-only"><input type="checkbox" name="facet_by_group" value="1"{_checked_attr(spec.facet_by_group)}{' disabled' if not spec.group_col else ''}><span>Separate groups into panels</span></label>
-              <p class="note pro-only">Group by category in Setup to fit each panel independently.</p>
+              <div class="field-row pro-only" data-xy-only><label>Outlier color</label><input type="color" name="outlier_color" value="{escape(spec.outlier_color, quote=True)}"></div>
+              <div class="field-row" data-xy-only><label>Excluded point color</label><input type="color" name="excluded_fit_color" value="{escape(spec.excluded_fit_color, quote=True)}"></div>
+              <label class="check-row pro-only" data-xy-only><input type="checkbox" name="facet_by_group" value="1"{_checked_attr(spec.facet_by_group)}{' disabled' if not spec.group_col else ''}><span>Separate groups into panels</span></label>
+              <p class="note pro-only" data-xy-only>Group by category in Setup to fit each panel independently.</p>
             </details>
             <details class="setup-option"><summary>Image and text size</summary>
               <div class="field-row"><label>{escape(t('Image width'))} (px)</label><input type="number" name="width_px" value="{spec.width_px}" min="400" max="8000" step="100"></div>
@@ -2805,12 +2877,12 @@ def _render_app_page(
           </section>
 
           <div class="fit-card" data-part="fit">{fit_summary}</div>
-          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><span data-table-size>{len(sheet):,} rows, {len(sheet.columns):,} columns</span></div>
+          <div class="status-card"><strong>{escape(filename or 'Untitled table')}</strong><span data-table-size>{len(sheet):,} {'row' if len(sheet) == 1 else 'rows'}, {len(sheet.columns):,} {'column' if len(sheet.columns) == 1 else 'columns'}</span></div>
         </div>
       </aside>
 
       <main class="workspace">
-        <div id="preview-state" role="status" hidden></div>
+        <div id="preview-state" role="status"{' data-error' if chart_error else ' hidden'}>{escape(chart_error)}</div>
         <nav class="workspace-toolbar" aria-label="Project views">
           <div class="workspace-tabs">
             <button class="workspace-tab" type="button" data-workspace-tab="figure" title="View your graph and inspect points">{escape(t('Figure'))}</button>
@@ -2832,18 +2904,20 @@ def _render_app_page(
           <button type="button" data-phone-icon="more" data-plot-menu aria-label="Figure options" aria-haspopup="menu" title="Figure options"></button>
         </div>
         <div class="plot-bar" role="toolbar" aria-label="Edit the figure">
+          <button type="button" class="plain-action" data-jump="type" title="Choose chart type"><span data-phone-icon="results"></span>Chart type</button>
           <button type="button" class="plain-action" data-jump="graph" title="Edit labels and appearance"><span data-phone-icon="style"></span>Style</button>
           <button type="button" class="plain-action" data-jump="data" title="Choose an uncertainty column"><span data-phone-icon="error"></span>Error bars</button>
           <button type="button" class="plain-action" data-jump="fit" title="Fit a line or curve"><span data-phone-icon="figure"></span>Fit curve</button>
           <button type="button" class="plain-action" data-jump="stats" title="Explore your measurements"><span data-phone-icon="results"></span>Analyze</button>
         </div>
         <div class="workspace-pane-grid" id="workspace-pane-grid">
-          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><div class="empty-plot"><h2>Your graph starts with two columns</h2><button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button></div><img class="plot-preview" id="plot-preview" data-live-src="/plot?{short_query}" alt="Figure preview"></div></section>
+          <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><div class="empty-plot"><h2 data-chart-empty>Start with measurements</h2><button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button></div><img class="plot-preview" id="plot-preview" data-live-src="/plot?{short_query}" alt="Figure preview"></div></section>
           {extra_figure_panes}
           <section class="workspace-page table-workspace" data-workspace-page="data"><header class="workspace-pane-header"><strong>{escape(t('Data table'))}</strong><button type="button" data-close-workspace-pane="data" aria-label="Close Data table pane" title="Close pane">&#215;</button></header>{table_error_html}{workflow.table_html(sheet, session["analysis_note"]) if uid and session else _data_table_html(sheet, spec, table_formulas, t, _next_row_index(sheet, (session or {}).get("removed_outliers")))}</section>
           <section class="workspace-page reference-workspace pro-only" data-workspace-page="reference"><header class="workspace-pane-header"><strong>{escape(t('Reference'))}</strong><button type="button" data-close-workspace-pane="reference" aria-label="Close Reference pane" title="Close pane">&#215;</button></header>{f'<img class="reference-image" src="/reference-image?{short_query}" alt="Reference graph">' if reference_available else '<div class="workspace-empty">Open a reference graph PNG from the Data tab.</div>'}</section>
           <section class="workspace-page results-workspace pro-only" data-workspace-page="results"><header class="workspace-pane-header"><strong>{escape(t('Results'))}</strong><button type="button" data-close-workspace-pane="results" aria-label="Close Results pane" title="Close pane">&#215;</button></header><div class="all-results">
               <div data-part="regression">{regression}</div>
+              <div data-part="chart-results" data-summary-only>{stats_overview if summary_chart else ''}</div>
               <h3>Model comparison</h3><div data-part="model-table">{model_table}</div>
               <div data-part="simulation">{simulated}</div>
               <h3>Compare two series</h3><div data-part="comparison">{comparison}</div></div></section>
@@ -2963,8 +3037,9 @@ def _friendly_error(exc: Exception) -> str:
 
 
 def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, settings: WebSettings) -> bytes:
-    fit_summary, fit = _fit_summary(df, spec)
-    del fit_summary
+    if spec.graph_type in SUMMARY_CHARTS:
+        return chart_summary.csv_bytes(df, spec, filename)
+    _, fit = _fit_summary(df, spec)
     clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
     clean = included_fit_rows(clean, spec.excluded_fit_rows)
     stats = describe_xy(

@@ -558,3 +558,51 @@ def test_fit_and_stats_share_the_selection_but_not_other_groups_models():
     finally:
         window.close()
         app.processEvents()
+
+
+def test_desktop_distribution_and_category_workflows(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    messages = []
+    monkeypatch.setattr(window, "_show_user_error", lambda *args: messages.append(args))
+    try:
+        data = pd.DataFrame({"Mass":[2., 3., 5., 6., 7.]})
+        window._set_loaded_dataframe(data, "samples.csv")
+        window.apply_auto_detect()
+        assert window.graph_combo.currentText() == "Histogram"
+        assert not window.histogram_bins.isHidden() and window.data_x_group.isHidden()
+        assert not window.tabs.tabBar().isTabVisible(window.fit_tab_index)
+        window.histogram_bins.setValue(4)
+        window.histogram_percent.setChecked(True)
+        spec = window.make_spec()
+        assert spec.histogram_bins == 4 and spec.histogram_percent and spec.y_label == "Percent"
+        window.update_statistics_result(spec)
+        assert "Median: 5" in window.stats_box.toPlainText()
+        window.graph_combo.setCurrentText("Box plot")
+        assert window.histogram_bins.isHidden() and window.legend_group.isHidden()
+        window.graph_combo.setCurrentText("Line")
+        assert window.graph_combo.currentText() == "Box plot"
+        pd.testing.assert_frame_equal(data, window.df)
+
+        data = pd.DataFrame({"Room":["S","N","W"], "Mass":[1,3,2], "Mass err":[.2,.3,.1]})
+        window._set_loaded_dataframe(data, "rooms.csv")
+        window.apply_auto_detect()
+        assert window.graph_combo.currentText() == "Column"
+        assert window.x_combo.currentText() == "Room"
+        assert window.yerr_combo.currentText() == "Mass err"
+        window.graph_combo.setCurrentText("Bar")
+        spec = window.make_spec()
+        assert spec.x_label == "Mass" and spec.y_label == "Room"
+        assert not window._axis_validation_messages(spec)
+        dest = tmp_path / "categories.csv"
+        monkeypatch.setattr(desktop_app.QFileDialog, "getSaveFileName", lambda *args: (str(dest), "CSV"))
+        window.export_stat_data()
+        assert "Chart,Bar" in dest.read_text(encoding="utf-8-sig")
+        window._set_loaded_dataframe(pd.DataFrame({"x":[1,2,3],"y":[2,4,6]}), "xy.csv")
+        window.apply_auto_detect()
+        assert window.tabs.tabBar().isTabVisible(window.fit_tab_index)
+        assert not messages
+    finally:
+        window._update_timer.stop()
+        window.close()
+        app.processEvents()

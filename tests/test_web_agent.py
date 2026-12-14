@@ -699,3 +699,31 @@ def test_comparison_does_not_inspect_an_unrelated_active_series():
     result = agent.execute(request, frame, query)
     assert result["steps"][0]["name"].startswith("A vs B")
     assert not result.get("metrics") and not result["edits"]
+
+
+def test_histogram_tools_do_not_require_complete_xy_pairs():
+    frame = pd.DataFrame({"x": [None, 1, 2, None], "y": [1, 2, 3, 4]})
+    edits = [{"field": "graph_type", "value": "Histogram"}, {"field": "histogram_bins", "value": "2"},
+             {"field": "histogram_percent", "value": "true"}]
+    report = agent.execute(plan("statistics", edits=edits), frame, state(fit_model="Linear"))
+    assert report["edits"]["y_label"] == "Percent"
+    assert report["edits"]["x_label"] == "y"
+    assert "2 equal intervals" in report["steps"][0]["detail"]
+    assert "4 values" in report["steps"][1]["detail"] and "2, 2" in report["steps"][1]["detail"]
+    assert "Pearson" not in str(report)
+    with pytest.raises(ValueError):
+        agent.execute(plan("apply_best", edits=edits), frame, state())
+    with pytest.raises(ValueError):
+        agent.execute(plan(edits=edits + [{"field": "histogram_bins", "value": "999"}]), frame, state())
+
+
+def test_change_to_categories_and_keep_vertical_error_bars():
+    frame = pd.DataFrame({"Room": ["A", "B"], "x": [1, 2], "y": [2, 4], "err": [0.2, 0.1]})
+    edits = [{"field": "x_col", "value": "Room"}, {"field": "graph_type", "value": "Column"}]
+    report = agent.execute(plan("review", edits=edits, error_bars=[{"series":"y","column":"err"}]), frame, state())
+    assert report["edits"]["graph_type"] == "Column"
+    assert report["edits"]["yerr_col"] == "err"
+    assert report["edits"]["x_label"] == "Room"
+    assert "2 values" in report["steps"][0]["detail"]
+    with pytest.raises(ValueError):
+        agent.execute(plan(edits=edits[:1]), frame, state())

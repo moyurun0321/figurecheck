@@ -13,6 +13,12 @@ type Topic = Answer & { match: RegExp };
 // Specific operations come before broad topics. Only link to a chapter when it
 // demonstrates the answer; the other controls have short, stand-alone replies.
 const topics: Topic[] = [
+  { match: /\b(histograms?|bins?|frequency distribution)\b/,
+    answer: 'Select one numeric column in Data table and choose Make chart, or choose Histogram in Setup > Chart type. Each bar counts the values in one interval (bin). Leave the number of bins blank for automatic intervals. Use percent to compare groups of different sizes.' },
+  { match: /\bbox ?plots?\b|\bbox (and )?whisker/,
+    answer: 'In Setup, choose Box plot and pick the values to compare. Add another column or group by a category to compare distributions. The line in each box marks the median. Half the measurements lie inside the box. Dots beyond the whiskers are still included.' },
+  { match: /\b(column|bar) (graph|chart|plot)s?\b/,
+    answer: 'In Setup, choose Column for vertical bars or Horizontal bar for longer names. Pick Category labels (such as City) and Values (such as Rainfall). Each row gets its own bar. Repeated labels are not averaged.' },
   { match: /\b(combine with|combine columns|calculate (?:the )?[xy]|divide .*column|column arithmetic)\b/,
     answer: 'Combine with used two columns to make one axis. In Pro, open Setup > Calculate Y from columns. For speed, pick Distance as Y, Divide as the calculation and Time as the second column. A function like log runs after division. Choose Just this column and no function to go back. The original cells stay the same.' },
   { match: /\b(what (?:are|do) (?:all (?:of )?)?(?:these |the )?(?:different )?tabs|(?:where|how) (?:do i|to) start|first time)\b/,
@@ -153,12 +159,12 @@ const topics: Topic[] = [
     answer: 'In Data table, choose fx to browse functions or type =AVE in an empty cell and press Tab for AVERAGE. Drag across the values and press Enter. For example, =AVERAGE(B1:B8) takes the mean of eight values. Keep the formula outside its input range.',
     lesson: 'spreadsheet-formulas', step: 3 },
   { match: /\b(paste|copy|fill|select\w*|rows?|columns?|cells?|spreadsheet|edit\w*|table|undo)\b/,
-    answer: 'In Data table, click a cell to edit or paste a block. Drag across the cells you want, or use Range on a phone. Choose Make chart to plot the selection with the first column as X.',
+    answer: 'In Data table, click a cell to edit or paste a block. Drag across the cells you want, or use Range on a phone. Choose Make chart for a histogram of one numeric column, bars for names and values, or a scatter plot for pairs of numbers.',
     lesson: 'spreadsheet-editing', step: 2 },
   { match: /\b(settings|theme|dark mode|light mode|language|pro|simple|workspace)\b/,
     answer: 'Open the gear above the tabs. Under Appearance, use Workspace mode for Simple or Pro, or change Theme and UI size. Language has its own section. On phones, open Tools first.' },
   { match: /\b(scatter\w*|line (graph|chart|plot)|graph type)\b/,
-    answer: 'Under Style > Type, choose Scatter for separate observations or Line to connect an ordered sequence. For a fitted line instead, choose Fit > Linear.',
+    answer: 'Under Setup > Chart type, choose Scatter for separate observations or Line to connect an ordered sequence. For a fitted line instead, choose Fit > Linear.',
     lesson: 'scatter-plot-vs-line-graph' },
   { match: /\b(get started|start|plot|chart|graph|axes|axis|blank|add data|enter data|type data)\b/,
     answer: 'Choose Start with blank table. Enter one pair per row, for example time in X and distance in Y. Choose Make chart to plot the filled columns. Setup changes which values to plot; Style changes how the graph looks.',

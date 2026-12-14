@@ -266,3 +266,29 @@ def test_explicit_count_mismatch_asks_instead_of_inventing_or_silently_combining
     result = graph_draft.build(_telemetry_plan(), _telemetry(), app._create_web_session, app.SESSIONS, {},
                                "luna", question="create four figures")
     assert result["clarify"] and not app.SESSIONS
+
+
+@pytest.mark.parametrize("kind", ["Column", "Bar", "Histogram", "Box plot"])
+def test_attachment_chart_types_keep_raw_rows(monkeypatch, kind):
+    distribution = kind in ("Histogram", "Box plot")
+    raw = b"Mass\n12\n14\n13" if distribution else b"Room,Mass,Mass err\nBlue,12,0.1\nYellow,14,0.1\nRed,13,0.2"
+    draft = _plan(kind=kind, x="" if distribution else "Room", y=[{"column": "Mass", "error": ""}],
+                  x_error="", group="", title="", y_label="")
+    monkeypatch.setattr(help_chat, "_ask", lambda *args, **kwargs: draft)
+    result = _ask(question="Show a " + kind, file={"kind": "csv", "base64": b64encode(raw).decode()})
+    session, query = _session(result["graph"])
+    assert session["df"]["Mass"].tolist() == [12,14,13]
+    spec = app._spec_from_query(session["df"], query)
+    assert spec.graph_type == kind and spec.y_col == "Mass"
+    if distribution:
+        assert result["graph"]["x"] == "" and not spec.yerr_col
+    else:
+        assert spec.x_col == "Room" and spec.yerr_col == "Mass err"
+        assert spec.x_label == ("Mass" if kind == "Bar" else "Room")
+
+
+def test_image_with_one_column_supports_a_histogram():
+    from figurecheck.web import image_table
+    result = image_table.build({"headers":["Mass"], "rows":[[3],[4],[5]], "source":"table", "kind":"Histogram",
+                                "x":-1, "y":[0], "mode":"series"}, app._create_web_session, app.SESSIONS, {}, "luna")
+    assert result["graph"]["kind"] == "Histogram" and result["graph"]["rows"] == 3

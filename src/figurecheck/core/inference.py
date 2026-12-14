@@ -23,8 +23,25 @@ def infer_figure_spec(df: pd.DataFrame, csv_path: str | None = None) -> AutoFigu
     hints = error_hints(df, numeric)
     reserved = set(hints.columns)
     cols = [c for c in numeric if c not in reserved]
+    measured = [name for name in cols if df[name].notna().any()]
+    if len(measured) == 1:
+        from figurecheck.core.chart_summary import labels
+
+        y = measured[0]
+        category = next((str(col) for col in df if col not in numeric and df[col].notna().any()), None)
+        if category and len(df) <= 500:
+            x, kind = category, "Column"
+            reason = f"Each row has a name in {x} and a measurement in {y}."
+        else:
+            x, kind = next((str(c) for c in df if c != y), y), "Histogram"
+            reason = f"One measurement column, {y}, can be shown as a distribution."
+        title, xlabel, ylabel = labels(kind, x, y)
+        err = hints.for_axes(x, (y,)).get(y) if kind == "Column" else None
+        spec = FigureSpec(x, y, graph_type=kind, title=title, x_label=xlabel, y_label=ylabel,
+                          yerr_col=err, show_legend=True)
+        return AutoFigureResult(spec, 0.8, [reason])
     if len(cols) < 2:
-        raise ValueError("Auto-detect needs two numeric measurements in addition to any error columns.")
+        raise ValueError("Choose a numeric measurement column in addition to any error columns.")
 
     reasons: list[str] = []
     confidence = 0.35

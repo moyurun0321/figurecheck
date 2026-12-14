@@ -696,7 +696,8 @@ def test_web_matches_desktop_shell_and_updates_automatically():
     assert 'paneName.startsWith("figure-") && !(await freezeFigurePane' not in html
     assert 'openWorkspacePanes.includes("figure")' in html
     assert 'target.matches("select[name=\'yerr_col\'], select[name=\'xerr_col\'], select[data-error-series]")' in html
-    assert 'graphType.value = "Error bar"' in html
+    assert 'assignControl(graphType, "Error bar")' in html
+    assert 'graphType && form.dataset.chartLayout === "xy"' in html
     assert "scheduleSubmit" in html
     assert ">Update figure</button>" not in html
 

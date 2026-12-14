@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from figurecheck import __build_timestamp__, __version__
+from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS, GRAPH_TYPES, SUMMARY_CHARTS
 from figurecheck.desktop.appearance import glass_stylesheet, glass_toolbar_stylesheet
 from figurecheck.desktop.translations import LANGUAGES, has_translation, translate
 
@@ -1694,11 +1695,15 @@ class FigureAnalysisWorker(QObject):
 
     def run(self) -> None:
         try:
-            statistics = _series_statistics(self.df, self.spec, self.analysis_y_col, self.analysis_group, self.fit)
+            if self.spec.graph_type in SUMMARY_CHARTS:
+                from figurecheck.core import chart_summary, charts
+                statistics = chart_summary.overview(charts.chart_samples(self.df, self.spec), self.spec, compact=True)
+            else:
+                statistics = _series_statistics(self.df, self.spec, self.analysis_y_col, self.analysis_group, self.fit)
             self.statistics_ready.emit(self.request_id, statistics)
             findings = review_figure(self.df, self.spec)
             assessment = None
-            if self.spec.fit_model in {"Polynomial", "Fourier"}:
+            if self.spec.graph_type not in SUMMARY_CHARTS and self.spec.fit_model in {"Polynomial", "Fourier"}:
                 selected_xy = _clean_series_xy(self.df, self.spec, self.analysis_y_col, self.analysis_group, for_fit=True)
                 if not selected_xy.empty:
                     assessment = assess_fit_overfitting(
@@ -2160,7 +2165,11 @@ class MainWindow(QMainWindow):
         self.visible_series_list.setAlternatingRowColors(True)
 
         self.graph_combo = ButtonComboBox()
-        self.graph_combo.addItems(["Scatter", "Line", "Error bar"])
+        self.graph_combo.addItems(list(GRAPH_TYPES))
+        self.histogram_bins = ButtonSpinBox()
+        self.histogram_bins.setRange(0, 100)
+        self.histogram_bins.setSpecialValueText("Automatic")
+        self.histogram_percent = QCheckBox("Show percent instead of count")
 
         self.fit_combo = ButtonComboBox()
         self.fit_combo.addItems(
@@ -3128,6 +3137,7 @@ class MainWindow(QMainWindow):
         self.x_calc_row = self._build_axis_calc_row(self.x_calc_op_combo, self.x_calc_col_combo)
         self.x_calc_label = QLabel("Combine with")
         x_form.addRow(self.x_calc_label, self.x_calc_row)
+        self.data_x_group = x_group
         self.data_x_form = x_form
         data_layout.addWidget(x_group)
 
@@ -3139,6 +3149,7 @@ class MainWindow(QMainWindow):
         self.y_calc_label = QLabel("Combine with")
         y_form.addRow(self.y_calc_label, self.y_calc_row)
         y_form.addRow("Error bars", self.yerr_combo)
+        self.data_y_group = y_group
         self.data_y_form = y_form
         data_layout.addWidget(y_group)
 
@@ -3162,6 +3173,7 @@ class MainWindow(QMainWindow):
         series_layout.addLayout(series_form)
         hint = QLabel("Split the same X and Y points by category. For example, grouping by Treatment gives Control and Treated their own colors and fits.")
         hint.setWordWrap(True)
+        self.group_series_hint = hint
         series_layout.addWidget(hint)
         self.merge_series_controls = QWidget()
         series_layout.addWidget(self.merge_series_controls)
@@ -3177,7 +3189,8 @@ class MainWindow(QMainWindow):
         merge_layout.addWidget(QLabel("Saved merge groups"))
         merge_layout.addWidget(self.group_merge_rules_list)
         merge_layout.addWidget(self.remove_group_rule_button)
-        series_layout.addWidget(QLabel("Additional x columns"))
+        self.extra_x_label = QLabel("Additional x columns")
+        series_layout.addWidget(self.extra_x_label)
         series_layout.addWidget(self.x_series_list)
         data_layout.addWidget(series_group)
         self.data_series_group = series_group
@@ -3286,7 +3299,14 @@ class MainWindow(QMainWindow):
         graph_layout.setSpacing(10)
 
         content_group, content_form = self._build_control_section("Graph")
+        self.graph_type_form = content_form
         content_form.addRow("Type", self.graph_combo)
+        self.chart_hint = QLabel()
+        self.chart_hint.setObjectName("MutedText")
+        self.chart_hint.setWordWrap(True)
+        content_form.addRow(self.chart_hint)
+        content_form.addRow("Intervals (bins)", self.histogram_bins)
+        content_form.addRow(self.histogram_percent)
         content_form.addRow("Title", self.title_edit)
         content_form.addRow("X-axis label", self.x_label_edit)
         content_form.addRow("Y-axis label", self.y_label_edit)
@@ -3296,6 +3316,7 @@ class MainWindow(QMainWindow):
         legend_form.addRow(self.show_legend_check)
         legend_form.addRow(self.show_data_legend_check)
         legend_form.addRow("Data legend label", self.data_label_edit)
+        self.legend_group = legend_group
         graph_layout.addWidget(legend_group)
 
         range_group = QGroupBox("Visible data range")
@@ -3429,6 +3450,7 @@ class MainWindow(QMainWindow):
             "A quick description of the selected X-Y series, including relationship strength and residual spread."
         )
         overview_intro.setWordWrap(True)
+        self.overview_intro = overview_intro
         summary_layout.addWidget(overview_intro)
 
         gradient_display_group = QGroupBox("Gradient display")
@@ -3460,6 +3482,7 @@ class MainWindow(QMainWindow):
         gradient_display_hint.setObjectName("MutedText")
         gradient_display_hint.setWordWrap(True)
         gradient_display_layout.addWidget(gradient_display_hint)
+        self.gradient_display_group = gradient_display_group
         summary_layout.addWidget(gradient_display_group)
         summary_layout.addWidget(self.stats_box, stretch=1)
 
@@ -3734,6 +3757,8 @@ class MainWindow(QMainWindow):
             self.stats_compare_series_combo,
             self.stats_trend_baseline_combo,
             self.graph_combo,
+            self.histogram_bins,
+            self.histogram_percent,
             self.fit_combo,
             self.outlier_method_combo,
             self.degree_spin,
@@ -3791,6 +3816,8 @@ class MainWindow(QMainWindow):
             except AttributeError:
                 pass
 
+        self.graph_combo.currentTextChanged.connect(self._change_chart_type)
+        self.histogram_percent.toggled.connect(self.auto_fill_labels)
         self.x_combo.currentTextChanged.connect(self.auto_fill_labels)
         self.y_combo.currentTextChanged.connect(self.auto_fill_labels)
         self.yerr_combo.currentTextChanged.connect(self._select_error_bar_plot)
@@ -3807,8 +3834,86 @@ class MainWindow(QMainWindow):
         self.x_calc_col_combo.currentTextChanged.connect(self.refresh_data_range)
         self.x_transform_combo.currentTextChanged.connect(self.refresh_data_range)
 
+    def _set_chart_x_options(self, previous: str) -> None:
+        if self.df is None:
+            return
+        kind = self.graph_combo.currentText()
+        numeric = numeric_columns(self.df)
+        all_names = list(map(str, self.df.columns))
+        names = all_names if kind in SUMMARY_CHARTS else numeric
+        label = next((c for c in all_names if c not in numeric and c != self.group_combo.currentText()), "")
+        chosen = previous
+        if kind in BAR_CHARTS and not previous and label:
+            chosen = label
+        if chosen not in names or (kind not in DISTRIBUTIONS and chosen == self.y_combo.currentText()):
+            chosen = next((c for c in names if c != self.y_combo.currentText()), "")
+        blocked = self.x_combo.blockSignals(True)
+        self.x_combo.clear()
+        self.x_combo.addItems(names)
+        self._set_combo_text(self.x_combo, chosen)
+        self.x_combo.blockSignals(blocked)
+
+    def _change_chart_type(self, kind: str) -> None:
+        old = getattr(self, "_last_chart_type", "Scatter")
+        if self.df is not None and kind not in SUMMARY_CHARTS and len(numeric_columns(self.df)) < 2:
+            blocked = self.graph_combo.blockSignals(True)
+            self.graph_combo.setCurrentText(old)
+            self.graph_combo.blockSignals(blocked)
+            self.status_label.setText("Add a second numeric column for an X-Y plot.")
+            return
+        previous = self.x_combo.currentText()
+        if kind in BAR_CHARTS and old not in BAR_CHARTS and self.df is not None:
+            if previous in numeric_columns(self.df):
+                previous = ""
+        self._set_chart_x_options(previous)
+        self._sync_chart_controls()
+        self.update_axis_calc_visibility(update=False)
+        self.auto_fill_labels()
+        self.refresh_data_range()
+
+    def _sync_chart_controls(self) -> None:
+        kind = self.graph_combo.currentText()
+        self._last_chart_type = kind
+        pro = self.workspace_mode == "Pro"
+        xy, dist = kind not in SUMMARY_CHARTS, kind in DISTRIBUTIONS
+        self.chart_hint.setText({
+            "Histogram": "Count measurements in equal intervals. Choose Automatic to select the number of bins.",
+            "Box plot": "Compare the middle half of each set of values. The center line marks the median.",
+            "Column": "Each row gets a vertical bar. Choose the category names under Data.",
+            "Bar": "Horizontal bars leave room for longer category names.",
+        }.get(kind, ""))
+        self.chart_hint.setVisible(not xy)
+        self._set_form_row_visible(self.graph_type_form, self.histogram_bins, kind == "Histogram")
+        self.histogram_percent.setVisible(kind == "Histogram")
+        self.data_x_group.setVisible(not dist)
+        self.data_x_group.setTitle("X" if xy else "Category labels")
+        self.data_y_group.setTitle("Y" if xy else "Values")
+        self._set_form_row_visible(self.data_y_form, self.yerr_combo, not dist)
+        for field in self.series_error_combos.values():
+            self._set_form_row_visible(self.series_error_form, field, not dist)
+        for field in (self.x_transform_combo, self.x_calc_check):
+            self._set_form_row_visible(self.data_x_form, field, xy and pro)
+        self.group_series_hint.setText(
+            "Split the same X and Y points by category, with separate colors and fits." if xy else
+            "Choose a category such as Treatment to compare its groups in different colors."
+        )
+        self.legend_group.setVisible(kind != "Box plot")
+        self._set_form_row_visible(self.graph_style_form, self.fit_color_series_combo, xy and pro)
+        self.fit_color_button.setVisible(xy)
+        self.fit_summary_label.setVisible(xy)
+        self.tabs.tabBar().setTabVisible(self.fit_tab_index, xy)
+        for widget in (self.graph_range_group, self.graph_point_inspector, self.outlier_color_button):
+            widget.setVisible(xy and pro)
+        for widget in (self.stats_setup_group, self.overview_intro, self.gradient_display_group, self.x_series_list,
+                       self.extra_x_label, self.log_x_check, self.log_y_check, self.invert_y_check, self.facet_by_group_check):
+            widget.setVisible(xy)
+        self.stats_mode_tabs.tabBar().setTabVisible(self.stats_outlier_tab_index, xy)
+        self.stats_mode_tabs.tabBar().setTabVisible(self.stats_compare_tab_index, xy and pro)
+        if not xy or (not pro and self.stats_mode_tabs.currentIndex() == self.stats_compare_tab_index):
+            self.stats_mode_tabs.setCurrentIndex(self.stats_overview_tab_index)
+
     def _select_error_bar_plot(self, uncertainty_column: str) -> None:
-        if uncertainty_column and self.graph_combo.currentText() != "Error bar":
+        if uncertainty_column and self.graph_combo.currentText() in ("Scatter", "Line"):
             self.graph_combo.setCurrentText("Error bar")
 
     @staticmethod
@@ -3857,19 +3962,12 @@ class MainWindow(QMainWindow):
         ):
             self._set_form_row_visible(form, field, is_pro)
 
-        self.graph_range_group.setVisible(is_pro)
-        self.graph_point_inspector.setVisible(is_pro)
+        self._sync_chart_controls()
         self._set_form_row_visible(
             self.graph_style_form,
             self.data_color_series_combo,
             is_pro,
         )
-        self._set_form_row_visible(
-            self.graph_style_form,
-            self.fit_color_series_combo,
-            is_pro,
-        )
-        self.outlier_color_button.setVisible(is_pro)
         self.visible_series_label.setVisible(is_pro)
         self.visible_series_list.setVisible(is_pro)
 
@@ -3885,10 +3983,6 @@ class MainWindow(QMainWindow):
             self.stats_trend_baseline_combo,
             is_pro,
         )
-        self.stats_mode_tabs.tabBar().setTabVisible(self.stats_outlier_tab_index, True)
-        self.stats_mode_tabs.tabBar().setTabVisible(self.stats_compare_tab_index, is_pro)
-        if not is_pro and self.stats_mode_tabs.currentIndex() == self.stats_compare_tab_index:
-            self.stats_mode_tabs.setCurrentIndex(self.stats_overview_tab_index)
 
         self.export_code_button.setVisible(True)
         self.export_stats_button.setVisible(is_pro)
@@ -3911,7 +4005,7 @@ class MainWindow(QMainWindow):
 
     def update_axis_calc_visibility(self, *_args: object, update: bool = True) -> None:
         is_pro = getattr(self, "workspace_mode", "Simple") == "Pro"
-        x_enabled = self.x_calc_check.isChecked() and is_pro if hasattr(self, "x_calc_check") else False
+        x_enabled = self.x_calc_check.isChecked() and is_pro and self.graph_combo.currentText() not in SUMMARY_CHARTS
         y_enabled = self.y_calc_check.isChecked() and is_pro if hasattr(self, "y_calc_check") else False
         if hasattr(self, "x_calc_row"):
             self.x_calc_row.setVisible(x_enabled)
@@ -3940,7 +4034,8 @@ class MainWindow(QMainWindow):
         *_args: object,
         selected_bounds: tuple[float | None, float | None] | None = None,
     ) -> None:
-        if self.df is None or not self.x_combo.currentText() or not self.y_combo.currentText():
+        if (self.df is None or self.graph_combo.currentText() in SUMMARY_CHARTS
+                or not self.x_combo.currentText() or not self.y_combo.currentText()):
             self.data_range_control.setEnabled(False)
             return
         try:
@@ -4733,6 +4828,9 @@ class MainWindow(QMainWindow):
         self.classification_result_box.setHtml(html_text)
 
     def _set_loaded_dataframe(self, df: object, source_path: str | None) -> None:
+        cols = numeric_columns(df)
+        if not cols:
+            raise ValueError("Choose a table with at least one column of numbers.")
         self.df = df
         self._active_fit_key = None
         self._other_fits = ()
@@ -4741,10 +4839,12 @@ class MainWindow(QMainWindow):
         self.csv_path = source_path
         self._table_formulas = {}
         self._sync_series_errors({})
-        cols = numeric_columns(self.df)
-
-        if len(cols) < 2:
-            raise ValueError("This data file needs at least two numeric columns.")
+        self.graph_combo.blockSignals(True)
+        self._set_combo_text(self.graph_combo, "Histogram" if len(cols) == 1 else "Scatter")
+        self.graph_combo.blockSignals(False)
+        self._sync_chart_controls()
+        self.histogram_bins.setValue(0)
+        self.histogram_percent.setChecked(False)
 
         for combo in [self.x_combo, self.y_combo, self.yerr_combo, self.group_combo, self.x_calc_col_combo, self.y_calc_col_combo]:
             combo.blockSignals(True)
@@ -5058,7 +5158,7 @@ class MainWindow(QMainWindow):
     def populate_y_series_list(self, cols: list[str]) -> None:
         checked = set(self._checked_y_series())
         primary_y = self.y_combo.currentText()
-        excluded_x = set(self._selected_x_columns())
+        excluded_x = set() if self.graph_combo.currentText() in DISTRIBUTIONS else set(self._selected_x_columns())
         self.y_series_list.blockSignals(True)
         self.y_series_list.clear()
         for col in cols:
@@ -5289,6 +5389,7 @@ class MainWindow(QMainWindow):
             combo.currentTextChanged.connect(self.update_figure)
             self.series_error_form.addRow("Error bars: " + col, combo)
             self.series_error_combos[col] = combo
+            self._set_form_row_visible(self.series_error_form, combo, self.graph_combo.currentText() not in DISTRIBUTIONS)
 
     def _load_fit_controls(self, spec: FigureSpec) -> None:
         # Block individual change notifications: switch all controls before requesting the next render.
@@ -5583,7 +5684,8 @@ class MainWindow(QMainWindow):
             combo.blockSignals(True)
             combo.clear()
 
-        self.x_combo.addItems(cols)
+        x_options = list(map(str, self.df.columns)) if self.graph_combo.currentText() in BAR_CHARTS else cols
+        self.x_combo.addItems(x_options)
         self.y_combo.addItems(cols)
         self.yerr_combo.addItem("")
         self.yerr_combo.addItems(cols)
@@ -5594,7 +5696,7 @@ class MainWindow(QMainWindow):
         self.y_calc_col_combo.addItem("")
         self.y_calc_col_combo.addItems(cols)
 
-        if previous_x in cols:
+        if previous_x in x_options:
             self.x_combo.setCurrentText(previous_x)
         if previous_y in cols:
             self.y_combo.setCurrentText(previous_y)
@@ -5903,7 +6005,15 @@ class MainWindow(QMainWindow):
         self._refresh_column_controls()
         self.populate_data_table()
         self._show_workspace_panel(self.data_table_dock)
-        self.auto_detect_button.setEnabled(len(numeric_columns(self.df)) >= 2)
+        numeric = numeric_columns(self.df)
+        self.auto_detect_button.setEnabled(bool(numeric))
+        if numeric and self.graph_combo.currentText() not in SUMMARY_CHARTS:
+            try:
+                result = infer_figure_spec(self.df, self.csv_path)
+            except ValueError:
+                result = None
+            if result and result.spec.graph_type in SUMMARY_CHARTS:
+                self._apply_auto_result(result)
         self.status_label.setText(
             f"Updated figure from data table: {len(self.df)} row"
             f"{'s' if len(self.df) != 1 else ''}."
@@ -6097,6 +6207,8 @@ class MainWindow(QMainWindow):
             self.x_calc_check,
             self.y_calc_check,
             self.graph_combo,
+            self.histogram_bins,
+            self.histogram_percent,
             self.fit_combo,
             self.outlier_method_combo,
             self.degree_spin,
@@ -6135,6 +6247,10 @@ class MainWindow(QMainWindow):
         for widget in widgets:
             widget.blockSignals(True)
 
+        self._set_combo_text(self.graph_combo, spec.graph_type)
+        self.histogram_bins.setValue(spec.histogram_bins)
+        self.histogram_percent.setChecked(spec.histogram_percent)
+        self._set_chart_x_options(spec.x_col)
         self._set_combo_text(self.x_combo, spec.x_col)
         self._set_combo_text(self.y_combo, spec.y_col)
         if self.df is not None:
@@ -6167,7 +6283,6 @@ class MainWindow(QMainWindow):
         self._set_combo_text(self.y_transform_combo, spec.y_transform)
         self.x_calc_check.setChecked(bool(spec.x_calc_col and spec.x_calc_op != "None"))
         self.y_calc_check.setChecked(bool(spec.y_calc_col and spec.y_calc_op != "None"))
-        self._set_combo_text(self.graph_combo, spec.graph_type)
         self._load_fit_controls(spec)
         self._set_combo_text(self.stats_trend_baseline_combo, "Linear trend")
         self._set_combo_text(self.outlier_method_combo, spec.outlier_method)
@@ -6227,10 +6342,12 @@ class MainWindow(QMainWindow):
         for widget in widgets:
             widget.blockSignals(False)
 
+        self._sync_chart_controls()
         self.update_axis_calc_visibility()
         self.refresh_data_range(selected_bounds=(spec.x_range_min, spec.x_range_max))
         self._last_auto_x_label = self.x_label_edit.text().strip()
         self._last_auto_y_label = self.y_label_edit.text().strip()
+        self._last_chart_title = spec.title if spec.graph_type in SUMMARY_CHARTS else ""
 
     @staticmethod
     def _set_combo_text(combo: QComboBox, text: str) -> None:
@@ -6274,16 +6391,26 @@ class MainWindow(QMainWindow):
         )
 
     def auto_fill_labels(self) -> None:
+        from figurecheck.core.chart_summary import labels
+
+        kind = self.graph_combo.currentText()
         x_label = self._auto_x_axis_label()
         y_label = self._auto_y_axis_label()
-        current_x = self.x_label_edit.text().strip()
-        current_y = self.y_label_edit.text().strip()
-
-        if x_label and (not current_x or current_x == self._last_auto_x_label):
+        if kind in SUMMARY_CHARTS:
+            title, x_label, y_label = labels(kind, self.x_combo.currentText(),
+                                             "Values" if self._checked_y_series() else y_label,
+                                             self.histogram_percent.isChecked())
+        else:
+            title = f"{y_label} vs {x_label}"
+        current = self.title_edit.text().strip()
+        if not current or current in (getattr(self, "_last_chart_title", ""),
+                                      f"{self._last_auto_y_label} vs {self._last_auto_x_label}"):
+            self.title_edit.setText(title)
+        self._last_chart_title = title
+        if self.x_label_edit.text().strip() in ("", self._last_auto_x_label):
             self.x_label_edit.setText(x_label)
             self._last_auto_x_label = x_label
-
-        if y_label and (not current_y or current_y == self._last_auto_y_label):
+        if self.y_label_edit.text().strip() in ("", self._last_auto_y_label):
             self.y_label_edit.setText(y_label)
             self._last_auto_y_label = y_label
 
@@ -6320,6 +6447,8 @@ class MainWindow(QMainWindow):
             series_errors=tuple((col, combo.currentText()) for col, combo in self.series_error_combos.items()
                                 if combo.currentText()),
             graph_type=self.graph_combo.currentText(),
+            histogram_bins=self.histogram_bins.value(),
+            histogram_percent=self.histogram_percent.isChecked(),
             fit_model=self.fit_combo.currentText(),
             other_fits=tuple(replace(item, settings=tuple({
                 **dict(item.settings), "fit_color": self.fit_color_overrides.get(
@@ -6411,16 +6540,17 @@ class MainWindow(QMainWindow):
         if self.df is None:
             return []
         messages: list[str] = []
-        messages.extend(
-            axis_validation_messages(
-                self.df,
-                spec.x_col,
-                spec.x_calc_op,
-                spec.x_calc_col,
-                spec.x_transform,
-                "X axis",
+        if spec.graph_type not in SUMMARY_CHARTS:
+            messages.extend(
+                axis_validation_messages(
+                    self.df,
+                    spec.x_col,
+                    spec.x_calc_op,
+                    spec.x_calc_col,
+                    spec.x_transform,
+                    "X axis",
+                )
             )
-        )
         y_columns = tuple(dict.fromkeys((spec.y_col, *spec.y_cols, spec.analysis_y_col or spec.y_col)))
         for y_col in y_columns:
             messages.extend(
@@ -6555,9 +6685,10 @@ class MainWindow(QMainWindow):
             self._point_annotation = None
 
             self._set_fit_summary(fit)
-            self._connect_canvas_outlier_picker(canvas)
-            if self.current_selected_point is not None:
-                self._draw_selected_point_highlight()
+            if spec.graph_type not in SUMMARY_CHARTS:
+                self._connect_canvas_outlier_picker(canvas)
+                if self.current_selected_point is not None:
+                    self._draw_selected_point_highlight()
 
             if fit is not None and fit.r_squared is not None:
                 pearson_text = (
@@ -6643,7 +6774,8 @@ class MainWindow(QMainWindow):
         if request_id != self._figure_request_id or self._update_timer.isActive():
             return
         self._render_review_findings(findings)
-        self._apply_overfitting_assessment(spec, assessment)
+        if spec.graph_type not in SUMMARY_CHARTS:
+            self._apply_overfitting_assessment(spec, assessment)
 
     def _fail_analysis_update(self, request_id: int, exc: object) -> None:
         self._analysis_request_specs.pop(request_id, None)
@@ -6758,6 +6890,17 @@ class MainWindow(QMainWindow):
             self.remove_outliers_button.setEnabled(False)
             self.show_gradient_bounds_check.setEnabled(False)
             self.stats_box.setPlainText("Open a data file to calculate statistics.")
+            return
+
+        if spec.graph_type in SUMMARY_CHARTS:
+            from figurecheck.core import chart_summary, charts
+
+            self.current_outlier_row_labels = []
+            self.current_outlier_plot_points = []
+            self.remove_outliers_button.setEnabled(False)
+            if statistics is None:
+                statistics = chart_summary.overview(charts.chart_samples(self.df, spec), spec, compact=True)
+            self.stats_box.setHtml(statistics)
             return
 
         analysis_y_col, analysis_group = self._analysis_selection("stats")
@@ -7699,8 +7842,14 @@ class MainWindow(QMainWindow):
 
         try:
             self.begin_busy("Exporting stat data...")
-            rows = self._stat_export_rows(spec)
-            pd.DataFrame(rows).to_csv(export_path, index=False)
+            if spec.graph_type in SUMMARY_CHARTS:
+                from figurecheck.core.chart_summary import csv_bytes
+
+                name = Path(self.csv_path).name if self.csv_path else None
+                export_path.write_bytes(csv_bytes(self.df, spec, name))
+            else:
+                rows = self._stat_export_rows(spec)
+                pd.DataFrame(rows).to_csv(export_path, index=False)
             self.status_label.setText(f"Saved stat data to {export_path}")
         except Exception as exc:
             self._show_user_error("Could not export stat data.", self._friendly_exception_messages(exc))
@@ -7729,6 +7878,7 @@ class MainWindow(QMainWindow):
         try:
             self.begin_busy("Exporting Python code...")
             embedded_csv = (None if self.csv_path and not spec.excluded_fit_rows and not spec.other_fits
+                            and spec.graph_type not in SUMMARY_CHARTS
                             else self.df.to_csv(index=False))
             code = generate_matplotlib_script(
                 self.csv_path, spec, embedded_csv=embedded_csv,
