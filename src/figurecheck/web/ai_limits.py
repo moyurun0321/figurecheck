@@ -76,17 +76,19 @@ def _shared(url, rules):
     import psycopg
 
     options = {}
+    trust = "system"
     if not url:
         # Use separate fields: credentials must never appear in URLs or exception messages.
         if os.getenv("FIGURECHECK_SUPABASE_URL", "").rstrip("/") != "https://hlmtvesvjaxnjeqartos.supabase.co":
             raise OSError("wrong-project")
+        trust = str(Path(__file__).resolve().parents[3] / "deploy/supabase-root-2021.crt")
         options = dict(host="aws-0-ap-northeast-1.pooler.supabase.com", port=6543, dbname="postgres",
                        user="figurecheck_usage.hlmtvesvjaxnjeqartos",
                        password=os.environ["FIGURECHECK_AI_LIMIT_PASSWORD"])
     buckets = [_bucket(action, subject) for action, subject, _, _ in rules]
     try:
         with psycopg.connect(url, connect_timeout=4, sslmode="verify-full", sslrootcert=os.getenv(
-            "FIGURECHECK_AI_LIMIT_CA", "system"
+            "FIGURECHECK_AI_LIMIT_CA", trust
         ), prepare_threshold=None, autocommit=True, **options) as db:
             return db.execute(
                 "SELECT figurecheck_private.claim_ai_allowance(%s::text[], %s::integer[], %s::integer[])",

@@ -221,3 +221,27 @@ def test_boot_probe_does_not_accept_failed_second_read_or_log_database_secrets(m
     assert len(attempts) == 2 and attempts[0] == attempts[1]
     assert "authentication" in caplog.text
     assert "synthetic" not in caplog.text
+
+def test_hosted_limiter_trusts_only_the_public_pooler_root(monkeypatch):
+    import hashlib
+    from pathlib import Path
+    import ssl
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", "https://hlmtvesvjaxnjeqartos.supabase.co")
+    monkeypatch.setenv("FIGURECHECK_AI_LIMIT_PASSWORD", "synthetic")
+    monkeypatch.delenv("FIGURECHECK_AI_LIMIT_CA", raising=False)
+
+    def connect(url, **options):
+        assert not url and options["sslmode"] == "verify-full"
+        assert options["prepare_threshold"] is None and options["port"] == 6543
+        root = Path(options["sslrootcert"])
+        pem = root.read_text(encoding="ascii")
+        assert "PRIVATE KEY" not in pem
+        assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest() == (
+            "807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa"
+        )
+        raise ConnectionError("synthetic failure")
+
+    monkeypatch.setitem(sys.modules, "psycopg", SimpleNamespace(connect=connect, Error=ConnectionError))
+    assert not ai_limits.check_shared_store()

@@ -128,7 +128,13 @@ See [OFFLINE.md](OFFLINE.md).
   web process. Store only the dedicated limiter password in the service's
   FIGURECHECK_AI_LIMIT_PASSWORD for the configured FigureCheck project, or
   configure FIGURECHECK_AI_LIMIT_DATABASE_URL for your own restricted login.
-  Require a verified TLS connection. For non-Render multi-host deployments set
+  TLS always verifies the database hostname. The configured Supabase pooler uses its
+  [public root CA](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt)
+  in `deploy/supabase-root-2021.crt`, valid to April 2031. Before expiry or
+  rotation, check the certificate in Supabase Database Settings, validate the pooler's
+  chain and update the file and its test. Other URLs use system roots, or specify
+  FIGURECHECK_AI_LIMIT_CA as the path to the provider's verified root certificate.
+  For non-Render multi-host deployments set
   FIGURECHECK_REQUIRE_SHARED_AI_LIMITS=1. Without shared storage Render denies
   paid requests. Local development uses a file-backed SQLite database.
   Check the startup log for "shared AI allowance check passed" after each deploy.
