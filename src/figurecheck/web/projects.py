@@ -170,6 +170,8 @@ def _saved_query(query: dict[str, list[str]]) -> dict[str, list[str]]:
 def serialize_web_project(
     session: dict[str, Any],
     query: dict[str, list[str]],
+    *,
+    copy_name: str = "",
 ) -> dict[str, Any]:
     from figurecheck.web.figures import snapshot
     df = session["df"]
@@ -184,12 +186,15 @@ def serialize_web_project(
         removed = pd.DataFrame(columns=df.columns)
     project_id = _valid_project_id(session.get("project_id"))
     session["project_id"] = project_id
+    name = session.get("project_name") or filename.rsplit(".", 1)[0] or "Untitled graph"
+    if copy_name and copy_name.isprintable():
+        name = copy_name[:120]
     payload = {
         "schema_version": PROJECT_SCHEMA_VERSION,
         "figurecheck_version": __version__,
         "project_id": project_id,
         "saved_at": datetime.now(UTC).isoformat(),
-        "name": filename.rsplit(".", 1)[0] or "Untitled graph",
+        "name": name,
         "filename": filename,
         "table_json": _stored_frame(df),
         "removed_outliers_json": _stored_frame(removed),

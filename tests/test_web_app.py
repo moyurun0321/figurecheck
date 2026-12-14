@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from io import BytesIO
+import re
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from figurecheck import __version__
 from figurecheck.core.data import blank_data_table
 from figurecheck.core.models import FigureSpec
 from figurecheck.web.app import (
@@ -234,10 +236,13 @@ def test_google_tag_is_added_once_immediately_after_head_on_every_html_page():
         assert "<head>\n<!-- Google tag (gtag.js) -->" in html
         assert html.count("G-G0658477EP") == 2
         assert html.count("https://www.googletagmanager.com/gtag/js") == 1
-        assert '<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v=2.2.0">' in html
-        assert '<link rel="shortcut icon" type="image/png" href="/favicon.ico?v=2.2.0">' in html
-        assert '<link rel="apple-touch-icon" href="/favicon.png?v=2.2.0">' in html
-        assert '<img class="brand-mark" src="/favicon.png?v=2.2.0" alt="" aria-hidden="true">FigureCheck' in html
+        assert f'<link rel="icon" type="image/png" sizes="608x608" href="/favicon.png?v={__version__}">' in html
+        assert f'<link rel="shortcut icon" type="image/png" href="/favicon.ico?v={__version__}">' in html
+        assert f'<link rel="apple-touch-icon" href="/favicon.png?v={__version__}">' in html
+        assert re.search(
+            rf'<a class="brand-title" href="/"[^>]*>\s*<img class="brand-mark" src="/favicon.png\?v={re.escape(__version__)}"'
+            r' alt="" aria-hidden="true">(?:<span>)?FigureCheck(?:</span>)?</a>', html
+        )
 
 
 def test_save_manager_supports_browser_autosave_and_optional_supabase(monkeypatch):
@@ -343,6 +348,16 @@ def test_named_tutorial_pages_explain_the_main_workflows():
         "pro-export-statistics",
         "pro-residual-trend",
         "pro-fit-label",
+        "select-chart-range",
+        "average-trials",
+        "edit-chart-labels",
+        "first-trend-line",
+        "inspect-measurements",
+        "save-and-reopen",
+        "series-error-bars",
+        "split-screen",
+        "compare-curve-predictions",
+        "find-and-sort",
     )
     getting_started = render_tutorial_page("getting-started").decode("utf-8")
     data_tutorial = render_tutorial_page("data-and-series").decode("utf-8")
@@ -371,7 +386,7 @@ def test_named_tutorial_pages_explain_the_main_workflows():
     growth_tutorial = render_tutorial_page("exponential-vs-power-law-fit").decode("utf-8")
 
     assert "Create your first scientific figure" in getting_started
-    assert "Start with blank table" in data_tutorial
+    assert "Blank table" in data_tutorial
     assert "drag the small blue handle" in spreadsheet_tutorial
     assert "Saved automatically" in spreadsheet_tutorial
     assert "=AVERAGE(A1:A10)" in formula_tutorial
@@ -871,8 +886,8 @@ def test_web_outlier_removal_and_download_controls_do_not_auto_refresh_or_block(
     assert "Restore all" not in app_html
     assert 'formaction="/remove" formmethod="post" formnovalidate' in app_html
     assert app_html.count("data-download-name=") == 3
-    assert "figurecheck-v2.2.0-figure.png" in app_html
-    assert "figurecheck-v2.2.0-plot.py" in app_html
+    assert f"figurecheck-v{__version__}-figure.png" in app_html
+    assert f"figurecheck-v{__version__}-plot.py" in app_html
     assert "text/html" in app_html
     assert "Could not export" in app_html
     assert "Preparing figure export" not in app_html
@@ -1220,7 +1235,7 @@ def test_python_export_is_available_in_simple_mode():
 
     python_link = html[html.index('href="/code?') : html.index("Export Python code")]
     assert "pro-only" not in python_link
-    assert 'download="figurecheck-v2.2.0-plot.py"' in python_link
+    assert f'download="figurecheck-v{__version__}-plot.py"' in python_link
 
 
 def test_comparisons_only_use_chosen_series_and_export_adjustments():

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from html import escape
 
-from figurecheck import __version__
 from figurecheck.web.labs import LABS
-from figurecheck.web.ui import build_label, page
+from figurecheck.web.ui import build_label, page, site_header
 
 
 TOOLS = {
@@ -41,17 +40,7 @@ def tool_slugs() -> tuple[str, ...]:
 
 
 def _header() -> str:
-    return f"""
-    <header class="public-header">
-      <a class="public-brand" href="/"><img src="/favicon.png?v={escape(__version__, quote=True)}" alt="">FigureCheck</a>
-      <nav class="public-actions" aria-label="Main navigation">
-        <a class="button compact" href="/tutorial" data-help-chat>Help chat</a>
-        <a class="button compact" href="/tools">Free tools</a>
-        <a class="button compact" href="/science">Science guides</a>
-        <a class="button compact" href="/tutorial">Tutorials</a>
-        <a class="button primary compact" href="/app" data-analytics-event="open_app">Open app</a>
-      </nav>
-    </header>"""
+    return site_header("tools")
 
 
 def _footer() -> str:
@@ -91,12 +80,20 @@ def render_tools_index() -> bytes:
         for slug, (title, description) in TOOLS.items()
     )
     body = f"""
-    <main class="public-shell">{_header()}
-      <section class="public-hero"><span class="eyebrow">No account required</span>
-        <h1>Free scientific graphing and analysis tools</h1>
-        <p>Start with one focused task, then continue in FigureCheck with the same practical plotting, fitting, uncertainty, and export workflow.</p>
-      </section>
-      <section class="tool-grid">{cards}</section>{_footer()}
+    <main class="public-shell subject-library">{_header()}
+      <div class="library-intro">
+        <div><h1>Free tools</h1>
+        <p>Find a calculator, fit a curve or make a graph. No account required.</p></div>
+        <div class="library-finder" role="search">
+          <label for="tool-search" data-phone-icon="search" aria-label="Find a tool"></label>
+          <input id="tool-search" type="search" placeholder="Search tools and calculators" autocomplete="off" aria-label="Find a tool">
+        </div>
+      </div>
+      <div class="subject-content">
+        <p class="search-status" id="tool-search-status" aria-live="polite"></p>
+        <section class="tool-grid">{cards}</section>
+      </div>
+      {_footer()}
     </main>"""
     return page(
         "Free Scientific Graphing Tools | FigureCheck",

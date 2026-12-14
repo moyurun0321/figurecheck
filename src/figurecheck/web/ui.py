@@ -7,6 +7,7 @@ from pathlib import Path
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.web import help_chat
+from figurecheck.web.lessons import MEDIA_REVISION
 from figurecheck.web.appearance import GLASS_CSS, PHONE_CSS, SHEET_CSS
 from figurecheck.web.persistence_ui import (
     PERSISTENCE_CSS,
@@ -95,7 +96,6 @@ PUBLIC_CSS += """
 
 PUBLIC_JS = r"""
 document.addEventListener("click",function(event){var target=event.target.closest("[data-analytics-event]");if(!target||typeof window.gtag!=="function")return;window.gtag("event",target.dataset.analyticsEvent,{event_category:"engagement",event_label:target.dataset.analyticsLabel||location.pathname});});
-var scienceSearch=document.getElementById("science-search");if(scienceSearch){scienceSearch.addEventListener("input",function(){var query=scienceSearch.value.trim().toLowerCase(),visible=0;document.querySelectorAll("[data-guide-card]").forEach(function(card){var match=!query||(card.dataset.search||"").includes(query);card.hidden=!match;if(match)visible+=1;});document.querySelectorAll(".science-category").forEach(function(section){section.hidden=!section.querySelector("[data-guide-card]:not([hidden])");});var status=document.getElementById("science-search-status");if(status)status.textContent=query?(visible+" guide"+(visible===1?"":"s")+" found"):"";});}
 """
 
 
@@ -592,37 +592,35 @@ html[data-theme="dark"] .tutorial-guide-button { color: #c9bcff; }
     html[data-theme="system"] .tutorial-guide-button { color: #c9bcff; }
 }
 .tutorial-tour[hidden] { display: none; }
-.tutorial-tour-backdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(9, 14, 22, 0.58); }
+.tutorial-tour-backdrop { position:fixed; inset:0; z-index:1000; background:rgba(9,14,22,.52); }
 .tutorial-tour-popover {
-    position: fixed;
-    z-index: 1003;
-    width: min(390px, calc(100vw - 24px));
-    padding: 18px;
-    border: 1px solid #8b78d8;
-    border-radius: 8px;
-    background: var(--panel);
-    box-shadow: 0 18px 52px rgba(6, 10, 18, 0.34);
+    position:fixed; z-index:1003; width:min(390px,calc(100vw - 24px));
+    max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain;
+    padding:18px; border:1px solid var(--line-strong); border-radius:8px;
+    background:var(--panel); box-shadow:0 14px 44px rgba(6,10,18,.22);
+    font:15px/1.4 var(--fc-font); color:var(--text);
 }
 .tutorial-tour-popover h2 { margin: 8px 0; color: var(--text); font-size: 18px; }
 .tutorial-tour-popover p { margin: 0 0 16px; color: var(--muted); line-height: 1.55; }
 .tutorial-tour-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.tutorial-tour-progress { color: #6650bd; font-size: 12px; font-weight: 800; text-transform: uppercase; }
-html[data-theme="dark"] .tutorial-tour-progress { color: #c9bcff; }
-@media (prefers-color-scheme: dark) {
-    html[data-theme="system"] .tutorial-tour-progress { color: #c9bcff; }
-}
+.tutorial-tour-progress { color:var(--accent); font-size:13px; font-weight:650; }
 .tutorial-tour-skip { padding: 3px 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; text-decoration: underline; }
 .tutorial-tour-skip:hover { color: var(--text); }
-.tutorial-tour-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.tutorial-tour-actions .button { width: auto; min-width: 82px; margin: 0; }
-.tutorial-tour-target {
-    position: relative !important;
-    z-index: 1002 !important;
-    outline: 3px solid #8e75ef !important;
-    outline-offset: 4px;
-    border-radius: 5px;
-    box-shadow: 0 0 0 8px rgba(142, 117, 239, 0.22) !important;
+.tutorial-tour-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; }
+.tutorial-tour-actions .button { width:auto; min-height:38px; min-width:74px; margin:0; }
+.tutorial-tour-actions .plain-action { color:var(--accent); margin-right:auto; padding-inline:4px; }
+.tutorial-tour-target { outline:3px solid var(--accent)!important; outline-offset:2px; }
+#tutorial-point {
+    position:fixed; z-index:1002; width:34px; height:34px; min-height:0;
+    padding:0; border:0; background:transparent; cursor:pointer;
+    transform:translate(-50%,-50%); border-radius:50%;
 }
+#tutorial-point:not([hidden]) + .tutorial-tour-spot { border-radius:50%; }
+.tutorial-tour-spot {
+    position:fixed; z-index:1001; pointer-events:none; border:3px solid var(--accent);
+    border-radius:8px; box-shadow:0 0 0 200vmax rgba(9,14,22,.55);
+}
+.tutorial-tour-spot:not([hidden]) + .tutorial-tour-backdrop { background:transparent; }
 
 .upload-page { min-height: 100vh; overflow: auto; padding: 28px; background: var(--bg); }
 .startup { width: min(760px, 100%); margin: 5vh auto 0; }
@@ -873,7 +871,7 @@ html[data-theme="dark"] .tutorial-tour-progress { color: #c9bcff; }
     .workspace-page { padding: 10px; }
     .workspace-pane-header { margin: -10px -10px 10px; }
     .workspace-pane-choices { grid-template-columns: 1fr; }
-    .tutorial-tour-popover { inset: auto 12px 12px 12px !important; width: auto; transform: none !important; }
+    .tutorial-tour-popover { padding:14px; }
 }
 """
 
@@ -895,6 +893,7 @@ APP_JS = r"""
     let contextFigurePane = "figure";
     const phoneLayout = window.matchMedia("(max-width: 860px), (max-width: 980px) and (max-height: 540px) and (pointer: coarse)");
     const phoneNav = form?.querySelector(".phone-nav");
+    const compactLayout = window.matchMedia("(max-width:1090px)");
 
     function showTools(open) {
         if (!phoneNav) return;
@@ -941,6 +940,7 @@ APP_JS = r"""
         }
         phoneLayout.addEventListener("change", () => { showTools(false); resize(); refreshPreviews(); });
         window.matchMedia("(orientation: portrait)").addEventListener("change", refreshPreviews);
+        compactLayout.addEventListener("change", refreshPreviews);
         viewport?.addEventListener("resize", resize);
         viewport?.addEventListener("scroll", resize);
         form.addEventListener("focusin", resize);
@@ -1103,6 +1103,13 @@ APP_JS = r"""
             }
         }
         const active = document.getElementById("active-workspace");
+        if (form) {
+            const sheetOnly = unique.length === 1 && focusedWorkspacePane === "data";
+            if (sheetOnly !== form.hasAttribute("data-sheet-only")) {
+                form.toggleAttribute("data-sheet-only", sheetOnly);
+                form.removeAttribute("data-editor-open");
+            }
+        }
         if (active) active.value = focusedWorkspacePane === "chat" ? unique[0] : focusedWorkspacePane;
         showTools(form?.hasAttribute("data-tools"));
         try { sessionStorage.setItem("figurecheck-workspace-tab", focusedWorkspacePane); } catch (_) {}
@@ -1161,6 +1168,11 @@ APP_JS = r"""
     }
 
     function revealSetting(target) {
+        if (target?.closest(".controls")) {
+            form.removeAttribute("data-editor-closed");
+            form.setAttribute("data-editor-open", "");
+            showTools(true);
+        }
         for (let el = target; el; el = el.parentElement) {
             if (el.matches("details")) el.open = true;
         }
@@ -1184,6 +1196,11 @@ APP_JS = r"""
         });
         const active = document.getElementById("active-tab");
         if (active) active.value = name;
+        const video = form?.querySelector("[data-editor-video]");
+        if (video) video.dataset.lesson = ({
+            data: "select-chart-range", graph: "edit-chart-labels", fit: "first-trend-line",
+            stats: "inspect-measurements", export: "exporting",
+        })[name] || "getting-started";
         try { sessionStorage.setItem("figurecheck-control-tab", name); } catch (_) {}
     }
 
@@ -1305,6 +1322,10 @@ APP_JS = r"""
         }
         rangeButton?.addEventListener("click", () => pickRangeEnd(!pickEnd));
         const raw = cell => cell.dataset.cellFormula || cell.value;
+        function alignValue(cell) {
+            const value = cell.value.trim();
+            cell.classList.toggle("numeric", value !== "" && Number.isFinite(Number(value)));
+        }
         const rowOf = row => grid[row]?.[0]?.closest("tr");
         const rowId = row => rowOf(row)?.dataset.rowId;
         const columnHeader = position => headers[position];
@@ -1317,6 +1338,7 @@ APP_JS = r"""
             (grid[row] ||= [])[column] = cell;
             lastValue.set(cell, raw(cell));
             sentValues.set(cell, raw(cell));
+            alignValue(cell);
         });
         headers.forEach((header, i) => lastValue.set(fieldAt(i), columnName(i)));
         if (!savedRows) savedRows = grid.length;
@@ -1404,6 +1426,7 @@ APP_JS = r"""
             td.className = "sheet-cell";
             const cell = td.querySelector("input");
             cell.value = cell.defaultValue = "";
+            cell.classList.remove("numeric");
             delete cell.dataset.cellFormula;
             delete cell.dataset.result;
             for (const key of ["aria-controls","aria-autocomplete","aria-activedescendant","aria-describedby"]) cell.removeAttribute(key);
@@ -1449,6 +1472,7 @@ APP_JS = r"""
                 button.setAttribute("aria-label", "Select column " + letter);
                 const field = header.querySelector("input");
                 field.value = field.defaultValue = "";
+                field.removeAttribute("title");
                 field.removeAttribute("placeholder");
                 field.setAttribute("aria-label", "Column " + (column + 1) + " name");
                 headers[0].parentNode.append(header);
@@ -1476,6 +1500,7 @@ APP_JS = r"""
             return true;
         }
 
+        let sizeHeadings = () => {};
         if (table) {
             const widthKey = "fc-column-widths:" + workspaceSessionId;
             const widths = {};
@@ -1511,7 +1536,31 @@ APP_JS = r"""
                     else if (phoneLayout.matches) edge.setAttribute("aria-valuenow", "108");
                 });
             } catch {}
+            // Fit the headings only, without scanning the table or overriding a dragged edge.
+            const heading = document.createElement("canvas").getContext("2d");
+            sizeHeadings = () => {
+                if (!heading || !headers.length) return;
+                const mobile = phoneLayout.matches;
+                const normal = mobile ? 108 : 138;
+                const style = getComputedStyle(fieldAt(0));
+                heading.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+                headers.forEach((header,i) => {
+                    if (Number.isFinite(widths[i]) || header === resizing?.edge.parentElement) return;
+                    const field = fieldAt(i);
+                    field.title = columnName(i);
+                    const needed = Math.ceil(heading.measureText(field.value.slice(0,100)).width)+24;
+                    const edge = header.querySelector(".column-edge");
+                    if (needed > normal) resizeColumn(edge, Math.min(mobile ? 206 : 280, needed), false);
+                    else if (header.style.width) {
+                        header.style.removeProperty("width");
+                        edge.setAttribute("aria-valuenow", normal);
+                    }
+                });
+            };
             let resizing = null;
+            if (document.fonts?.ready) document.fonts.ready.then(sizeHeadings);
+            else sizeHeadings();
+            phoneLayout.addEventListener("change", sizeHeadings);
             table.addEventListener("pointerdown", event => {
                 const edge = event.target.closest(".column-edge");
                 if (!edge || event.button !== 0) return;
@@ -1555,7 +1604,8 @@ APP_JS = r"""
         }
 
         if (table) {
-            grow(Math.max(Math.min(24, rowLimit), grid.length), Math.max(8, headers.length), true);
+            const spareColumns = Math.min(20, Math.max(8, Math.ceil(innerWidth / 133)));
+            grow(Math.max(Math.min(32, rowLimit), grid.length), Math.max(spareColumns, headers.length), true);
         }
         function updatePages() {
             if (!pages) return;
@@ -1591,6 +1641,7 @@ APP_JS = r"""
                     cell.dataset.sheetRow = label-1;
                     cell.setAttribute("aria-label", "Row " + label + ", " + (columnName(c) || spreadsheetColumnName(c)));
                     cell.value = cell.defaultValue = value;
+                    alignValue(cell);
                     if (expression) cell.dataset.cellFormula = expression;
                     else delete cell.dataset.cellFormula;
                     delete cell.dataset.result;
@@ -1600,7 +1651,7 @@ APP_JS = r"""
             });
             tabStart = null;
             nextRowId = BigInt(result.nextRow);
-            if (count < 24 && firstRow + count === savedRows) grow(24,headers.length,true);
+            if (count < 32 && firstRow + count === savedRows) grow(32,headers.length,true);
             if (copiedRange?.cut) cancelCopy();
             editor.querySelectorAll(".sheet-copy").forEach(item=>item.classList.remove("sheet-copy"));
             historyTarget = editing = null;
@@ -1687,6 +1738,8 @@ APP_JS = r"""
 
         if (table && sheetVersion) window.figurecheckSheet = {
             selection:sheetSelection,
+            showRow(row) { return jump(row, 0, row, 0); },
+            selectCell(cell) { selectCell(cell, false); },
             cancel() { if (activeCell && !phoneLayout.matches) activeCell.focus({preventScroll:true}); },
             clear:clearSelection,
             async find(text,position,previous) {
@@ -1935,9 +1988,13 @@ APP_JS = r"""
             let names = selectedColumnNames();
             if (role === "chart") {
                 if (!names.length) {
+                    // Never silently turn an assigned uncertainty or grouping column into a Y series.
+                    const reserved = new Set(Array.from(form.querySelectorAll(
+                        "select[name$='err_col'],select[name$='err_upper'],select[data-error-series],select[name='group_col']"
+                    ), field => field.value).filter(Boolean));
                     const positions = headers.map((header, index) => index).filter(col =>
                         (!fromCells || (col >= range.left && col <= range.right)) &&
-                        numericNames.has(columnName(col)) &&
+                        numericNames.has(columnName(col)) && !reserved.has(columnName(col)) &&
                         grid.some((line, row) => (!fromCells || (row >= range.top && row <= range.bottom)) && line[col].value.trim()));
                     names = positions.map(columnName);
                 }
@@ -2026,6 +2083,8 @@ APP_JS = r"""
                 if (visibilityFlag) visibilityFlag.disabled = true;
             }
             showTools(false);
+            form.removeAttribute("data-editor-closed");
+            if (role === "chart") activateControlTab("data");
             const pane = openWorkspacePanes.find(name => workspacePaneKind(name) === "figure" && !readFrozenFigure(name));
             if (pane) renderWorkspacePanes(openWorkspacePanes, pane, true);
             else if (openWorkspacePanes.length <= 1) activateWorkspaceTab("figure");
@@ -2121,6 +2180,8 @@ APP_JS = r"""
             const range = selectedRange();
             if (!range) return;
             const cells = cellsInRange(range);
+            headers.forEach((header, col) => header.classList.toggle("axis-active",
+                selectedColumns.length ? selectedColumns.includes(col) : col >= range.left && col <= range.right));
             let count = 0, numeric = 0, sum = 0;
             cells.forEach(cell => {
                 cell.closest(".sheet-cell")?.classList.add("sheet-cell-in-range");
@@ -2134,6 +2195,14 @@ APP_JS = r"""
             });
             selectionFocus?.closest(".sheet-cell")?.classList.add("sheet-cell-selected");
             if (!selectedColumns.length) cellAt(range.bottom, range.right)?.closest(".sheet-cell")?.classList.add("sheet-fill-source");
+            const status = editor.querySelector("[data-selection-status]");
+            if (status) {
+                const size = range.bottom - range.top + 1;
+                const width = selectedColumns.length || range.right - range.left + 1;
+                status.textContent = cells.length < 2 ? "" : selectedColumns.length
+                    ? width + (width === 1 ? " column selected" : " columns selected")
+                    : size + (size === 1 ? " row" : " rows") + " × " + width + (width === 1 ? " column" : " columns");
+            }
             if (summary) {
                 const format = n => n.toLocaleString(undefined, { maximumSignificantDigits: 8 });
                 summary.textContent = cells.length < 2 ? "" : "Count " + count +
@@ -2216,6 +2285,7 @@ APP_JS = r"""
             delete cell.dataset.result;
             cell.value = value;
             if (!cell.matches("[data-sheet-cell]")) return;
+            alignValue(cell);
             const entered = value.trim();
             if (entered.startsWith("=")) cell.dataset.cellFormula = entered;
             else delete cell.dataset.cellFormula;
@@ -2596,11 +2666,15 @@ APP_JS = r"""
                 headers[col].classList.remove("sheet-new-column");
                 headers[col].querySelector("button").setAttribute("aria-label", "Select column " + spreadsheetColumnName(col) + ": " + name);
             });
+            sizeHeadings();
             for (const [row, col, value] of result.results || []) {
                 const cell = cellAt(row-firstRow, col);
                 if (!cell?.dataset.cellFormula) continue;
                 cell.dataset.result = value;
-                if (cell !== editing) cell.value = value;
+                if (cell !== editing) {
+                    cell.value = value;
+                    alignValue(cell);
+                }
             }
             const x = selectControl("x_col").value, y = selectControl("y_col").value;
             numericNames = new Set(result.numeric);
@@ -2918,6 +2992,7 @@ APP_JS = r"""
                 }
                 if (field.matches("[data-sheet-cell]") && field.dataset.cellFormula && field.dataset.result != null) {
                     field.value = field.dataset.result;
+                    alignValue(field);
                 }
             }
         });
@@ -3323,6 +3398,7 @@ APP_JS = r"""
     }
 
     function openSettings() {
+        showTools(true);
         document.querySelector(".controls")?.scrollTo(0, 0);
         document.querySelector(".control-tabs")?.setAttribute("hidden", "hidden");
         document.querySelectorAll(".control-page").forEach(function (page) { page.classList.remove("active"); });
@@ -3332,6 +3408,7 @@ APP_JS = r"""
     }
 
     function closeSettings() {
+        if (!document.querySelector(".settings-page.active")) return;
         document.querySelector(".controls")?.scrollTo(0, 0);
         document.querySelector(".control-tabs")?.removeAttribute("hidden");
         document.querySelector(".settings-page")?.classList.remove("active");
@@ -3351,6 +3428,7 @@ APP_JS = r"""
         const next = document.getElementById("tutorial-tour-next");
         const skip = document.getElementById("tutorial-tour-skip");
         const trigger = document.getElementById("tutorial-guide-button");
+        const spot = layer?.querySelector(".tutorial-tour-spot");
         if (!dataElement || !layer || !popover || !progress || !title || !text || !back || !next || !skip) return;
 
         let payload;
@@ -3362,46 +3440,75 @@ APP_JS = r"""
         let currentStep = 0;
         let currentTarget = null;
         let previousFocus = null;
+        let marker = null;
+        let pending = null;
+        const point = layer.querySelector("#tutorial-point");
+        const preview = document.getElementById("plot-preview");
 
         function clearTarget() {
+            pending?.abort();
+            pending = marker = null;
+            point.hidden = true;
             currentTarget?.classList.remove("tutorial-tour-target");
             currentTarget = null;
+            spot.hidden = true;
+        }
+
+        // Use the same axes and preview dimensions as a real point inspection.
+        async function findPoint() {
+            if (currentTarget !== point) return;
+            pending?.abort();
+            const request = pending = new AbortController();
+            const values = new URL(previewUrl(preview.dataset.liveSrc), location.origin).searchParams;
+            values.set("locate_row", "7");
+            try {
+                const response = await fetch("/inspect", {method:"POST", body:values, signal:request.signal});
+                const result = await response.json();
+                if (pending === request && result.kind === "location") {
+                    marker = result;
+                    positionPopover();
+                }
+            } catch (_) {
+                // The guide still gives the row number if the preview can't be located.
+            }
         }
 
         function positionPopover() {
             if (layer.hidden) return;
+            if (currentTarget === point && marker && preview.naturalWidth) {
+                const bounds = preview.getBoundingClientRect();
+                const scale = Math.min(bounds.width/preview.naturalWidth, bounds.height/preview.naturalHeight);
+                point.hidden = false;
+                point.style.left = (bounds.left + bounds.width/2 + (marker.u-.5)*scale*preview.naturalWidth) + "px";
+                point.style.top = (bounds.top + bounds.height/2 + (marker.v-.5)*scale*preview.naturalHeight) + "px";
+            }
+            const rect = currentTarget?.getBoundingClientRect();
+            const gap = 14, edge = 12, width = window.innerWidth, height = window.innerHeight;
             popover.style.inset = "auto";
             popover.style.transform = "none";
-            if (window.innerWidth <= 560) return;
-            const margin = 12;
-            if (!currentTarget) {
+            if (!rect?.width || rect.bottom < 0 || rect.top > height) {
+                spot.hidden = true;
                 popover.style.left = "50%";
                 popover.style.top = "50%";
                 popover.style.transform = "translate(-50%, -50%)";
                 return;
             }
-            const targetRect = currentTarget.getBoundingClientRect();
-            const popoverRect = popover.getBoundingClientRect();
-            let left = Math.min(
-                Math.max(targetRect.left, margin),
-                window.innerWidth - popoverRect.width - margin,
-            );
-            let top = targetRect.bottom + 14;
-            if (top + popoverRect.height > window.innerHeight - margin) {
-                top = targetRect.top - popoverRect.height - 14;
-            }
-            if (top < margin) {
-                left = targetRect.right + 14;
-                top = Math.min(
-                    Math.max(targetRect.top, margin),
-                    window.innerHeight - popoverRect.height - margin,
-                );
-                if (left + popoverRect.width > window.innerWidth - margin) {
-                    left = Math.max(margin, targetRect.left - popoverRect.width - 14);
-                }
-            }
-            popover.style.left = Math.round(left) + "px";
-            popover.style.top = Math.round(top) + "px";
+            const bound = (value, limit) => Math.max(edge, Math.min(limit - edge, value));
+            const {width:w, height:h} = popover.getBoundingClientRect();
+            spot.hidden = false;
+            Object.assign(spot.style, {
+                top:Math.max(1,rect.top-4)+"px", left:Math.max(1,rect.left-4)+"px",
+                width:Math.min(width-2,rect.width+8)+"px", height:Math.min(height-2,rect.height+8)+"px"
+            });
+            let x = bound(rect.left, width - w), y = bound(rect.top, height - h);
+            if (width < 570) x = (width - w) / 2;
+            if (rect.bottom + gap + h <= height-edge) y = rect.bottom + gap;
+            else if (rect.top - gap - h >= edge) y = rect.top - gap - h;
+            else if (rect.right + gap + w <= width-edge) x = rect.right + gap;
+            else if (rect.left - gap - w >= edge) x = rect.left - gap - w;
+            else y = (rect.top > height - rect.bottom) ? edge : height - edge - h;
+            popover.style.left = Math.round(x) + "px";
+            popover.style.top = Math.round(y) + "px";
         }
 
         function activateStatsPage(name) {
@@ -3425,52 +3532,81 @@ APP_JS = r"""
             text.textContent = String(step.text || "");
             progress.textContent = "Step " + (currentStep + 1) + " of " + steps.length;
             back.disabled = currentStep === 0;
-            next.textContent = currentStep === steps.length - 1 ? "Finish" : "Next";
+            next.textContent = currentStep === steps.length - 1 ? "Try it" : "Next";
             if (step.selector) {
                 currentTarget = document.querySelector(step.selector);
+                if (currentTarget?.matches("[data-compare-panel]")) currentTarget = currentTarget.querySelector("[data-compare-start]");
+                if (currentTarget?.matches(".stats-subpage")) currentTarget = form.querySelector('[data-stats-tab="' + currentTarget.dataset.statsPage + '"]');
+                if (currentTarget?.matches(".control-page[data-page=export]")) currentTarget = form.querySelector("#download-format");
+                if (currentTarget?.matches("#gradient-uncertainty-card")) currentTarget = currentTarget.querySelector("[name=show_gradient_bounds]");
+                if (phoneLayout.matches && currentTarget?.matches("#workspace-add-pane")) {
+                    text.textContent = "On a phone, use Data table to edit B3 and Figure to check the dot. Split view is available on wider screens.";
+                }
+                if (phoneLayout.matches && currentTarget?.matches(".workspace-tab,#workspace-add-pane")) {
+                    currentTarget = form.querySelector('[data-phone-view="' + (currentTarget.dataset.workspaceTab || "data") + '"]');
+                }
                 if (currentTarget) {
+                    currentTarget = currentTarget.closest(".field-row, .check-row") || currentTarget;
                     revealSetting(currentTarget);
                     showTools(Boolean(currentTarget.closest(".controls")));
+                    if (currentTarget.closest(".table-workspace")) form.removeAttribute("data-editor-open");
+                    if (currentTarget.matches("[data-sheet-cell]")) window.figurecheckSheet?.selectCell(currentTarget);
                     currentTarget.scrollIntoView({ block: "center", inline: "nearest" });
                     currentTarget.classList.add("tutorial-tour-target");
+                    if (currentTarget === point) findPoint();
                 }
             }
             window.requestAnimationFrame(function () {
                 positionPopover();
-                next.focus();
+                next.focus({preventScroll:true});
             });
         }
 
         function openTour() {
             if (document.querySelector(".settings-page.active")) closeSettings();
             previousFocus = document.activeElement;
+            form.inert = true;
             showStep(0);
         }
 
-        function closeTour(remember) {
+        function closeTour(remember, practice = false) {
+            const target = practice && currentTarget?.matches("[data-sheet-cell]") ? currentTarget : previousFocus;
             clearTarget();
             layer.hidden = true;
+            form.inert = false;
             if (remember) {
                 try { sessionStorage.setItem(storageKey, "1"); } catch (_) {}
             }
-            if (previousFocus instanceof HTMLElement) previousFocus.focus();
+            if (target instanceof HTMLElement) target.focus({preventScroll:true});
         }
 
         back.addEventListener("click", function () { showStep(currentStep - 1); });
         next.addEventListener("click", function () {
-            if (currentStep >= steps.length - 1) closeTour(true);
+            if (currentStep >= steps.length - 1) closeTour(true, true);
             else showStep(currentStep + 1);
         });
         skip.addEventListener("click", function () { closeTour(true); });
+        layer.querySelector("[data-lesson]").addEventListener("click", () => closeTour(true));
         trigger?.addEventListener("click", openTour);
+        point.addEventListener("click", () => {
+            const rect = point.getBoundingClientRect();
+            closeTour(true);
+            window.figurecheckStudio.inspectAt?.(preview, rect.left + rect.width/2, rect.top + rect.height/2);
+        });
+        preview.addEventListener("load", findPoint);
         window.addEventListener("resize", positionPopover);
         document.addEventListener("scroll", positionPopover, true);
         document.addEventListener("keydown", function (event) {
             if (layer.hidden) return;
+            if (event.key === "Tab") {
+                const first = point.hidden ? skip : point;
+                if (!event.shiftKey && document.activeElement === next) {event.preventDefault();first.focus();}
+                if (event.shiftKey && document.activeElement === first) {event.preventDefault();next.focus();}
+            }
             if (event.key === "Escape") closeTour(true);
             if (event.key === "ArrowLeft" && currentStep > 0) showStep(currentStep - 1);
             if (event.key === "ArrowRight") {
-                if (currentStep >= steps.length - 1) closeTour(true);
+                if (currentStep >= steps.length - 1) closeTour(true, true);
                 else showStep(currentStep + 1);
             }
         });
@@ -3590,10 +3726,15 @@ APP_JS = r"""
         return pane?.querySelector(".plot-preview") || null;
     }
 
+    function previewLayout() {
+        if (phoneLayout.matches) return window.innerHeight >= window.innerWidth ? "portrait" : "landscape";
+        return compactLayout.matches ? "compact" : "";
+    }
     function previewUrl(source) {
-        if (!phoneLayout.matches) return source;
+        const size = previewLayout();
+        if (!size) return source;
         const url = new URL(source, window.location.origin);
-        url.searchParams.set("preview", window.innerHeight >= window.innerWidth ? "portrait" : "landscape");
+        url.searchParams.set("preview", size);
         return url.href;
     }
 
@@ -3727,11 +3868,26 @@ APP_JS = r"""
         const search = document.querySelector("#control-search input");
         const hits = document.getElementById("control-hits");
         if (!search || !hits) return;
+        const finder = search.closest("#control-search");
+        const clearSearch = () => { clear(); finder.classList.remove("searching"); };
+        search.addEventListener("focus", () => finder.classList.add("searching"));
+        finder.addEventListener("focusout", event => {
+            if (!finder.contains(event.relatedTarget)) clearSearch();
+        });
         const entries = [
             ["data", "[data-figures]", "Project figures", "multiple plots graphs duplicate rename archive compare new second graph"],
             ["fit", "#fit-series", "Fit one series", "switch select groups different lines separate"],
             ["data", "#add-series", "Add another Y column", "more y columns measurements plot add series"],
-            ["data", ".formula-list", "Spreadsheet functions", "excel formulas autocomplete average sum insert fx"],
+            ["sheet", "chart", "Make chart", "plot graph selection range insert chart"],
+            ["sheet", "function", "Spreadsheet functions", "excel formulas autocomplete average sum insert fx"],
+            ["sheet", "find", "Find in table", "search values match"],
+            ["sheet", "sheet", "Sort or edit rows and columns", "ascending descending delete"],
+            ["sheet", "row", "Add row", "new insert"],
+            ["sheet", "column", "Add column", "new insert"],
+            ["document", "rename", "Rename project", "name file title"],
+            ["document", "saved", "Saved projects", "local cloud files save work"],
+            ["document", "watch", "Watch a lesson", "tutorial help video"],
+            ["document", "preferences", "Settings", "preferences language theme simple pro"],
             ["data", "[data-work-study=calculate]", "Process data", "trials means sd sem derivative velocity integral interpolation baseline normalize periodogram lomb-scargle phase bootstrap"],
             ["data", "[data-work-study=history]", "Analysis history", "previous calculations linked measurements"],
             ["data", "[name=group_col]", "Group by column", "split series colors categories", "pro"],
@@ -3760,7 +3916,8 @@ APP_JS = r"""
             ["export", "#figure-review", "Check before exporting", "figure reviewer quality"],
             ["export", "#download-format", "Export figure", "download python pdf png jpeg svg"],
         ];
-        const tabName = tab => form.querySelector(".tab-button[data-tab=" + tab + "]")?.textContent.trim() || tab;
+        const tabName = tab => ({sheet:"Data table",document:"File"})[tab] ||
+            form.querySelector(".tab-button[data-tab=" + tab + "]")?.textContent.trim() || tab;
         function clear() { search.value = ""; hits.replaceChildren(); }
         search.addEventListener("input", () => {
             hits.replaceChildren();
@@ -3768,6 +3925,8 @@ APP_JS = r"""
             if (!query) return;
             const words = query.toLowerCase().split(/\s+/);
             for (const [tab, selector, label, aliases, pro] of entries) {
+                const command = tab === "sheet" || tab === "document";
+                if (!command && form.dataset.hasData === "0") continue;
                 const text = [tab, tabName(tab), label, aliases].join(" ").toLowerCase();
                 if (!words.every(word => text.includes(word))) continue;
                 const button = document.createElement("button");
@@ -3775,15 +3934,14 @@ APP_JS = r"""
                 const locked = pro && body.classList.contains("simple-mode");
                 button.textContent = tabName(tab) + " / " + label + (locked ? " (Pro settings)" : "");
                 button.addEventListener("click", () => {
-                    clear();
+                    clearSearch();
                     if (locked) { openSettings(); return; }
-                    activateControlTab(tab);
-                    if (selector === ".formula-list") {
-                        if (phoneLayout.matches) showTools(false);
-                        activateWorkspaceTab("data");
-                        form.querySelector(selector)?.click();
+                    if (form.querySelector(".settings-page.active")) closeSettings();
+                    if (command) {
+                        form.querySelector('[data-command="' + selector + '"]')?.click();
                         return;
                     }
+                    activateControlTab(tab);
                     if (selector === "[data-figures]") {
                         document.querySelector(selector)?.click();
                         return;
@@ -3801,7 +3959,15 @@ APP_JS = r"""
                     (row.querySelector("button, input:not(.fc-native-control)") || target).focus({preventScroll:true});
                 });
                 hits.append(button);
-                if (hits.childElementCount === 5) break;
+                if (hits.childElementCount === 6) break;
+            }
+            if (form.dataset.hasData === "0" && !hits.childElementCount) {
+                const start = document.createElement("button");
+                start.type = "button";
+                start.textContent = "Watch: make your first graph";
+                start.dataset.lesson = "getting-started";
+                start.addEventListener("click", () => window.setTimeout(clearSearch,0));
+                hits.append(start);
             }
             const link = document.createElement("a");
             link.href = "/tutorial?q=" + encodeURIComponent(query);
@@ -3815,7 +3981,22 @@ APP_JS = r"""
                 event.preventDefault();
                 hits.firstElementChild?.click();
             }
-            if (event.key === "Escape") clear();
+            if (event.key === "Escape") { clearSearch(); search.blur(); }
+            if (event.key === "ArrowDown" && hits.firstElementChild) {
+                event.preventDefault();
+                hits.firstElementChild.focus();
+            }
+        });
+        hits.addEventListener("keydown", event => {
+            if (event.key === "Escape") { clear(); search.focus(); }
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const next = event.key === "ArrowDown" ? event.target.nextElementSibling : event.target.previousElementSibling;
+                (next || search).focus();
+            }
+        });
+        document.addEventListener("pointerdown", event => {
+            if (!event.target.closest("#control-search") && hits.childElementCount) clear();
         });
     }
     setupControlSearch();
@@ -4003,7 +4184,7 @@ APP_JS = r"""
         new FormData(form).forEach((value, name) => {
             if (typeof value === "string") values.append(name, value);
         });
-        if (phoneLayout.matches) values.set("preview", window.innerHeight >= window.innerWidth ? "portrait" : "landscape");
+        if (previewLayout()) values.set("preview", previewLayout());
         return values;
     }
 
@@ -4722,11 +4903,11 @@ APP_JS = r"""
             const node = form.querySelector(selector);
             if (node?.matches("[data-stats-tab]")) node.click();
             revealSetting(node);
-            const row = node?.closest(".field-row,.axis-range,.control-section") || node;
+            const row = node?.closest(".field-row,.check-row,.axis-range,.control-section") || node;
             row?.scrollIntoView({block:"center"});
             row?.setAttribute("data-found", "");
             if (row) setTimeout(() => row.removeAttribute("data-found"), 2000);
-            (row?.querySelector("button:not([disabled]),input:not(.fc-native-control),textarea") || node)?.focus({preventScroll:true});
+            (row?.querySelector("input:not(.fc-native-control,[type=hidden]),textarea,select:not(.fc-native-control),button:not([disabled])") || node)?.focus({preventScroll:true});
         },
         closeFigureContextMenu,
         values: figureValues,
@@ -4987,6 +5168,7 @@ def page(
         styles += LESSON_CSS
     offline = os.getenv("FIGURECHECK_OFFLINE") == "1"
     persistence_head = "" if lightweight else persistence_head_html()
+    editor_css = "" if lightweight else f'<link rel="stylesheet" href="/static/glass/document.css?v={__version__}">'
     if lightweight:
         footer = f'<script>{PUBLIC_JS}</script><script defer src="/static/glass/learning.js?v={__version__}"></script>'
     else:
@@ -4996,6 +5178,7 @@ def page(
 </aside>
 <script src="/static/glass/updates.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/workbench.js?v={__version__}" data-web="{__version__}" defer></script>
+<script src="/static/glass/document.js?v={__version__}" defer></script>
 <script src="/static/glass/series-fits.js?v={__version__}" defer></script>
 <script src="/static/glass/regression.js?v={__version__}" defer></script>
 <script src="/static/glass/workflow.js?v={__version__}" defer></script>
@@ -5022,6 +5205,9 @@ def page(
   <style>{styles}</style>
   <link rel="stylesheet" href="/static/glass/glass.css?v={escape(__version__, quote=True)}">
   <link rel="stylesheet" href="/static/glass/{'learning' if lightweight else 'studio'}.css?v={__version__}">
+  {editor_css}
+  <link rel="stylesheet" href="/static/glass/guide.css?v={__version__}">
+  <script defer src="/static/glass/guide.js?v={__version__}" data-version="{MEDIA_REVISION}"></script>
   <script defer src="/static/glass/glass.js?v={escape(__version__, quote=True)}"></script>
   {persistence_head}
 </head>
@@ -5032,22 +5218,94 @@ def page(
 </html>"""
 
 
+def site_header(active: str = "") -> str:
+    """One predictable route back to the app and learning library."""
+    links = (("tutorial", "Video tutorials"), ("science", "Science guides"), ("tools", "Free tools"), ("about", "About"))
+    nav = "".join(
+        f'<a href="/{path}"' + (' aria-current="page"' if active == path else "") + f'>{label}</a>'
+        for path, label in links
+    )
+    opening = (
+        '<button type="button" id="startup-saves-button" class="site-open" aria-label="Open saved work"><span data-phone-icon="saved"></span><span class="saved-long">Open saved work</span><span class="saved-compact">Saves</span></button>'
+        if active == "app" else
+        '<a class="site-open" href="/app" data-analytics-event="open_app">Open app <span data-phone-icon="arrow"></span></a>'
+    )
+    return f"""
+    <header class="site-mast">
+      <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={__version__}" alt="" aria-hidden="true">FigureCheck</a>
+      <nav id="site-links" aria-label="Main">{nav}</nav>
+      <div class="mast-actions">
+        <a href="/tutorial" class="mast-help" data-help-chat aria-label="Help chat" title="Help chat" data-phone-icon="tutorials"></a>
+        {opening}
+        <button type="button" class="mast-menu" aria-label="Navigation" aria-expanded="false" aria-controls="site-links" data-phone-icon="menu"></button>
+      </div>
+    </header>"""
+
+
+def _document_menus() -> str:
+    groups = {
+        "File": (("new", "New spreadsheet"), ("upload", "Open a file"), ("saved", "Saved projects"),
+                 ("rename", "Rename"), ("download", "Download project"), ("export", "Export chart")),
+        "Edit": (("undo", "Undo"), ("redo", "Redo"), ("find", "Find in table"),
+                 ("sheet", "Sort or edit rows and columns")),
+        "Insert": (("chart", "Chart"), ("function", "Function"), ("row", "Row"), ("column", "Column")),
+        "View": (("table", "Data table"), ("figure", "Figure"), ("editor", "Chart editor"),
+                 ("split", "Split view"), ("preferences", "Settings")),
+        "Help": (("search", "Find a tool"), ("watch", "Watch a quick lesson"),
+                 ("tutorials", "All tutorials"), ("help", "Ask FigureCheck"), ("report", "Report a problem")),
+    }
+    shortcuts = {"undo": "Ctrl+Z", "redo": "Ctrl+Y", "find": "Ctrl+F", "search": "Alt+/"}
+    menus = []
+    for section, items in groups.items():
+        choices = "".join(
+            f'<button type="button" data-command="{key}" role="menuitem" tabindex="-1">'
+            f'<span data-phone-icon="{key}"></span>{label}<kbd>{shortcuts.get(key, "")}</kbd></button>'
+            for key, label in items
+        )
+        menus.append(
+            f'<button type="button" data-menu="{section}" aria-haspopup="menu" aria-expanded="false" '
+            f'aria-controls="menu-{section}">{section}</button>'
+            f'<div id="menu-{section}" class="doc-menu" role="menu" aria-label="{section}" hidden>{choices}</div>'
+        )
+    return "".join(menus)
+
+
 def brand_row(
     settings_label: str = "Open settings",
     tutorial_label: str = "Open tutorials",
     extra_html: str = "",
+    project_name: str = "Untitled table",
 ) -> str:
+    name = escape(project_name.strip()[:120] or "Untitled table", quote=True)
+    online = help_chat.enabled()
     return f"""
-<div class="brand-row">
-  <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
-  <span class="version-badge">{'Offline' if os.getenv("FIGURECHECK_OFFLINE") == "1" else 'v' + escape(__version__)}</span>
-  <span class="brand-spacer"></span>
-  <span class="autosave-state" id="autosave-state">Saving locally</span>
-  <button class="toolbar-button" id="saves-button" type="button" title="Saves">Saves</button>
-  {extra_html}
-  <a class="icon-button" href="/tutorial" data-help-chat data-icon="tutorials" title="Help chat &amp; {escape(tutorial_label)}" aria-label="Help chat &amp; {escape(tutorial_label)}">?</a>
-  <button class="icon-button" id="settings-button" type="button" title="{escape(settings_label)}" aria-label="{escape(settings_label)}">&#9881;</button>
-</div>"""
+<header class="document-bar">
+  <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true"><span>FigureCheck</span></a>
+  <div class="document-info">
+    <div class="document-title">
+      <input type="text" data-no-auto="true" id="project-title" maxlength="120" value="{name}"
+             aria-label="Project name" title="Rename project" autocomplete="off" spellcheck="false">
+      <span class="autosave-state" id="autosave-state" role="status">Saving locally</span>
+    </div>
+    <nav class="document-menus" aria-label="Project menu">{_document_menus()}</nav>
+  </div>
+  <div id="control-search" role="search">
+    <span data-phone-icon="search"></span>
+    <input type="search" placeholder="Find a tool" aria-label="Find a setting or tutorial" data-no-auto="true" autocomplete="off" aria-controls="control-hits">
+    <kbd>Alt+/</kbd>
+    <div id="control-hits"></div>
+  </div>
+  <div class="document-actions">
+    {extra_html}
+    <button type="button" class="plain-action" id="saves-button" title="Saved projects" aria-label="Saves"><span data-phone-icon="saved"></span><span>Saves</span></button>
+    <button type="button" class="plain-action doc-lessons" data-help-videos title="Video tutorials" aria-label="Video tutorials" data-phone-icon="tutorials"></button>
+    <button type="button" class="plain-action" id="settings-button" title="{escape(settings_label)}" aria-label="{escape(settings_label)}" data-phone-icon="preferences"></button>
+    <button type="button" class="plain-action doc-assist" data-help-chat title="Help chat &amp; {escape(tutorial_label)}">
+      <span data-phone-icon="{'sparkles' if online else 'help'}"></span>{'Ask AI' if online else 'Get help'}</button>
+    <button type="button" class="plain-action doc-export" data-doc-export title="Export chart" aria-label="Export chart">
+      <span data-phone-icon="download"></span><span>Export</span></button>
+  </div>
+</header>"""
 
 
 def build_label() -> str:

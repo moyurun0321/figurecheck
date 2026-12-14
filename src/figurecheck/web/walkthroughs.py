@@ -13,6 +13,8 @@ class Walkthrough:
     explanation: str
     check: str
     stats_tab: str = ""
+    workspace: str = "figure"
+    prompt: str = ""
 
 
 TASKS = {
@@ -25,6 +27,7 @@ TASKS = {
         {"fit_model": "Linear", "show_residuals": "1"},
         "The slope in y = mx + c has units of Y per unit of X. Estimate it from two widely separated positions on the fitted line, not two noisy observations. From one to eight seconds the change is about 14 units over seven seconds.",
         "Change the unit of time from seconds to milliseconds. The same physical rate now has a numerical slope one thousandth as large. A changed number is not necessarily a changed relationship.",
+        prompt="The line is already fitted. Read the number before x in its equation. That is the change per second.",
     ),
     "fit-through-origin": Walkthrough(
         "A zero intercept",
@@ -35,6 +38,7 @@ TASKS = {
         {"fit_model": "Linear", "force_fit_point": "1", "fit_point_x": "0", "fit_point_y": "0", "show_residuals": "1"},
         "A zero intercept is a statement about the experiment. For example, a calibrated sensor measuring a change relative to its initial value might justify it. A raw sensor with a background signal might not.",
         "Fit the same observations twice. Record both slopes and look at the signs of the first few residuals. Hiding the required marker changes only the drawing; unchecking the requirement changes the calculation.",
+        prompt="Turn the required point off, then on. Look at how the line changes near X = 0.",
     ),
     "set-fit-slope": Walkthrough(
         "A known tangent",
@@ -45,6 +49,7 @@ TASKS = {
         {"fit_model": "Polynomial", "degree": "2", "force_fit_point": "1", "fit_point_x": "0", "fit_point_y": "1", "force_fit_slope": "1", "fit_slope": "0"},
         "For y = ax² + bx + c, the value at zero is c and the derivative there is b. Specifying y(0) = 1 and a zero slope leaves only a for the data to determine.",
         "A straight line with a fixed point and fixed slope is already determined. Use a curved model if the rest of the shape should still depend on the data.",
+        prompt="The curve passes through (0, 1). Change the slope from 0 to 2 to make it start at an angle.",
     ),
     "copy-fit-equation": Walkthrough(
         "Full precision",
@@ -65,6 +70,7 @@ TASKS = {
         {"fit_model": "Manual function", "manual_function": "x**2 + 1", "show_residuals": "1"},
         "This option evaluates your formula. It does not estimate free coefficients. Enter an explicit multiplication sign, such as 2*x, and parentheses around grouped terms.",
         "Try x**2 + 2. The curve rises by one unit everywhere, so all residuals fall by one. For logarithms or square roots, check that every selected X has a defined result.",
+        prompt="Try x**2 + 2 instead of x**2 + 1. The curve moves up by one unit, but the measurements stay in place.",
     ),
     "log-log-fit": Walkthrough(
         "Log-log regression",
@@ -74,7 +80,8 @@ TASKS = {
         "[name='fit_model']",
         {"fit_model": "Log-log linear", "y_col": "Power response", "y_label": "Power response", "log_x": "1", "log_y": "1"},
         "If log₁₀ Y = m log₁₀ X + c, then Y = 10ᶜ Xᵐ. For m = 1.5, doubling X multiplies the prediction by 2 raised to 1.5, about 2.83.",
-        "Turn off Log x and Log y in Graph. The visual shape changes but the fitted model does not. Compare Power on the same data: it minimizes different discrepancies on the original scale.",
+        "Turn off Log x and Log y in Style. The visual shape changes but the fitted model does not. Compare Power on the same data: it minimizes different discrepancies on the original scale.",
+        prompt="Log-log linear fits the logarithms of X and Y. Check that the points are positive before using it on your own data.",
     ),
     "gaussian-peak": Walkthrough(
         "Center and width",
@@ -85,6 +92,7 @@ TASKS = {
         {"fit_model": "Gaussian", "show_residuals": "1"},
         "For a Gaussian, the full width at half maximum is approximately 2.355 times the absolute width parameter sigma. Take half the height above the fitted baseline, not half the raw peak value.",
         "A baseline of 1 and a maximum of 6 give a half-height level of 3.5. Check where the fitted curve crosses that level on both sides. A second peak can make a single width misleading.",
+        prompt="The Gaussian curve follows one peak. Compare its center with the largest measurement.",
     ),
     "sine-period": Walkthrough(
         "Period and amplitude",
@@ -95,6 +103,7 @@ TASKS = {
         {"fit_model": "Sine", "show_residuals": "1"},
         "The model has the form A sin(2πfx + phase) + c. The amplitude is the magnitude of A. The midline c is halfway between the upper and lower fitted extremes.",
         "The example shows one cycle. In an experiment, include more cycles and sample several positions in each. A wrong frequency can look plausible on a very short interval.",
+        prompt="The period is the distance along X from one peak to the next. Check it against the fitted curve.",
     ),
     "logarithmic-fit": Walkthrough(
         "Log X only",
@@ -105,6 +114,7 @@ TASKS = {
         {"fit_model": "Logarithmic", "show_residuals": "1"},
         "A logarithmic curve adds a fixed amount when X is multiplied by a fixed factor. For y = 2 ln(x) + 1, doubling X adds 2 ln(2), about 1.39 units.",
         "Do not replace a zero input with an arbitrary tiny value to make the fit run. Check the mathematical domain and the reason for the zero first.",
+        prompt="The curve rises quickly, then flattens. Here the logarithm is applied to X only.",
     ),
     "fit-each-series": Walkthrough(
         "Multiple series",
@@ -115,6 +125,7 @@ TASKS = {
         {"group_col": "Group", "fit_model": "Linear"},
         "Fitting one line through all points answers a different question from fitting one line per group. Check the range of X values within each group before comparing slopes.",
         "Switch series to inspect each fitted equation. The model type applies to both groups, but their coefficients are calculated separately. Similar slopes alone do not establish that the relationships are identical.",
+        prompt="Switch groups here, then choose a different model. Each group keeps its own fit.",
     ),
     "rename-legend": Walkthrough(
         "Series names",
@@ -125,6 +136,7 @@ TASKS = {
         {"fit_model": "Linear", "legend_settings_present": "1", "show_legend": "1", "show_data_legend": "1", "data_label": "Trial A"},
         "A legend should tell readers which observations belong together. For a single measurement series, the axis labels and caption may already do that work.",
         "Move the legend away from the densest part of the graph. In Pro, use Fit > Fitted line label to rename the fitted curve without renaming your points.",
+        prompt="Change Trial A to a name of your choice and press Enter. Only the legend should change.",
     ),
     "zoom-axis-range": Walkthrough(
         "Visible range",
@@ -135,6 +147,7 @@ TASKS = {
         {"x_range_min": "2", "x_range_max": "7"},
         "Changing the axis bounds is a display choice, not a request to discard observations. Select a range in the data table if you mean to change which rows are plotted.",
         "On a log axis the bounds must be positive. Equal slider movements represent equal factors rather than equal differences. On a phone, pinching the preview only magnifies the view.",
+        prompt="Change the lower bound from 2 to 3. The point at 2 is still in the table.",
     ),
     "exclude-outlier-fit": Walkthrough(
         "Sensitivity check",
@@ -146,6 +159,7 @@ TASKS = {
         "Exclusion is a sensitivity test, not permission to discard inconvenient results. Record the model and the observation before changing anything, then compare the fitted parameters.",
         "The suggestion depends on the trend. A straight baseline can flag normal curved data. Report the reason for any exclusion and whether it changes the conclusion.",
         "outliers",
+        prompt="Check the point at X = 6 and choose Exclude from fit. It stays visible but no longer pulls the curve toward it.",
     ),
     "missing-fit": Walkthrough(
         "Fit checks",
@@ -164,8 +178,9 @@ TASKS = {
         "data",
         "[name='y_transform']",
         {"y_transform": "log10(x)", "y_label": "log10 signal"},
-        "A transformation changes the values supplied to the fit. Changing the display scale in Graph changes the drawing instead. Pick one operation deliberately.",
+        "A transformation changes the values supplied to the fit. Changing the display scale in Style changes the drawing instead. Pick one operation deliberately.",
         "The example starts with a signal of 1, which transforms to zero. That result is valid on a linear display, but it cannot appear on a logarithmic Y axis.",
+        prompt="This example plots log10 of each Y value. Choose None to see the original values again.",
     ),
     "pro-combine-columns": Walkthrough(
         "Combining columns",
@@ -176,16 +191,17 @@ TASKS = {
         {"y_calc_op": "/", "y_calc_col": "Time (s)", "y_label": "Measurement per second"},
         "FigureCheck combines values from the same row. This example computes a ratio, not the instantaneous derivative of the fitted curve. Rows with a zero denominator have no defined ratio.",
         "In Setup, open Calculate Y from columns. The calculation runs first, then the optional function. Select Just this column and no function to see the original values.",
+        prompt="This example divides each measurement by its time. Choose Just this column to switch back to the original measurements.",
     ),
     "pro-multiple-series": Walkthrough(
         "Multiple Y columns",
         "Show two responses on a shared X axis without combining their rows.",
-        "growth",
+        "errors",
         "data",
         "#add-series",
-        {"y_cols": "Power response"},
+        {},
         "Plot columns on a common Y scale only if the units and meaning are comparable. When column magnitudes differ substantially, the smaller signal can appear flat.",
-        "If a second block of measurements has its own X column, use Additional x columns. Each selected X starts a new block for the following Y columns.",
+        "If a second block of measurements has its own X column, open Use different X columns. Each selected X starts a new block for the following Y columns.",
     ),
     "pro-group-panels": Walkthrough(
         "Small multiples",
@@ -196,6 +212,7 @@ TASKS = {
         {"group_col": "Group", "facet_by_group": "1", "fit_model": "Linear"},
         "The panels separate observations by category, not by numeric intervals. In this practice file each group has observations numbered one through six. A similar slope does not imply the same starting level.",
         "Check the tick labels in each panel before comparing the apparent angles. Use Stats > Compare to examine a specific pair rather than judging significance from the figure alone.",
+        prompt="Switch separate panels off, then on. Compare the two groups side by side and on the same axes.",
     ),
     "pro-paired-comparison": Walkthrough(
         "Matched observations",
@@ -207,6 +224,7 @@ TASKS = {
         "For the first row, the change is 7.4 minus 7.0, or 0.4. A paired t-test evaluates the mean of such within-pair differences. The pairs should be independent of one another.",
         "If two unrelated groups happen to have the same number of rows, leave the checkbox off. The independent Welch comparison does not assume a pairing that was never observed.",
         "compare",
+        prompt="Keep pairing on because Before and After refer to the same person in each row. Turn it off for unrelated groups.",
     ),
     "pro-export-statistics": Walkthrough(
         "Statistics CSV",
@@ -217,6 +235,7 @@ TASKS = {
         {"fit_model": "Linear", "graph_type": "Error bar", "yerr_col": "Uncertainty"},
         "An image preserves the visual appearance; the statistics CSV records numerical results. The Python export serves a third purpose: reproducing a plot in code.",
         "Keep the data, units, model choice and any exclusions alongside the statistics file. A table of coefficients alone does not describe the experimental design.",
+        prompt="Choose the statistics download for a CSV of numbers. It is separate from the image of the graph.",
     ),
     "pro-residual-trend": Walkthrough(
         "Residual diagnostics",
@@ -237,11 +256,81 @@ TASKS = {
         "[name='fit_label']",
         {"fit_model": "Polynomial", "degree": "2", "fit_label": "Quadratic model"},
         "The line label is presentation only. It does not change the formula, degree, training rows or fit quality. Pick a label that distinguishes the model from the measured data.",
-        "When the legend omits coefficients, include the model form and parameter estimates in a caption or results table. Graph > Legend controls the observations separately.",
+        "When the legend omits coefficients, include the model form and parameter estimates in a caption or results table. Style > Legend controls the observations separately.",
+        prompt="Rename the fitted line and press Enter. The equation and the curve stay the same.",
+    ),
+    "select-chart-range": Walkthrough(
+        "Chart a selection", "Use a range of measurements without cutting rows from your spreadsheet.",
+        "linear", "data", "[data-sheet-role='chart']", {},
+        "In this example A is time and B is the reading. A2:B6 covers both columns and five rows. Unlike zooming, a selection limits which observations go into the fit and statistics.",
+        "Five dots should appear, from 2 to 6 seconds. Show all rows brings back all eight. Report any selection that changes your analysis.",
+        workspace="data",
+    ),
+    "average-trials": Walkthrough(
+        "Average repeated trials", "Keep each reading and plot the mean of three trials at each time.",
+        "trials", "data", "[data-sheet-row='0'][data-sheet-column='4']", {},
+        "Each row holds three readings taken at the same time. AVERAGE uses the numeric cells and skips blanks. A blank is not a zero. Fill down changes the row number in each formula.",
+        "The first row has 1, 2 and 3 m, so E1 must be 2 m. If you edit one trial, the mean changes. The mean alone does not say how spread out the trials were.",
+        workspace="data",
+        prompt="In E1 enter =AVERAGE(B1:D1). The answer should be 2. Drag the blue corner down to repeat it for other rows.",
+    ),
+    "edit-chart-labels": Walkthrough(
+        "Edit a chart", "Turn a generic title into a clear description, with units on both axes.",
+        "linear", "graph", "[name='title']", {},
+        "Changing a label changes what readers see. It does not convert numbers or rename the source column. This example assumes the measurement is a distance in meters.",
+        "The horizontal axis should read Time (s) and the vertical axis Distance (m). The first dot should still be at 1 second and 2.2 meters.",
+    ),
+    "first-trend-line": Walkthrough(
+        "A first fit", "Find how fast a measurement changes by fitting a straight line.",
+        "linear", "fit", "#active-model", {},
+        "For a line written as y = mx + c, m is the slope. A slope of about 2 here means that each extra second corresponds to about two more units of the measurement. The intercept c is the estimated value at time zero.",
+        "The line should go through the middle of the observations. A systematic curve in the residuals would suggest that a line misses part of the pattern.",
+    ),
+    "inspect-measurements": Walkthrough(
+        "Trace a point", "Follow a surprising dot back to its original measurement before changing anything.",
+        "curve", "stats", "#tutorial-point", {"fit_model": "Polynomial", "degree": "2"},
+        "The residual is the measured Y minus the prediction at that X. A large gap can reflect a transcription error, an unusual observation or a poor model. The plot alone cannot tell you which.",
+        "At X = 6, Y is 48. The first row starts at X = 0, so the reading is in row 7. Check your notes before excluding any value.",
+        prompt="Select the dot above the curve at X = 6. Choose Show row to find the reading of 48 in row 7.",
+    ),
+    "save-and-reopen": Walkthrough(
+        "Project files", "Save the data, formulas and chart settings together, then open the project on another device.",
+        "linear", "export", "#saves-button", {"fit_model": "Linear"},
+        "An image or PDF is ready to share, but it does not contain an editable spreadsheet. A .figurecheck file keeps the project, including hidden or removed data. Share a PDF instead when readers should only see the chart.",
+        "Open the project file and check the table and fit. Browser saves belong to this browser profile. A separate file is useful before clearing storage or switching devices.",
+        prompt="Choose Saves, then download the project. Open the .figurecheck file to keep editing the same measurements and graph.",
+    ),
+    "series-error-bars": Walkthrough(
+        "Two sets of error bars", "Give each set of measurements its own error sizes on one graph.",
+        "errors", "data", "#error-columns", {"y_cols": "Trial B"},
+        "The error columns contain sizes, not the highest possible reading. For 4.0 plus or minus 0.3, enter 4.0 for the measurement and 0.3 for its uncertainty. Both must use the same unit.",
+        "There should be two colored series, not four. In the first row Trial B has the larger error bar. Identify what each bar represents in your caption.",
+        prompt="Assign Error A to Trial A and Error B to Trial B. The first point in Trial B should have the longer bar.",
+    ),
+    "split-screen": Walkthrough(
+        "Split view", "Edit one reading and see its effect without switching back and forth.",
+        "linear", "data", "#workspace-add-pane", {},
+        "On a larger screen, two views can share the same project. Each uses the same rows. Closing a view does not remove a measurement or delete a figure. On a phone, switch between Figure and Data table instead.",
+        "Change B3 from 5.8 to 7.8. Only the dot at 3 seconds should move. Undo returns it to 5.8.",
+    ),
+    "compare-curve-predictions": Walkthrough(
+        "Compare fits", "Test a line and a quadratic on measurements left out of each fit.",
+        "curve", "fit", "[data-compare-panel]", {},
+        "Pro mode splits distinct X positions into five groups and predicts each group from the other four. Validation RMSE summarizes the size of those prediction errors in the same units as Y. Smaller is better on this check.",
+        "Compare the validation column, not just training error. If the errors are close, prefer the simpler model unless the experiment supports a different one. This check does not simulate future forecasts.",
+    ),
+    "find-and-sort": Walkthrough(
+        "Work with rows", "Locate a reading by value, then sort the table without separating pairs.",
+        "linear", "data", "[data-sheet-menu]", {},
+        "Find searches the whole table, including rows outside the visible block. Sorting moves whole rows, so the time stays with its corresponding measurement. Sorting also changes the order in which a line graph connects observations.",
+        "Search for 14.3. Its time should still be 7 seconds after you sort. Undo restores the original order.",
+        workspace="data",
+        prompt="Open the table menu and choose Find. Search for 14.3. Its time should be 7 seconds, even after sorting the rows.",
     ),
 }
 
 PRO_TASKS = (
+    "compare-curve-predictions",
     "fit-each-series",
     "pro-axis-functions",
     "pro-combine-columns",

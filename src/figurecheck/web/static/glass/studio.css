@@ -165,7 +165,7 @@ body[data-offline] .version-badge { white-space:nowrap; }
 
 /* Keep the empty state focused on getting measurements into the table. */
 .first-sheet, .empty-plot, [data-no-pairs] { display:none; }
-.app-shell[data-has-data="0"] :is(.control-tabs,#control-search,.plot-setup,.fit-card,.status-card,[data-part=filter]),
+.app-shell[data-has-data="0"] :is(.control-tabs,.plot-setup,.fit-card,.status-card,[data-part=filter]),
 .app-shell[data-has-data="0"] .figure-workspace:not(.figure-frozen) .figure-surface:has(.empty-plot) > img,
 .app-shell[data-has-data="0"] .workspace-toolbar > .workspace-add-pane,
 .app-shell .phone-nav button[hidden], .workspace-tabs .workspace-tab[hidden],

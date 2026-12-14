@@ -3,19 +3,19 @@
     "title": "Your first plot",
     "steps": [
       {
-        "name": "Start in Simple",
-        "text": "Choose Start with blank table or open the example below."
+        "name": "Start a graph",
+        "text": "Choose Blank table, or open the example to use its data."
       },
       {
         "name": "Enter pairs",
-        "text": "In Data table, put time in A and one measurement per row in B."
+        "text": "Paste times in A and matching measurements in B."
       },
       {
-        "name": "Make a chart",
-        "text": "Select A and B, then choose Make chart above the table."
+        "name": "Plot the readings",
+        "text": "Choose Make chart above the table."
       },
       {
-        "name": "Check the axes",
+        "name": "Read the chart",
         "text": "Time runs across the bottom. Each dot represents one row."
       }
     ]
@@ -24,20 +24,20 @@
     "title": "Plot a CSV file",
     "steps": [
       {
-        "name": "Choose your CSV",
-        "text": "Choose a CSV with one header row and a name for each column."
+        "name": "Prepare two columns",
+        "text": "Put names and units in the top row of the file."
       },
       {
         "name": "Open the file",
-        "text": "Select Open data file. Check the rows in Data table."
+        "text": "Choose Open data file and select a CSV, TSV or XLSX file."
       },
       {
-        "name": "Set X and Y",
-        "text": "In Data, use Time (s) for X and Measurement for Y."
+        "name": "Check Setup",
+        "text": "Confirm that time goes across and the measurement goes up."
       },
       {
-        "name": "Choose Scatter",
-        "text": "In Graph, set Type to Scatter to see the individual readings."
+        "name": "Check your rows",
+        "text": "Open Data table to correct a value. Return to Figure."
       }
     ]
   },
@@ -46,7 +46,7 @@
     "steps": [
       {
         "name": "Use Pro mode",
-        "text": "Choose Pro on the start screen or switch in Settings."
+        "text": "This example opens in Pro. You can switch workspaces in Settings."
       },
       {
         "name": "Find your labels",
@@ -54,7 +54,7 @@
       },
       {
         "name": "Split the data",
-        "text": "Under Data, find Series. Set Group by column to Group."
+        "text": "In Setup, open Group by category. Choose Group as the column."
       },
       {
         "name": "Read the legend",
@@ -91,16 +91,16 @@
         "text": "The eight measurements run from B1 through B8."
       },
       {
-        "name": "Pick an empty cell",
-        "text": "Use E1 so the formula will not replace any measurements."
+        "name": "Choose an empty cell",
+        "text": "Click E1. Type =AV and select AVERAGE."
       },
       {
-        "name": "Enter the formula",
-        "text": "Type =AVERAGE(B1:B8) and press Enter. The colon includes both ends."
+        "name": "Choose the values",
+        "text": "Drag from B1 to B8, then press Enter."
       },
       {
         "name": "Check the result",
-        "text": "The eight values add to 72.6. Dividing by 8 gives 9.075."
+        "text": "The sum is 72.6. Dividing by 8 gives 9.075."
       }
     ]
   },
@@ -108,12 +108,12 @@
     "title": "Clean up a graph",
     "steps": [
       {
-        "name": "Open Review",
-        "text": "Read the flags. This graph may be missing a unit on its Y axis."
+        "name": "Review the chart",
+        "text": "In Export, open Check before exporting. Check for a missing Y unit."
       },
       {
         "name": "Name the quantity",
-        "text": "In Graph, include the measured quantity and its unit on each axis."
+        "text": "In Style, add the measured quantity and the unit to each axis."
       },
       {
         "name": "Trim the legend",
@@ -121,7 +121,7 @@
       },
       {
         "name": "Check the size",
-        "text": "Set the final width and height, then check that labels are readable."
+        "text": "In Style, open Image and text size. Check the labels at the final size."
       }
     ]
   },
@@ -130,7 +130,7 @@
     "steps": [
       {
         "name": "Start with dots",
-        "text": "Set Graph type to Scatter. Each dot is a measured pair."
+        "text": "In Style, choose Scatter. Each dot is one measured pair."
       },
       {
         "name": "Look at the gaps",
@@ -151,11 +151,11 @@
     "steps": [
       {
         "name": "Find the warning",
-        "text": "Open Review and check whether a unit is missing."
+        "text": "Open Export, then Check before exporting. Look for missing units."
       },
       {
         "name": "Name X",
-        "text": "Open Graph. For time recorded in seconds, enter Time (s)."
+        "text": "In Style, set the X-axis label to Time (s) for measurements in seconds."
       },
       {
         "name": "Name Y",
@@ -171,20 +171,20 @@
     "title": "Add error bars",
     "steps": [
       {
-        "name": "Prepare a column",
-        "text": "Use a nonnegative uncertainty for each Y value, in the same units as Y."
+        "name": "Start in Setup",
+        "text": "Check the measurement on Y, then expand Error bars."
       },
       {
-        "name": "Select the column",
-        "text": "Under Data, set Y error bars to Uncertainty."
+        "name": "Match the sizes",
+        "text": "For 2.2 plus or minus 0.35, the size is 0.35."
       },
       {
-        "name": "Read a bar",
-        "text": "The first value is 2.2. Its bar extends 0.35 above and below it."
+        "name": "Choose Uncertainty",
+        "text": "Choose the column of sizes for Y error."
       },
       {
-        "name": "State the meaning",
-        "text": "Report how you found the uncertainty. A bar is not automatically a confidence interval."
+        "name": "Check the first point",
+        "text": "At 1 second the bar extends from 1.85 to 2.55."
       }
     ]
   },
@@ -201,11 +201,11 @@
       },
       {
         "name": "Compare repeats",
-        "text": "For 9 independent repeats with sample SD 3, divide 3 by the square root of 9 to get 1."
+        "text": "For 9 independent repeats with a sample SD of 3, use =3/SQRT(9). The standard error is 1."
       },
       {
         "name": "Plot your choice",
-        "text": "Calculate the right uncertainty for each mean, then select that column in Data."
+        "text": "In Setup, choose your Y error column. Use standard errors only for means."
       }
     ]
   },
@@ -214,7 +214,7 @@
     "steps": [
       {
         "name": "Supply Y errors",
-        "text": "Choose the uncertainty column in Data. Use the units of your Y values."
+        "text": "In Setup, open Error bars. Select the Y uncertainty in the same units as Y."
       },
       {
         "name": "Fit a straight line",
@@ -243,7 +243,7 @@
       },
       {
         "name": "Inspect each bar",
-        "text": "Both limits cross all included Y bars. If no line works, revisit the model or uncertainties."
+        "text": "Check that each line crosses every included bar. If not, revisit the model or error sizes."
       },
       {
         "name": "Report your method",
@@ -264,7 +264,7 @@
       },
       {
         "name": "Enable Log y",
-        "text": "Open Graph. Under Axes and visibility, select Log y."
+        "text": "Open Style, expand Range and axes and turn on Log y."
       },
       {
         "name": "Read the ticks",
@@ -277,15 +277,15 @@
     "steps": [
       {
         "name": "Review the figure",
-        "text": "Check each warning. Add missing units and inspect the fit before export."
+        "text": "In Export, open Check before exporting. Add any missing units in Style."
       },
       {
         "name": "Choose dimensions",
-        "text": "Use Graph to set the image width, height and font size for the final layout."
+        "text": "In Style, open Image and text size. Choose dimensions and font size."
       },
       {
         "name": "Choose a format",
-        "text": "In Settings, choose PDF for a vector figure or PNG for a fixed pixel size."
+        "text": "In Export, use PDF for a scalable figure or PNG for a fixed pixel size."
       },
       {
         "name": "Inspect the file",
@@ -403,7 +403,7 @@
     "steps": [
       {
         "name": "Separate the groups",
-        "text": "Use Pro mode. In Data, choose Group under Group by column."
+        "text": "In Pro, open Setup, then Group by category. Select the Group column."
       },
       {
         "name": "Check the colors",
@@ -444,20 +444,20 @@
     "title": "Export your work",
     "steps": [
       {
-        "name": "Open Settings",
-        "text": "Use the gear above the tools. Find the Export section."
+        "name": "Open Export",
+        "text": "Choose Export to prepare a copy of the graph."
       },
       {
-        "name": "Select PDF",
-        "text": "Choose PDF as the default image type, then use the back arrow."
+        "name": "Check the labels",
+        "text": "Open Check before exporting. Look for missing units or a title."
       },
       {
-        "name": "Download the plot",
-        "text": "Open Export and select Export figure PDF. Check your browser downloads."
+        "name": "Choose PDF",
+        "text": "Select PDF for a figure that stays sharp when enlarged."
       },
       {
-        "name": "Get reusable files",
-        "text": "Export Python code to reproduce the plot. Pro also offers a statistics CSV."
+        "name": "Download the figure",
+        "text": "Select Export figure PDF. Use a project file to edit it later."
       }
     ]
   },
@@ -478,7 +478,7 @@
       },
       {
         "name": "Resume later",
-        "text": "On the home screen, select Open saved work and choose your project."
+        "text": "On the start screen, choose Open saved work. Select Open next to the project."
       }
     ]
   },
@@ -562,7 +562,7 @@
       },
       {
         "name": "Check the residuals",
-        "text": "Here the fitted curve misses both ends. A model name alone does not guarantee a good fit."
+        "text": "Inspect residuals at both ends. A familiar model name does not guarantee a good fit."
       }
     ]
   },
@@ -760,19 +760,19 @@
     "steps": [
       {
         "name": "Use Pro mode",
-        "text": "In Data > Series, set Group by column to Group."
+        "text": "In Pro, open Group by category in Setup. Use the Group column."
       },
       {
         "name": "Choose the series",
-        "text": "In Fit use Series to select the first visible group."
+        "text": "Open Fit. Choose the first group in the Series list."
       },
       {
         "name": "Set a model",
-        "text": "Choose Linear. Each group gets its own slope and intercept, using the same model type."
+        "text": "Choose Linear for this group. Its line uses only its own measurements."
       },
       {
         "name": "Check both lines",
-        "text": "The plotted colors identify the groups. If one is missing, check Graph > Visible series."
+        "text": "Select the second group and choose its fit. Both lines stay on the graph."
       }
     ]
   },
@@ -780,8 +780,8 @@
     "title": "Rename a legend entry",
     "steps": [
       {
-        "name": "Open Graph",
-        "text": "Find Legend below the graph type and axis labels."
+        "name": "Open Style",
+        "text": "Open Style, then expand Legend below the axis labels."
       },
       {
         "name": "Name the data",
@@ -802,7 +802,7 @@
     "steps": [
       {
         "name": "Find the range",
-        "text": "Open Graph > Visible data range. The example starts with a narrow X window."
+        "text": "In Style, open Range and axes. The example shows a narrow X window."
       },
       {
         "name": "Choose a lower edge",
@@ -865,11 +865,11 @@
     "steps": [
       {
         "name": "Find Function",
-        "text": "Choose Pro. In Data, open the Y section and choose Signal for Column."
+        "text": "In Pro, set Y to Signal in Setup. Expand Calculate Y from columns."
       },
       {
         "name": "Apply log10",
-        "text": "Set Function to log10(x). Here x in the menu means each value from the selected column."
+        "text": "In Apply a function, choose log10(x). Here x means each value in the Y column."
       },
       {
         "name": "Verify a point",
@@ -877,7 +877,7 @@
       },
       {
         "name": "Label the transform",
-        "text": "In Graph, label Y as log10 signal. Leave Log y off to avoid a second logarithm."
+        "text": "In Style, label Y as log10 signal. Leave Log y off to avoid a second logarithm."
       }
     ]
   },
@@ -886,11 +886,11 @@
     "steps": [
       {
         "name": "Pick the numerator",
-        "text": "In Data > Y choose Measurement. Keep Time (s) on X."
+        "text": "In Setup, choose Measurement for Y. Keep Time (s) on X."
       },
       {
         "name": "Choose division",
-        "text": "Under Combine with choose / and then Time (s)."
+        "text": "Open Calculate Y from columns. Choose Divide, then Time (s) as the second column."
       },
       {
         "name": "Check a row",
@@ -906,20 +906,20 @@
     "title": "Add another Y series",
     "steps": [
       {
-        "name": "Choose X",
-        "text": "In Pro > Data, use Input for X and Exponential response for Y."
+        "name": "Find the trials",
+        "text": "One time column can be shared by several Y columns."
       },
       {
-        "name": "Add the second Y",
-        "text": "Click Add series. Check Power response to plot a second Y column."
+        "name": "Open Setup",
+        "text": "Use Add another Y column below the first Y value."
       },
       {
-        "name": "Compare at one X",
-        "text": "At X = 4, the responses are 3.32 and 11.30. Both use the same X position."
+        "name": "Select Trial B",
+        "text": "The new series uses its own color."
       },
       {
-        "name": "Check visibility",
-        "text": "Use Graph > Visible series to hide one response temporarily, without deleting it."
+        "name": "Check both series",
+        "text": "Check both names in the legend. To remove a series, use the × next to it in Setup."
       }
     ]
   },
@@ -928,11 +928,11 @@
     "steps": [
       {
         "name": "Split the rows",
-        "text": "In Data, set Group by column to Group. Check both names."
+        "text": "In Setup, use Group by category. Check that both groups are visible."
       },
       {
         "name": "Turn on panels",
-        "text": "Open Graph > Axes and visibility. Check Separate groups into panels."
+        "text": "In Style, open Colors and visible series. Check Separate groups into panels."
       },
       {
         "name": "Compare the panels",
@@ -961,7 +961,7 @@
       },
       {
         "name": "Read the paired result",
-        "text": "Find Matched-row p. Examine the size and direction of the within-row differences as well."
+        "text": "Read Mean of paired differences. Check the size and direction of the change as well as p."
       }
     ]
   },
@@ -974,7 +974,7 @@
       },
       {
         "name": "Check the values",
-        "text": "Inspect the slope in Stats before exporting so you know which result to verify."
+        "text": "Open Stats, then Overview. Read Best gradient so you can check the CSV."
       },
       {
         "name": "Choose Export",
@@ -995,7 +995,7 @@
       },
       {
         "name": "Choose a baseline",
-        "text": "In Stats > Trend for residuals select Selected fit model."
+        "text": "In Stats, set Trend for residuals to Selected fit model."
       },
       {
         "name": "Inspect suggestions",
@@ -1025,6 +1025,216 @@
       {
         "name": "Keep the equation",
         "text": "Use Copy fitted function to record the coefficients. Clear the field for the default legend."
+      }
+    ]
+  },
+  "select-chart-range": {
+    "title": "Plot only the rows you need",
+    "steps": [
+      {
+        "name": "Choose a starting point",
+        "text": "In Data table, find time in A and readings in B."
+      },
+      {
+        "name": "Select five rows",
+        "text": "Drag from A2 to B6. On a phone tap A2, Range, then B6."
+      },
+      {
+        "name": "Make the chart",
+        "text": "Choose Make chart or use Insert > Chart."
+      },
+      {
+        "name": "Return to all rows",
+        "text": "The graph uses five points. Choose Show all rows to restore eight."
+      }
+    ]
+  },
+  "average-trials": {
+    "title": "Average trials with a formula",
+    "steps": [
+      {
+        "name": "Name the column",
+        "text": "Trials are in B, C and D. Name column E Mean (m)."
+      },
+      {
+        "name": "Start a formula",
+        "text": "Click E1, type =AV and choose AVERAGE."
+      },
+      {
+        "name": "Use one row",
+        "text": "Select B1 through D1 and press Enter. The mean is 2."
+      },
+      {
+        "name": "Fill down",
+        "text": "Double-click the blue corner to fill. Select A and E, then choose Make chart."
+      }
+    ]
+  },
+  "edit-chart-labels": {
+    "title": "Rename a chart and its axes",
+    "steps": [
+      {
+        "name": "Find the chart",
+        "text": "Double-click the graph, or choose Style in the chart editor."
+      },
+      {
+        "name": "Give it a title",
+        "text": "Enter Distance over time in Title, then press Enter."
+      },
+      {
+        "name": "Include the units",
+        "text": "Name the Y axis Distance (m). Keep time in seconds on X."
+      },
+      {
+        "name": "Check the figure",
+        "text": "The labels changed. The measured values stayed the same."
+      }
+    ]
+  },
+  "first-trend-line": {
+    "title": "Add a straight trend line",
+    "steps": [
+      {
+        "name": "Open Fit",
+        "text": "Time is on X. We want a rate of change."
+      },
+      {
+        "name": "Choose Linear",
+        "text": "Select Linear to fit a straight line through the trend."
+      },
+      {
+        "name": "Read the slope",
+        "text": "The number multiplying x is about 2 units per second."
+      },
+      {
+        "name": "Check the gaps",
+        "text": "Show residuals. Look for small gaps on both sides of zero."
+      }
+    ]
+  },
+  "inspect-measurements": {
+    "title": "Find the row behind a point",
+    "steps": [
+      {
+        "name": "Spot the gap",
+        "text": "Find the point at X = 6, above the fitted curve."
+      },
+      {
+        "name": "Read the point",
+        "text": "Click the dot. It shows 48 in row 7."
+      },
+      {
+        "name": "Check the source",
+        "text": "Select Show row to jump to the matching measurement."
+      },
+      {
+        "name": "Keep the evidence",
+        "text": "Return to Figure. A large gap alone does not mean an error."
+      }
+    ]
+  },
+  "save-and-reopen": {
+    "title": "Save a graph you can edit again",
+    "steps": [
+      {
+        "name": "Name your work",
+        "text": "Click the project name, type Ramp study and press Enter."
+      },
+      {
+        "name": "Download the project",
+        "text": "Open File and choose Download project. On a phone, use Saves."
+      },
+      {
+        "name": "Keep the file",
+        "text": "A .figurecheck file contains the spreadsheet and graph settings, not just a picture."
+      },
+      {
+        "name": "Open it again",
+        "text": "Choose Open data file and pick the project. The line and data return."
+      }
+    ]
+  },
+  "series-error-bars": {
+    "title": "Add uncertainty to two series",
+    "steps": [
+      {
+        "name": "Check the series",
+        "text": "Setup shows Trial A and Trial B as Y columns."
+      },
+      {
+        "name": "Open Error bars",
+        "text": "Each series has its own uncertainty selector."
+      },
+      {
+        "name": "Match the columns",
+        "text": "Use Error A for Trial A and Error B for Trial B."
+      },
+      {
+        "name": "Compare the bars",
+        "text": "The two colors now have different uncertainty sizes."
+      }
+    ]
+  },
+  "split-screen": {
+    "title": "See the table and graph together",
+    "steps": [
+      {
+        "name": "Make space",
+        "text": "Use the close icon on the chart editor for a wider view."
+      },
+      {
+        "name": "Split the window",
+        "text": "Choose Split view and add Data table."
+      },
+      {
+        "name": "Change one value",
+        "text": "Change B3 to 7.8 and press Enter. Check the dot at 3 seconds."
+      },
+      {
+        "name": "Undo the edit",
+        "text": "Use Undo to put B3 back at 5.8. Both views update."
+      }
+    ]
+  },
+  "compare-curve-predictions": {
+    "title": "Does a curve beat a straight line?",
+    "steps": [
+      {
+        "name": "Start in Pro",
+        "text": "Open Fit, then Compare models."
+      },
+      {
+        "name": "Try two shapes",
+        "text": "Choose Compare a line and a quadratic."
+      },
+      {
+        "name": "Compare predictions",
+        "text": "Validation RMSE measures the error on points left out of the fit."
+      },
+      {
+        "name": "Read the result",
+        "text": "The quadratic has the smaller prediction error in this example."
+      }
+    ]
+  },
+  "find-and-sort": {
+    "title": "Find and sort measurements",
+    "steps": [
+      {
+        "name": "Find the reading",
+        "text": "Open Edit > Find in table, or use Sheet actions on a phone."
+      },
+      {
+        "name": "Search for 14.3",
+        "text": "The result is B7, paired with 7 seconds."
+      },
+      {
+        "name": "Sort the readings",
+        "text": "Select B, open Sheet actions and choose Sort descending."
+      },
+      {
+        "name": "Check the pair",
+        "text": "14.3 still belongs to 7 seconds. Undo restores the order."
       }
     ]
   }

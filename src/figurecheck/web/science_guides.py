@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from html import escape
 
-from figurecheck import __build_timestamp__, __version__
-from figurecheck.web.ui import build_label, page
+from figurecheck import __build_timestamp__
+from figurecheck.web.ui import build_label, page, site_header
 from figurecheck.web.labs import LABS, EXPERIMENTS, PRACTICE, lab_table
 
 
@@ -415,17 +415,7 @@ def science_image_paths() -> dict[str, str]:
 
 
 def _header() -> str:
-    return f"""
-    <header class="public-header">
-      <a class="public-brand" href="/"><img src="/favicon.png?v={escape(__version__, quote=True)}" alt="">FigureCheck</a>
-      <nav class="public-actions" aria-label="Main navigation">
-        <a class="button compact" href="/tutorial" data-help-chat>Help chat</a>
-        <a class="button compact" href="/science">Science guides</a>
-        <a class="button compact" href="/tutorial">Tutorials</a>
-        <a class="button compact" href="/tools">Free tools</a>
-        <a class="button primary compact" href="/app" data-analytics-event="open_app">Open app</a>
-      </nav>
-    </header>"""
+    return site_header()
 
 
 def _footer() -> str:
@@ -446,14 +436,19 @@ def render_science_index() -> bytes:
         for category, guides in categories.items()
     )
     body = f"""
-    <main class="public-shell">{_header()}
-      <section class="public-hero"><span class="eyebrow">Science library</span>
-        <h1>Scientific data analysis, measurement and lab-report guides</h1>
-        <p>Start with a question. Test it with simulated measurements, then put your own data on the same axes.</p>
-      </section>
-      <label class="guide-search">Find a science guide<input id="science-search" type="search" placeholder="Try uncertainty, error bars, variables, or captions" autocomplete="off"></label>
-      <p class="search-status" id="science-search-status" aria-live="polite"></p>
-      <div id="science-guide-list">{sections}</div>
+    <main class="public-shell subject-library">{site_header("science")}
+      <div class="library-intro">
+        <div><h1>Science guides</h1>
+        <p>Explore a worked example, then try your own measurements.</p></div>
+        <div class="library-finder" role="search">
+          <label for="science-search" data-phone-icon="search" aria-label="Find a science guide"></label>
+          <input id="science-search" type="search" placeholder="Search guides and labs" autocomplete="off" aria-label="Find a science guide">
+        </div>
+      </div>
+      <div class="subject-content">
+        <p class="search-status" id="science-search-status" aria-live="polite"></p>
+        <div id="science-guide-list">{sections}</div>
+      </div>
       <section class="editorial-note"><strong>How these guides are prepared</strong><p>FigureCheck explains established methods in plain language and links each guide to authoritative teaching or standards sources. Course and institutional conventions may differ.</p><a href="/about">Read our editorial standards</a></section>
       {_footer()}
     </main>"""

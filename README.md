@@ -1,4 +1,4 @@
-# FigureCheck v2.2.0
+# FigureCheck v2.3.0
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 
@@ -165,7 +165,13 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The public web build keeps the FigureCheck v2.2.0 interface and runs behind
+The v2.3.0 workspace opens a blank table at full width. Paste values or open a file,
+select measurements, then choose **Insert > Chart** or **Make chart**. Double-click
+the chart to edit it, or use **Split view** to keep the data visible. The name at
+the top is the project name, independent of the figure title and the original file.
+**Help > Watch a quick lesson** opens the video player without closing the sheet.
+
+The public web build runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,
 `render.yaml`, `requirements-web.txt`, and `deploy/gunicorn.conf.py`.
 
@@ -176,14 +182,15 @@ Browser autosave needs no account. See [`docs/CLOUD_SAVES.md`](docs/CLOUD_SAVES.
 Supabase row-level-security migration and optional Google sign-in setup used by private
 cross-device saves.
 
-The learning centre begins at `https://figurecheck.app/tutorial` and links to focused data,
-spreadsheet editing, formulas, graph design, error-bar, logarithmic-axis, fitting, outlier,
-statistics, export, publication, and saving guides. Each guide includes a self-hosted video,
-four seekable steps, a transcript, and an editable practice dataset. The MP4s, JPEG posters,
+The [video library](https://figurecheck.app/tutorial) includes 59 short lessons on data,
+spreadsheet editing, formulas, graph design, error bars, logarithmic axes, fitting,
+outliers, statistics, exporting and saving work. Each guide includes a self-hosted video,
+four seekable steps, captions, a transcript and an editable practice dataset. The MP4s, JPEG posters,
 and step descriptions live in `src/figurecheck/web/static/lessons/`. The browser does not
 need to fetch any MP4s to browse the index. The sitemap lists guide images and videos.
+See [Recording lessons](docs/VIDEOS.md) to refresh just the steps affected by a UI change.
 
-The science learning centre at `https://figurecheck.app/science` adds sourced, worked guides
+The science learning center at `https://figurecheck.app/science` adds sourced, worked guides
 for measurement uncertainty, experimental design, data analysis, and scientific writing. Its
 public pages and example images are included automatically in the sitemap.
 

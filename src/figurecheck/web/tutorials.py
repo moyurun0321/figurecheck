@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
-from figurecheck import __build_timestamp__, __version__
-from figurecheck.web.lessons import LESSONS, MEDIA_PATH, duration, video_metadata, video_player
-from figurecheck.web.ui import build_label, page
+from figurecheck import __build_timestamp__
+from figurecheck.web.lessons import LESSONS, MEDIA_PATH, MEDIA_REVISION, duration, video_metadata, video_player
+from figurecheck.web.ui import build_label, page, site_header
 from figurecheck.web.walkthroughs import PRO_TASKS, TASKS
 
 
@@ -103,7 +103,7 @@ TUTORIALS = (
         <section class="tutorial-section">
           <h2>Open a file or begin from scratch</h2>
           <p>FigureCheck accepts CSV, TSV, TAB, and XLSX files. Use a name and unit above each column, then one row per observation. A completely numeric first row is treated as data. If your headings are years, add a word, for example “Trial 2024”.</p>
-          <p>Without a file, choose <strong>Start with blank table</strong>. Paste blocks copied from Excel or Google Sheets, then add rows or columns as needed. FigureCheck saves table edits in the background and refreshes the graph when you return to Figure.</p>
+          <p>Without a file, choose <strong>Blank table</strong>. Paste blocks copied from Excel or Google Sheets, then add rows or columns as needed. FigureCheck saves table edits in the background and refreshes the graph when you return to Figure.</p>
         </section>
         <section class="tutorial-section">
           <h2>Choose axes and series</h2>
@@ -1142,10 +1142,11 @@ def _walkthrough(slug: str) -> Tutorial:
         for step in lesson["steps"]
     )
     mode = "Pro" if slug in PRO_TASKS else "Simple"
+    location = "Data table" if task.workspace == "data" else {"data": "Setup", "graph": "Style"}.get(task.tab, task.tab.title())
     return Tutorial(
         slug, lesson["title"], task.topic, task.intro,
         f"""<section class="tutorial-section">
-          <h2>Where to start: {mode} &gt; {task.tab.title()}</h2>
+          <h2>Where to start: {mode} &gt; {location}</h2>
           <ol>{steps}</ol>
           <h2>How it works</h2><p>{escape(task.explanation)}</p>
           <h2>Check your result</h2><p>{escape(task.check)}</p>
@@ -1261,6 +1262,15 @@ def _practice(
         "logcurve": (("Input", "Output"), tuple(enumerate(
             (1.01, 2.38, 3.22, 3.78, 4.2, 4.58, 4.90, 5.16), 1
         )), "Input", "Output"),
+        "trials": (("Time (s)", "Trial 1 (m)", "Trial 2 (m)", "Trial 3 (m)"), (
+            (1, 1, 2, 3), (2, 4, 5, 3), (3, 6, 5, 7), (4, 7, 9, 8),
+            (5, 9, 10, 10), (6, 11, 14, 12), (7, 14, 15, 14), (8, 15, 16, 16),
+        ), "Time (s)", "Trial 1 (m)"),
+        "errors": (("Time (s)", "Trial A", "Trial B", "Error A", "Error B"), (
+            (1, 2.2, 4.1, .35, .5), (2, 4.0, 6.1, .3, .6), (3, 5.8, 8.3, .4, .75),
+            (4, 8.1, 10.6, .35, .6), (5, 10.1, 13.2, .45, .8), (6, 12.2, 15, .5, .9),
+            (7, 14.1, 16.6, .6, .9), (8, 15.8, 18.7, .55, .85),
+        ), "Time (s)", "Trial A"),
         "matched": (("Sample", "Before", "After"), (
             (1, 7.0, 7.4), (2, 8.4, 8.6), (3, 6.2, 6.3), (4, 7.7, 8.3),
             (5, 8.1, 8.0), (6, 6.9, 7.1), (7, 7.8, 8.3), (8, 7.5, 7.8),
@@ -1320,8 +1330,8 @@ TUTORIAL_PRACTICES = {
     "scatter-plots-and-error-bars": _practice(
         "Compare a scatter plot with an error-bar plot using the supplied uncertainty column.",
         "Build a scatter plot",
-        tab="graph",
-        extra_query=(("graph_type", "Error bar"), ("yerr_col", "Uncertainty")),
+        tab="data",
+        extra_query=(("graph_type", "Scatter"), ("yerr_col", "")),
     ),
     "uncertainty-calculations": _practice(
         "Inspect the best, maximum, and minimum gradients calculated from the example Y uncertainties.",
@@ -1489,35 +1499,35 @@ TUTORIAL_PRACTICES = {
 
 _CONTROL_TOUR_GUIDANCE = {
     "data": (
-        "Set up the data",
-        "Choose the X, Y, and uncertainty columns here. These controls decide which measurements appear on the graph.",
+        "Setup chooses what to plot",
+        "Pick one column for the horizontal axis (X) and another for the vertical axis (Y). Add a second Y column to compare two sets of readings.",
     ),
     "graph": (
-        "Shape the graph",
-        "Use these controls for the plot type, labels, image dimensions, colors, and axis settings. Changes update the preview automatically.",
+        "Style changes the look",
+        "Give your graph a title, label the axes and choose colors. Your measurements stay the same.",
     ),
     "fit": (
-        "Choose a fit",
-        "Select a model and its complexity here, then compare the fitted curve with the points and the diagnostic evidence.",
+        "Fit adds a line or curve",
+        "Choose Linear for a straight trend. Look for places where the points consistently sit above or below the line.",
     ),
     "stats": (
-        "Inspect the evidence",
-        "Choose the series and statistical view here. Treat the results as evidence to interpret, not as automatic scientific conclusions.",
+        "Stats helps you check the data",
+        "Choose which set of points to study. Start with Overview for a summary or open Outliers to look for unusual readings.",
     ),
     "export": (
-        "Export reproducible work",
-        "Download the finished figure, its Python code, or the statistical results from this section.",
+        "Export makes a copy to share",
+        "Choose a picture or PDF for a report. To edit the graph later, use Saves to download a project file.",
     ),
 }
 
 _WORKSPACE_TOUR_GUIDANCE = {
     "figure": (
-        "Watch the figure",
-        "The preview reflects the current controls. Check the visible pattern, labels, uncertainty, and fit rather than relying on one score alone.",
+        "See your graph in Figure",
+        "Each dot is a pair of measurements. Select a dot to check its values or find the row it came from.",
     ),
     "data": (
-        "Work in the spreadsheet",
-        "Select and edit cells here. Table changes save automatically, and returning to Figure refreshes the graph.",
+        "Edit the numbers in Data table",
+        "Each row is one observation. When you change a value here, the graph in Figure updates too.",
     ),
 }
 
@@ -1536,8 +1546,8 @@ _TUTORIAL_FOCUS_STEPS = {
     ),
     "spreadsheet-editing": TutorialTourStep(
         "Select a range",
-        "Drag across cells, copy and paste a block, or use the blue fill handle to extend a pattern like a spreadsheet.",
-        ".table-wrap",
+        "Start at A1. Select down to A3, then drag the blue corner to continue the sequence.",
+        "[data-sheet-row='0'][data-sheet-column='0']",
         workspace_tab="data",
     ),
     "spreadsheet-formulas": TutorialTourStep(
@@ -1553,10 +1563,10 @@ _TUTORIAL_FOCUS_STEPS = {
         control_tab="graph",
     ),
     "scatter-plots-and-error-bars": TutorialTourStep(
-        "Compare plot types",
-        "Switch between Scatter and Error bar. Keep error bars only when the uncertainty column has a defensible scientific meaning.",
-        "select[name='graph_type']",
-        control_tab="graph",
+        "Add uncertainty",
+        "Choose Uncertainty for Y error. The bars show the size of the uncertainty on each measurement.",
+        "#yerr",
+        control_tab="data",
     ),
     "uncertainty-calculations": TutorialTourStep(
         "Read the gradient bounds",
@@ -1623,8 +1633,8 @@ _TUTORIAL_FOCUS_STEPS = {
     ),
     "csv-to-scatter-plot": TutorialTourStep(
         "Confirm the plotted columns",
-        "Use the column letters or Setup to assign X and Y before styling the graph.",
-        ".table-wrap",
+        "A is time (X) and B is the measurement (Y). Select a column letter to change what it plots.",
+        "[data-sheet-column-select='1']",
         workspace_tab="data",
     ),
     "scatter-plot-vs-line-graph": TutorialTourStep(
@@ -1696,12 +1706,12 @@ for _slug, _task in TASKS.items():
     _lesson = LESSONS[_slug]
     TUTORIAL_PRACTICES[_slug] = _practice(
         _task.intro, "Try: " + _lesson["title"], tab=_task.tab, dataset=_task.dataset,
-        mode="Pro" if _slug in PRO_TASKS else "Simple",
-        extra_query=tuple({"title": _lesson["title"], "yerr_col": "", **_task.settings}.items()),
+        mode="Pro" if _slug in PRO_TASKS else "Simple", workspace=_task.workspace,
+        extra_query=tuple({"title": _lesson["title"], "graph_type": "Scatter", "yerr_col": "", **_task.settings}.items()),
     )
     _TUTORIAL_FOCUS_STEPS[_slug] = TutorialTourStep(
-        _lesson["title"], _lesson["steps"][1]["text"], _task.selector,
-        control_tab=_task.tab, stats_tab=_task.stats_tab,
+        _lesson["title"], _task.prompt or _lesson["steps"][1]["text"], _task.selector,
+        control_tab=_task.tab, stats_tab=_task.stats_tab, workspace_tab=_task.workspace,
     )
 
 
@@ -1723,7 +1733,7 @@ def tutorial_tour_steps(slug: str) -> tuple[TutorialTourStep, ...]:
     )
     return (
         TutorialTourStep(
-            "Welcome to the hands-on guide",
+            "Try it with sample data",
             practice.description,
         ),
         TutorialTourStep(
@@ -1746,15 +1756,17 @@ TUTORIAL_SECTIONS = (
     TutorialSection(
         slug="start-here",
         title="Start here",
-        description="Build a first graph and understand the main FigureCheck workflow.",
-        tutorial_slugs=("getting-started", "csv-to-scatter-plot"),
+        description="Start with a blank table or file, then choose the points, labels and fit.",
+        tutorial_slugs=("getting-started", "csv-to-scatter-plot", "select-chart-range",
+                        "first-trend-line", "edit-chart-labels", "split-screen"),
     ),
     TutorialSection(
         slug="fit-recipes",
         title="Fit a specific model",
         description="Choose a curve, set constraints, and troubleshoot missing fits.",
         tutorial_slugs=tuple(
-            slug for slug, task in TASKS.items() if task.tab == "fit" and slug not in PRO_TASKS
+            slug for slug, task in TASKS.items()
+            if task.tab == "fit" and slug not in PRO_TASKS and slug != "first-trend-line"
         ),
     ),
     TutorialSection(
@@ -1767,13 +1779,14 @@ TUTORIAL_SECTIONS = (
         slug="data-spreadsheets",
         title="Data and spreadsheets",
         description="Import, enter, calculate, group, and prepare measurements for plotting.",
-        tutorial_slugs=("data-and-series", "spreadsheet-editing", "spreadsheet-formulas"),
+        tutorial_slugs=("average-trials", "find-and-sort", "spreadsheet-formulas", "data-and-series", "spreadsheet-editing"),
     ),
     TutorialSection(
         slug="graph-design-uncertainty",
         title="Graph design and uncertainty",
         description="Choose an honest presentation, show uncertainty, and prepare final figures.",
         tutorial_slugs=(
+            "series-error-bars",
             "better-graphs",
             "rename-legend",
             "zoom-axis-range",
@@ -1792,6 +1805,7 @@ TUTORIAL_SECTIONS = (
         title="Fits and data quality",
         description="Choose a model, diagnose overfitting, and review unusual observations.",
         tutorial_slugs=(
+            "inspect-measurements",
             "fits-and-statistics",
             "choosing-a-curve-fit",
             "interpreting-r-squared-and-correlation",
@@ -1814,7 +1828,7 @@ TUTORIAL_SECTIONS = (
         slug="export-saving",
         title="Export and saving",
         description="Preserve reproducible outputs and return to saved projects later.",
-        tutorial_slugs=("exporting", "saving-work"),
+        tutorial_slugs=("save-and-reopen", "exporting", "saving-work"),
     ),
 )
 
@@ -1829,28 +1843,67 @@ TUTORIAL_SEARCH_JS = """<script>
   const sections = Array.from(document.querySelectorAll("[data-tutorial-section]"));
   for (const card of cards) {
     const topic = card.closest("section").querySelector("h2").textContent;
-    const labels = Array.from(card.querySelectorAll(".lesson-guide > *"), node => node.textContent);
+    const title = card.querySelector(".lesson-guide").textContent;
     const video = card.querySelector(".lesson-poster");
-    card.dataset.search = [topic, ...labels, card.dataset.search,
-      video ? "video " + video.getAttribute("aria-label") : ""].join(" ").toLowerCase();
+    video.dataset.lesson = video.pathname.split("/").pop();
+    card.dataset.search = [topic, title, card.dataset.search, video.dataset.lesson, "video"].join(" ").toLowerCase();
   }
+  const topics = [...document.querySelectorAll("[data-topic]")];
+  const reset = document.getElementById("tutorial-reset");
+  const more = document.getElementById("tutorial-more");
   function filterTutorials() {
     const words = input.value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const active = sections.find(group => "#" + group.id === location.hash);
+    const all = location.hash === "#all";
+    const first = !active && !all && !words.length;
+    const group = first ? sections[0] : active;
     let visible = 0;
-    cards.forEach(function (card) {
-      const matches = words.every(word => card.dataset.search.includes(word));
-      card.hidden = !matches;
-      if (matches) visible += 1;
-    });
-    sections.forEach(function (section) {
-      section.hidden = !section.querySelector("[data-tutorial-card]:not([hidden])");
-    });
+    for (const section of sections) {
+      let count = 0;
+      for (const card of section.querySelectorAll("[data-tutorial-card]")) {
+        card.hidden = !words.every(word => card.dataset.search.includes(word));
+        if (!card.hidden) count++;
+      }
+      section.hidden = !count || (group && section !== group);
+      if (!section.hidden) visible += count;
+      section.querySelector(".tutorial-section-count").textContent = count;
+    }
+    for (const link of topics) {
+      const selected = link.hash === (group ? "#"+group.id : "#all");
+      if (selected) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    }
     status.textContent = visible + (visible === 1 ? " tutorial" : " tutorials");
     empty.hidden = visible !== 0;
+    reset.hidden = !input.value;
+    more.hidden = !group || !!words.length;
   }
-  input.addEventListener("input", filterTutorials);
-  input.value = new URLSearchParams(location.search).get("q") || "";
-  filterTutorials();
+  function select(hash, push) {
+    const url = new URL(location.href);
+    url.hash = hash;
+    url.searchParams.delete("q");
+    history[push ? "pushState" : "replaceState"](null,"",url);
+    filterTutorials();
+  }
+  for (const link of [...topics, more]) link.addEventListener("click", e => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    input.value = "";
+    select(link.hash,true);
+    if (link === more || document.querySelector(".tutorial-layout").getBoundingClientRect().top < 0) {
+      document.querySelector(".tutorial-layout").scrollIntoView({block:"start"});
+    }
+    document.querySelector(".library-filters [aria-current]")?.scrollIntoView({block:"nearest",inline:"nearest"});
+  });
+  input.addEventListener("input", () => select("",false));
+  reset.addEventListener("click", () => {input.value=""; select("",false); input.focus();});
+  function restore() {
+    input.value = new URLSearchParams(location.search).get("q") || "";
+    filterTutorials();
+  }
+  window.addEventListener("popstate",restore);
+  window.addEventListener("hashchange",restore);
+  restore();
 })();
 </script>"""
 
@@ -1929,28 +1982,26 @@ def load_example_image(filename: str) -> bytes | None:
 
 
 def _tutorial_card(item: Tutorial) -> str:
-    url = f"/tutorial/{escape(item.slug, quote=True)}"
-    search = item.search_terms
-    thumbnail = ""
-    if item.slug in LESSONS:
-        thumbnail = (
-            f'<a class="lesson-poster" href="{url}#watch" aria-label="Watch {escape(LESSONS[item.slug]["title"])}">'
-            f'<img loading="lazy" decoding="async" width="960" height="540" alt="" '
-            f'src="{MEDIA_PATH}{item.slug}.jpg">'
-            f'<span>0:{duration(item.slug):02d}</span></a>'
-        )
+    slug = escape(item.slug, quote=True)
+    url = f"/tutorial/{slug}"
+    title = escape(LESSONS[item.slug]["title"])
+    # Keep the index small. The complete description and transcript live on the guide.
+    search = escape(f"{item.search_terms} {item.title}".lower(), quote=True)
     return (
-        f'<div class="tutorial-card" data-tutorial-card data-search="{escape(search.lower())}">'
-        f'{thumbnail}<a class="lesson-guide" href="{url}">'
-        f'<span class="tutorial-card-kicker">{escape(item.eyebrow)}</span>'
-        f"<strong>{escape(item.title)}</strong>"
-        f'<span class="tutorial-card-description">{escape(item.lead)}</span></a></div>'
+        f'<div class="tutorial-card" data-tutorial-card data-search="{search}">'
+        f'<a class="lesson-poster" href="{url}#watch" aria-label="Watch {title}">'
+        f'<img loading="lazy" width="960" height="540" alt="" src="{MEDIA_PATH}{slug}.jpg?v={MEDIA_REVISION}">'
+        f'<span>0:{duration(item.slug):02d}</span></a>'
+        f'<a class="lesson-guide" href="{url}"><strong>{title}</strong></a>'
+        f'<div class="pick-actions"><form method="post" action="/tutorial/start">'
+        f'<button value="{slug}" name="slug" aria-label="Try {title}">Try example</button>'
+        f'</form><a href="{url}">Read guide</a></div></div>'
     )
 
 
 def render_tutorial_index() -> bytes:
     section_navigation = "".join(
-        f'<a href="#section-{escape(section.slug, quote=True)}">{escape(section.title)}</a>'
+        f'<a href="#section-{escape(section.slug, quote=True)}" data-topic>{escape(section.title)}</a>'
         for section in TUTORIAL_SECTIONS
     )
     sections: list[str] = []
@@ -1965,39 +2016,36 @@ def render_tutorial_index() -> bytes:
         )
     sections_html = "".join(sections)
     body = f"""
-    <main class="tutorial-page">
-      <header class="tutorial-header">
-        <div class="tutorial-header-inner">
-          <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
-          <span class="version-badge">v{escape(__version__)}</span>
-          <div class="tutorial-header-actions"><a class="button compact" href="/tutorial" data-help-chat>Help chat</a><a class="button compact" href="/science">Science guides</a><a class="button compact" href="/tools">Free tools</a><a class="button compact" href="/app">Open app</a></div>
+    <main class="tutorial-page tutorial-library">
+      {site_header("tutorial")}
+      <div class="library-intro">
+        <div><h1>Video tutorials</h1>
+          <p>Watch a 28-second lesson. Try the same data in a new graph.</p></div>
+        <div class="library-finder" role="search">
+          <label for="tutorial-search" data-phone-icon="search" aria-label="Find a tutorial"></label>
+          <input id="tutorial-search" type="search" placeholder="Search videos and guides" autocomplete="off"
+                 title="Search by topic, such as uncertainty or outliers" aria-label="Find a tutorial">
+          <button id="tutorial-reset" type="button" aria-label="Clear search" data-phone-icon="close" hidden></button>
         </div>
-      </header>
+      </div>
       <div class="tutorial-layout">
-        <nav class="tutorial-nav" aria-label="FigureCheck tutorials">
-          <strong>Learning centre</strong>
-          <a class="tutorial-nav-home active" aria-current="page" href="/tutorial">All tutorials</a>
-          <div class="tutorial-index-nav">{section_navigation}</div>
+        <nav class="tutorial-nav library-filters" aria-label="Tutorial topics">
+          <strong>Topics</strong>
+          {section_navigation}
+          <a href="#all" data-topic>All {len(TUTORIALS)} videos</a>
         </nav>
         <article class="tutorial-content">
-          <p class="tutorial-eyebrow">FigureCheck learning centre</p>
-          <h1>Scientific plotting tutorials and practical guides</h1>
-          <p class="tutorial-lead">Watch a short video, then try the same example in FigureCheck. Each guide includes a practice dataset and a written walkthrough.</p>
-          <div class="tutorial-search" role="search">
-            <label for="tutorial-search">Find a tutorial</label>
-            <input id="tutorial-search" type="search" placeholder="Search by topic, such as uncertainty or outliers" autocomplete="off">
-            <span id="tutorial-search-status" aria-live="polite">{len(TUTORIALS)} tutorials</span>
-          </div>
-          <p class="tutorial-search-empty" id="tutorial-search-empty" hidden>No tutorials match that search.</p>
+          <span id="tutorial-search-status" class="accessible-count" aria-live="polite">{len(TUTORIALS)} tutorials</span>
+          <p class="tutorial-search-empty" id="tutorial-search-empty" hidden>No tutorials match that search. Try “curve” or “error bars”.</p>
           {sections_html}
-          <div class="tutorial-next"><span>FigureCheck Web {escape(build_label())}</span><a class="button primary compact" href="/tutorial/getting-started">Start here</a></div>
+          <a href="#all" id="tutorial-more" hidden>Browse all {len(TUTORIALS)} videos <span data-phone-icon="arrow"></span></a>
         </article>
       </div>
     </main>
     {TUTORIAL_SEARCH_JS}
     """
     return page(
-        "Scientific Plotting Tutorials | FigureCheck",
+        "Scientific plotting tutorials and practical guides | FigureCheck",
         body,
         description=(
             "Free practical tutorials for scientific plotting, error bars, curve fitting, "
@@ -2032,8 +2080,10 @@ def render_tutorial_page(slug: str) -> bytes | None:
     if tutorial is None:
         return None
 
-    current_index = TUTORIALS.index(tutorial)
-    next_tutorial = TUTORIALS[current_index + 1] if current_index + 1 < len(TUTORIALS) else None
+    section = next(group for group in TUTORIAL_SECTIONS if slug in group.tutorial_slugs)
+    sequence = _section_tutorials(section)
+    current_index = sequence.index(tutorial)
+    next_tutorial = sequence[current_index + 1] if current_index + 1 < len(sequence) else None
     navigation = _tutorial_navigation(slug)
     next_link = (
         f'<a class="button primary compact" href="/tutorial/{escape(next_tutorial.slug, quote=True)}">'
@@ -2067,7 +2117,7 @@ def render_tutorial_page(slug: str) -> bytes | None:
               <p class="tutorial-practice-kicker">Hands-on example</p>
               <h2 id="tutorial-practice-title">Try this in FigureCheck</h2>
               <p>{escape(practice.description)}</p>
-              <small>Opens a small synthetic dataset with a step-by-step guide in a new editable session.</small>
+              <small>Practice with sample data in a separate project.</small>
             </div>
             <form method="post" action="/tutorial/start">
               <input type="hidden" name="slug" value="{escape(tutorial.slug, quote=True)}">
@@ -2139,25 +2189,15 @@ def render_tutorial_page(slug: str) -> bytes | None:
     }
     body = f"""
     <main class="tutorial-page">
-      <header class="tutorial-header">
-        <div class="tutorial-header-inner">
-          <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
-          <span class="version-badge">v{escape(__version__)}</span>
-          <div class="tutorial-header-actions">
-            <a class="button compact" href="/tutorial" data-help-chat>Help chat</a>
-            <a class="button compact" href="/science">Science guides</a>
-            <a class="button compact" href="/tools">Free tools</a>
-            <a class="button compact" href="/app">Open app</a>
-          </div>
-        </div>
-      </header>
+      {site_header("tutorial")}
       <div class="tutorial-layout">
         <nav class="tutorial-nav" aria-label="FigureCheck tutorials">
           <strong>Tutorials</strong>
           {navigation}
         </nav>
         <article class="tutorial-content">
-          <p class="tutorial-eyebrow">{escape(tutorial.eyebrow)}</p>
+          <div class="tutorial-crumbs"><a href="/tutorial">Video tutorials</a><span data-phone-icon="next"></span>
+            <a href="/tutorial#section-{escape(section.slug)}">{escape(section.title)}</a></div>
           <h1>{escape(tutorial.title)}</h1>
           <p class="tutorial-lead">{escape(tutorial.lead)}</p>
           {video_player(slug)}

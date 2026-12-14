@@ -236,6 +236,31 @@ PERSISTENCE_JS = r"""
     const saveButton = document.getElementById("save-project-button");
     const saveName = document.getElementById("project-save-name");
     const autosaveState = document.getElementById("autosave-state");
+    const titleField = document.getElementById("project-title");
+    if (titleField) {
+        let name = titleField.value;
+        const setTitle = () => {
+            titleField.title = name;
+            titleField.size = Math.max(10, Math.min(name.length + 2, 44));
+            document.title = name + " | FigureCheck";
+        };
+        setTitle();
+        titleField.addEventListener("focus", () => titleField.select());
+        titleField.addEventListener("keydown", event => {
+            if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+            event.preventDefault();
+            if (event.key === "Escape") titleField.value = name;
+            titleField.blur();
+        });
+        titleField.addEventListener("blur", () => {
+            titleField.value = titleField.value.trim() || name;
+            if (name === titleField.value) return;
+            if (saveName?.value === name) saveName.value = titleField.value;
+            name = titleField.value;
+            setTitle();
+            document.dispatchEvent(new Event("figurecheck-project-changed"));
+        });
+    }
     const sid = document.querySelector("input[name='sid']")?.value || "";
     const requestedSid = new URLSearchParams(window.location.search).get("sid") || "";
     let authSession = null;
@@ -307,14 +332,22 @@ PERSISTENCE_JS = r"""
         });
     }
 
-    async function localOperation(mode, action) {
+    async function localOperation(mode, action, collect=false) {
         const db = await openDatabase();
         try {
             return await new Promise(function (resolve, reject) {
                 const transaction = db.transaction(STORE_NAME, mode);
                 const request = action(transaction.objectStore(STORE_NAME));
-                let result;
-                request.onsuccess = function () { result = request.result; };
+                let result = collect ? [] : undefined;
+                request.onsuccess = function () {
+                    if (!collect) { result = request.result; return; }
+                    // Keep only the list fields, not a copy of every saved sheet in the page.
+                    const cursor = request.result;
+                    if (!cursor) return;
+                    const {id, name, updated_at} = cursor.value;
+                    result.push({id, name, updated_at});
+                    cursor.continue();
+                };
                 request.onerror = function () { reject(request.error || new Error("The browser save could not be updated.")); };
                 transaction.oncomplete = function () { resolve(result); };
                 transaction.onerror = function () { reject(transaction.error || new Error("The browser save transaction failed.")); };
@@ -328,7 +361,7 @@ PERSISTENCE_JS = r"""
     function localPut(project) { return localOperation("readwrite", function (store) { return store.put(project); }); }
     function localDelete(id) { return localOperation("readwrite", function (store) { return store.delete(id); }); }
     function localGet(id) { return localOperation("readonly", function (store) { return store.get(id); }); }
-    function localAll() { return localOperation("readonly", function (store) { return store.getAll(); }); }
+    function localSummaries() { return localOperation("readonly", store => store.openCursor(), true); }
 
     function validateProjectData(projectData) {
         if (!projectData || typeof projectData !== "object") throw new Error("FigureCheck produced an invalid project package.");
@@ -366,9 +399,11 @@ PERSISTENCE_JS = r"""
         });
     }
 
-    async function fetchCurrentProject() {
+    async function fetchCurrentProject(copyName = '') {
         if (!sid) throw new Error("Open a table before saving a project.");
         const values = window.figurecheckStudio?.values() || new URLSearchParams(window.location.search);
+        if (titleField) values.set("project_name", titleField.title);
+        if (copyName) values.set("copy_name", copyName);
         const response = await fetch("/project/snapshot", {
             method:"POST", credentials:"same-origin", body:values
         });
@@ -416,6 +451,53 @@ PERSISTENCE_JS = r"""
         container.appendChild(paragraph);
     }
 
+    async function openRecord(project, source="local") {
+        try {
+            let record;
+            if (source === "cloud") {
+                if (!cloudClient || !authSession) throw new Error("Sign in to open this cloud save.");
+                const result = await cloudClient.from("figurecheck_projects").select("project_data")
+                    .eq("id", project.id).maybeSingle();
+                if (result.error) throw result.error;
+                record = result.data;
+            } else {
+                record = await localGet(project.id);
+            }
+            if (!record?.project_data) throw new Error("This save is no longer available. Choose another project.");
+            const id = record.project_data.project_id;
+            const live = id && (project.id === id || project.id === AUTO_PREFIX + id);
+            await restoreProject(record.project_data, !live);
+        } catch (error) {
+            if (modal?.hidden) openManager();
+            setStatus(error instanceof Error ? error.message : String(error), true);
+        }
+    }
+
+    function renderRecent(projects) {
+        const section = document.getElementById("recent-projects");
+        if (!section) return;
+        const list = section.querySelector("[data-recent]");
+        list.replaceChildren();
+        for (const project of projects.slice(0, 4)) {
+            const row = document.createElement("button");
+            row.type = "button";
+            const icon = document.createElement("span");
+            icon.dataset.phoneIcon = "sheetfile";
+            const label = document.createElement("strong");
+            label.textContent = (project.name || "Untitled graph").replace(/ \(autosave\)$/, "");
+            const time = document.createElement("span");
+            time.textContent = formatTime(project.updated_at);
+            row.append(icon, label, time);
+            row.addEventListener("click", async () => {
+                row.disabled = true;
+                await openRecord(project);
+                row.disabled = false;
+            });
+            list.append(row);
+        }
+        section.hidden = !list.childElementCount;
+    }
+
     function renderSaves(container, projects, source) {
         container.replaceChildren();
         if (!projects.length) {
@@ -436,10 +518,10 @@ PERSISTENCE_JS = r"""
             open.className = "button compact";
             open.type = "button";
             open.textContent = "Open";
-            open.addEventListener("click", async function () {
-                const live = project.id === project.project_data?.project_id || project.id === AUTO_PREFIX + project.project_data?.project_id;
-                try { await restoreProject(project.project_data, !live); }
-                catch (error) { setStatus(error instanceof Error ? error.message : String(error), true); }
+            open.addEventListener("click", async () => {
+                open.disabled = true;
+                await openRecord(project, source);
+                open.disabled = false;
             });
             const remove = document.createElement("button");
             remove.className = "icon-button";
@@ -471,30 +553,38 @@ PERSISTENCE_JS = r"""
         if (!cloudClient || !authSession) return [];
         const result = await cloudClient
             .from("figurecheck_projects")
-            .select("id,name,updated_at,project_data")
+            .select("id,name,updated_at")
             .order("updated_at", { ascending: false })
             .limit(40);
         if (result.error) throw result.error;
         return result.data || [];
     }
 
+    let listRevision = 0;
     async function refreshLists() {
+        const revision = ++listRevision;
+        if (modal.hidden && !document.getElementById("recent-projects")) return;
         try {
-            const localProjects = (await localAll()).sort(function (a, b) {
+            const localProjects = (await localSummaries()).sort(function (a, b) {
                 return String(b.updated_at).localeCompare(String(a.updated_at));
             });
-            renderSaves(localList, localProjects, "local");
+            if (revision !== listRevision) return;
+            if (!modal.hidden) renderSaves(localList, localProjects, "local");
+            renderRecent(localProjects);
         } catch (error) {
             emptyMessage(localList, "Browser storage is unavailable.");
             setStatus(error instanceof Error ? error.message : String(error), true);
         }
-        if (!cloudList) return;
+        if (!cloudList || modal.hidden) return;
         if (!authSession) {
             emptyMessage(cloudList, cloudClient ? "Sign in to see cloud saves." : "Cloud saves are not configured.");
             return;
         }
-        try { renderSaves(cloudList, await listCloud(), "cloud"); }
-        catch (error) {
+        try {
+            const projects = await listCloud();
+            if (revision === listRevision) renderSaves(cloudList, projects, "cloud");
+        } catch (error) {
+            if (revision !== listRevision) return;
             emptyMessage(cloudList, "Cloud saves could not be loaded.");
             setStatus(error instanceof Error ? error.message : String(error), true);
         }
@@ -587,10 +677,10 @@ PERSISTENCE_JS = r"""
                 const saved = await window.figurecheckSaveTableOnly();
                 if (!saved) throw new Error("Finish resolving the spreadsheet save before creating a named project.");
             }
-            const projectData = await fetchCurrentProject();
-            lastProject = projectData;
-            const name = (saveName?.value || projectData.name || "Untitled graph").trim().slice(0, 120);
+            const name = (saveName?.value || titleField?.title || "Untitled graph").trim().slice(0, 120);
             if (!name) throw new Error("Enter a name for this project.");
+            const projectData = await fetchCurrentProject(name);
+            lastProject = projectData;
             const id = crypto.randomUUID();
             const updatedAt = new Date().toISOString();
             await localPut({ id: id, name: name, updated_at: updatedAt, project_data: projectData });
@@ -749,7 +839,7 @@ PERSISTENCE_JS = r"""
         document.body.classList.add("modal-open");
         document.getElementById("close-saves-button")?.focus();
         refreshLists();
-        if (saveName && lastProject && !saveName.value) saveName.value = lastProject.name || "";
+        if (saveName && !saveName.value) saveName.value = titleField?.title || lastProject?.name || "";
     }
 
     function closeManager() {
@@ -759,7 +849,7 @@ PERSISTENCE_JS = r"""
         document.querySelector("#saves-button, #startup-saves-button")?.focus({ preventScroll: true });
     }
 
-    document.querySelectorAll("#saves-button, #startup-saves-button").forEach(function (button) {
+    document.querySelectorAll("#saves-button, #startup-saves-button, [data-open-saves]").forEach(function (button) {
         button.addEventListener("click", openManager);
     });
     document.getElementById("close-saves-button")?.addEventListener("click", closeManager);
@@ -794,8 +884,8 @@ PERSISTENCE_JS = r"""
         setStatus("Preparing your project file...");
         try {
             await flushSheet();
-            const data=await fetchCurrentProject();
-            const name=(saveName.value.trim() || data.name || "FigureCheck").replace(/[<>:"/\\|?*\x00-\x1F]/g,"_").slice(0,100);
+            const data=await fetchCurrentProject(modal.hidden ? "" : saveName?.value.trim());
+            const name=(data.name || "FigureCheck").replace(/[<>:"/\\|?*\x00-\x1F]/g,"_").slice(0,100);
             const blob=new Blob([JSON.stringify(data)],{type:"application/octet-stream"});
             const link=document.createElement("a");
             link.download=name.replace(/\.figurecheck$/i,"")+".figurecheck";
@@ -806,7 +896,10 @@ PERSISTENCE_JS = r"""
             setTimeout(()=>URL.revokeObjectURL(link.href),60000);
             setStatus("Download started. The file includes the entire project, including hidden and removed measurements.");
             window.figurecheckMetric?.("project_downloaded");
-        } catch(error) { setStatus(error.message || "The project file could not be prepared.",true); }
+        } catch(error) {
+            if (modal.hidden) openManager();
+            setStatus(error.message || "The project file could not be prepared.",true);
+        }
         finally {downloadFile.disabled=false;}
     });
 
@@ -858,6 +951,33 @@ PERSISTENCE_JS = r"""
         if (autosaveState) autosaveState.textContent = "Saving locally";
         projectAutosaveTimer = window.setTimeout(autosaveCurrent, 250);
     });
+    const homeLink = document.querySelector(".document-bar .brand-title");
+    homeLink?.addEventListener("click", async event => {
+        if (!sid || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (homeLink.hasAttribute("aria-busy")) return;
+        homeLink.setAttribute("aria-busy","true");
+        let changed = false;
+        const stay = event => {if (event.isTrusted) changed = true;};
+        const form = document.getElementById("figure-form");
+        form.addEventListener("input", stay);
+        form.addEventListener("pointerdown", stay);
+        try {
+            await flushSheet();
+            if (!await autosaveCurrent()) throw new Error("Could not save before leaving. Download a project file first.");
+            if (!changed) {
+                window.figurecheckLeaving();
+                window.location.assign(homeLink.href);
+            }
+        } catch (error) {
+            openManager();
+            setStatus(error.message, true);
+        } finally {
+            form.removeEventListener("input", stay);
+            form.removeEventListener("pointerdown", stay);
+            homeLink.removeAttribute("aria-busy");
+        }
+    });
     window.addEventListener("pagehide", savePreferences);
     document.getElementById("quit-offline")?.addEventListener("click",async()=>{
         if (!confirm("Save this project and stop the offline editor? This closes the local service for all open windows.")) return;
@@ -878,6 +998,9 @@ PERSISTENCE_JS = r"""
     });
 
     loadStartupPreferences();
+    window.addEventListener("pageshow", event => {
+        if (event.persisted && !sid) refreshLists();
+    });
     initializeCloud().then(async function (callbackHandled) {
         if (callbackHandled) return;
         await refreshLists();

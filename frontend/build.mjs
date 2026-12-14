@@ -19,3 +19,6 @@ const cli = resolve(dirname(require.resolve('@tailwindcss/cli/package.json')), '
 const css = spawnSync(process.execPath, [cli, '-i', 'src/glass.css', '-o', resolve(output, 'glass.css'), '--minify'], { stdio: 'inherit' });
 if (css.status !== 0) process.exit(css.status || 1);
 copyFileSync('vendor/liquid-glass/LICENSE', resolve(output, 'LICENSE.txt'));
+const typeface = resolve('node_modules/@fontsource-variable/dm-sans');
+copyFileSync(resolve(typeface, 'files/dm-sans-latin-wght-normal.woff2'), resolve(output, 'dm-sans.woff2'));
+copyFileSync(resolve(typeface, 'LICENSE'), resolve(output, 'dm-sans-LICENSE.txt'));

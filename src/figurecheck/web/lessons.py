@@ -17,7 +17,46 @@ PROMO = "FigureCheck-Promo-2.mp4"
 PORTRAIT = "FigureCheck-Vertical-2.mp4"
 COVER = "FigureCheck-Cover.jpg"
 STEP_SECONDS = 7
-PUBLISHED = "2026-12-12T19:50:10+09:00"
+RECORDING_DATE = "2026-12-14T18:00:00+09:00"
+MEDIA_REVISION = RECORDING_DATE[:10].replace("-", "")
+
+
+def video_catalog() -> bytes:
+    return json.dumps(LESSONS, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _captions(slug: str) -> bytes:
+    def time(seconds):
+        return f"00:{seconds // 60:02}:{seconds % 60:02}.000"
+
+    cues = ["WEBVTT"]
+    for i, step in enumerate(LESSONS[slug]["steps"]):
+        start = i * STEP_SECONDS
+        cues.append(f"{time(start)} --> {time(start + STEP_SECONDS)}\n{escape(step['text'], quote=False)}")
+    return ("\n\n".join(cues) + "\n").encode("utf-8")
+
+
+def video_shelf(slugs: tuple[str, ...], *, practice=False) -> str:
+    """Small poster links work without JS and only fetch a movie when played."""
+    videos = []
+    for slug in slugs:
+        title = escape(LESSONS[slug]["title"])
+        url = f"/tutorial/{slug}"
+        action = (
+            f'<form method="post" action="/tutorial/start"><button name="slug" value="{slug}" type="submit">'
+            f'Try example <span data-phone-icon="open"></span></button></form>'
+            if practice else f'<a href="{url}">Read guide <span data-phone-icon="next"></span></a>'
+        )
+        videos.append(f"""
+          <article class="video-pick">
+            <a class="watch-pick" href="{url}#watch" data-lesson="{slug}" aria-label="Watch {title}">
+              <div class="video-cover"><img src="{MEDIA_PATH}{slug}.jpg?v={MEDIA_REVISION}" width="960" height="540" loading="lazy" alt="">
+                <span class="play-time"><span data-phone-icon="start"></span>0:{duration(slug):02d}</span></div>
+              <strong>{title}</strong>
+            </a>
+            {action}
+          </article>""")
+    return '<div class="watch-shelf">' + "".join(videos) + "</div>"
 
 
 @dataclass(frozen=True)
@@ -26,8 +65,11 @@ class MediaResponse:
     headers: dict[str, str]
     path: Path | None = None
     offset: int = 0
+    captions: bytes = b""
 
     def chunks(self) -> Iterator[bytes]:
+        if self.captions:
+            yield self.captions
         if self.path is None:
             return
         remaining = int(self.headers["Content-Length"])
@@ -44,6 +86,12 @@ class MediaResponse:
 def media_response(path: str, byte_range: str = "") -> MediaResponse:
     filename = path.removeprefix(MEDIA_PATH)
     slug, _, extension = filename.rpartition(".")
+    if extension == "vtt" and slug in LESSONS:
+        text = _captions(slug)
+        return MediaResponse(HTTPStatus.OK, {
+            "Content-Type": "text/vtt; charset=utf-8", "Content-Length": str(len(text)),
+            "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff",
+        }, captions=text)
     types = {"jpg": "image/jpeg", "mp4": "video/mp4"}
     if filename not in (PROMO, PORTRAIT, COVER) and (slug not in LESSONS or extension not in types):
         return MediaResponse(HTTPStatus.NOT_FOUND, {"Content-Length": "0"})
@@ -108,7 +156,12 @@ def video_metadata(slug: str) -> dict[str, object]:
         "contentUrl": base + ".mp4",
         "thumbnailUrl": base + ".jpg",
         "duration": f"PT{duration(slug)}S",
-        "uploadDate": PUBLISHED,
+        "uploadDate": RECORDING_DATE,
+        "hasPart": [
+            {"@type": "Clip", "name": step["name"], "startOffset": i * STEP_SECONDS,
+             "endOffset": (i + 1) * STEP_SECONDS, "url": f"https://figurecheck.app/tutorial/{slug}?step={i + 1}#watch"}
+            for i, step in enumerate(lesson["steps"])
+        ],
         "inLanguage": "en",
     }
 
@@ -131,9 +184,10 @@ def video_player(slug: str) -> str:
         transcript.append(f'<li><strong>{name}.</strong> {escape(step["text"])}</li>')
     return f"""
       <div class="lesson" id="watch">
-        <video id="lesson-video" width="1280" height="720" aria-label="{title}"
-               poster="{base}.jpg" src="{base}.mp4" controls preload="none" playsinline>
-          <a href="{base}.mp4">Watch {title}</a>
+        <video id="lesson-video" data-recording="{slug}" width="1280" height="720" aria-label="{title}"
+               poster="{base}.jpg?v={MEDIA_REVISION}" src="{base}.mp4?v={MEDIA_REVISION}" controls preload="none" playsinline>
+          <track kind="captions" label="English" srclang="en" src="{base}.vtt?v={MEDIA_REVISION}">
+          <a href="{base}.mp4?v={MEDIA_REVISION}">Watch {title}</a>
         </video>
         <p class="lesson-instruction" hidden></p>
         <div class="lesson-chapters" role="group" aria-label="Jump to a step" hidden>
@@ -144,7 +198,7 @@ def video_player(slug: str) -> str:
             <summary>Video transcript</summary>
             <ol>{''.join(transcript)}</ol>
           </details>
-          <a href="{base}.mp4" download>Download MP4</a>
+          <a href="{base}.mp4?v={MEDIA_REVISION}" download>Download MP4</a>
         </div>
       </div>
       <script>
@@ -174,6 +228,8 @@ def video_player(slug: str) -> str:
           }}
           video.addEventListener("timeupdate", markStep);
           video.addEventListener("play", markStep);
+          video.addEventListener("ended", () => document.dispatchEvent(
+            new CustomEvent("figurecheck-video-ended", {{detail:"{slug}"}})));
           const stepNumber = Number(new URLSearchParams(location.search).get("step"));
           if (Number.isInteger(stepNumber) && stepNumber > 1 && stepNumber <= steps.length) {{
             video.currentTime = Number(steps[stepNumber - 1].dataset.seek);

@@ -5,6 +5,15 @@
 @import "./help.css";
 @import "./formulaEditor.css";
 @custom-variant dark (&:where(.dark, .dark *));
+@font-face {
+  font-family: "DM Sans";
+  src: url("./dm-sans.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root { --fc-font:"DM Sans", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+body { font-family:var(--fc-font); }
+[data-phone-icon] > svg { flex:none; vertical-align:middle; pointer-events:none; }
 
 /* Native controls remain the form's source of truth. */
 .fc-native-control { position: absolute !important; width: 1px !important; height: 1px !important; opacity: 0 !important; overflow: hidden !important; clip-path: inset(50%) !important; pointer-events: none !important; }

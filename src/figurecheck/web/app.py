@@ -65,7 +65,7 @@ from figurecheck.core.statistics import (
     gradient_uncertainty,
 )
 from figurecheck.desktop.translations import LANGUAGES, translate
-from figurecheck.web.lessons import MEDIA_PATH, media_response
+from figurecheck.web.lessons import MEDIA_PATH, media_response, video_shelf
 from figurecheck.web.labs import LABS, PRACTICE, analysis_example, calculate_lab, example_sheet, lab_csv, measurements
 from figurecheck.web.seo import robots_txt, sitemap_xml
 from figurecheck.web.science_guides import (
@@ -81,7 +81,7 @@ from figurecheck.web.tutorials import (
     tutorial_tour_steps,
 )
 from figurecheck.web.tools import render_tool_page, render_tools_index
-from figurecheck.web.ui import brand_row, build_label, load_favicon_png, page
+from figurecheck.web.ui import brand_row, build_label, load_favicon_png, page, site_header
 from figurecheck.web.appearance import load_glass_asset
 from figurecheck.web.projects import restore_web_project, serialize_web_project
 
@@ -262,6 +262,8 @@ def _create_tutorial_session(slug: str, *, example: bool = False, edits: str = "
 def _restore_web_session(payload: object, *, independent: bool = False) -> tuple[str, str]:
     df, filename, formulas, reference, query, removed_outliers = restore_web_project(payload)
     pending = {"df": df, "table_formulas": formulas, "removed_outliers": removed_outliers}
+    if isinstance(payload.get("name"), str) and payload["name"].isprintable():
+        pending["project_name"] = payload["name"].strip()[:120]
     if "row_order" in payload:
         order = payload["row_order"]
         keys = set(df.index.map(str)).union(removed_outliers.index.map(str))
@@ -310,7 +312,13 @@ def _project_snapshot(query):
     session = SESSIONS.get(_first(query, "sid"))
     if not session:
         raise ValueError("The data session has expired. Open a saved project or data file again.")
-    return json.dumps(serialize_web_project(session, query), ensure_ascii=False).encode("utf-8")
+    # A project name belongs to the whole workbook, never to an axis, file or figure.
+    name = _first(query, "project_name").strip()
+    copy_name = _first(query, "copy_name").strip()
+    query = {k: v for k, v in query.items() if k not in {"project_name", "copy_name"}}
+    if name and name.isprintable():
+        session["project_name"] = name[:120]
+    return json.dumps(serialize_web_project(session, query, copy_name=copy_name), ensure_ascii=False).encode("utf-8")
 
 
 def _next_row_index(df: pd.DataFrame, removed: pd.DataFrame | None = None) -> int:
@@ -1104,7 +1112,10 @@ def _preview_spec(spec: FigureSpec, query: dict[str, list[str]]) -> FigureSpec:
     if view == "portrait" and not spec.facet_by_group:
         title = "\n".join(textwrap.fill(line, 30, break_on_hyphens=False) for line in spec.title.splitlines())
         return replace(spec, width_px=840, height_px=1080, font_size=size, dpi=180, title=title)
-    if view in {"portrait", "landscape"}:
+    if view == "compact" and not spec.facet_by_group:
+        title = "\n".join(textwrap.fill(line, 48, break_on_hyphens=False) for line in spec.title.splitlines())
+        return replace(spec, width_px=1024, height_px=820, font_size=size, dpi=140, title=title)
+    if view in {"portrait", "landscape", "compact"}:
         return replace(spec, width_px=1200, height_px=760, font_size=size, dpi=150)
     return replace(spec, width_px=1200, height_px=760, font_size=size, dpi=100)
 
@@ -2000,11 +2011,15 @@ def _data_table_html(
         "<button class='icon-button' type='button' data-icon='row' title='Add row' aria-label='Add row'>Add row</button>"
         "<button class='icon-button' type='button' data-icon='column' title='Add column' aria-label='Add column'>Add column</button>"
         "<button class='icon-button' type='button' data-icon='more' data-sheet-menu title='Sheet actions' aria-haspopup='dialog' aria-label='Sheet actions'>Sheet actions</button>"
+        "<button type='button' class='plain-action sheet-find' data-find-cell title='Find in table (Ctrl+F)' aria-label='Find in table' data-phone-icon='search'></button>"
+        "<button type='button' class='plain-action sheet-function' data-formula-picker title='Insert a function'><span data-phone-icon='sum'></span>Functions</button>"
         "<span class='sheet-divider'></span>"
         "<button class='button compact' type='button' data-icon='highlight' aria-label='Highlight' data-mark-rows aria-pressed='false' title='Highlight selected rows on the figure'>Highlight</button>"
         "<button class='button compact primary' type='button' data-icon='chart' data-sheet-role='chart' title='Plot the selected range'>"
         f"{escape(t('Make chart'))}</button>"
-        "<span class='table-toolbar-spacer'></span><span class='table-inline-error' id='table-inline-error' role='alert' hidden></span>"
+        "<span class='table-toolbar-spacer'></span>"
+        "<button class='plain-action sheet-watch' type='button' data-lesson='select-chart-range' title='Watch how to chart a selection'><span data-phone-icon='play'></span>Chart a range</button>"
+        "<span class='table-inline-error' id='table-inline-error' role='alert' hidden></span>"
         "<span class='table-save-state' id='table-save-state' role='status'>Saved automatically</span>"
         "</div>"
         "<div class='sheet-column-actions' id='sheet-column-actions' role='toolbar' aria-label='Graph column actions' hidden>"
@@ -2023,7 +2038,7 @@ def _data_table_html(
         "<div class='table-wrap'><table class='data-table' aria-label='Editable data spreadsheet'><thead><tr>"
         "<th class='sheet-corner-header'><button type='button' data-select-all title='Select all' aria-label='Select all'></button></th>"
         f"{header}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
-        f"<div class='sheet-footer'>{note}<span id='sheet-summary'></span></div></div>"
+        f"<div class='sheet-footer'>{note}<span class='sheet-selection-status' data-selection-status></span><span id='sheet-summary'></span></div></div>"
     )
 
 
@@ -2035,39 +2050,43 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
 
     error_html = f"<div class='alert'>{escape(error)}</div>" if error else ""
     build_ai = (
-        '<button type="button" class="button primary startup-ai" data-help-chat data-build-graph '
-        'data-icon="sparkles" data-analytics-event="homepage_build_graph">Build graph with AI</button>'
+        '<button type="button" class="create-item startup-ai" data-help-chat data-build-graph '
+        'data-analytics-event="homepage_build_graph"><span data-phone-icon="sparkles"></span>'
+        '<strong>Build graph with AI</strong><small>Attach a table, photo or PDF</small></button>'
         if help_chat.enabled() else ""
     )
     body = f"""
     <main class="upload-page">
+      {site_header("app")}
       <section class="startup">
-        <div class="startup-brand">
-          <a href="/" class="brand-title"><img class="brand-mark" src="/favicon.png?v={escape(WEB_VERSION, quote=True)}" alt="" aria-hidden="true">FigureCheck</a>
-          <a href="/tutorial" data-help-chat data-icon="tutorials" class="button compact">Help chat</a>
+        <div class="start-heading"><h1>Start a graph</h1>
+          <button type="button" class="plain-action" data-start-preferences aria-expanded="false" aria-controls="workspace-options">
+            <span data-phone-icon="controls"></span><span id="mode-summary">{escape(t(mode))}</span><span data-phone-icon="expand"></span>
+          </button>
         </div>
         <div class="startup-card">
-          <h1>Start a graph</h1>
           {error_html}
           <form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
             <input type="hidden" name="workspace_mode" id="startup-mode" value="{escape(mode, quote=True)}">
-            {build_ai}
-            <div class="startup-upload">
-              <label for="file-select">
+            <div class="create-items">
+              <button class="create-item new-sheet" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-analytics-event="homepage_blank_table" title="{escape(t('Start with blank table'), quote=True)}">
+                <span data-phone-icon="plus"></span><strong>{'Blank table' if language == 'English' else escape(t('Start with blank table'))}</strong>
+                <small>Enter your own values</small>
+              </button>
+              {build_ai}
+              <label class="create-item upload-sheet" for="file-select">
                 <span data-phone-icon="upload"></span>
                 <strong>{escape(t('Open data file'))}</strong>
                 <small>CSV, TSV, XLSX, .figurecheck</small>
                 <input id="file-select" type="file" name="datafile" aria-label="CSV, TSV or Excel file" accept=".csv,.tsv,.tab,.xlsx,.figurecheck" required data-analytics-event="homepage_upload">
               </label>
+              <button class="create-item paste-sheet" type="button" id="paste-open">
+                <span data-phone-icon="clipboard"></span><strong>Paste data</strong><small>From Excel or Google Sheets</small>
+              </button>
               <noscript><button type="submit">{escape(t('Open data file'))}</button></noscript>
             </div>
-            <div class="startup-save-actions">
-              <button class="button" type="button" id="paste-open" data-icon="sheet">Paste data</button>
-              <button class="button" type="submit" formaction="/new" formmethod="post" formnovalidate data-start-blank="true" data-icon="new" data-analytics-event="homepage_blank_table" title="{escape(t('Start with blank table'),quote=True)}">{'Blank table' if language == 'English' else escape(t('Start with blank table'))}</button>
-              <button class="button" id="startup-saves-button" type="button">Open saved work</button>
-            </div>
-            <details class="workspace-options">
-              <summary>{escape(t('Choose your workspace'))}: <span id="mode-summary">{escape(t(mode))}</span> · {escape(t('Language'))} &amp; {escape(t('Theme'))}</summary>
+            <section class="workspace-options" id="workspace-options" aria-label="Workspace preferences" hidden>
+              <h2>{escape(t('Choose your workspace'))}</h2>
             <div class="mode-choices startup-mode">
               <label class="mode-choice"><input type="radio" name="mode_choice" value="Simple"{_checked_attr(mode == 'Simple')}><span><strong>{escape(t('Simple'))}</strong><small>{escape(t('Core plotting and export'))}</small></span></label>
               <label class="mode-choice"><input type="radio" name="mode_choice" value="Pro"{_checked_attr(mode == 'Pro')}><span><strong>{escape(t('Pro'))}</strong><small>{escape(t('All tools and statistics'))}</small></span></label>
@@ -2077,15 +2096,24 @@ def _render_upload_page(error: str = "", *, mode: str = "Simple", language: str 
                 <div class="stack-field"><label>{escape(t('Language'))}</label><select name="language">{_options(list(LANGUAGES), language)}</select></div>
                 <div class="stack-field"><label>{escape(t('Theme'))}</label><select name="theme" id="startup-theme">{_options(list(THEMES), theme)}</select></div>
               </div>
-            </details>
+            </section>
           </form>
-          <nav class="startup-resources" aria-label="Resources">
-            <form action="/tutorial/start" method="post"><button class="inline-link" name="slug" value="getting-started">Try a guided example</button></form>
-            <a href="/science">Science labs</a>
-            <a href="/tutorial" data-analytics-event="homepage_tutorials">View tutorials</a>
-            <a href="/#windows">FigureCheck for Windows</a>
-          </nav>
         </div>
+        <section class="start-group" id="recent-projects" hidden>
+          <div class="shelf-title"><h2>Recent on this device</h2><button class="plain-action" type="button" data-open-saves>All saves <span data-phone-icon="next"></span></button></div>
+          <div data-recent></div>
+        </section>
+        <section class="start-group learn-first">
+          <div class="shelf-title"><h2>Learn by doing</h2>
+            <a href="/tutorial" data-analytics-event="homepage_tutorials">All tutorials <span data-phone-icon="next"></span></a></div>
+          {video_shelf(("getting-started", "average-trials", "first-trend-line", "save-and-reopen"), practice=True)}
+        </section>
+        <nav class="startup-resources" aria-label="Resources">
+          <form action="/tutorial/start" method="post"><button class="inline-link" name="slug" value="getting-started">Try a guided example</button></form>
+          <a href="/science">Science labs</a>
+          <a href="/#windows">FigureCheck for Windows</a>
+          <a href="/tutorial" data-help-chat>Help chat</a>
+        </nav>
         <p class="build-note">FigureCheck {'Offline' if os.getenv("FIGURECHECK_OFFLINE") == "1" else 'Web'} {escape(build_label())}</p>
       </section>
       <dialog class="studio-dialog" id="paste-dialog" aria-labelledby="paste-heading">
@@ -2137,8 +2165,18 @@ def _inspect_figure(body: bytes) -> bytes:
         raise ValueError("The data session has expired.")
     sheet = workflow.view(session, query)["df"]
     spec = _preview_spec(_spec_from_query(sheet, query, session.get("filename")), query)
-    result = inspect_plot.inspect(_plot_rows(sheet, query), spec, float(_first(query, "u")),
-                                  float(_first(query, "v")), float(_first(query, "radius")))
+    data = _plot_rows(sheet, query)
+    if "locate_row" in query:
+        try:
+            row = int(_first(query, "locate_row"))
+        except ValueError:
+            row = 0
+        if not 1 <= row <= len(sheet):
+            raise ValueError("Choose a row in the current table.")
+        result = inspect_plot.inspect(data, spec, 0, 0, .01, locate=str(sheet.index[row - 1]))
+    else:
+        result = inspect_plot.inspect(data, spec, float(_first(query, "u")),
+                                      float(_first(query, "v")), float(_first(query, "radius")))
     if result.get("kind") == "point":
         result["row"] = int(sheet.index.map(str).get_loc(result["key"])) + 1
     return json.dumps(result, allow_nan=False).encode()
@@ -2325,6 +2363,8 @@ def _render_app_page(
         tour_html = f"""
         <script type="application/json" id="tutorial-tour-data">{tour_payload}</script>
         <div class="tutorial-tour" id="tutorial-tour" hidden>
+          <button type="button" aria-label="Inspect the highlighted point" id="tutorial-point" hidden></button>
+          <div class="tutorial-tour-spot" hidden></div>
           <div class="tutorial-tour-backdrop"></div>
           <section class="tutorial-tour-popover" id="tutorial-tour-popover" role="dialog" aria-modal="true" aria-labelledby="tutorial-tour-title" aria-describedby="tutorial-tour-text">
             <div class="tutorial-tour-header">
@@ -2334,6 +2374,7 @@ def _render_app_page(
             <h2 id="tutorial-tour-title"></h2>
             <p id="tutorial-tour-text"></p>
             <div class="tutorial-tour-actions">
+              <button type="button" class="plain-action" data-lesson="{escape(tutorial_slug, quote=True)}"><span data-phone-icon="play"></span>Watch</button>
               <button class="button compact" id="tutorial-tour-back" type="button">Back</button>
               <button class="button compact primary" id="tutorial-tour-next" type="button">Next</button>
             </div>
@@ -2430,10 +2471,17 @@ def _render_app_page(
       <input type="hidden" name="plot_rows" value="{escape(_pack_rows(row_ids), quote=True)}">
       <input type="hidden" name="active_tab" id="active-tab" value="{escape(settings.active_tab, quote=True)}">
       <input type="hidden" name="workspace" id="active-workspace" value="{escape(requested_workspace, quote=True)}">
-      <aside class="controls">
+      {brand_row(t('Settings'), t('Tutorials'), tour_button,
+                 (original_session or {}).get("project_name") or (filename or 'Untitled table').rsplit(".", 1)[0])}
+      <aside class="controls" id="chart-editor" aria-label="Chart editor">
         <div class="controls-inner">
           <header class="controls-header">
-          {brand_row(t('Settings'), t('Tutorials'), tour_button)}
+          <div class="editor-heading"><strong>Chart editor</strong>
+            <button type="button" class="plain-action" data-lesson="select-chart-range" data-editor-video
+                title="Watch a short example"><span data-phone-icon="play"></span>Watch</button>
+            <button type="button" class="plain-action" data-collapse-editor aria-label="Close editor"
+                title="Close editor" data-phone-icon="close"></button>
+          </div>
           <nav class="control-tabs" aria-label="Edit your graph">
             <button class="tab-button" type="button" data-tab="data" title="Choose columns and error bars">{'Setup' if settings.language == 'English' else escape(t('Data'))}</button>
             <button class="tab-button" type="button" data-tab="graph" title="Change titles, colors and scales">{'Style' if settings.language == 'English' else escape(t('Graph'))}</button>
@@ -2443,17 +2491,11 @@ def _render_app_page(
           </nav>
           </header>
 
-          <div id="control-search">
-            <input type="search" placeholder="Find a setting or tutorial" aria-label="Find a setting or tutorial" data-no-auto="true" autocomplete="off" aria-controls="control-hits">
-            <div id="control-hits"></div>
-          </div>
           <div data-part="filter">{row_filter}</div>
           <section class="control-page" data-page="data">
             <section class="first-sheet">
               <h2>Your first graph</h2>
-              <p>Enter or paste a pair of values per row. Put time in X and distance in Y, for example.</p>
-              <table aria-label="Example only"><thead><tr><th>Time (s)</th><th>Distance (m)</th></tr></thead>
-                <tbody><tr><td>0</td><td>0</td></tr><tr><td>1</td><td>3</td></tr><tr><td>2</td><td>6</td></tr></tbody></table>
+              <p>Put the values you change in X and the measurements in Y. For example, time and distance.</p>
               <button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button>
               <button class="inline-link" type="submit" form="first-example">Try a guided example in a new project</button>
             </section>
@@ -2707,6 +2749,8 @@ def _render_app_page(
           <span class="workspace-toolbar-spacer"></span>
           {figures.toolbar(original_session, query)}
           <button class="workspace-add-pane" id="workspace-add-pane" type="button" title="Add a pane to see views side by side">{'Split view' if settings.language == 'English' else escape(t('Add pane'))}</button>
+          <button type="button" class="plain-action editor-toggle" data-toggle-editor aria-controls="chart-editor"
+              aria-expanded="true" title="Chart editor"><span data-phone-icon="inspector"></span><span>Chart editor</span></button>
         </nav>
         <div class="phone-plot-tools" role="toolbar" aria-label="Figure view">
           <a class="brand-title" href="/" title="FigureCheck home"><img class="brand-mark" src="/favicon.png?v={WEB_VERSION}" alt="">FigureCheck</a>
@@ -2714,6 +2758,12 @@ def _render_app_page(
           <button type="button" data-zoom="reset" aria-label="Fit to screen" title="Fit to screen">100%</button>
           <button type="button" data-phone-icon="plus" data-zoom="in" aria-label="Zoom in" title="Zoom in"></button>
           <button type="button" data-phone-icon="more" data-plot-menu aria-label="Figure options" aria-haspopup="menu" title="Figure options"></button>
+        </div>
+        <div class="plot-bar" role="toolbar" aria-label="Edit the figure">
+          <button type="button" class="plain-action" data-jump="graph" title="Edit labels and appearance"><span data-phone-icon="style"></span>Style</button>
+          <button type="button" class="plain-action" data-jump="data" title="Choose an uncertainty column"><span data-phone-icon="error"></span>Error bars</button>
+          <button type="button" class="plain-action" data-jump="fit" title="Fit a line or curve"><span data-phone-icon="figure"></span>Fit curve</button>
+          <button type="button" class="plain-action" data-jump="stats" title="Explore your measurements"><span data-phone-icon="results"></span>Analyze</button>
         </div>
         <div class="workspace-pane-grid" id="workspace-pane-grid">
           <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><div class="empty-plot"><h2>Your graph starts with two columns</h2><button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button></div><img class="plot-preview" id="plot-preview" data-live-src="/plot?{short_query}" alt="Figure preview"></div></section>
@@ -2757,6 +2807,13 @@ def _render_app_page(
         <button type="button" class="pro-only" data-phone-view="reference" data-phone-icon="reference">{escape(t('Reference'))}</button>
         <button type="button" class="pro-only" data-phone-view="results" data-phone-icon="results">{escape(t('Results'))}</button>
       </nav>
+    </form>
+    <form id="new-sheet" method="post" action="/new" target="_blank" rel="noopener">
+      <input type="hidden" name="workspace_mode" value="{escape(settings.workspace_mode)}">
+    </form>
+    <form id="open-sheet" method="post" action="/upload" target="_blank" rel="noopener" enctype="multipart/form-data">
+      <input type="hidden" name="workspace_mode" value="{escape(settings.workspace_mode)}">
+      <input type="file" name="datafile" hidden accept=".csv,.tsv,.tab,.xlsx,.figurecheck">
     </form>
     <form id="first-example" method="post" action="/tutorial/start" target="_blank" rel="noopener"><input type="hidden" name="slug" value="getting-started"></form>
     {figures.DIALOG}
@@ -2876,8 +2933,20 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
     return output.getvalue().encode("utf-8-sig")
 
 
+class PreviewServer(ThreadingHTTPServer):
+    # Several browser tabs can open their bundles, posters and captions at once.
+    request_queue_size = 64
+
+
 class FigureCheckHandler(BaseHTTPRequestHandler):
     server_version = f"FigureCheckWeb/{WEB_VERSION}"
+
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            # Navigating away and seeking a video can both cancel an in-flight response.
+            self.close_connection = True
 
     def _send_lesson(self, path: str) -> None:
         result = media_response(path, self.headers.get("Range", ""))
@@ -2997,6 +3066,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._handle_index(query)
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
         except Exception as exc:
             parsed = urlparse(self.path)
             if parsed.path in {"/download", "/code", "/stats.csv", "/project.json"}:
@@ -3069,6 +3140,8 @@ class FigureCheckHandler(BaseHTTPRequestHandler):
                 self._send_bytes(_project_snapshot(query), "application/json")
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
         except Exception as exc:
             if parsed.path in {"/project/restore", "/project/import", "/project/snapshot", "/table/window", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
                 self._send_bytes(
@@ -3303,7 +3376,7 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer((args.host, args.port), FigureCheckHandler)
+    server = PreviewServer((args.host, args.port), FigureCheckHandler)
     url = f"http://{args.host}:{args.port}"
     print(f"FigureCheck Web v{WEB_VERSION} ({BUILD_TIMESTAMP}) running at {url}")
     if not args.no_browser:

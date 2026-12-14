@@ -3,7 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, ArrowUpRight, CirclePlay, Menu, ChartScatter, CircleHelp, Columns2, Download, FilePlus2, Files,
   FolderOpen, Highlighter, Redo2, Settings, Sparkles, TableColumnsSplit, TableRowsSplit,
-  ChartNoAxesColumn, Ellipsis, Image, Minus, Plus, SlidersHorizontal, SquareDashedMousePointer, Table2,
+  ChartSpline, Search, Sigma, PanelRight, FileDown, BookOpen, TextCursorInput, MessageSquare,
+  FileSpreadsheet, ChevronDown, ChevronRight, ChevronLeft, Clock3, Plus, UploadCloud,
+  ArrowDownToLine, Flag, ListFilter, CircleCheck, PanelRightClose, Check, Play, Palette, Scaling, MoveVertical,
+  ClipboardPaste, SquareArrowOutUpRight, ListVideo, PanelBottomClose, BookOpenCheck,
+  ChartNoAxesColumn, Ellipsis, Image, Minus, SlidersHorizontal, SquareDashedMousePointer, Table2,
   Undo2, Upload, X, type LucideIcon } from 'lucide-react';
 import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
 import { GlassLens } from '../vendor/liquid-glass/glass-lens';
@@ -120,6 +124,13 @@ const icons: Record<string, LucideIcon> = {
   chart: ChartScatter, highlight: Highlighter, undo: Undo2, redo: Redo2,
   minus: Minus, plus: Plus, more: Ellipsis, sheet: Table2, controls: SlidersHorizontal,
   results: ChartNoAxesColumn, reference: Image, range: SquareDashedMousePointer,
+  search: Search, find: Search, function: Sigma, sum: Sigma, preferences: Settings, saved: FolderOpen,
+  inspector: PanelRight, editor: PanelRight, collapse: PanelRightClose, uploadcloud: UploadCloud,
+  table: Table2, figure: ChartSpline, sheetfile: FileSpreadsheet, rename: TextCursorInput, export: FileDown,
+  split: Columns2, watch: CirclePlay, learn: BookOpen, report: Flag, help: MessageSquare, next: ChevronRight,
+  back: ChevronLeft, expand: ChevronDown, clock: Clock3, savefile: ArrowDownToLine, sort: ListFilter,
+  done: CircleCheck, check: Check, start: Play, style: Palette, resize: Scaling, error: MoveVertical,
+  clipboard: ClipboardPaste, external: SquareArrowOutUpRight, listvideo: ListVideo, minimize: PanelBottomClose, practice: BookOpenCheck,
 };
 
 function Material({ host, kind, input }: Layer) {
@@ -233,7 +244,22 @@ function discover() {
     if (!entries.has(host)) { remember(host, <Lens host={host} />); changed = true; }
   });
   document.querySelectorAll<HTMLElement>('.button, .icon-button, .toolbar-button, .workspace-add-pane, .download-button, .workspace-pane-choices > button').forEach(host => {
-    if (!host.closest('.fc-react-owned') && !host.closest('.data-table')) changed = layer(host, 'button') || changed;
+    if (host.closest('.fc-react-owned, .data-table')) return;
+    // Keep dense toolbars lightweight and reserve the optical effect for primary actions.
+    if (host.closest('.table-toolbar, .sheet-column-actions, .workspace-toolbar, .startup') && !host.matches('.primary')) {
+      const Icon = icons[host.dataset.icon || host.id];
+      if (Icon && !entries.has(host)) {
+        if (!host.querySelector(':scope > .fc-glass-label')) {
+          const label=document.createElement('span');
+          label.className='fc-glass-label';
+          label.append(...Array.from(host.childNodes)); host.append(label);
+        }
+        remember(host,<Icon aria-hidden="true" size={17} strokeWidth={1.9} />);
+        changed=true;
+      }
+      return;
+    }
+    changed = layer(host, 'button') || changed;
   });
   document.querySelectorAll<HTMLSelectElement>('.field-row select, .stack-field select, .startup-grid select').forEach(input => {
     if (entries.has(input) || input.closest('.fc-react-owned')) return;

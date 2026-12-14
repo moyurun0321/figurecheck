@@ -140,11 +140,18 @@
       const extra=result.excluded?'\nExcluded from fitting':Number.isFinite(result.residual)?'\nResidual: '+number(result.residual):'';
       const err=value=>Array.isArray(value)?' (−'+number(value[0])+', +'+number(value[1])+')':Number.isFinite(value)?' ± '+number(value):'';
       show(result.series+' · Row '+result.row,result.xColumn+': '+number(result.x)+err(result.xUncertainty)+'\n'+result.yColumn+': '+number(result.y)+err(result.uncertainty)+extra);
-      action('Show row',()=>{
+      action('Show row',async()=>{
         $('[data-workspace-tab=data]').click();
-        const target=form.querySelector('[data-sheet-row="'+(result.row-1)+'"]') || form.querySelectorAll(".linked-view tbody tr")[result.row-1];
-        if (target) {target.scrollIntoView({block:'center'});target.focus();}
-        else {show('Row '+result.row,'This row is beyond the editable preview. It is included in the original file.');}
+        if (window.figurecheckSheet) {
+          if (await window.figurecheckSaveTableOnly()) await window.figurecheckSheet.showRow(result.row-1);
+          return;
+        }
+        const target=form.querySelectorAll(".linked-view tbody tr")[result.row-1];
+        if (target) {
+          target.scrollIntoView({block:'center'});
+          target.tabIndex=-1;
+          target.focus();
+        } else show('Row '+result.row,'Open Original measurements to view the source table.');
       });
       action(result.excluded?'Include row in fits':'Exclude row from fits',()=>{
         const fields=form.querySelector('[data-part=excluded]');
@@ -182,6 +189,7 @@
       if(error.name!=='AbortError') show('Could not inspect the plot',error.message);
     } finally { if(controller===activeRequest) img.classList.remove('reading-point'); }
   }
+  studio.inspectAt = (img, x, y) => inspect({clientX:x,clientY:y}, img);
   function trackGraph(img) {
     if (form.dataset.hasPoints !== "1" || img.closest('.figure-frozen') || !img.complete ||
         !img.naturalWidth || !img.closest('.workspace-page.active') || !img.getClientRects().length) return;
@@ -198,11 +206,25 @@
   form.querySelectorAll('.figure-surface').forEach(surface=>{
     const img=surface.querySelector('img');
     if(!img) return;
-    let tap;
+    let tap, timer;
+    surface.addEventListener('dblclick',event=>{
+      if (!event.target.closest('img') || img.closest('.figure-frozen') || form.dataset.hasData !== '1') return;
+      clearTimeout(timer);
+      activeRequest?.abort();
+      // Opening Style should not delay the first render by starting a text edit.
+      const busy=studio.pending();
+      studio.go('graph',busy ? '[data-tab=graph]' : '[name=title]');
+      if (!busy) document.activeElement?.select?.();
+    });
     surface.addEventListener('pointerdown',e=>{tap=e.isPrimary&&e.button===0?e:null;});
     surface.addEventListener('pointercancel',()=>{tap=null;});
     surface.addEventListener('pointerup',e=>{
-      if(tap?.pointerId===e.pointerId && Math.hypot(e.clientX-tap.clientX,e.clientY-tap.clientY)<6) inspect(e,img);
+      if(tap?.pointerId===e.pointerId && Math.hypot(e.clientX-tap.clientX,e.clientY-tap.clientY)<6) {
+        clearTimeout(timer);
+        // A double-click edits the chart. Keep single-click inspection out of its way.
+        if (e.pointerType==='mouse') timer=setTimeout(()=>inspect(e,img),265);
+        else inspect(e,img);
+      }
       tap=null;
     });
     img.addEventListener('load',()=>trackGraph(img));

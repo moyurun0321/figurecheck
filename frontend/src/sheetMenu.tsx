@@ -135,6 +135,7 @@ export function installSheetMenu() {
       initial={page} selection={selection} close={()=>close()}/>);
   }
   trigger.addEventListener('click',()=>dialog.open ? close() : show());
+  editor.querySelector('[data-find-cell]')?.addEventListener('click',()=>show('find'));
   editor.addEventListener('contextmenu',event=>{
     if (!(event.target instanceof Element) || !event.target.closest('[data-sheet-column-select],[data-sheet-row-select],[data-sheet-cell]') ||
         editor.hasAttribute('data-formula-point')) return;

@@ -7,10 +7,10 @@ from urllib.parse import parse_qs
 from figurecheck import __version__
 from figurecheck.core.fitting import fit_curve
 from figurecheck.web import help_chat
-from figurecheck.web.lessons import COVER, MEDIA_PATH, PORTRAIT, PROMO, promo_metadata
+from figurecheck.web.lessons import COVER, MEDIA_PATH, PORTRAIT, PROMO, promo_metadata, video_shelf
 from figurecheck.web.releases import offline_release, windows_release
 from figurecheck.web.tutorials import tutorial_practice
-from figurecheck.web.ui import page
+from figurecheck.web.ui import page, site_header
 
 
 def is_home(query: dict) -> bool:
@@ -98,29 +98,21 @@ def render() -> bytes:
     """ if offline else ""
     body = f"""
     <link rel="stylesheet" href="/static/glass/home.css?v={__version__}">
-    <header class="site-head">
-      <a class="site-name" href="/"><img src="/favicon.png?v={__version__}" alt="">FigureCheck</a>
-      <nav id="site-links" aria-label="Main">
-        <a href="/tutorial">Tutorials</a><a href="/tools">Free tools</a>
-        <a href="/science">Science guides</a><a href="/about">About</a>
-      </nav>
-      <a href="/app" class="home-open">Open app <span data-phone-icon="arrow"></span></a>
-      <button type="button" aria-label="Navigation" aria-expanded="false" aria-controls="site-links" data-phone-icon="menu"></button>
-    </header>
+    {site_header()}
     <main class="home">
       <section class="home-hero" aria-label="Scientific graph maker">
         <div class="hero-copy">
-          <h1>Scientific graphs,<br><em>made simple.</em></h1>
-          <p>Plot your data, fit curves, and check uncertainty. <br>Export a figure ready for your lab report.</p>
+          <h1>Scientific graphs<br><em>from your data.</em></h1>
+          <p>Paste a table, fit a curve, and export a chart for your report.</p>
           <div class="hero-actions">
             <a href="/app" class="home-primary" data-analytics-event="open_app">Start graphing <span data-phone-icon="arrow"></span></a>
-            <a href="/windows" class="home-download" data-analytics-event="download_windows" title="Download for Windows (.exe)">
-              <span data-phone-icon="download"></span>Download for Windows</a>
+            <a class="home-demo" href="{MEDIA_PATH}{PROMO}" id="watch-demo" aria-haspopup="dialog" aria-controls="demo"
+               data-analytics-event="watch_promo"><span data-phone-icon="play"></span>Watch demo <small>0:28</small></a>
           </div>
           <div class="home-shortcuts">
             {ai}
-            <a href="{MEDIA_PATH}{PROMO}" id="watch-demo" aria-haspopup="dialog" aria-controls="demo"
-               data-analytics-event="watch_promo"><span data-phone-icon="play"></span>Watch demo <small>0:28</small></a>
+            <a href="/windows" data-analytics-event="download_windows" title="Download for Windows (.exe)">
+              <span data-phone-icon="download"></span>Download for Windows</a>
           </div>
         </div>
         <dialog id="demo" aria-labelledby="demo-title">
@@ -162,6 +154,10 @@ def render() -> bytes:
           </div>
         </figure>
       </section>
+      <section class="home-learn home-videos" id="videos">
+        <div><h2>Make your first graph</h2><a href="/tutorial">View tutorials <span data-phone-icon="arrow"></span></a></div>
+        {video_shelf(("getting-started", "first-trend-line", "series-error-bars"), practice=True)}
+      </section>
       <section class="home-learn home-labs">
         <div><h2>Explore a science lab</h2><a href="/science">All science guides <span data-phone-icon="arrow"></span></a></div>
         <div class="home-guides">
@@ -171,17 +167,6 @@ def render() -> bytes:
             <strong>Find activation energy</strong><span>Turn a negative slope into a result in kJ/mol.</span></a>
           <a href="/science/cepheid-period-luminosity"><img src="/static/examples/lab-cepheid-period-luminosity.png" alt="" loading="lazy">
             <strong>Read the stars</strong><span>Why do brighter Cepheids have smaller magnitudes?</span></a>
-        </div>
-      </section>
-      <section class="home-learn">
-        <div><h2>From data to a figure</h2><a href="/tutorial">View tutorials <span data-phone-icon="arrow"></span></a></div>
-        <div class="home-guides">
-          <a href="/tutorial/csv-to-scatter-plot"><img src="/static/lessons/csv-to-scatter-plot.jpg" alt="" loading="lazy">
-            <strong>Plot your first dataset</strong><span>Start with a spreadsheet or a blank table.</span></a>
-          <a href="/tutorial/choosing-a-curve-fit"><img src="/static/lessons/choosing-a-curve-fit.jpg" alt="" loading="lazy">
-            <strong>Find a curve that fits</strong><span>Compare models and look for patterns in the residuals.</span></a>
-          <a href="/tutorial/ib-gradient-uncertainty"><img src="/static/lessons/ib-gradient-uncertainty.jpg" alt="" loading="lazy">
-            <strong>Show uncertainty</strong><span>Use error bars to estimate a range of plausible slopes.</span></a>
         </div>
       </section>
       <section class="home-windows" id="windows">

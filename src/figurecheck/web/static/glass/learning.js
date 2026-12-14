@@ -1,39 +1,87 @@
 (() => {
   const one = selector => document.querySelector(selector);
   const all = selector => Array.from(document.querySelectorAll(selector));
-  const search = one("#science-search");
-  const shelf = one("#science-guide-list") || one(".tool-grid");
-  if (shelf) {
-    const sections = all(search ? ".science-category" : ".tool-card");
-    const names = sections.map(s => s.querySelector(".eyebrow").textContent);
+  const library = one(".subject-library");
+  if (library) {
+    const search = library.querySelector('input[type="search"]');
+    const status = library.querySelector(".search-status");
+    const groups = all(".science-category");
+    const cards = all("[data-guide-card], .tool-card").map(card => ({
+      card,
+      subject:(card.closest(".science-category") || card).querySelector(".eyebrow").textContent,
+      terms:(card.dataset.search || card.textContent).toLowerCase()
+    }));
+    const names = [...new Set(cards.map(item=>item.subject)), "All"];
     const bar = document.createElement("nav");
-    bar.setAttribute("aria-label", "Subjects");
-    bar.className = "subjects";
-    const refresh = (name, runSearch = true) => {
-      for (const option of bar.children) option.setAttribute("aria-pressed", option.textContent === name);
-      if (search && runSearch) search.dispatchEvent(new Event("input"));
-      sections.forEach((section, i) => {
-        section.hidden = (name !== "All" && name !== names[i]) ||
-          !!(search && !section.querySelector("[data-guide-card]:not([hidden])"));
-      });
-      if (search) {
-        const n = all(".science-category:not([hidden]) [data-guide-card]:not([hidden])").length;
-        one("#science-search-status").textContent = n ? n + (n === 1 ? " guide" : " guides") : "No matches. Try another topic or clear the search.";
+    bar.className = "library-filters";
+    bar.setAttribute("aria-label","Subjects");
+    const label = document.createElement("strong");
+    label.textContent="Topics";
+    bar.append(label);
+    const labels = new Map();
+    const slug = name=>name.toLowerCase().replace(/[^a-z]+/g,"-");
+    const links = new Map();
+    function render() {
+      const words=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const subject=words.length?"All":labels.get(location.hash.slice(1))||names[0];
+      let visible=0;
+      for(const item of cards){
+        item.card.hidden=(subject!=="All" && subject!==item.subject) ||
+          !words.every(word=>item.terms.includes(word));
+        if(!item.card.hidden) visible++;
       }
-    };
-    for (const name of new Set(["All", ...names])) {
-      const option = document.createElement("button");
-      option.type = "button";
-      option.textContent = name;
-      option.setAttribute("aria-pressed", name === "All");
-      option.addEventListener("click", () => refresh(name));
-      bar.append(option);
+      for(const section of groups){
+        const n=section.querySelectorAll("[data-guide-card]:not([hidden])").length;
+        section.hidden=!n;
+        section.querySelector(".section-heading span:last-child").textContent=n+(n===1?" guide":" guides");
+      }
+      for (const [name,link] of links) {
+        if (name===subject) link.setAttribute("aria-current","true"); else link.removeAttribute("aria-current");
+      }
+      const noun=groups.length?"guide":"tool";
+      status.textContent=!visible ? "No matches. Try a different word or clear the search." :
+        words.length ? visible+" "+noun+(visible===1?"":"s")+" found" : "";
     }
-    // Filter after the page's built-in text search, without storing search text.
-    if (search) {
-      search.addEventListener("input", () => refresh(bar.querySelector('[aria-pressed="true"]').textContent, false));
+    for(const name of names){
+      const link=document.createElement("a");
+      link.textContent=name==="All"?"All "+(groups.length?"guides":"tools"):name;
+      link.href="#"+slug(name);
+      link.dataset.topic="";
+      labels.set(slug(name),name);
+      links.set(name,link);
+      link.addEventListener("click",event=>{
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        search.value="";
+        if(location.hash!==link.hash) history.pushState(null,"",link.hash);
+        render();
+        if(bar.closest(".subject-content").getBoundingClientRect().top < 0)
+          bar.closest(".subject-content").scrollIntoView({block:"start"});
+        link.scrollIntoView({block:"nearest",inline:"nearest"});
+      });
+      bar.append(link);
     }
-    (one("#science-search-status") || shelf).before(bar);
+    status.before(bar);
+    search.addEventListener("input",render);
+    window.addEventListener("hashchange",()=>{search.value="";render();});
+    render();
+  }
+
+  // Keep real, linkable topics on desktop and use the device's picker on small screens.
+  const topics = one(".library-filters");
+  if (topics) {
+    const links = Array.from(topics.querySelectorAll("[data-topic]"));
+    const picker = document.createElement("select");
+    picker.setAttribute("aria-label",topics.getAttribute("aria-label"));
+    for (const link of links) picker.add(new Option(link.textContent,link.hash));
+    picker.addEventListener("change",()=>links[picker.selectedIndex]?.click());
+    const sync = () => { picker.value=topics.querySelector("[aria-current]")?.hash || links[0].hash; };
+    const label = document.createElement("label");
+    label.className = "topic-picker";
+    label.append("Topic",picker);
+    topics.append(label);
+    sync();
+    new MutationObserver(sync).observe(topics,{subtree:true,attributeFilter:["aria-current"]});
   }
 
   const form = one("[data-lab]");

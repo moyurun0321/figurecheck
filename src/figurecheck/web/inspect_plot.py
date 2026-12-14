@@ -17,12 +17,31 @@ def _distance(ax, xs, ys, target):
     return distances[i], i
 
 
-def inspect(df, spec, u, v, radius):
+def _row_position(fig, key):
+    """Find a visible source row in the rendered preview, in normalized image coordinates."""
+    for ax in fig.axes:
+        for artist in ax.get_children():
+            if not artist.get_visible():
+                continue
+            for i, row in enumerate(getattr(artist, "_figurecheck_rows", ())):
+                if str(row) != key:
+                    continue
+                x, y = artist._figurecheck_x_values[i], artist._figurecheck_y_values[i]
+                px, py = ax.transData.transform((x, y))
+                if ax.bbox.contains(px, py):
+                    width, height = fig.bbox.size
+                    return {"kind": "location", "u": float(px / width), "v": float(1 - py / height)}
+    return {"kind": "empty"}
+
+
+def inspect(df, spec, u, v, radius, *, locate=None):
     if not (0 <= u <= 1 and 0 <= v <= 1 and 0 < radius <= 0.15):
         raise ValueError("Click inside the plot.")
     fig, _ = create_figure(df, spec)
     try:
         FigureCanvasAgg(fig).draw()
+        if locate is not None:
+            return _row_position(fig, locate)
         w, h = fig.bbox.size
         target = np.array([w * u, h * (1-v)])
         reach = radius * w

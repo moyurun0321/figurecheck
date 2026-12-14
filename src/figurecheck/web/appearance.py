@@ -4,6 +4,10 @@ from pathlib import Path
 
 
 def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
+    if filename == "videos.json":
+        from figurecheck.web.lessons import video_catalog
+
+        return video_catalog(), "application/json; charset=utf-8"
     if filename == "public.css":
         from figurecheck.web.ui import PUBLIC_CSS
 
@@ -19,6 +23,12 @@ def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
         "learning.css": "text/css; charset=utf-8",
         "learning.js": "text/javascript; charset=utf-8",
         "studio.css": "text/css; charset=utf-8",
+        "document.js": "text/javascript; charset=utf-8",
+        "guide.js": "text/javascript; charset=utf-8",
+        "guide.css": "text/css; charset=utf-8",
+        "dm-sans.woff2": "font/woff2",
+        "dm-sans-LICENSE.txt": "text/plain; charset=utf-8",
+        "document.css": "text/css; charset=utf-8",
         "updates.js": "text/javascript; charset=utf-8",
         "glass.js": "text/javascript; charset=utf-8",
         "glass.css": "text/css; charset=utf-8",

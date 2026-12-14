@@ -8,9 +8,9 @@ import xml.etree.ElementTree as ET
 
 import pandas as pd
 
-from figurecheck import __build_timestamp__
+from figurecheck import __build_timestamp__, __version__
 from figurecheck.web.app import SESSIONS, _pack_rows, _sheet_rows
-from figurecheck.web.lessons import LESSONS, MEDIA_PATH
+from figurecheck.web.lessons import LESSONS, MEDIA_PATH, MEDIA_REVISION, video_metadata
 from figurecheck.web.science_guides import science_guide_slugs, science_image_paths
 from figurecheck.web.tutorials import tutorial_image_paths, tutorial_practice, tutorial_slugs
 from figurecheck.web.tools import tool_slugs
@@ -53,6 +53,9 @@ def test_tutorial_media_and_chapters_match_each_guide():
         f"https://figurecheck.app{MEDIA_PATH}{slug}.mp4" for slug in tutorial_slugs()
     }
     assert set(LESSONS) == set(tutorial_slugs())
+    status, headers, catalog = _request("/static/glass/videos.json")
+    assert status == "200 OK" and headers["Content-Type"].startswith("application/json")
+    assert json.loads(catalog) == LESSONS
     assert "<video" not in index
     assert 'data-help-chat' in index
     for slug in tutorial_slugs():
@@ -60,7 +63,19 @@ def test_tutorial_media_and_chapters_match_each_guide():
         html = _request(f"/tutorial/{slug}")[2].decode()
         assert html.count("<video ") == 1 and 'preload="none" playsinline' in html
         assert 'data-help-chat' in html and 'get("step")' in html
-        assert f'poster="{MEDIA_PATH}{slug}.jpg" src="{MEDIA_PATH}{slug}.mp4"' in html
+        src = MEDIA_PATH + slug
+        assert f'poster="{src}.jpg?v={MEDIA_REVISION}" src="{src}.mp4?v={MEDIA_REVISION}"' in html
+        assert f'src="{src}.vtt?v={MEDIA_REVISION}"' in html
+        status, headers, captions = _request(f"{src}.vtt?v={MEDIA_REVISION}")
+        assert status == "200 OK" and headers["Content-Type"].startswith("text/vtt")
+        cues = captions.decode().strip().split("\n\n")
+        assert cues[0] == "WEBVTT" and len(cues) == 5
+        parts = video_metadata(slug)["hasPart"]
+        assert len(parts) == 4
+        for i, (cue, chapter) in enumerate(zip(cues[1:], parts, strict=True)):
+            assert cue.startswith(f"00:00:{i * 7:02}.000 --> 00:00:{(i + 1) * 7:02}.000\n")
+            assert chapter["startOffset"] == i * 7 and chapter["endOffset"] == (i + 1) * 7
+            assert chapter["name"] == LESSONS[slug]["steps"][i]["name"]
         assert '"@type":"VideoObject"' in html
         assert 'Video transcript' in html
         for second in (0, 7, 14, 21):
@@ -124,8 +139,8 @@ def test_production_health_check_reports_release_metadata():
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert json.loads(payload) == {
         "status": "ok",
-        "version": "2.2.0",
-        "build": "20261214-023816",
+        "version": __version__,
+        "build": __build_timestamp__,
     }
 
 
@@ -138,6 +153,21 @@ def test_official_glass_assets_are_self_hosted_with_correct_types():
         assert headers['X-Content-Type-Options'] == 'nosniff'
     assert _request('/static/glass/../../app.py')[0] == '404 Not Found'
     assert _request('/static/glass/unknown.js')[0] == '404 Not Found'
+
+
+def test_tour_marker_round_trips_to_the_source_row_on_both_preview_sizes(monkeypatch):
+    df = pd.DataFrame({"Time": [0, 1, 2, 4], "Height": [5, 7, 4, 1]}, index=[13, 16, 25, 32])
+    monkeypatch.setitem(SESSIONS, "locate", {"df": df, "filename": "sample.csv"})
+    for layout in ("", "portrait", "compact"):
+        fields = {"sid": "locate", "x_col": "Time", "y_col": "Height", "preview": layout}
+        marker = json.loads(_request(
+            "/inspect", method="POST", body=urlencode({**fields, "locate_row": 3}).encode()
+        )[2])
+        assert marker["kind"] == "location"
+        fields.update(u=marker["u"], v=marker["v"], radius=.015)
+        result = json.loads(_request("/inspect", method="POST", body=urlencode(fields).encode())[2])
+        assert result["kind"] == "point"
+        assert (result["row"], result["key"], result["x"], result["y"]) == (3, "25", 2, 4)
 
 
 def test_background_refresh_includes_matching_plot_fit_and_series_without_sheet(monkeypatch):
@@ -433,7 +463,7 @@ def test_science_guides_have_useful_content_sources_and_structured_data():
     status, _, payload = _request("/science")
     index_html = payload.decode("utf-8")
     assert status == "200 OK"
-    assert "Scientific data analysis, measurement and lab-report guides" in index_html
+    assert "<h1>Science guides</h1>" in index_html
     assert 'id="science-search"' in index_html
     assert "About and editorial standards" in index_html
 
@@ -759,6 +789,8 @@ def test_phone_preview_dimensions_do_not_change_exports():
     for route, view, expected in [
         ("plot", "portrait", (840, 1080)),
         ("plot", "landscape", (1200, 760)),
+        ("plot", "compact", (1024, 820)),
+        ("download", "compact", (1400, 900)),
         ("download", "portrait", (1400, 900)),
     ]:
         status, _, png = _request(
@@ -859,7 +891,7 @@ def test_production_figure_download_returns_a_named_file():
 
     assert status == "200 OK"
     assert headers["Content-Type"] == "image/png"
-    assert "figurecheck-v2.2.0-figure.png" in headers["Content-Disposition"]
+    assert f"figurecheck-v{__version__}-figure.png" in headers["Content-Disposition"]
     assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -1084,6 +1116,32 @@ def test_production_project_package_restores_after_original_session_is_gone():
     )
     assert SESSIONS[restored_sid]["table_formulas"] == {("11", "Y"): "=A1+A2"}
     assert SESSIONS[restored_sid]["project_id"] == project["project_id"]
+
+
+def test_named_copy_keeps_original_file_and_figure_titles_separate(monkeypatch):
+    df = pd.DataFrame({"X": [1.0, 2.0], "Y": [3.0, 4.0]})
+    monkeypatch.setitem(SESSIONS, "original", {"df": df, "filename": "readings.csv"})
+    fields = {"sid": "original", "x_col": "X", "y_col": "Y", "title": "My graph",
+              "project_name": "Lab 1.2", "copy_name": 'Run "A" <trial>'}
+    status, _, snapshot = _request("/project/snapshot", method="POST", body=urlencode(fields).encode())
+    assert status == "200 OK"
+    copy = json.loads(snapshot)
+    assert copy["name"] == fields["copy_name"]
+    assert copy["filename"] == "readings.csv"
+    assert copy["query"]["title"] == ["My graph"]
+    assert not {"project_name", "copy_name"}.intersection(copy["query"])
+    assert SESSIONS["original"]["project_name"] == "Lab 1.2"
+    status, _, data = _request("/project/import", method="POST", body=snapshot, content_type="application/json")
+    assert status == "200 OK"
+    location = json.loads(data)["location"]
+    sid = parse_qs(urlparse(location).query)["sid"][0]
+    try:
+        assert SESSIONS[sid]["project_id"] != copy["project_id"]
+        assert SESSIONS[sid]["project_name"] == fields["copy_name"]
+        assert 'value="Run &quot;A&quot; &lt;trial&gt;"' in _request(location)[2].decode()
+        pd.testing.assert_frame_equal(SESSIONS[sid]["df"], df)
+    finally:
+        SESSIONS.pop(sid, None)
 
 
 def test_production_project_restore_returns_json_error():
