@@ -204,3 +204,20 @@ def test_resource_pressure_refuses_new_sessions_and_preserves_open_projects(monk
     assert len(private.workspaces) == 1
     assert b"PrivateReadings" in owner.request(location)["body"]
     assert b"PrivateReadings" not in Browser().request(location)["body"]
+
+def test_boot_probe_does_not_accept_failed_second_read_or_log_database_secrets(monkeypatch, caplog):
+    monkeypatch.setenv("FIGURECHECK_AI_LIMIT_DATABASE_URL", "synthetic-url")
+    attempts = []
+
+    def claim(url, rules):
+        attempts.append(rules)
+        if len(attempts) == 1:
+            return True
+        detail = ai_limits._failure_category(Exception("password authentication failed; synthetic-secret"))
+        raise ai_limits._StoreFailure(detail)
+
+    monkeypatch.setattr(ai_limits, "_shared", claim)
+    assert not ai_limits.check_shared_store()
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert "authentication" in caplog.text
+    assert "synthetic" not in caplog.text

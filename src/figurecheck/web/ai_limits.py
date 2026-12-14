@@ -49,6 +49,29 @@ def _local(rules):
         return _windows(db, rules, time())
 
 
+class _StoreFailure(ConnectionError):
+    """Only ever carry a fixed error category, never a server message."""
+
+
+def _failure_category(error):
+    """Match known client failures, never echo connection strings or server messages."""
+    state = getattr(error, "sqlstate", None)
+    if state in ("28000", "28P01", "42501", "42883", "42P01", "3F000", "42702", "25000", "57014"):
+        return state
+    detail = str(error).lower()
+    for word, category in (
+        ("certificate", "certificate"), ("ssl", "tls"), ("password", "authentication"),
+        ("tenant", "pooler-user"), ("authentication", "authentication"), ("role", "role"),
+        ("timeout", "timeout"), ("timed out", "timeout"), ("refused", "refused"),
+        ("resolve", "dns"), ("name resolution", "dns"), ("unreachable", "network"),
+        ("permission denied", "permission"), ("does not exist", "missing-object"),
+        ("connection closed", "closed"),
+    ):
+        if word in detail:
+            return category
+    return "database"
+
+
 def _shared(url, rules):
     import psycopg
 
@@ -56,7 +79,7 @@ def _shared(url, rules):
     if not url:
         # Use separate fields: credentials must never appear in URLs or exception messages.
         if os.getenv("FIGURECHECK_SUPABASE_URL", "").rstrip("/") != "https://hlmtvesvjaxnjeqartos.supabase.co":
-            return False
+            raise OSError("wrong-project")
         options = dict(host="aws-0-ap-northeast-1.pooler.supabase.com", port=6543, dbname="postgres",
                        user="figurecheck_usage.hlmtvesvjaxnjeqartos",
                        password=os.environ["FIGURECHECK_AI_LIMIT_PASSWORD"])
@@ -69,9 +92,8 @@ def _shared(url, rules):
                 "SELECT figurecheck_private.claim_ai_allowance(%s::text[], %s::integer[], %s::integer[])",
                 (buckets, [r[2] for r in rules], [r[3] for r in rules]),
             ).fetchone()[0] is True
-    except psycopg.Error:
-        # Never log connection strings or server-supplied details.
-        raise OSError("AI storage unavailable") from None
+    except psycopg.Error as exc:
+        raise _StoreFailure(_failure_category(exc)) from None
 
 
 def reserve(*rules: Rule) -> bool:
@@ -89,7 +111,18 @@ def reserve(*rules: Rule) -> bool:
 
 def check_shared_store():
     """Boot probe uses an isolated bucket and no real user's allowance or model calls."""
-    if not (os.getenv("FIGURECHECK_AI_LIMIT_DATABASE_URL") or os.getenv("FIGURECHECK_AI_LIMIT_PASSWORD")):
+    url = os.environ.get("FIGURECHECK_AI_LIMIT_DATABASE_URL", "").strip()
+    if not (url or os.getenv("FIGURECHECK_AI_LIMIT_PASSWORD")):
+        _logger.error("AI store probe: not configured.")
         return False
-    test = ("probe", secrets.token_hex(16), 1, 1)
-    return reserve(test) and not reserve(test)
+    rules = [("probe", secrets.token_hex(16), 1, 1)]
+    try:
+        # A connection failure on the second query is not proof that the quota worked.
+        return _shared(url, rules) and not _shared(url, rules)
+    except _StoreFailure as exc:
+        _logger.error("AI store probe: %s.", exc)
+    except ImportError:
+        _logger.error("AI store probe: driver unavailable.")
+    except (OSError, ValueError):
+        _logger.error("AI store probe: configuration.")
+    return False
