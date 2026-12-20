@@ -61,6 +61,25 @@ class Browser:
         return link
 
 
+def test_public_usage_counts_existing_sessions_only(monkeypatch):
+    store = private.workspaces
+    monkeypatch.setattr(store, "opened", 0)
+    monkeypatch.setattr(store, "exports", 0)
+    a, b = Browser(), Browser()
+    link = a.create()
+    a.create()
+    assert store.activity()[:3] == (1, 1, 2)
+    b.create()
+    assert a.request("/download?" + urlsplit(link).query)["status"] == 200
+    page = Browser().request("/stats")
+    assert page["status"] == 200 and b"PrivateReadings" not in page["body"]
+    assert b"Last 15 minutes</dt><dd>2</dd>" in page["body"]
+    assert store.activity()[:4] == (2, 2, 3, 1)
+    now = private.monotonic()
+    monkeypatch.setattr(private, "monotonic", lambda: now + 901)
+    assert store.activity()[:2] == (0, 2)
+
+
 def test_guest_ownership_across_read_write_and_ai_routes(monkeypatch):
     alice, bob = Browser(), Browser()
     location = alice.create()

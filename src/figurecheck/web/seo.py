@@ -50,6 +50,7 @@ def sitemap_xml() -> bytes:
         ("/science", "0.9", "monthly", []),
         ("/about", "0.6", "monthly", []),
         ("/validation", "0.8", "weekly", []),
+        ("/stats", "0.5", "daily", []),
         ("/changelog", "0.6", "weekly", []),
     ]
     pages.extend(

@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.4.1", "Public usage statistics", 'See active browser counts and server activity on the <a href="/stats">usage page</a>.'),
     ("2.4.0", "More ways to show your data", 'Choose Column or Horizontal bar to compare named measurements, Histogram to count values in intervals, or Box plot to compare groups. Select one numeric column and choose Make chart to start a histogram. Click a bar or a box to inspect it. Stats summarizes the raw values, and the original table stays editable.'),
     ("2.3.1", "Private workspaces and more control over your figures", 'Your project now requires the original browser session. A copied address cannot open a private table. Reopen saved copies from Saves. Ask AI for one graph per measurement in a shared project and review the set before applying. Resize split panes, adjust each series color in Style and match clearly labeled uncertainty, unc, error and err columns to the axes. See <a href="/about#ai-use">how FigureCheck uses AI</a>. The Windows and Mac launchers open the same online editor.'),
     ("2.3.0", "Start with a spreadsheet and learn as you go", 'Try a graph on the homepage or open a blank table. Select cells, then choose Insert &gt; Chart. Double-click a figure to edit it, or keep the sheet beside it with Split view. Name a project independently from its graph and reopen recent work on this device. The <a href="/tutorial">video library</a> now includes 59 short lessons with captions and practice data. Watch a step while you work, from <a href="/tutorial/average-trials">averaging trials</a> to <a href="/tutorial/compare-curve-predictions">comparing curves</a>.'),
@@ -97,10 +98,36 @@ def changelog_html():
     <a href="/validation">Check the numerical results</a></section></div>"""
 
 
+def activity_html():
+    from datetime import datetime, timezone
+    from figurecheck.web.private_workspaces import workspaces
+
+    recent, users, opened, exports, started = workspaces.activity()
+    now = datetime.now(timezone.utc)
+    return f"""<section class="public-hero"><span class="eyebrow">FigureCheck activity</span>
+    <h1>Usage statistics</h1>
+    <p>Updated {now:%d %b %Y at %H:%M UTC} &middot; <a href="/stats">Refresh</a></p></section>
+    <section class="activity"><h2>Active users</h2>
+    <p>Estimated from distinct browser sessions with recent workspace activity.</p>
+    <dl><div><dt>Last 15 minutes</dt><dd>{recent:,}</dd></div>
+    <div><dt>Last 2 hours</dt><dd>{users:,}</dd></div></dl>
+    <h2>Workspace activity</h2><p>Since this server started on {started:%d %b %Y at %H:%M UTC}.</p>
+    <dl><div><dt>Workspaces opened</dt><dd>{opened:,}</dd></div>
+    <div><dt>Figure exports served</dt><dd>{exports:,}</dd></div></dl>
+    <details open><summary>What counts?</summary>
+    <p>Guests and signed-in users count alike. Several projects in one browser session count once.
+    Different devices can count separately. These are not registered account totals.</p>
+    <p>New tables, imports, examples and reopened saves can each create a workspace.
+    Exports count PNG, JPEG, SVG and PDF responses, not previews or app downloads.
+    Counts cover this server only and reset when it restarts. Offline work is not included.</p></details></section>"""
+
+
 def document(path):
     if path == "/validation.json":
         return json.dumps(published_report(), allow_nan=False).encode(), "application/json; charset=utf-8"
-    title, inner = (("Numerical validation", validation_html) if path == "/validation" else
+    path = path.rstrip("/")
+    title, inner = (("Usage statistics", activity_html) if path == "/stats" else
+                    ("Numerical validation", validation_html) if path == "/validation" else
                     ("Changelog and known issues", changelog_html))
     return page(f"{title} | FigureCheck", f'<main class="public-shell">{_header()}{inner()}{_footer()}</main>',
                 canonical_path=path, description=title + " for the FigureCheck scientific graphing workspace.",

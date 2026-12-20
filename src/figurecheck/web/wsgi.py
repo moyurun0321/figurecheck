@@ -285,7 +285,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             return _response(start_response, b"Science guide not found.", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND)
         return _response(start_response, payload, "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
 
-    if path in {"/validation", "/validation.json", "/changelog"}:
+    if path in {"/validation", "/validation.json", "/changelog", "/stats", "/stats/"}:
         return _response(start_response, *transparency.document(path))
 
     if path == "/about":
@@ -354,6 +354,9 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             "pdf": "application/pdf",
         }[matplotlib_format]
         filename = f"figurecheck-v{WEB_VERSION}-figure.{matplotlib_format}"
+        if path == "/download":
+            from figurecheck.web.private_workspaces import workspaces
+            workspaces.exported()
         return _response(
             start_response,
             buffer.getvalue(),

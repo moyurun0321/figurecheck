@@ -5,6 +5,7 @@ from collections import OrderedDict
 from collections.abc import MutableMapping
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from hashlib import sha256
 from http.cookies import CookieError, SimpleCookie
 import os
@@ -82,6 +83,23 @@ class WorkspaceStore(MutableMapping):
         self._next_sweep = 0
         self._cleaner = None
         self._lock = RLock()
+        self.started = datetime.now(timezone.utc)
+        self.opened = self.exports = 0
+
+    def activity(self):
+        """Use only existing session metadata, never project contents or a new identifier."""
+        with self._lock:
+            now = monotonic()
+            visitors = {}
+            for item in self._items.values():
+                if item.owner and not self._expired(item, now):
+                    visitors[item.owner] = max(item.touched, visitors.get(item.owner, 0))
+            return (sum(now - last < 900 for last in visitors.values()), len(visitors),
+                    self.opened, self.exports, self.started)
+
+    def exported(self):
+        with self._lock:
+            self.exports += 1
 
     def _cleanup(self):
         tick = Event()
@@ -146,6 +164,8 @@ class WorkspaceStore(MutableMapping):
             if scope:
                 self._capacity(entry.payload_bytes())
             self._items[key] = entry
+            if scope:
+                self.opened += 1
             if scope and not self._cleaner:
                 self._cleaner = Thread(target=self._cleanup, name="workspace-expiry", daemon=True)
                 self._cleaner.start()

@@ -190,7 +190,7 @@ def render() -> bytes:
     </main>
     <footer class="site-foot"><strong>FigureCheck</strong><a href="/app">Open app</a>
       <a href="/science">Read science guides</a><a href="/tutorial" data-help-chat>Help chat</a><a href="/validation">Validation</a>
-      <a href="/changelog">Changelog</a><a href="/about">About</a></footer>
+      <a href="/stats">Usage stats</a><a href="/changelog">Changelog</a><a href="/about">About</a></footer>
     <script type="application/json" id="example-data">{json.dumps(plots, separators=(',', ':'))}</script>
     <script defer src="/static/glass/home.js?v={__version__}"></script>
     """

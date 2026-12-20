@@ -599,6 +599,7 @@ def test_production_sitemap_lists_only_stable_public_pages():
         "https://figurecheck.app/science",
         "https://figurecheck.app/about",
         "https://figurecheck.app/validation",
+        "https://figurecheck.app/stats",
         "https://figurecheck.app/changelog",
         *(f"https://figurecheck.app/tutorial/{slug}" for slug in tutorial_slugs()),
         *(f"https://figurecheck.app/tools/{slug}" for slug in tool_slugs()),

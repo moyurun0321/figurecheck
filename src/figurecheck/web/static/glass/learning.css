@@ -26,6 +26,14 @@ body:has(> :is(.public-shell,.tutorial-page)) { background: light-dark(#f9fbfe,#
 .public-brand, .tutorial-header .brand-title { font-weight:760; font-size:21px; line-height:1.2; color:var(--ink); }
 .public-brand img, .tutorial-header .brand-mark { height:32px; width:32px; }
 .public-shell .public-hero { padding:42px 0 18px; }
+.activity { max-width:880px; margin-bottom:48px; }
+.activity h2 { font-size:21px; margin:18px 0 4px; }
+.activity p { line-height:1.55; margin:6px 0 14px; }
+.activity dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:14px 0 30px; }
+.activity dl div { border-block:1px solid color-mix(in srgb,currentColor 20%,transparent); padding:16px 4px; display:flex; flex-direction:column-reverse; justify-content:end; }
+.activity dd { font-size:38px; font-weight:700; color:#1261c8; font-variant-numeric:tabular-nums; margin:0 0 4px; overflow-wrap:anywhere; }
+.activity summary { cursor:pointer; font-weight:600; }
+@media(prefers-color-scheme:dark){.activity dd{color:#89c4ff}}
 .public-shell :is(.public-hero,.article-hero) h1, .tutorial-page .tutorial-content > h1 {
     text-wrap:balance; color:var(--ink); font-weight:735; font-size:46px; line-height:1.11; margin:9px 0 14px;
 }
