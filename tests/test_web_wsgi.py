@@ -649,6 +649,18 @@ def test_production_favicon_supports_explicit_and_browser_fallback_paths():
         assert payload.startswith(b"\x89PNG\r\n\x1a\n")
 
 
+def test_mac_uses_workspace_instead_of_unsigned_launcher():
+    home = _request("/")[2].decode()
+    assert 'href="#mac" data-mac-only' in home
+    assert "Add to Dock" in home and 'href="/mac"' not in home
+    for method in ("GET", "HEAD"):
+        status, headers, body = _request("/mac", method=method)
+        assert status.startswith("303") and headers["Location"] == "/app"
+        assert not body and "Content-Disposition" not in headers
+    mac = json.loads(_request("/release.json")[2])["mac"]
+    assert mac["type"] == "web" and mac["url"] == "https://figurecheck.app/app"
+
+
 def test_windows_file_and_release_information(monkeypatch):
     from hashlib import sha256
     monkeypatch.delenv("FIGURECHECK_WINDOWS_DOWNLOAD_URL", raising=False)

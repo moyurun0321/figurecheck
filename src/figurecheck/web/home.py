@@ -8,7 +8,7 @@ from figurecheck import __version__
 from figurecheck.core.fitting import fit_curve
 from figurecheck.web import help_chat
 from figurecheck.web.lessons import COVER, MEDIA_PATH, PORTRAIT, PROMO, promo_metadata, video_shelf
-from figurecheck.web.releases import mac_release, offline_release, windows_release
+from figurecheck.web.releases import offline_release, windows_release
 from figurecheck.web.tutorials import tutorial_practice
 from figurecheck.web.ui import page, site_header
 
@@ -111,8 +111,7 @@ def render() -> bytes:
           </div>
           <div class="home-shortcuts">
             {ai}
-            <a href="/mac" data-mac-only hidden data-analytics-event="download_mac" title="Mac preview, online launcher (.zip)">
-              <span data-phone-icon="download"></span>Download for Mac <small>Preview</small></a>
+            <a href="#mac" data-mac-only hidden>How to add FigureCheck to your Dock</a>
             <a href="/windows" data-windows-only data-analytics-event="download_windows" title="Download for Windows (.exe)">
               <span data-phone-icon="download"></span>Download for Windows</a>
           </div>
@@ -172,12 +171,12 @@ def render() -> bytes:
         </div>
       </section>
       <section class="home-windows" id="mac" data-mac-only hidden>
-        <div><h2>FigureCheck for Mac <small>Preview</small></h2>
-        <p>Unzip and open FigureCheck.app to launch the online workspace. Requires internet and macOS 13 or later.</p>
-        <p>Apple silicon and Intel &middot; v{mac_release()["version"]} &middot; Not Apple-notarized or tested on a Mac yet.
-        If macOS blocks the launcher, <a href="/app">use the web app</a>.
-        <a href="/mac.sha256">SHA-256 checksum</a></p></div>
-        <a class="home-primary" href="/mac"><span data-phone-icon="download"></span>Download for Mac (.zip)</a>
+        <div><h2>FigureCheck on Mac</h2>
+        <p>Open the workspace in your browser. No download required. Internet access is needed.</p>
+        <p>On macOS Sonoma 14 or later, open <a href="/app">figurecheck.app/app</a> in Safari.
+        Choose <strong>File &gt; Add to Dock</strong>, name it FigureCheck, then click <strong>Add</strong>.</p>
+        <p>Keep using your original browser to access projects saved only there.</p></div>
+        <a class="home-primary" href="/app">Open workspace <span data-phone-icon="arrow"></span></a>
       </section>
       <section class="home-windows" id="windows" data-windows-only>
         <div><h2>FigureCheck for Windows</h2>

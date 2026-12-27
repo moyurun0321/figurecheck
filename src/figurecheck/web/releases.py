@@ -49,7 +49,8 @@ def offline_release() -> dict[str, str] | None:
 
 
 def release_info() -> bytes:
-    data = {"version": __version__, "build": __build_timestamp__, "windows": windows_release(), "mac": mac_release()}
+    data = {"version": __version__, "build": __build_timestamp__, "windows": windows_release(),
+            "mac": {"type": "web", "url": "https://figurecheck.app/app", "version": __version__}}
     if package := offline_release():
         data["offline_windows"] = package
     return json.dumps(data).encode()

@@ -5,8 +5,8 @@ FigureCheck is a no-code scientific plotting workspace for students and research
 Visit [FigureCheck](https://figurecheck.app/) or go straight to the [workspace](https://figurecheck.app/app).
 The [portable Windows launcher](https://figurecheck.app/windows) opens that same online
 workspace in an Edge or Chrome app window, falling back to your default browser.
-The [Mac download](https://figurecheck.app/mac) is a universal launcher for the online workspace.
-Both launchers need internet. They are not publisher-signed; Windows and macOS may block them.
+On [Mac](https://figurecheck.app/mac), use the online workspace directly. On macOS 14 or later,
+open it in Safari and choose **File > Add to Dock**. The Windows launcher is unsigned.
 The browser workspace is available without installing a launcher.
 
 ## Try one analysis
@@ -123,7 +123,7 @@ Run `./scripts/build_web_windows.ps1 -PublishAssets` from PowerShell on Windows.
 It compiles the portable launcher, packages the brand icon, and records a SHA-256
 checksum in the release manifest. See the [deployment notes](docs/WEB_DEPLOYMENT.md).
 
-## Build the online Mac launcher
+## Build the archived Mac launcher (development only)
 
 Run `python scripts/build_web_macos.py --publish-assets` with Go available on PATH and
 Pillow installed. This builds a universal macOS application for Apple silicon and Intel,

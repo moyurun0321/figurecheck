@@ -9,7 +9,7 @@ Docker image, Render Blueprint, and a `/healthz` endpoint for deployment.
 - The shared FigureCheck workspace and scientific calculations
 - File-free project creation through the editable built-in data table
 - The editable demonstration at / and the workspace at /app
-- Online launchers at `/windows` and `/mac` with corresponding `.sha256` routes
+- Windows launcher at `/windows` and checksum at `/windows.sha256`; `/mac` redirects to `/app`
 - A machine-readable health check at `/healthz`
 - A 25 MB request limit with friendly error pages
 - Browser security headers and a non-root container user
@@ -76,9 +76,9 @@ Check `/windows` and `/windows.sha256` against that hash after deployment. Leave
 `FIGURECHECK_WINDOWS_DOWNLOAD_URL` unset unless mirroring that same file with
 a corresponding `.sha256.txt` sidecar on an HTTPS host.
 
-The macOS link is shown to Mac users. Build with `python scripts/build_web_macos.py --publish-assets`
-and commit both files in `static/macos/`. Verify the universal archive and its checksum.
-This launcher is unsigned and not notarized; review it on a Mac before recommending it.
+Mac users can add the workspace to the Dock from Safari on macOS 14 or later.
+Keep `/mac.sha256` for older downloads. Do not restore the native download until
+the app is Developer ID signed, notarized and tested on a Mac.
 Neither online launcher contains local research data or server credentials.
 
 For Google Search Console ownership verification, add only the token from Google's meta tag:

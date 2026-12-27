@@ -210,8 +210,12 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
     if path == "/release.json":
         return _response(start_response, releases.release_info(), "application/json; charset=utf-8")
 
-    if path in {"/mac", "/mac.sha256"}:
-        payload, mime, filename = releases.download(path == "/mac.sha256", mac=True)
+    if path == "/mac":
+        return _redirect(start_response, "/app")
+
+    if path == "/mac.sha256":
+        # Keep the checksum available for previously downloaded preview copies.
+        payload, mime, filename = releases.download(checksum=True, mac=True)
         return _response(start_response, payload, mime, filename=filename)
 
     if path in {"/windows", "/windows.sha256"}:
