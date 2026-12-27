@@ -223,3 +223,15 @@ def test_fit_check_display_does_not_let_low_ml_signal_hide_validation_overfit():
     assert "ML overfitting signal 2% disagrees" in message
     assert state == "high"
     assert history_label.startswith("validation overfitting evidence")
+
+
+def test_playground_only_runs_when_requested(capsys, monkeypatch):
+    def unexpected_fit(*args, **kwargs):
+        raise AssertionError("Importing the example should not fit a model")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np, "polyfit", unexpected_fit)
+        from figurecheck.ml import overfit_playground
+
+    assert capsys.readouterr().out == ""
+    assert overfit_playground.overfitting_risk(1, 4, 8, 8)[0] == "HIGH"

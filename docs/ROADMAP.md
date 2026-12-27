@@ -8,13 +8,18 @@ The [public changelog](https://figurecheck.app/changelog) and
 - v1.18: compare models, measurement errors on both axes and interval bands.
 - v1.19: linked calculations, history and reviewed AI proposals.
 - v2.0: named figures, individual fits, portable files and offline Windows.
+- v2.1 and v2.2: reviewed graph changes and spreadsheet formula editing.
+- v2.3: spreadsheet-first workspace, private sessions and shared AI usage limits.
+- v2.4: column, bar, histogram and box plots; anonymous activity counts.
 
 Release checks include synthetic desktop and phone workflows, exact project
 round trips, generated Python and numerical comparisons. Remaining distribution
-work: sign and publicly host a tested offline archive. Any future horizontal
-scaling must be preceded by moving sessions and usage limits to shared storage.
+work: sign and publicly host a tested offline archive. Production AI limits
+already use PostgreSQL. Temporary workspaces still require a single worker.
 
 ## Historical roadmap
+
+These early plans are preserved for context, not as a list of shipped features.
 
 ## v0.1: Starter MVP
 

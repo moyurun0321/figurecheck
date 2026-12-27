@@ -9,7 +9,22 @@ The [Mac download](https://figurecheck.app/mac) is a universal launcher for the 
 Both launchers need internet. They are not publisher-signed; Windows and macOS may block them.
 The browser workspace is available without installing a launcher.
 
-## What is included
+## Try one analysis
+
+Open [the sample light curve](sample_data/light_curve.csv) in the workspace.
+Plot `magnitude` against `time_days`, select `mag_uncertainty` for the error bars,
+and choose a sine fit. Reverse the vertical axis: smaller magnitudes mean brighter stars.
+Turn on residuals to see where the observations differ from the fitted curve.
+
+To reproduce the numerical checks, [install locally](#run-on-windows) and run
+`python -m figurecheck.core.validation`. The [validation code](src/figurecheck/core/validation.py)
+includes reference regressions and checks the generated Python exports.
+
+**Explore the code:** [Architecture](docs/ARCHITECTURE.md) · [Tests](tests/) ·
+[Release history](docs/RELEASE_NOTES.md) · [Data safety](docs/DATA_SAFETY.md)
+
+<details>
+<summary>Full feature list</summary>
 
 - Shared web and offline Windows workspace, with a separate legacy PySide6 client
 - Setup combines X, Y, extra series and their error bars. Style changes appearance, Fit and Stats analyze the measurements, and Export includes review. Simple mode keeps advanced tools out of the way.
@@ -65,11 +80,14 @@ The browser workspace is available without installing a launcher.
 - Automated tests for data, fitting, plotting, review, statistics, ML diagnostics, and web behavior
 - Windows PyInstaller build script
 
+</details>
+
 ## Why this stack
 
 | Layer | Choice | Reason |
 |---|---|---|
-| GUI | PySide6 | Real desktop app with native windows, menus, dialogs, and packaging path |
+| Workspace | Python WSGI, TypeScript and React | Shared browser and Windows Offline interface |
+| Legacy client | PySide6 | Original native desktop interface |
 | Plot backend | Matplotlib | Scientific plotting standard and good publication export |
 | Data | pandas | CSV, TSV, XLSX, and tabular data operations |
 | Fitting | NumPy + SciPy | Local regression and curve fitting |
@@ -85,7 +103,7 @@ pip install -e .[dev,build]
 python -m figurecheck.web.app
 ```
 
-Visit /app. For the original Qt application use run_dev.bat or python -m figurecheck.desktop.app.
+Open [the local workspace](http://127.0.0.1:8765/app). For the original Qt application use `run_dev.bat` or `python -m figurecheck.desktop.app`.
 
 ## Run on macOS or Linux
 
@@ -97,7 +115,7 @@ pip install -e '.[dev,build]'
 python -m figurecheck.web.app
 ```
 
-Visit /app. The legacy Qt client is also available via ./run_dev.sh.
+Open [the local workspace](http://127.0.0.1:8765/app). The legacy Qt client is also available via `bash run_dev.sh`.
 
 ## Build the Windows launcher
 
@@ -126,32 +144,18 @@ Choose a new revision for each fresh build. Distribute the whole ZIP and SHA-256
 not the executable by itself. See [instructions and privacy](docs/OFFLINE.md).
 The separate build_windows.bat script builds the older Qt desktop client.
 
-## Try the sample data
-
-Open:
-
-```text
-sample_data/light_curve.csv
-```
-
-Good first settings:
-
-- x column: `time_days`
-- y column: `magnitude`
-- y-error column: `mag_uncertainty`
-- graph type: `Error bar`
-- fit model: `Sine`
-- show residuals: on
-- invert y-axis: on, because astronomical magnitude is brighter when numerically smaller
-
 ## Development commands
 
 ```bash
-pytest
-ruff check src tests
+python -m pytest
+python -m ruff check src tests
+python -m figurecheck.core.validation
 ```
 
-## Publish the web app
+For browser changes, see the [frontend build](frontend/README.md). Run
+`pnpm check`, `pnpm test` and `pnpm build` from `frontend/` after installing dependencies.
+
+## Optional AI assistance
 
 The **?** button provides built-in help with no account or API key. On servers configured
 for AI, one conversation handles how-to questions, analysis, graph requests and data entry.
@@ -163,11 +167,14 @@ Optional AI requires a verified Supabase account. Configure OPENAI_API_KEY on th
 backend only, never in browser code, desktop packages, project files or Git. Paired
 Windows users have a separate short-lived permission for AI only. Both clients share one
 server-side usage budget. Remote work receives the question and relevant conversation.
-The active table is opt-in. Search sends only the query and earlier search exchanges.
+Share current table starts checked. Confirm before sending measurements for analysis,
+or uncheck it to keep the table out of the request.
 Model requests use store=false. This does not imply zero provider retention. The assistant
 uses FigureCheck's own calculations for numerical summaries. Suggestions still need review.
 
 See [server access, limits and verification](docs/WEB_DEPLOYMENT.md).
+
+## Interpreting fit comparisons
 
 Fit selection compares linear, quadratic, cubic and (where valid) logarithmic
 and log-log fits by five-fold RMSE on the original Y scale. Distinct X values
@@ -175,11 +182,15 @@ are sorted and assigned to folds in turn, keeping repeated X values together.
 It needs six distinct X values. This tests interpolation, not forecasting, and
 the lowest error among these candidates does not establish a physical law.
 
-The v2.3.1 workspace opens a blank table at full width. Paste values or open a file,
+## Workspace shortcuts
+
+The workspace opens a blank table at full width. Paste values or open a file,
 select measurements, then choose **Insert > Chart** or **Make chart**. Double-click
 the chart to edit it, or use **Split view** to keep the data visible. The name at
 the top is the project name, independent of the figure title and the original file.
 **Help > Watch a quick lesson** opens the video player without closing the sheet.
+
+## Publish the web app
 
 The public web build runs behind
 Gunicorn in a small Docker container. The ready-to-use files are `Dockerfile`,

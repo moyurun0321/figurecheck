@@ -1,4 +1,10 @@
-# FigureCheck v1.3.1 Release Notes
+# FigureCheck release notes
+
+See the [current changelog](https://figurecheck.app/changelog) or its
+[source](../src/figurecheck/web/transparency.py) for the release timeline.
+The [package metadata](../src/figurecheck/__init__.py) identifies this checkout.
+
+## Archived release: v1.3.1
 
 Build timestamp: `20260901-093608`
 
@@ -29,4 +35,4 @@ Every project continues to use separate browser and cloud autosaves, preserved p
 
 ## Distribution note
 
-The public web application and local source use v1.3.1. The Windows desktop package remains a separate artifact and must be rebuilt and signed before distributing v1.3.1 as an executable.
+At this release, the web application and local source used v1.3.1. The Windows desktop package was a separate build.

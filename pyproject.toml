@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "figurecheck"
 dynamic = ["version"]
-description = "No-code scientific plotting desktop app with Matplotlib and figure-quality checks."
+description = "Scientific plotting, curve fitting and figure review for web and desktop."
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Moyuru Nakamori" }]

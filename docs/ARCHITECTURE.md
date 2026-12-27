@@ -1,49 +1,46 @@
-# Architecture
+# FigureCheck architecture
 
-FigureCheck is split into GUI code and core logic so the product can grow without becoming a single messy file.
+The web workspace is the main client. Windows Offline serves it locally.
+The original PySide6 desktop app is a separate client of the same scientific core.
 
-## Package layout
+## Follow a measurement
 
-```text
-src/figurecheck/
-  core/
-    data.py       CSV loading, numeric-column detection, label helpers
-    fitting.py    Linear, polynomial, exponential, and sine fits
-    plotting.py   Matplotlib figure creation
-    reviewer.py   Rule-based graph-quality checks
-    codegen.py    Reproducible Python script generation
-    models.py     Dataclasses shared across modules
-  desktop/
-    app.py        PySide6 desktop GUI
-```
+1. [Data import](../src/figurecheck/core/data.py) reads the table.
+   [Spreadsheet formulas](../src/figurecheck/core/formulas.py) and
+   [processing](../src/figurecheck/core/processing.py) derive values from it.
+2. [FigureSpec](../src/figurecheck/core/models.py) describes what to plot.
+   [Series fits](../src/figurecheck/core/series_fits.py) keep fit choices separate
+   for different columns and groups.
+3. [Fitting](../src/figurecheck/core/fitting.py) computes the model.
+   [Plotting](../src/figurecheck/core/plotting.py) renders the figure with Matplotlib.
+   [Code generation](../src/figurecheck/core/codegen.py) writes the Python export.
+4. [Validation](../src/figurecheck/core/validation.py) checks numerical results,
+   including fits against [reference data](../src/figurecheck/core/references.py).
+   Run `python -m figurecheck.core.validation` after installing the project.
 
-## Design principle
+## Where changes belong
 
-The GUI should stay dumb. It should collect user choices and pass a `FigureSpec` into the core modules.
+| Area | Entry point |
+| --- | --- |
+| Browser controls and interactions | [Frontend source](../frontend/src/) and [build instructions](../frontend/README.md) |
+| Server-rendered workspace | [web/ui.py](../src/figurecheck/web/ui.py) |
+| HTTP requests and responses | [web/wsgi.py](../src/figurecheck/web/wsgi.py), used by both local preview and Gunicorn |
+| Windows Offline | [web/offline.py](../src/figurecheck/web/offline.py) and [packaging notes](OFFLINE.md) |
+| Legacy Qt interface | [desktop/app.py](../src/figurecheck/desktop/app.py) |
+| Rule-based figure feedback | [core/reviewer.py](../src/figurecheck/core/reviewer.py) |
+| Optional AI assistance | [web/help_chat.py](../src/figurecheck/web/help_chat.py) and [web/agent.py](../src/figurecheck/web/agent.py) |
 
-The important object is:
+Edit browser source under `frontend/src`, not the generated bundles in
+`src/figurecheck/web/static/glass`. The Docker build copies the prebuilt assets.
 
-```python
-FigureSpec(
-    x_col="time_days",
-    y_col="magnitude",
-    yerr_col="mag_uncertainty",
-    graph_type="Error bar",
-    fit_model="Sine",
-    show_residuals=True,
-)
-```
+## State and privacy
 
-That makes the app easier to test because the reviewer, fitting, plotting, and code export can be tested without opening a GUI window.
+[Temporary workspaces](../src/figurecheck/web/private_workspaces.py) are browser-bound
+and held in one server process. They are not a backup. [Project files](../src/figurecheck/web/projects.py),
+browser saves and [optional cloud saves](CLOUD_SAVES.md) let users reopen work.
+See [data safety](DATA_SAFETY.md) before changing saved formats.
 
-## Future AI layer
-
-The AI layer should not replace the reviewer at first. It should explain reviewer findings.
-
-Recommended pipeline:
-
-1. Rule-based reviewer detects specific issues.
-2. Optional AI explanation layer rewrites findings in a clearer way.
-3. Later, a computer-vision figure checker can inspect exported images directly.
-
-This is better than starting with ML because formatting checks need precision and predictability.
+Plotting and numerical checks do not require an AI account. For online assistance,
+[access checks](../src/figurecheck/web/ai_access.py) and
+[usage limits](../src/figurecheck/web/ai_limits.py) run on the server.
+See [deployment](WEB_DEPLOYMENT.md) for configuration.
