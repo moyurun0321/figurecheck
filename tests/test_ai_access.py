@@ -3,7 +3,7 @@ import os
 import sqlite3
 from io import BytesIO
 import json
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pandas as pd
 import pytest
@@ -181,6 +181,48 @@ def test_table_and_search_are_separate_calls_with_explicit_consent(monkeypatch):
     assert calls[0] == ("sol", [], "", {"research":True})
     assert "private" in calls[1][2] and calls[1][3]["stage"] == "compare" and not calls[1][3].get("research")
     assert len(calls) == 2
+
+
+def test_researched_series_after_clarification_joins_existing_chart(monkeypatch):
+    identify(monkeypatch)
+    original = pd.DataFrame({"Year": [2020, 2021, 2022], "Private": [342, 132, 715]})
+    sid, _ = app._create_web_session(original.copy(), "demo.csv", {})
+    state = {"x_col": "Year", "y_col": "Private", "graph_type": "Column"}
+    calls = []
+
+    def ask(question, history, lesson, mode, summary, image, **kwargs):
+        calls.append((question, history, summary, kwargs))
+        return {"answer": "Records [1]\n\n| Year | Flights [1] |\n|---|---:|\n"
+                          "| 2022 | 12 (preliminary) |\n| 2021 | 15 |\n| 2020 | 9 |",
+                "sources": [{"title": "Records", "url": "https://example.org/records"}]}
+
+    monkeypatch.setattr(help_chat, "_ask", ask)
+    body = {"intent": "research_table", "workspace": sid, "table": sid, "state": urlencode(state),
+            "consent": True, "question": "all flights", "history": [
+                {"question": "Graph annual launches from 2020 to 2022", "answer": "Opened editable graph: A", "web": True},
+                {"question": "Secret", "answer": "Private", "web": False},
+                {"question": "On the same graph, plot the number of flights", "answer": "Domestic?", "web": True},
+                {"question": "Flights operated", "answer": "All or only local?", "web": True}]}
+    status, reply = call("/help/ask", body, "Bearer signed")
+    assert status == 200 and "graph" not in reply and "preliminary" in reply["answer"]
+    assert len(calls) == 1 and calls[0][2] == "" and calls[0][3]["research"] is True
+    assert "Private" not in str(calls) and "715" not in str(calls)
+    report = reply["agent"]
+    assert report["plotted"] == ["Private", "Flights"]
+    column = report["column"]
+    change = {"sid": sid, "append_calculation": json.dumps(column["request"]), "source_stamp": column["stamp"]}
+    preview = json.loads(app._refresh_figure(urlencode({**change, **state, **report["edits"]}, doseq=True).encode()))
+    assert preview["plotted"] == report["plotted"]
+    session = app.SESSIONS[sid]
+    pd.testing.assert_frame_equal(original, session["df"])
+    query = parse_qs(urlencode(change))
+    committed = json.loads(app._save_sheet(query))
+    assert session["df"]["Flights"].tolist() == [9, 15, 12]
+    app._save_sheet({"sid": [sid], "undo_calculation": [committed["undo"]]})
+    pd.testing.assert_frame_equal(original, session["df"])
+    session["df"].loc[0, "Private"] = 100
+    with pytest.raises(ValueError, match="table changed"):
+        app._save_sheet(query)
 
 
 def _charges():

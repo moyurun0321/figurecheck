@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from html import escape
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
 
-from figurecheck.web import graph_draft, image_table
+from figurecheck.core.models import DISTRIBUTIONS
+from figurecheck.web import agent, graph_draft, image_table, workflow
+from figurecheck.web.calculated import match_observations
 from figurecheck.web.help_graph import AttachmentError, _object, _TEXT
 
 
@@ -22,6 +24,9 @@ Answer in the user's language with inline citations next to supported claims. Ex
 how you calculated it and any limitations. Answer every part of the request. Separate evidence from inference.
 For a graph, research the underlying question first. Give the exact comparable values in an ordinary Markdown
 table when possible, one numeric X column followed by the requested series, with descriptive headings and units.
+For an additional series on an existing graph, keep the range from the public conversation. Provide
+one table of just the new measure and its matching X values, not the old series. Keep cells numeric.
+Put qualifiers such as preliminary status and cutoff dates in notes identifying the relevant rows.
 Cite the evidence near the table. Reports, prose, labeled charts, APIs, PDFs and event archives are all valid
 sources. For archive totals, check coverage, deduplicate and distinguish events from individual notifications.
 Mark partial periods and their cutoff. Never fill gaps with zeros, interpolate or substitute examples.
@@ -52,27 +57,38 @@ _NO_GRAPH = re.compile(
     r"^(?:why|explain|describe|interpret)\b(?!.*\b(?:and|then|also) (?:graph|plot|chart|draw)\b)", re.I)
 
 
-def graph_request(question, history):
-    """A clarification keeps a pending graph request but doesn't authorize an unrelated one."""
+_OVERLAY = re.compile(
+    r"\b(?:same|existing|current|this|my|that) (?:graph|plot|chart|figure)\b|"
+    r"\b(?:another|additional|extra|new|second|third) (?:y )?series\b|\boverlay\b|同じグラフ", re.I)
+_ADD = re.compile(r"\b(?:add|plot|draw|graph|include|show|put|append|display)\b|追加|重ね", re.I)
+
+
+def graph_target(question, history):
+    """Return the latest requested destination, carrying it across public clarifications."""
     if re.search(r"\b(?:diagram|flow\s?chart|mind map|schematic)\b", question, re.I) and not re.search(
             r"\b(?:plot|graph)\b", question, re.I):
-        return False
-    if _NO_GRAPH.search(question.strip().replace("’", "'")):
-        return False
-    if _GRAPH.search(question):
-        return True
-    if re.match(r"(?:what|why|how|when|where|who|is|are|can you explain)\b", question.strip(), re.I):
-        return False
-    for turn in reversed(history):
-        text = turn["content"]
-        if turn["role"] == "assistant" and "Opened editable graph:" in text:
-            break
-        if turn["role"] == "user":
-            if _NO_GRAPH.search(text):
+        return None
+    for turn in [{"role": "user", "content": question}, *reversed(history)]:
+        text = turn["content"].strip().replace("’", "'")
+        if turn["role"] == "assistant":
+            if "Opened editable graph:" in text or "Added series to the current graph." in text:
                 break
-            if _GRAPH.search(text):
-                return True
-    return False
+            continue
+        if _NO_GRAPH.search(text) or re.search(r"\b(?:don't|do not|never|without) (?:add|overlay|plot)\w*\b", text, re.I):
+            break
+        if _OVERLAY.search(text):
+            if _ADD.search(_OVERLAY.sub(" ", text)) or re.search(r"\boverlay\b|同じグラフ", text, re.I):
+                return "current"
+            break
+        if _GRAPH.search(text):
+            return "new"
+        if re.match(r"(?:what|why|how|when|where|who|is|are|can you explain)\b", text, re.I):
+            break
+    return None
+
+
+def graph_request(question, history):
+    return graph_target(question, history) is not None
 
 
 def function_request(question, history):
@@ -149,7 +165,8 @@ def markdown_table(answer, request):
     if len(separators) != 1:
         return None
     start = separators[0]
-    headers = _cells(lines[start - 1])
+    headers = _cells(_CITE.sub("", lines[start - 1]).replace(" )", ")"))
+    qualifiers = []
     if not 2 <= len(headers) <= 26:
         return None
     rows = []
@@ -158,7 +175,14 @@ def markdown_table(answer, request):
         if "|" not in line:
             break
         cells = _cells(_CITE.sub("", line).replace("−", "-"))
-        if len(cells) != len(headers) or not all(_NUMBER.fullmatch(c) and len(c) <= 40 for c in cells):
+        if len(cells) != len(headers):
+            return None
+        for i, cell in enumerate(cells[1:], 1):
+            qualifier = re.fullmatch(r"(.+?)\s*\((preliminary|provisional|partial|year to date|YTD)\)", cell, re.I)
+            if qualifier:
+                cells[i] = qualifier[1]
+                qualifiers.append(f"{cells[0]} {headers[i]}: {qualifier[2]}.")
+        if not all(_NUMBER.fullmatch(c) and len(c) <= 40 for c in cells):
             return None
         rows.append([_numeric(c) for c in cells])
         if len(rows) > 250:
@@ -173,7 +197,7 @@ def markdown_table(answer, request):
             kind = label
             break
     y_label = ", ".join(headers[1:])
-    note = " ".join(" ".join(lines[:start - 1]).split())[:300]
+    note = " ".join(" ".join([*qualifiers, *lines[:start - 1]]).split())[:300]
     return {"title": f"{y_label} by {headers[0]}"[:200], "kind": kind, "x_label": headers[0],
             "y_label": y_label[:200], "note": note, "headers": headers, "rows": rows}
 
@@ -224,6 +248,8 @@ def annual_range(question, history, table):
             first, last = map(int, years.groups())
             if first < last:
                 return set(range(first, last + 1))
+        if _OVERLAY.search(prompt):
+            continue
         if _GRAPH.search(prompt) or (not years and re.search(r"\b(?:19|20)\d\d\b", prompt)):
             break
     return set()
@@ -234,6 +260,54 @@ def missing_periods(question, history, table):
     rows = table.get("rows") if isinstance(table, dict) else None
     found = {row[0] for row in rows if isinstance(row, list) and row and type(row[0]) in (int, float)} if isinstance(rows, list) else set()
     return sorted(expected - found)
+
+
+def overlay(table, frame, state):
+    """Prepare one reversible edit from public evidence, not from a private comparison."""
+    from figurecheck.web.app import _spec_from_query
+
+    if frame is None or not state:
+        raise ValueError("Open the graph and approve access to its table to match the new series.")
+    if not table:
+        raise ValueError("I couldn't verify numeric observations for the added series.")
+    query = parse_qs(state, keep_blank_values=True, max_num_fields=4000)
+    workflow.editable(query)
+    spec = _spec_from_query(frame, query)
+    if (spec.graph_type in DISTRIBUTIONS or spec.group_col or spec.x_cols or
+            any(v != "None" for v in (spec.x_transform, spec.y_transform, spec.x_calc_op, spec.y_calc_op))):
+        raise ValueError("Use one untransformed X column and an ungrouped graph to match a new series.")
+    try:
+        data = image_table.readings({**table, "source": "table"})
+    except AttachmentError as exc:
+        raise ValueError("The source needs clear column names and complete numeric rows.") from exc
+    headers = data["headers"]
+    # Some answers repeat the earlier series for comparison. Only omit it if both
+    # its name and its measurements agree, matching by X even for reversed tables.
+    candidates = []
+    for i, header in enumerate(headers[1:], 1):
+        if header.casefold().removesuffix(" (your data)") == spec.y_col.casefold():
+            existing = dict(zip(pd.to_numeric(frame[spec.x_col], errors="coerce"),
+                                pd.to_numeric(frame[spec.y_col], errors="coerce")))
+            if not all(existing.get(row[0]) == row[i] for row in data["rows"]):
+                raise ValueError("The repeated measurements disagree with your current graph.")
+            continue
+        candidates.append(i)
+    if len(candidates) != 1:
+        raise ValueError("Which single measurement should I add? The source has multiple columns.")
+    column = candidates[0]
+    name = headers[column]
+    request = {"source": spec.x_col, "name": name, "observations": [[r[0], r[column]] for r in data["rows"]]}
+    updated, digest = match_observations(frame, request)
+    report = agent.execute({"tools": ["add_series"], "series": [name], "cells": [], "edits": [], "export": ""},
+                           updated, state)
+    report["column"] = {"request": request, "stamp": digest}
+    report["steps"].insert(0, {"name": "Match by " + spec.x_col,
+                               "detail": f"{len(updated)} source values matched. {headers[0]} to {spec.x_col}."})
+    # Avoid labeling a comparison of two quantities with only the old unit.
+    if not spec.y_cols:
+        report["edits"]["y_label"] = f"{spec.y_col} and {name}"[:180]
+        report["edits"]["title"] = f"{spec.y_col} and {name} by {spec.x_col}"[:180]
+    return report
 
 
 def result(reply, question, history, create_session, sessions, model):

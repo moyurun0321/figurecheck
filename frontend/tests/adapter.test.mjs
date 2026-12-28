@@ -598,6 +598,12 @@ test('table sharing starts selected but requires consent, respects opt-out, and 
     assert.deepEqual(sent.at(-1).history,[]);
     dialog.querySelector('[aria-label="Clear chat"]').click();
     await flush();
+    const globe=dialog.querySelector('[aria-label="Web search"]');
+    assert.equal(globe.getAttribute('aria-pressed'),'true');
+    assert.equal(window.sessionStorage.getItem('fc-web-search'),'on');
+    globe.click();
+    await flush();
+    assert.equal(window.sessionStorage.getItem('fc-web-search'),'off');
     assert.equal(selected().checked,true);
     await send('Analyze my data');
     await button('Cancel');

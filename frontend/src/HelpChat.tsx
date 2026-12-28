@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowUp, BookOpen, ChartSpline, Check, ChevronLeft, ChevronRight, Copy, Globe, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
+import { ArrowUp, BookOpen, ChartSpline, Check, ChevronLeft, ChevronRight, Copy, Globe, Maximize2, Minimize2, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { AnswerText } from './AnswerText';
 import { helpAnswer, lessonLink } from './help';
@@ -162,7 +162,14 @@ function Question({text, filename}:{text:string;filename?:string}) {
   return <div className="help-question">{filename && <span><Paperclip size={14}/>{filename}</span>}{text}</div>;
 }
 
-type View = 'floating' | 'docked' | 'minimized' | 'closed';
+type View = 'floating' | 'fullscreen' | 'docked' | 'minimized' | 'closed';
+
+function webPreference() {
+  try {
+    const saved = sessionStorage.getItem('fc-web-search');
+    return saved === null ? null : saved === 'on';
+  } catch { return null; }
+}
 declare global {
   interface Window {
     figurecheckChatPane?: { canDock: () => boolean; toggle: (open: boolean) => void };
@@ -225,8 +232,8 @@ function ActivityLog({steps, active, cancel}: {
   </div>;
 }
 
-function Chat({dialog, active, view, show}: {
-  dialog: HTMLDialogElement; active: string; view: View; show: (view: View) => void;
+function Chat({dialog, active, view, restore, show}: {
+  dialog: HTMLDialogElement; active: string; view: View; restore: View; show: (view: View) => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -330,7 +337,11 @@ function Chat({dialog, active, view, show}: {
   }
   const building = active === 'builder' && !sid;
   function enabledForPlot() { return !!sid && !!window.figurecheckPlot; }
-  const [search, setSearch] = useState<boolean | null>(null);
+  const [search, setSearch] = useState<boolean | null>(webPreference);
+  function chooseSearch(on: boolean) {
+    setSearch(on);
+    try { sessionStorage.setItem('fc-web-search', on ? 'on' : 'off'); } catch { /* In memory only. */ }
+  }
   const lastFile = useRef<File | null>(null);
   const [status, setStatus] = useState('');
   const [activity, setActivity] = useState<Activity[]>([]);
@@ -365,10 +376,18 @@ function Chat({dialog, active, view, show}: {
     if ((last?.undoReceipt || last?.undoCells) && /^undo[.!?]?$/i.test(text.trim())) return 'undo';
     if (/^(?:undo|redo)(?: that| it| last change)?[.!?]?$/i.test(text.trim()) &&
         (history?.undo || history?.redo)) return /^redo/i.test(text.trim()) ? 'redo' : 'undo';
-    if (enabled && search && !file) return 'research';
+    if (enabledForPlot() && !file && figureTask(text,turns.at(-1))) return 'plot';
+    if (enabled && search && !file) {
+      // Keep workspace commands and private measurements out of a sticky public search.
+      if (enabledForPlot() && !/\b(?:research|search|look up|cite|sources?|published)\b/i.test(text) &&
+          (/\b(?:y|f\s*\(\s*x\s*\))\s*=|\b(?:my|our|current|this) (?:table|data|dataset|measurements|series)\b/i.test(text) ||
+           /\b(?:change|rename|set|hide|show|edit|move|adjust|remove|make|add|apply|switch|fit|refit|zoom|export)\b.*\b(?:legend|axes|axis|title|colou?rs?|labels?|font|trend ?line|fit|quadratic|linear|regression|polynomial|spline|residuals?|range|outliers?|cells?|rows?|columns?)\b/i.test(text))) {
+        return workspaceIntent(text,readOnlyQuestion(text) ? 'ask' : 'plot',true,null);
+      }
+      return workspaceIntent(text, 'research', enabledForPlot(), null);
+    }
     if (enabled && search === null && !file &&
         /^(?:please )?(?:research|search online|search the web)(?: (?:it|this|that))?[.!?]*$/i.test(text.trim())) return 'research';
-    if (enabledForPlot() && !file && figureTask(text,turns.at(-1))) return 'plot';
     if (!enabled || !text.trim()) return 'local';
     const previous = turns.at(-1);
     const sameFile = file && previous?.attachmentId === attachmentId(file);
@@ -383,7 +402,21 @@ function Chat({dialog, active, view, show}: {
   };
   const sameAttachment = file && turns.at(-1)?.attachmentId === attachmentId(file);
   const intent = routing(draft);
-  const web = intent === 'research' || (search === true && !file);
+  const web = intent === 'research';
+  const webPressed = web || search === true;
+  function compareWithTable(question: string) {
+    if (!table || file || !share) return false;
+    if (needsMeasurements(question,'ask',null)) return true;
+    // Public clarifications like "all of them" continue the request for a second series.
+    const overlay = /\b(?:same|current|existing|that) (?:chart|graph|plot|figure)\b|\boverlay\b|同じグラフ/i;
+    if (overlay.test(question)) return true;
+    for (let i=turns.length-1; i>=0; --i) {
+      const turn=turns[i];
+      if (turn.intent !== 'research' || !turn.reply.clarify || turn.tableContext) break;
+      if (overlay.test(turn.question) || needsMeasurements(turn.question,'ask',null)) return true;
+    }
+    return false;
+  }
   const localDraft = !file && !!draft && (['local','undo','redo'].includes(intent) ||
     !!typedCell(draft) || !!typedRows(draft) || (enabledForPlot() && !!figureTask(draft,turns.at(-1))));
   const requestsTable = table && needsMeasurements(draft,intent,file);
@@ -443,6 +476,7 @@ function Chat({dialog, active, view, show}: {
       setTurns(saved.turns);
       setApprovedTable('');
       try { setShare(sessionStorage.getItem('fc-table-sharing') !== 'off'); } catch { /* Keep tab preference. */ }
+      setSearch(webPreference());
       setApproval(undefined);
       lastFile.current = null;
       setFile(null);
@@ -459,7 +493,6 @@ function Chat({dialog, active, view, show}: {
       if (!pasted) return;
       event.preventDefault();
       event.stopPropagation();
-      setSearch(null);
       setFile(pasted);
     }
     function drag(event:DragEvent) {
@@ -469,7 +502,7 @@ function Chat({dialog, active, view, show}: {
       event.preventDefault();
       setDragging(event.type === 'dragover');
       if (event.type === 'drop' && event.dataTransfer.files.length) {
-        setSearch(null);setFile(event.dataTransfer.files[0]); input.current?.focus();
+        setFile(event.dataTransfer.files[0]); input.current?.focus();
       }
     }
     dialog.addEventListener('paste', paste);
@@ -532,6 +565,7 @@ function Chat({dialog, active, view, show}: {
       action = 'plot';
     }
     if (!question || busy || controller.current) return;
+    if (action === 'research' && search === null) chooseSearch(true);
     setReturnNote('');
     revision.current = null;
     setApproval(undefined);
@@ -567,12 +601,11 @@ function Chat({dialog, active, view, show}: {
           const recentPdf = turns.slice(-3).some(turn => turn.reply.agent?.export === 'PDF');
           reply = await doFigureTask(task,question,turns.at(-1),request.signal,approve,recentPdf);
         } else {
-          const compare = action === 'research' && !!table && !file && share &&
-            (search === true || needsMeasurements(question,'ask',null));
+          const compare = action === 'research' && compareWithTable(question);
           const needsTable = compare || (!!table && needsMeasurements(question,action,file));
           let shareNow = needsTable && share && approvedTable === scope;
           if (needsTable && !shareNow) {
-            shareNow = await approve({title:compare ? 'Compare your table with web results?' : share ? 'Share this table for this chat?' : 'Share this table just once?',
+            shareNow = await approve({title:compare ? 'Use your table with web results?' : share ? 'Share this table for this chat?' : 'Share this table just once?',
               applyLabel:'Share and send', changes:[['Recipient','FigureCheck and OpenAI'],
               ...(compare ? [['Web search','Your question and prior public searches. No table or private chat.']] as [string,string][] : []),
               ['Sent',compare ? 'Your table and graph settings go to OpenAI separately, with search tools off.' : 'All rows in this table, graph settings and this chat.'],
@@ -698,6 +731,8 @@ function Chat({dialog, active, view, show}: {
     return result || 'No confirmed result. Check the chat before continuing.';
   }
   const docked = view === 'docked';
+  const expanded = view === 'fullscreen';
+  const expandLabel = !expanded ? 'Expand chat to full screen' : restore === 'docked' ? 'Return to chat pane' : 'Return to sidebar';
   return <>
     {view === 'minimized' && createPortal(
       <button type="button" className="fc-react-owned help-restore" title="Restore chat"
@@ -708,18 +743,22 @@ function Chat({dialog, active, view, show}: {
       {enabled ? <Sparkles size={21} aria-hidden/> : <MessageCircleQuestion size={23} aria-hidden/>}
       <strong id="help-title">{enabled ? 'FigureCheck AI' : 'FigureCheck help'}</strong>
       {(history?.undo || history?.redo) && <>
-        <button type="button" aria-label="Undo graph change" title={history.undoColumn ? 'Undo graph and remove ' + history.undoColumn : 'Undo graph change'} disabled={busy || !history.undo}
+        <button type="button" className={!history.undo ? 'history-unavailable' : undefined} aria-label="Undo graph change" title={history.undoColumn ? 'Undo graph and remove ' + history.undoColumn : 'Undo graph change'} disabled={busy || !history.undo}
           onClick={() => ask('Undo', 'undo')}><Undo2 size={18}/></button>
-        <button type="button" aria-label="Redo graph change" title={history.redoColumn ? 'Redo graph and restore ' + history.redoColumn : 'Redo graph change'} disabled={busy || !history.redo}
+        <button type="button" className={!history.redo ? 'history-unavailable' : undefined} aria-label="Redo graph change" title={history.redoColumn ? 'Redo graph and restore ' + history.redoColumn : 'Redo graph change'} disabled={busy || !history.redo}
           onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
       </>}
       <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file && !queue.length)}
-        onClick={() => { cancel(); setQueue([]); setPaused(false); setReturnNote(''); setApproval(undefined); record(sid, []); setTurns([]); setDraft(''); setApprovedTable(''); setEdit(null); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
-      {window.figurecheckChatPane && <button type="button" className="help-dock-toggle"
+        onClick={() => { cancel(); setQueue([]); setPaused(false); setReturnNote(''); setApproval(undefined); record(sid, []); setTurns([]); setDraft(''); setApprovedTable(''); setEdit(null); setFile(null); setRetry('local'); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
+      {window.figurecheckChatPane && !expanded && <button type="button" className="help-dock-toggle"
         aria-label={docked ? 'Undock chat' : 'Dock chat'} title={docked ? 'Undock chat' : 'Dock chat as a pane'}
         onClick={() => show(docked ? 'floating' : 'docked')}>
         {docked ? <PictureInPicture2 size={18}/> : <PanelRightOpen size={18}/>}
       </button>}
+      <button type="button" className="help-expand" aria-label={expandLabel} title={expandLabel}
+        onClick={() => show(expanded ? restore : 'fullscreen')}>
+        {expanded ? <Minimize2 size={18}/> : <Maximize2 size={18}/>}
+      </button>
       <button type="button" aria-label="Minimize chat" title="Minimize chat" onClick={() => show('minimized')}><Minus size={19}/></button>
       <button type="button" aria-label="Close help chat" title="Close" onClick={() => show('closed')}><X size={21}/></button>
     </header>
@@ -740,7 +779,6 @@ function Chat({dialog, active, view, show}: {
         </button>
         <h3>Or try a prompt</h3>
         {graphExamples.map(text => <button type="button" key={text} disabled={busy} onClick={() => {
-          setSearch(null);
           setDraft(text); input.current?.focus();
         }}><ChartSpline size={17}/><span>{text}</span><ChevronRight size={16}/></button>)}
       </div>}
@@ -834,7 +872,7 @@ function Chat({dialog, active, view, show}: {
             }}>{reply.showTable||reply.undoReceipt?.kind==='rows'||reply.undoCells?'View table':'View figure'}</button>}
             {enabled && source !== 'terra' && !reply.signIn && !reply.clarify && !reply.outcome && !reply.applied && !reply.warning && <button type="button" onClick={() => {
               setRetry(source === 'luna' ? 'terra' : 'luna'); setDraft(question);
-              setFile(lastFile.current); setSearch(!!reply.sources); input.current?.focus();
+              setFile(lastFile.current); input.current?.focus();
             }}>{source === 'luna' ? 'Try with Terra' : 'Ask for more detail'}</button>}
             {follow && <button type="button" onClick={() => ask(follow, 'local')}>{follow}</button>}
             {next && <button type="button" onClick={() => ask('Next step', 'local')}>Next step</button>}
@@ -871,7 +909,7 @@ function Chat({dialog, active, view, show}: {
           {file && <button type="button" disabled={busy} title="Remove attachment"
             onClick={() => {setFile(null);lastFile.current=null;}}><X size={16}/>{file.name}</button>}
           <input hidden type="file" accept=".csv,.tsv,.xlsx,.pdf,image/jpeg,image/png,image/webp" ref={picker}
-            onChange={e => { const selected = e.target.files?.[0]; if (selected) {setSearch(null);setFile(selected);} e.target.value = ''; }}/>
+            onChange={e => { const selected = e.target.files?.[0]; if (selected) setFile(selected); e.target.value = ''; }}/>
           {file && turns.length > 0 && !busy && !draft && !sameAttachment && <button type="button"
             onClick={()=>ask('Make this a graph','plot')}>Preview an editable graph</button>}
           {file && isTable(file) && !busy && <button type="button" onClick={openTable}
@@ -885,7 +923,7 @@ function Chat({dialog, active, view, show}: {
 
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
-        <small>{web && table && !file && share && (search === true || needsMeasurements(draft,'ask',null))
+        <small>{web && compareWithTable(draft)
           ? 'Web search gets your question, not the table. OpenAI compares approved data separately.'
           : web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
           localDraft ? 'Handled in FigureCheck without sending your table to OpenAI.' :
@@ -951,7 +989,7 @@ function Chat({dialog, active, view, show}: {
       <div className="help-compose" role="group" aria-label="Message">
         {enabled && <button type="button" className="attach-toggle" disabled={busy}
           aria-label="Attach file" title="Attach a table, image or PDF"
-          onClick={()=>{setSearch(null);picker.current?.click();}}><Plus size={21}/></button>}
+          onClick={()=>picker.current?.click()}><Plus size={21}/></button>}
         <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={queuing ? "Add a follow-up..." : file ? 'What should I plot?' : building ? "Describe your graph..." : enabled ? "Ask a question or describe a change..." : "Ask about FigureCheck..."}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -962,11 +1000,12 @@ function Chat({dialog, active, view, show}: {
           value={draft} readOnly={busy && !pendingQuestion} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
         {enabled && <ModelPicker value={retry==='local'?model:retry} disabled={busy} fast={fast} setFast={setFast}
           select={id=>{setRetry('local');setModel(id);}}/>}
-        {enabled && !connected && (docked || view === 'floating') && <LiveVoice
+        {enabled && !connected && (docked || expanded || view === 'floating') && <LiveVoice
           model={labels[retry === "local" ? model : retry]+(fast?' · Fast':'')} delegate={delegateVoice}
           busy={busy} signIn={() => signIn(draft, true)}/>}
-          {enabled && !file && <button className="web-toggle" type="button" disabled={busy} title="Search the web. Table comparison runs separately."
-            aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
+          {enabled && <button className="web-toggle" type="button" disabled={busy || !!file}
+            title={file ? 'Files are handled separately. Web search resumes after you remove the attachment.' : 'Search the web. Table comparison runs separately.'}
+            aria-label="Web search" aria-pressed={webPressed} onClick={() => chooseSearch(!webPressed)}><Globe size={18}/></button>}
         <button type="button" onClick={submit} aria-label="Send question" title={queuing?'Queue follow-up':'Send'}
           disabled={busy && !pendingQuestion || (!draft.trim() && (queuing || !file))}><ArrowUp size={22}/></button>
       </div>
@@ -993,6 +1032,7 @@ export function installHelpChat() {
   let opener: HTMLElement | null = null;
   const pane = document.querySelector<HTMLElement>('[data-workspace-page="chat"]');
   let view: View = 'closed';
+  let restore: 'floating' | 'docked' = 'floating';
   let element: HTMLDialogElement | undefined;
   let root: ReturnType<typeof createRoot>;
   const viewport = window.visualViewport;
@@ -1001,6 +1041,8 @@ export function installHelpChat() {
     element?.style.setProperty('--chat-top', (viewport?.offsetTop ?? 0) + 'px');
   }
   function show(next: View) {
+    if (next === 'fullscreen') restore = view === 'docked' ? 'docked' : 'floating';
+    if (next === 'docked' && view === 'fullscreen' && !window.figurecheckChatPane?.canDock()) next = 'floating';
     if (next === 'docked' && (!pane || !window.figurecheckChatPane?.canDock())) {
       if (element?.open) {
         show('minimized');
@@ -1017,38 +1059,49 @@ export function installHelpChat() {
       dialog.addEventListener('click', e => {
         if (e.target === dialog && view === 'floating') show('closed');
       });
-      dialog.addEventListener('cancel', e => { e.preventDefault(); show('closed'); });
+      dialog.addEventListener('cancel', e => { e.preventDefault(); show(view === 'fullscreen' ? restore : 'closed'); });
     }
     if (view !== next) {
       const old = view;
       view = next;
       element.toggleAttribute('data-minimized', next === 'minimized');
-      if (element.open) element.close();
-      viewport?.removeEventListener('resize', size);
-      viewport?.removeEventListener('scroll', size);
+      const modal = next === 'floating' || next === 'fullscreen';
       const dock = next === 'docked';
+      // Keep a docked pane in place under the modal, including its position and width.
+      const hadPane = old === 'docked' || (old === 'fullscreen' && restore === 'docked');
+      const keepPane = dock || (next === 'fullscreen' && restore === 'docked');
+      element.classList.toggle('help-expanded', next === 'fullscreen');
       element.classList.toggle('help-docked', dock);
-      (dock ? pane! : document.body).append(element);
-      if (dock || old === 'docked') window.figurecheckChatPane?.toggle(dock);
-      if (dock) element.show();
-      if (next === 'floating') {
-        size();
-        viewport?.addEventListener('resize', size);
-        viewport?.addEventListener('scroll', size);
-        element.showModal();
+      if (!(modal && (old === 'floating' || old === 'fullscreen'))) {
+        if (element.open) element.close();
+        viewport?.removeEventListener('resize', size);
+        viewport?.removeEventListener('scroll', size);
+        (dock ? pane! : document.body).append(element);
+        if (hadPane !== keepPane) window.figurecheckChatPane?.toggle(keepPane);
+        if (dock) element.show();
+        if (modal) {
+          size();
+          viewport?.addEventListener('resize', size);
+          viewport?.addEventListener('scroll', size);
+          element.showModal();
+        }
       }
       if (next === 'closed') opener?.focus({preventScroll:true});
     }
     const active = opener?.hasAttribute('data-build-graph') ? 'builder' :
       document.querySelector<HTMLElement>('.tab-button.active')?.dataset.tab || 'home';
     element.classList.toggle('help-builder', active === 'builder');
-    root.render(<Chat dialog={element} active={active} view={view} show={show}/>);
+    root.render(<Chat dialog={element} active={active} view={view} restore={restore} show={show}/>);
     if (element.open) requestAnimationFrame(() => {
       if (element?.open) element.querySelector<HTMLTextAreaElement>('.help-compose textarea')?.focus({preventScroll:true});
     });
   }
   if (pane) {
     const sync = () => {
+      if (view === 'fullscreen' && restore === 'docked') {
+        if (!pane.classList.contains('active')) show('fullscreen');
+        return;
+      }
       if (pane.classList.contains('active') && view !== 'docked') show('docked');
       else if (!pane.classList.contains('active') && view === 'docked') show('minimized');
     };
@@ -1063,7 +1116,7 @@ export function installHelpChat() {
       const menu = trigger.closest<HTMLElement>('#figure-context-menu');
       if (menu) menu.hidden = true;
       opener = menu ? document.querySelector<HTMLElement>('[data-plot-menu]') : trigger;
-      show(view === 'docked' ? 'docked' : 'floating');
+      show(view === 'docked' ? 'docked' : opener?.hasAttribute('data-build-graph') ? 'fullscreen' : 'floating');
     });
   }
   try {

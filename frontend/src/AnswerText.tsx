@@ -95,9 +95,9 @@ export const AnswerText = React.memo(function AnswerText({reply,CopyButton}:{rep
         const asText=()=>[table.header,...table.rows].map(row=>row.map(c=>c.text).join('\t')).join('\n');
         return <div key={i} className="answer-block">
           <div className="answer-scroll" tabIndex={0}><table><thead><tr>
-            {table.header.map((c,j)=><th key={j} scope="col">{render(c.tokens,depth+1)}</th>)}
+            {table.header.map((c,j)=><th key={j} scope="col" data-align={table.align[j]}>{render(c.tokens,depth+1)}</th>)}
           </tr></thead><tbody>{table.rows.map((row,j)=><tr key={j}>
-            {row.map((c,k)=><td key={k}>{render(c.tokens,depth+1)}</td>)}
+            {row.map((c,k)=><td key={k} data-align={table.align[k]}>{render(c.tokens,depth+1)}</td>)}
           </tr>)}</tbody></table></div>
           <CopyButton label="Copy table" value={asText}/>
         </div>;
@@ -105,7 +105,7 @@ export const AnswerText = React.memo(function AnswerText({reply,CopyButton}:{rep
       case 'code': {
         const language=token.lang?.trim().toLowerCase();
         if (language==='mermaid' || language==='diagram') return <Diagram key={i} tools={tools} source={token.text}/>;
-        if (language==='latex' && token.text.length<=2048)
+        if (/^(?:latex|tex|math)$/.test(language ?? '') && token.text.length<=2048)
           return <Formula key={i} tools={tools} text={token.text} display/>;
         return <div className="answer-block" key={i}><pre><code>{token.text}</code></pre>
           <CopyButton label="Copy code" value={()=>token.text}/></div>;

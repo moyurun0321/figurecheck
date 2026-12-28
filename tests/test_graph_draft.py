@@ -10,6 +10,42 @@ import pytest
 from figurecheck.web import app, figures, graph_draft, help_chat, help_graph, projects, research_data
 
 
+@pytest.mark.parametrize("rows", [
+    [[1, 21], [3, 28]], [[1, 21], [1, 28]], [[1, 21], [2, None]],
+    [[1, 21], [2, "20 (estimated)"]], [[1, 21], [2, 28], [3, 11]],
+])
+def test_public_series_rejects_ambiguous_pairs(rows):
+    frame = pd.DataFrame({"x": [1, 2], "y": [4, 5]})
+    with pytest.raises(ValueError):
+        research_data.overlay({"headers": ["x", "More"], "rows": rows}, frame, "x_col=x&y_col=y")
+    assert list(frame) == ["x", "y"]
+
+
+def test_overlay_has_a_bounded_lifetime():
+    history = [{"role": "user", "content": "Add the export totals as a second series"},
+               {"role": "assistant", "content": "Which industry?"}]
+    assert research_data.graph_target("Textiles", history) == "current"
+    assert research_data.graph_target("do not add a series", history) is None
+    assert research_data.graph_target("Graph a new set of observations", history) == "new"
+    assert research_data.graph_target("What is a line?", history) is None
+    assert research_data.graph_target("Textiles", [
+        *history, {"role": "assistant", "content": "Added series to the current graph."}]) is None
+
+
+def test_cited_comparison_table_keeps_the_original_series_and_partial_note():
+    frame = pd.DataFrame({"Year": [2024, 2025], "Test A": [14, 12]})
+    table = research_data.markdown_table(
+        "| Year | Test A (your data) | Test B (public [2]) |\n|---|---:|---:|\n"
+        "| 2025 | 12 | 25 (provisional) |\n| 2024 | 14 | 15 |", "Add the second series")
+    assert "provisional" in table["note"]
+    report = research_data.overlay(table, frame, "x_col=Year&y_col=Test+A")
+    assert report["plotted"] == ["Test A", "Test B (public)"]
+    assert report["column"]["request"]["observations"] == [[2025, 25], [2024, 15]]
+    table["rows"][0][1] = 9
+    with pytest.raises(ValueError, match="disagree"):
+        research_data.overlay(table, frame, "x_col=Year&y_col=Test+A")
+
+
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):
     monkeypatch.setattr(app, "SESSIONS", {})

@@ -29,7 +29,7 @@ from figurecheck.core import series_fits
 from figurecheck.web import help_chat, help_graph, private_workspaces, research_data, resource_limits, sheet as grid
 from figurecheck.web.agent import PUBLICATION_SETTINGS
 from figurecheck.web import home, inspect_plot, research, workflow, figures
-from figurecheck.web.calculated import derive
+from figurecheck.web.calculated import derive, match_observations
 from figurecheck.core.classification_study import benjamini_hochberg, compare_series_distributions
 from figurecheck.core.comparison import CANDIDATES, study
 from figurecheck.core.data import (
@@ -595,7 +595,10 @@ def _calculation_change(session, query):
             raise ValueError("The table changed. Undo stopped to protect your edits.")
         return original.iloc[:, :-1].copy(deep=False), history[:-1]
     request = json.loads(_first(query, "append_calculation"))
-    updated, digest = derive(original, request)
+    if isinstance(request, dict) and "observations" in request:
+        updated, digest = match_observations(original, request)
+    else:
+        updated, digest = derive(original, request)
     if digest != _first(query, "source_stamp"):
         raise ValueError("The table changed. Run the calculation again.")
     return updated, [*history[-19:], (uuid.uuid4().hex, request["name"])]
@@ -628,8 +631,16 @@ def _commit_sheet(query: dict[str, list[str]]) -> bytes:
         if session["df"] is not original:
             raise ValueError("The table changed. Run the calculation again.")
         workflow.update_columns(session, {}, updated.columns)
-        workflow.record(session, "Calculated column" if preview else "Undo calculated column",
-                        _first(query, "append_calculation") if preview else str(original.columns[-1]), "column")
+        if "append_calculation" in query:
+            detail = _first(query, "append_calculation")
+            action = "Calculated column"
+            request = json.loads(detail)
+            if "observations" in request:
+                action = "Added series"
+                detail = f"{request['name']}: {len(request['observations'])} observations matched by {request['source']}."
+        else:
+            action, detail = "Undo added column", str(original.columns[-1])
+        workflow.record(session, action, detail, "column")
         session.update(df=updated, agent_columns=history)
         return json.dumps({"ok": True, **_column_info(updated),
                            "version": grid.version(updated, session.get("table_formulas", {})),

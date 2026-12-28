@@ -717,14 +717,19 @@ def _search(question, history, mode, **options):
         return {"problem": "The search response could not be read.", "retry": True}
 
 
-def _research(question, history, mode, create_session, sessions, progress, comparison=""):
-    graph = research_data.graph_request(question, history)
+def _research(question, history, mode, create_session, sessions, progress, comparison="", frame=None, state=""):
+    target = research_data.graph_target(question, history)
+    graph = target is not None
+    overlay = target == "current"
     # Stay inside the desktop proxy timeout, including any optional second search or comparison.
     deadline = time.monotonic() + 118
     if progress:
         progress("Searching the web", "Looking for numbers and their sources." if graph else "")
     result = _search(question, history, mode)
     if result.get("curve"):
+        if overlay:
+            return _success({"mode": mode, "answer": "Use the graph editor to add the function as a series. "
+                             "I haven't replaced your current graph.", "clarify": True})
         if progress:
             progress("Calculating the curve", "Evaluating the function locally, without estimating data points.")
         try:
@@ -737,7 +742,8 @@ def _research(question, history, mode, create_session, sessions, progress, compa
     table = research_data.markdown_table(result.get("answer", ""), request) if graph else None
     missing = research_data.missing_periods(question, history, table) if table else []
     remaining = deadline - time.monotonic()
-    if (not result.get("clarify") and result.get("retry", True) and (not result.get("sources") or missing)
+    need_series = overlay and not table and not research_data.can_extract(result.get("answer", ""))
+    if (not result.get("clarify") and result.get("retry", True) and (not result.get("sources") or missing or need_series)
             and remaining > 15 and _reserve(mode != "luna")):
         if progress:
             progress("Checking other sources", "Looking for original records and missing coverage.")
@@ -749,7 +755,7 @@ def _research(question, history, mode, create_session, sessions, progress, compa
                 table = research_data.markdown_table(result.get("answer", ""), request) if graph else None
         elif retry.get("sources"):
             updated = research_data.markdown_table(retry["answer"], request)
-            if updated and len(research_data.missing_periods(question, history, updated)) < len(missing):
+            if updated and (need_series or len(research_data.missing_periods(question, history, updated)) < len(missing)):
                 result, table = retry, updated
     if result.get("clarify"):
         return _success({**result, "mode": mode})
@@ -774,9 +780,20 @@ def _research(question, history, mode, create_session, sessions, progress, compa
                 table = research_data.checked_extraction(draft, answer)
             except _RESEARCH_ERRORS:
                 pass
-        if table:
+        if table and not overlay:
             result.update(dataset=table, dataset_sources=result["sources"])
-    if comparison:
+    if overlay and not _read_only(question):
+        if progress:
+            progress("Matching the new series", "Checking each X value against the current graph.")
+        try:
+            result["agent"] = research_data.overlay(table, frame, state)
+            result["publicAnswer"] = result["answer"]
+        except ValueError as exc:
+            result["warning"] = f"{exc} No changes made."
+        except (KeyError, TypeError, ArithmeticError):
+            result["warning"] = "The observations could not be matched to this graph. No changes made."
+    if comparison and (not overlay or _read_only(question) or re.search(
+            r"\b(?:compare|explain|interpret|correlation|analy[sz]e)\b", question, re.I)):
         # No web tool, previous response ID or private search history.
         detail = ""
         remaining = deadline - time.monotonic()
@@ -794,6 +811,8 @@ def _research(question, history, mode, create_session, sessions, progress, compa
         else:
             result["answer"] += "\n\nI couldn't finish comparing your table. These findings cover public sources only."
     result["mode"] = mode
+    if overlay:
+        return _success(result)
     result = research_data.result(result, question, history, create_session, sessions, mode)
     if graph and not result.get("graph"):
         result.setdefault("warning", "I couldn't verify a complete series for this graph. No graph was created.")
@@ -937,7 +956,8 @@ def respond(
         if intent == "research_table":
             if not current or frame is None or not data.get("table") or "file" in data:
                 return HTTPStatus.BAD_REQUEST, b"{}"
-            return _research(question, history, mode, create_session, sessions, progress, comparison=summary)
+            return _research(question, history, mode, create_session, sessions, progress,
+                             comparison=summary, frame=frame, state=data.get("state", ""))
         if intent == "agent":
             if not current or frame is None or not data.get("state"):
                 raise help_graph.AttachmentError("Open a graph and select Share current table for a calculation.")

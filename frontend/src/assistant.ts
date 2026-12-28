@@ -5,7 +5,8 @@ import { appendIntent, appendReadings, readingLines, addFigure, addFigures, desc
 export type Mode = 'local' | 'fast' | 'luna' | 'terra' | 'sol' | 'sol_xhigh' | 'astra';
 export type CellChange = { address: string; before: string; after: string };
 export type Preset = 'inspect' | 'fit' | 'publish' | 'gradients';
-type Calculation = {request: {source:string; name:string; expression:string}; stamp:string};
+type Calculation = {request: {source:string; name:string} &
+  ({expression:string} | {observations:[number, number][]}); stamp:string};
 type PlotEdits = Record<string, string | string[]>;
 export type AgentReport = {
   plotted?: string[];
@@ -24,6 +25,7 @@ export type AgentReport = {
 };
 export type Reply = Answer & {
   agent?: AgentReport;
+  publicAnswer?: string;
   usedModel?: Mode;
   tier?: 'Fast' | 'Standard' | 'Fast requested';
 
@@ -79,7 +81,11 @@ export function conversationText(turns: Turn[]): string {
 }
 
 export function conversation(turns: Turn[], web: boolean, share = false) {
-  return turns.filter(turn => {
+  // Preserve the public request boundary after an overlay, not its private comparison or plot settings.
+  return turns.map(turn => web && turn.intent === 'research' && turn.reply.applied && turn.reply.publicAnswer
+    ? {...turn, tableContext:false, reply:{answer:turn.reply.publicAnswer + '\nAdded series to the current graph.',
+      sources:turn.reply.sources} as Reply}
+    : turn).filter(turn => {
     if (web) return turn.intent === 'research' && !turn.tableContext && !turn.attachmentId &&
       !turn.reply.agent && !turn.reply.signIn && !typedRows(turn.question) && !typedCell(turn.question);
     if (share) return true;
@@ -272,8 +278,14 @@ export type Readings = {headers: string[]; rows: number[][]; source: string; not
 function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
   const changes: [string,string][] = [];
   if (column) {
-    const { name, expression, source } = column.request;
-    changes.push(["Add column", name + " = " + expression + " (x = " + source + ")"]);
+    const {name, source} = column.request;
+    if ('observations' in column.request) {
+      const {observations} = column.request;
+      changes.push(['Add column', name], ['Match by', source + ' (' + observations.length + ' values)'],
+        ['Source', 'Check the AI-transcribed values and any partial periods against the citations.']);
+    } else {
+      changes.push(["Add column", name + " = " + column.request.expression + " (x = " + source + ")"]);
+    }
   }
   const labels: Record<string,string> = { xerr_col:'X error', regression_method:'How to weight points',
     x_transform:'X function',y_transform:'Y function',spline_boundaries:'Spline regions',
@@ -453,7 +465,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       method: 'POST', headers, signal,
       body: JSON.stringify({ mode, question, intent:compare ? 'research_table' : intent, preset, ...(fast && {fast:true}),
         history: file ? conversation(turns.filter(t => t.attachmentId === attachmentId(file)), false, true)
-          : conversation(turns, web, share),
+          : conversation(turns, web, share && !web),
         ...(connection && {connection, online:true}),
         ...(share && current && {consent:true}),
         ...(appending && {destination:'append'}),
@@ -514,8 +526,9 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     if(signal.aborted || prepared?.stamp!==plot?.stamp())return stale;
     return {...await addFigure(edits,name,signal), generated:reply.generated,usedModel:reply.usedModel,tier:reply.tier};
   };
-  if (intent === 'agent' && data.agent && prepared && plot) {
-    if (signal.aborted || prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Run the analysis again.'};
+  const overlay = compare && data.sources?.length && data.agent?.column?.request?.observations;
+  if ((intent === 'agent' || overlay) && data.agent && prepared && plot) {
+    if (signal.aborted || prepared.stamp !== plot.stamp()) return overlay ? {...reply, warning:stale.answer} : stale;
     const report: AgentReport = data.agent;
     reply.agent = report;
     const evidence = report.steps.map(s => s.name + ': ' + s.detail);
@@ -536,7 +549,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       const batch = await addFigures(report.figureSet,prepared.stamp,signal,approve);
       return {...batch,generated:reply.generated,usedModel:reply.usedModel,tier:reply.tier};
     }
-    const separate = report.newFigure ?? newFigureIntent(question);
+    const separate = !overlay && (report.newFigure ?? newFigureIntent(question));
     if(separate && (report.cells || column)){
       return {answer:'Review the data change separately, then ask for a new figure. Nothing changed.'};
     }
@@ -546,12 +559,17 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     }
     if (column || (report.edits && Object.keys(report.edits).length)) {
       const proposal = previewEdits(report.edits ?? {},column);
+      if (overlay) {
+        proposal.title = 'Add this series to the current graph?';
+        proposal.research = reply;
+        proposal.sources = reply.sources;
+      }
       if (plot.preview) proposal.renderPreview = (_, abort) =>
         plot.preview!(report.edits ?? {}, prepared.revision, abort, report.plotted, column);
       if (report.export) proposal.changes.push(['Download option',report.export+' after applying']);
-      if (!await approve?.(proposal)) return declined;
-      if (signal.aborted || prepared.stamp !== plot.stamp()) return stale;
-      progress?.(column ? 'Checking the calculation and graph...' : 'Verifying the updated figure...');
+      if (!await approve?.(proposal)) return overlay ? {...reply, agent:undefined, outcome:declined.answer} : declined;
+      if (signal.aborted || prepared.stamp !== plot.stamp()) return overlay ? {...reply, agent:undefined, warning:stale.answer} : stale;
+      progress?.(column && !overlay ? 'Checking the calculation and graph...' : 'Verifying the updated figure...');
       try {
         const result = await plot.apply(report.edits ?? {}, prepared.revision, signal, [], report.plotted, column);
         if (column) {
@@ -563,13 +581,15 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
             throw new Error('Could not verify all series. Refresh the page and try again.');
           }
           const names = report.seriesLabels ?? report.plotted;
-          reply.answer = 'Plotted ' + names.length + ' series together: ' + names.join(', ') + '.';
-          evidence.push(reply.answer);
+          const plotted = 'Plotted ' + names.length + ' series together: ' + names.join(', ') + '.';
+          if (!overlay) reply.answer = plotted;
+          evidence.push(plotted);
         }
         reply.applied = true;
+        if (overlay && typeof data.publicAnswer === 'string') reply.publicAnswer = data.publicAnswer;
         evidence.push('Applied settings: ' + JSON.stringify(report.edits));
       } catch (error) {
-        reply.answer = 'I could not update the figure.';
+        if (!overlay) reply.answer = 'I could not update the figure.';
         reply.warning = (reply.addedColumn ? 'Column saved. Graph unchanged. ' : 'No changes applied. ') +
           (error instanceof Error ? error.message : 'Please try again.');
         report.points = [];
