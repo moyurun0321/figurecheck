@@ -16,6 +16,8 @@ from typing import BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
 from figurecheck.web import agent, figure_sets, graph_draft, help_graph, image_table, research_data, workflow
+from figurecheck.web.deployment import staging, staging_database_ready
+from figurecheck.web.persistence_ui import supabase_browser_config
 from figurecheck.web.lessons import LESSONS
 
 
@@ -98,7 +100,9 @@ _busy = Lock()
 
 
 def enabled() -> bool:
-    return os.getenv("FIGURECHECK_OFFLINE") != "1" and bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    if os.getenv("FIGURECHECK_OFFLINE") == "1" or not os.getenv("OPENAI_API_KEY", "").strip():
+        return False
+    return not staging() or bool(supabase_browser_config()["url"] and staging_database_ready())
 
 
 def _reserve(advanced: bool) -> bool:

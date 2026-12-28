@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from figurecheck.web import ai_limits, help_chat, projects
+from figurecheck.web.deployment import staging
 from figurecheck.web.persistence_ui import supabase_browser_config
 
 PATHS = (help_chat.PATH, "/help/pair", "/help/connect", "/help/desktop", "/help/disconnect", "/help/live")
@@ -63,6 +64,8 @@ def _limit(action, subject, minute, day):
 
 def _owner(subject):
     """Only a server-verified identity can match the configured Supabase user."""
+    if staging():
+        return False
     try:
         uid = UUID(os.getenv("FIGURECHECK_AI_OWNER_ID", "").strip())
     except ValueError:

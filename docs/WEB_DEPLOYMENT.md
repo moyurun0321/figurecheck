@@ -151,6 +151,29 @@ See [OFFLINE.md](OFFLINE.md).
   logs. Test with synthetic examples. Verify that disconnect, expiry, missing
   configuration and provider timeouts all preserve the local project.
 
+### Isolated AI preview on dev.figurecheck.app
+
+Render's `figurecheck-dev` service or the `dev` branch selects staging from
+server metadata, never a browser parameter. Do not link the production
+environment group or reuse its keys, accounts, database or files.
+
+1. In a separate Supabase project, apply the repository migrations in order.
+   Disable public signups, add test accounts only, enable email links and allow
+   `https://dev.figurecheck.app/auth/callback` as an exact redirect. Set the
+   site URL to `https://dev.figurecheck.app`. Verify mail delivery for invited
+   testers before testing AI. The test login never requests sign-up.
+2. On the **dev service only**, set `FIGURECHECK_SUPABASE_URL` and
+   `FIGURECHECK_SUPABASE_PUBLISHABLE_KEY` to that project's public settings.
+   Set `FIGURECHECK_AI_LIMIT_DATABASE_URL` to the TLS connection string of an
+   isolated login with only the `figurecheck_limiter` role. Configure
+   `FIGURECHECK_AI_LIMIT_CA` when required. The production password shortcut
+   and owner exemption do not work on staging.
+3. Set a separate, budgeted dev `OPENAI_API_KEY` in the service environment.
+   Never commit the env file. Redeploy and confirm the shared allowance probe
+   passed. Verify guest requests are denied, then test an invited login at
+   `/app?signin=ai` and a single synthetic question. A successful health check
+   alone does not prove that online AI works.
+
 ## 7. Updating the site
 
 Push only tested changes to the connected release branch. Before deploying:

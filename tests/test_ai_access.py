@@ -202,6 +202,52 @@ def identify(monkeypatch):
     monkeypatch.setattr(ai_access, "_web_user", lambda value: "person" if value == "Bearer signed" else "")
 
 
+@pytest.mark.parametrize(("key", "value"), [("RENDER_GIT_BRANCH", "dev"), ("RENDER_SERVICE_NAME", "figurecheck-dev")])
+def test_staging_requires_isolated_sign_in_and_usage_store(monkeypatch, key, value):
+    from figurecheck.web import ai_limits, persistence_ui
+    from figurecheck.web.deployment import PRODUCTION_PROJECT
+
+    monkeypatch.setenv(key, value)
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", f"https://{PRODUCTION_PROJECT}.supabase.co")
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("FIGURECHECK_AI_LIMIT_PASSWORD", "synthetic")
+    monkeypatch.delenv("FIGURECHECK_AI_LIMIT_DATABASE_URL", raising=False)
+    attempts = []
+
+    def reserve(url, rules, units=1):
+        attempts.append((url, rules, units))
+        return True
+
+    monkeypatch.setattr(ai_limits, "_shared", reserve)
+    assert not persistence_ui.supabase_browser_config()["url"]
+    assert not help_chat.enabled()
+    assert not ai_limits.check_shared_store()
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", "https://test.supabase.co")
+    assert not help_chat.enabled()
+    assert not ai_limits.reserve(("api", "user", 1, 1))
+    monkeypatch.setenv("FIGURECHECK_AI_LIMIT_DATABASE_URL", f"postgresql://db.{PRODUCTION_PROJECT}.supabase.co/db")
+    assert not help_chat.enabled()
+    assert not ai_limits.check_shared_store()
+    assert not attempts
+    test_url = "postgresql://limiter@db.test.supabase.co/db"
+    monkeypatch.setenv("FIGURECHECK_AI_LIMIT_DATABASE_URL", test_url)
+    uid = "12345678-1234-1234-1234-123456789012"
+    monkeypatch.setenv("FIGURECHECK_AI_OWNER_ID", uid)
+    assert not ai_access._owner(ai_access.digest(uid))
+    assert help_chat.enabled()
+    assert 'id="dev-sign-in-email"' in persistence_ui.save_manager_html()
+    assert 'id="google-sign-in-button"' not in persistence_ui.save_manager_html()
+    identify(monkeypatch)
+    prompt = {"question": "What is a plot?"}
+    assert call("/help/ask", prompt)[0] == 401
+    assert call("/help/ask", prompt, "Bearer signed")[0] == 200
+    assert all(url == test_url for url, _, _ in attempts)
+    assert any(("requests", "person", 12, 96) in rules for _, rules, _ in attempts)
+    monkeypatch.setenv("FIGURECHECK_OFFLINE", "1")
+    assert not help_chat.enabled()
+    assert 'id="dev-sign-in-email"' not in persistence_ui.save_manager_html()
+
+
 def test_unverified_anonymous_and_malformed_identities_are_denied(monkeypatch):
     monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", "https://test.supabase.co")
     monkeypatch.setenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")

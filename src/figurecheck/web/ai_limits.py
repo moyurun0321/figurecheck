@@ -12,6 +12,8 @@ from pathlib import Path
 import sqlite3
 from time import time
 
+from figurecheck.web.deployment import PRODUCTION_PROJECT, staging, staging_database_ready
+
 _WINDOW = 5 * 3600
 _wait = ContextVar("ai_wait", default=0)
 _logger = logging.getLogger(__name__)
@@ -107,11 +109,11 @@ def _shared(url, rules, units=1):
     trust = "system"
     if not url:
         # Use separate fields: credentials must never appear in URLs or exception messages.
-        if os.getenv("FIGURECHECK_SUPABASE_URL", "").rstrip("/") != "https://hlmtvesvjaxnjeqartos.supabase.co":
+        if os.getenv("FIGURECHECK_SUPABASE_URL", "").rstrip("/") != f"https://{PRODUCTION_PROJECT}.supabase.co":
             raise OSError("wrong-project")
         trust = str(Path(__file__).resolve().parents[3] / "deploy/supabase-root-2021.crt")
         options = dict(host="aws-0-ap-northeast-1.pooler.supabase.com", port=6543, dbname="postgres",
-                       user="figurecheck_usage.hlmtvesvjaxnjeqartos",
+                       user=f"figurecheck_usage.{PRODUCTION_PROJECT}",
                        password=os.environ["FIGURECHECK_AI_LIMIT_PASSWORD"])
     try:
         with psycopg.connect(url, connect_timeout=4, sslmode="verify-full", sslrootcert=os.getenv(
@@ -128,6 +130,8 @@ def _shared(url, rules, units=1):
 
 def reserve(*rules: Rule, units: int = 1) -> bool:
     _wait.set(0)
+    if staging() and not staging_database_ready():
+        return False
     if type(units) is not int or units not in (1, 2):
         return False
     try:
@@ -144,6 +148,9 @@ def reserve(*rules: Rule, units: int = 1) -> bool:
 
 def check_shared_store():
     """Boot probe uses an isolated bucket and no real user's allowance or model calls."""
+    if staging() and not staging_database_ready():
+        _logger.error("AI store probe: separate staging database required.")
+        return False
     url = os.environ.get("FIGURECHECK_AI_LIMIT_DATABASE_URL", "").strip()
     if not (url or os.getenv("FIGURECHECK_AI_LIMIT_PASSWORD")):
         _logger.error("AI store probe: not configured.")

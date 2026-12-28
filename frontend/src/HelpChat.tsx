@@ -788,7 +788,9 @@ function Chat({dialog, active, view, show}: {
               <a href={s.url} key={n} target="_blank" rel="noopener noreferrer">{s.title}</a>)}
           </details>}
           {reply.signIn && !returnNote && !busy && i === turns.length - 1 &&
-            <button type="button" onClick={() => signIn(question)}>Sign in with Google</button>}
+            <button type="button" onClick={() => signIn(question)}>
+              {document.getElementById('dev-sign-in-email') ? 'Sign in with email' : 'Sign in with Google'}
+            </button>}
           {reply.agent && <AgentResult report={reply.agent} downloaded={reply.downloaded}
             approval={!status && i === turns.length - 1 ? approval : undefined} onBusy={setApproving} onFinish={finishApproval}/>}
           {reply.applied && reply.agent && <div className="help-applied"><Check size={15}/>

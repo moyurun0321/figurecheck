@@ -5,6 +5,7 @@ import os
 import re
 
 from figurecheck import __version__
+from figurecheck.web.deployment import PRODUCTION_PROJECT, staging
 from figurecheck.web.private_workspaces import script_tag
 
 
@@ -15,6 +16,8 @@ def supabase_browser_config() -> dict[str, str]:
     url = os.getenv("FIGURECHECK_SUPABASE_URL", "").strip().rstrip("/")
     key = os.getenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "").strip()
     if os.getenv("FIGURECHECK_OFFLINE") == "1" or not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co", url):
+        return {"url": "", "publishableKey": ""}
+    if staging() and url == f"https://{PRODUCTION_PROJECT}.supabase.co":
         return {"url": "", "publishableKey": ""}
     if not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key):
         return {"url": "", "publishableKey": ""}
@@ -30,7 +33,14 @@ def persistence_head_html(*, defer: bool = False) -> str:
 
 def save_manager_html() -> str:
     offline = os.getenv("FIGURECHECK_OFFLINE") == "1"
-    return ("""
+    sign_in = '<button class="button compact" id="google-sign-in-button" type="button">Sign in with Google</button>'
+    if staging() and supabase_browser_config()["url"]:
+        sign_in = """
+      <label id="dev-email-label">Test account email
+        <input type="email" id="dev-sign-in-email" autocomplete="email" required maxlength="254" data-no-auto="true">
+      </label>
+      <button class="button compact" id="dev-sign-in-button" type="button">Send sign-in link</button>"""
+    return (f"""
 <div class="save-manager-layer" id="save-manager" hidden>
   <section class="save-manager" role="dialog" aria-modal="true" aria-labelledby="save-manager-title">
     <header class="save-manager-header">
@@ -39,7 +49,7 @@ def save_manager_html() -> str:
     </header>
     <div class="save-account-row">
       <div><strong id="save-account-name">Not signed in</strong><small id="save-account-detail">Local autosave is active in this browser.</small></div>
-      <button class="button compact" id="google-sign-in-button" type="button">Sign in with Google</button>
+      {sign_in}
       <button class="button compact" id="sign-out-button" type="button" hidden>Sign out</button>
     </div>
     <details id="ai-pairing" hidden>
@@ -160,6 +170,11 @@ body.modal-open { overflow: hidden; }
 .save-account-row strong, .save-account-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .save-account-row small { margin-top: 3px; color: var(--muted); }
 .save-account-row .button[hidden] { display: none !important; }
+#dev-email-label { font-size: 13px; min-width: 0; }
+#dev-email-label[hidden] { display: none !important; }
+#dev-sign-in-email { display: block; width: 100%; margin-top: 4px; }
+.save-account-row:has(#dev-email-label) { flex-wrap: wrap; }
+.save-account-row:has(#dev-email-label) small { white-space: normal; }
 .save-create-row input { min-width: 0; flex: 1; }
 #ai-pairing { margin: 10px 0; font-size: 14px; }
 #ai-pairing summary { cursor: pointer; color:var(--accent); font-weight:600; }
@@ -237,7 +252,8 @@ PERSISTENCE_JS = r"""
     const cloudList = document.getElementById("cloud-save-list");
     const accountName = document.getElementById("save-account-name");
     const accountDetail = document.getElementById("save-account-detail");
-    const signInButton = document.getElementById("google-sign-in-button");
+    const devEmail = document.getElementById("dev-sign-in-email");
+    const signInButton = document.getElementById(devEmail ? "dev-sign-in-button" : "google-sign-in-button");
     const signOutButton = document.getElementById("sign-out-button");
     const saveButton = document.getElementById("save-project-button");
     const saveName = document.getElementById("project-save-name");
@@ -321,7 +337,7 @@ PERSISTENCE_JS = r"""
     function restoreSignInButton() {
         if (!signInButton) return;
         signInButton.disabled = false;
-        signInButton.textContent = "Sign in with Google";
+        signInButton.textContent = devEmail ? "Send sign-in link" : "Sign in with Google";
     }
 
     function openDatabase() {
@@ -728,7 +744,7 @@ PERSISTENCE_JS = r"""
     }
     function openSignIn() {
         openManager();
-        if (cloudClient && !authSession) signInButton.focus();
+        if (cloudClient && !authSession) (devEmail || signInButton).focus();
     }
     window.figurecheckAiIdentity = {token: aiToken, signIn: openSignIn};
     async function pairDesktop(revoke) {
@@ -754,17 +770,21 @@ PERSISTENCE_JS = r"""
         .catch(error=>{codeStatus.textContent=error.message;}));
     function updateAccountUi() {
         if (pairing) pairing.hidden = !authSession || !document.body.hasAttribute("data-ai-help");
+        if (devEmail) {
+            document.getElementById("dev-email-label").hidden = !cloudClient || !!authSession;
+            if (authSession) devEmail.value = "";
+        }
         if (!authSession) clearCode();
         if (authSession) {
             const email = authSession.user.email || "Google account";
             accountName.textContent = email;
-            accountDetail.textContent = "Automatic cloud saving is active.";
+            accountDetail.textContent = devEmail ? "Development account. Use test data only." : "Automatic cloud saving is active.";
             signInButton.hidden = true;
             signOutButton.hidden = false;
         } else {
             accountName.textContent = "Not signed in";
             accountDetail.textContent = cloudClient
-                ? "Local autosave is active. Sign in for cross-device saves."
+                ? (devEmail ? "Development site. Use your invited test account." : "Local autosave is active. Sign in for cross-device saves.")
                 : "Local autosave is active. Cloud saves are not configured.";
             signInButton.hidden = !cloudClient;
             signOutButton.hidden = true;
@@ -778,7 +798,7 @@ PERSISTENCE_JS = r"""
             updateAccountUi();
             if (window.location.pathname === AUTH_CALLBACK_PATH) {
                 openManager();
-                setStatus("Google sign-in could not finish because cloud saves are unavailable.", true);
+                setStatus("Sign-in could not finish because cloud saves are unavailable.", true);
             }
             return false;
         }
@@ -802,13 +822,13 @@ PERSISTENCE_JS = r"""
             const authError = authErrorFromLocation();
             if (authError) {
                 openManager();
-                setStatus("Google sign-in could not be completed: " + authError, true);
+                setStatus("Sign-in could not be completed: " + authError, true);
                 restoreSignInButton();
                 return true;
             }
             if (!authSession) {
                 openManager();
-                setStatus("Google sign-in returned without an account session. Please try again.", true);
+                setStatus("Sign-in returned without an account session. Please try again.", true);
                 restoreSignInButton();
                 return true;
             }
@@ -919,18 +939,36 @@ PERSISTENCE_JS = r"""
         finally {downloadFile.disabled=false;}
     });
 
+    devEmail?.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            signInButton.click();
+        }
+    });
     signInButton?.addEventListener("click", async function () {
         if (!cloudClient) {
-            setStatus("Google sign-in is temporarily unavailable. Your browser saves still work.", true);
+            setStatus("Sign-in is temporarily unavailable. Your browser saves still work.", true);
             return;
         }
+        if (devEmail && !devEmail.reportValidity()) return;
+        signInButton.disabled = true;
         try {
             if (sid) {
                 await flushSheet();
                 if (!await autosaveCurrent()) throw Error("Save this project before signing in.");
             }
+            if (devEmail) {
+                signInButton.textContent = "Sending...";
+                const result = await cloudClient.auth.signInWithOtp({
+                    email: devEmail.value.trim(),
+                    options: { shouldCreateUser: false, emailRedirectTo: window.location.origin + AUTH_CALLBACK_PATH },
+                });
+                if (result.error) throw Error("Could not send a link. Check your test email or try again later.");
+                setStatus("Check your email and open the link in this browser. Only invited test accounts can sign in.");
+                restoreSignInButton();
+                return;
+            }
             rememberAuthReturn();
-            signInButton.disabled = true;
             signInButton.textContent = "Opening Google...";
             setStatus("Opening Google sign-in. You will return to this project afterwards.");
             const result = await cloudClient.auth.signInWithOAuth({
