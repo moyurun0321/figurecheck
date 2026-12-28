@@ -20,6 +20,8 @@ from figurecheck.web.lessons import LESSONS
 
 PATH = "/help/ask"
 MODELS = {"luna": "gpt-6-luna", "terra": "gpt-6.1-terra", "sol": "gpt-6.2-sol", "astra": "gpt-6.3-astra"}
+MODELS["sol_xhigh"] = MODELS["sol"]
+EFFORT = {"luna": "medium", "terra": "medium", "sol": "medium", "sol_xhigh": "xhigh", "astra": "high"}
 _MAX_BODY = 1700000
 _INSTRUCTIONS = """You are FigureCheck's help assistant, not a general chatbot.
 Help with FigureCheck, scientific questions, calculations, data analysis and plots. Answer in the user's language in under 100 words. Use
@@ -193,7 +195,7 @@ ask for individual values, or instruct the user to perform the calculation manua
 Held-out scores compare candidates, not truth. Never infer causation or invent units."""
         output_format = {"type": "json_schema", "name": "explanation", "strict": True,
                          "schema": help_graph._object({"answer": {"type": "string"}})}
-    advanced = mode != "luna"
+    intensive = mode in ("sol_xhigh", "astra")
     # The caller supplies only earlier public research turns for web requests.
     if research:
         summary = lesson = image = ""
@@ -213,13 +215,13 @@ Held-out scores compare candidates, not truth. Never infer causation or invent u
         "model": MODELS[mode],
         "instructions": instructions,
         "input": messages,
-        "reasoning": {"effort": "low" if advanced or research else "none"},
-        "max_output_tokens": 3600 if stage == "image" or research else 2400 if mode == "sol" else (1800 if not stage else 1400),
+        "reasoning": {"effort": EFFORT[mode]},
+        "max_output_tokens": 8192 if intensive else 4096,
         **({"tools": [{"type": "web_search"}], "tool_choice": "required", "max_tool_calls": 2}
            if research else {"text": {"format": output_format}}),
         "store": False,
     })
-    client = HTTPSConnection("api.openai.com", timeout=26 if stage == "image" else 16 if mode == "sol" else (10 if stage else 26))
+    client = HTTPSConnection("api.openai.com", timeout=48 if intensive else 26)
     try:
         client.request("POST", "/v1/responses", body, {
             "Authorization": "Bearer " + os.environ["OPENAI_API_KEY"].strip(),
@@ -624,9 +626,20 @@ def respond(
         if not _reserve(advanced):
             return HTTPStatus.TOO_MANY_REQUESTS, b"{}"
         if intent == "research":
-            result = research_data.published_example(question, history)
-            if result is None:
-                result = _ask(question, history, "", mode, "", "", research=True)
+            fallback = research_data.published_example(question, history)
+            # A short clarification can resolve an existing request to a checked table.
+            if fallback and history and not research_data.graph_request(question, []):
+                result = fallback
+            else:
+                try:
+                    result = _ask(question, history, "", mode, "", "", research=True)
+                except (OSError, ValueError, KeyError, TypeError):
+                    if not fallback:
+                        raise
+                    result = {}
+                if fallback and (not result.get("dataset") or not result.get("dataset_sources")):
+                    result = fallback
+                    result["answer"] = "Using the built-in published table, not live results. " + result["answer"]
             if not result.get("sources") and not result.get("clarify"):
                 return HTTPStatus.SERVICE_UNAVAILABLE, b'{"error":"No verified web sources returned. Try again."}'
             result = research_data.result(result, question, history, create_session, sessions, mode)

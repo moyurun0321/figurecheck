@@ -2,7 +2,7 @@ import type { Answer } from './help';
 import { clipboardBlock } from './clipboard';
 import { appendIntent, appendReadings, readingLines, addFigure, addFigures, describeFigures, type FigureSet, type PlannedFigure, newFigureIntent, typedRows, typedCell, undoProject, type UndoReceipt, type Destination } from './projectActions';
 
-export type Mode = 'local' | 'luna' | 'terra' | 'sol' | 'astra';
+export type Mode = 'local' | 'luna' | 'terra' | 'sol' | 'sol_xhigh' | 'astra';
 export type CellChange = { address: string; before: string; after: string };
 export type Preset = 'inspect' | 'fit' | 'publish' | 'gradients';
 type Calculation = {request: {source:string; name:string; expression:string}; stamp:string};
@@ -46,7 +46,7 @@ export type Reply = Answer & {
 
 export type Action = 'undo' | 'redo';
 export type Intent = 'local' | 'research' | 'plot' | 'ask' | 'agent' | Action;
-export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent; tableContext?: boolean;
+export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent; tableContext?: boolean; timestamp?:number; requestedModel?:Mode;
   attachmentId?:string; filename?:string };
 
 // File identity, not a filename, links follow-up questions to the same upload. No file bytes in tab storage.

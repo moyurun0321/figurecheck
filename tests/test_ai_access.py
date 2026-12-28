@@ -11,6 +11,9 @@ import pytest
 from figurecheck.web import ai_access, app, help_chat, offline_ai, projects
 
 
+real_ask = help_chat._ask
+
+
 @pytest.fixture(autouse=True)
 def isolate(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
@@ -47,6 +50,22 @@ def test_astra(monkeypatch):
     identify(monkeypatch)
     assert call("/help/ask", {"mode": "astra", "question": "Explain regression"}, "Bearer signed")[0] == 200
     assert help_chat.MODELS["astra"] == "gpt-6.3-astra"
+
+
+@pytest.mark.parametrize("mode,model,effort", [
+    ("luna", "gpt-6-luna", "medium"), ("terra", "gpt-6.1-terra", "medium"),
+    ("sol", "gpt-6.2-sol", "medium"), ("sol_xhigh", "gpt-6.2-sol", "xhigh"),
+    ("astra", "gpt-6.3-astra", "high"),
+])
+def test_model_presets(monkeypatch, mode, model, effort):
+    from unittest.mock import MagicMock
+    client = MagicMock()
+    monkeypatch.setattr(help_chat, "HTTPSConnection", lambda *a, **kw: client)
+    client.getresponse.return_value.status = 503
+    real_ask("Find annual counts", [], "", mode, "", "", research=True)
+    body = json.loads(client.request.call_args.args[2])
+    assert (body["model"], body["reasoning"]["effort"]) == (model, effort)
+    assert body["tools"] == [{"type": "web_search"}] and body["tool_choice"] == "required"
 
 
 def _charges():
@@ -241,9 +260,18 @@ def test_desktop_imports_live_trial_formulas_and_cited_graphs_into_local_project
     local = app.SESSIONS[parse_qs(urlsplit(reply["graph"]["url"]).query)["sid"][0]]
     assert local["df"]["Mean Distance"].tolist() == [4, 6, 8]
     assert local["table_formulas"]["1", "Mean Distance"] == "=AVERAGE(B2,C2)"
+    searches = []
+
+    def unavailable(question, history, lesson, mode, summary, image, *, research):
+        assert research and not summary and not image
+        searches.append(question)
+        return {}
+
+    monkeypatch.setattr(help_chat, "_ask", unavailable)
     status, reply = offline_ai._request({**client, "intent": "research",
                                          "question": "Graph JMA tsunami warning issuances over the years"})
     assert status == 200 and "new_project" not in reply
     cited = app.SESSIONS[parse_qs(urlsplit(reply["graph"]["url"]).query)["sid"][0]]
+    assert searches == ["Graph JMA tsunami warning issuances over the years"]
     assert cited is not local and "www.jma.go.jp" in cited["data_origin"]["sources"][0]["url"]
     assert len(cited["df"]) == 12 and len(app.SESSIONS) == 2

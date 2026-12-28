@@ -1,7 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import {Mic, PhoneOff} from 'lucide-react';
 
-export function LiveVoice({delegate}: {delegate: (question:string) => Promise<string>}) {
+export function LiveVoice({delegate,model}: {model:string; delegate: (question:string) => Promise<string>}) {
+  const consent = useRef<HTMLDialogElement>(null);
   const current = useRef(delegate);
   current.current = delegate;
   const [status, setStatus] = useState('');
@@ -14,7 +15,8 @@ export function LiveVoice({delegate}: {delegate: (question:string) => Promise<st
   }, []);
 
   async function start() {
-    if (stop.current || !confirm('Start GPT-Live 1.2? OpenAI receives microphone audio. Complex questions and graph requests use your selected chat model, chat history and approved table sharing. Review edits in chat. Five-minute call limit.')) return;
+    consent.current?.close();
+    if (stop.current) return;
     const controller = new AbortController();
     const audio = new Audio();
     let peer: RTCPeerConnection | undefined;
@@ -110,9 +112,20 @@ export function LiveVoice({delegate}: {delegate: (question:string) => Promise<st
   return <>
     <button type="button" title={active ? 'End call' : 'Start GPT-Live 1.2'}
       aria-label={active ? 'End call' : 'Start GPT-Live 1.2'} aria-pressed={active}
-      onClick={() => active ? stop.current?.() : void start()}>
+      onClick={() => active ? stop.current?.() : consent.current?.showModal()}>
       {active ? <PhoneOff size={18}/> : <Mic size={18}/>}
     </button>
+    <dialog className="voice-consent" ref={consent} aria-labelledby="voice-title"
+      onCancel={event=>event.stopPropagation()}>
+      <Mic size={26}/>
+      <h2 id="voice-title">Start voice chat?</h2>
+      <p>GPT-Live 1.2 sends your microphone audio to OpenAI for up to five minutes. You can end the call at any time.</p>
+      <p>For complex questions and graph requests, <strong>{model}</strong> can use your chat history and any table you approve sharing. Review changes before applying them.</p>
+      <div>
+        <button type="button" onClick={()=>consent.current?.close()}>Cancel</button>
+        <button type="button" onClick={()=>void start()}>Start voice</button>
+      </div>
+    </dialog>
     {status && <small role="status">{status}</small>}
   </>;
 }

@@ -51,13 +51,14 @@ function record(sid: string, turns: Turn[]) {
   }
 }
 import { LiveVoice } from './LiveVoice';
-import { ChevronDown, Plus } from 'lucide-react';
+import { Plus, Zap } from 'lucide-react';
 
 const choices = [
-  ['luna', 'Luna', 'Quick questions and everyday graphs'],
-  ['terra', 'Terra', 'Images and visual analysis'],
-  ['sol', 'Sol', 'Multi-step analysis'],
-  ['astra', '6.3 Astra', 'Complex reasoning and research'],
+  ['luna', '6 Luna', 'Medium'],
+  ['terra', '6.1 Terra', 'Medium'],
+  ['sol', '6.2 Sol', 'Medium'],
+  ['sol_xhigh', '6.2 Sol', 'Extra High'],
+  ['astra', '6.3 Astra', 'High'],
 ] as const;
 
 function ModelPicker({value, disabled, select}: {
@@ -65,45 +66,38 @@ function ModelPicker({value, disabled, select}: {
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const name = choices.find(([id])=>id===value)?.[1];
+  const index = choices.findIndex(([id])=>id===value);
+  const [,name,effort] = choices[index];
   function open() {
     const panel = menu.current!;
     if (panel.matches(':popover-open')) return panel.hidePopover();
     const rect = trigger.current!.getBoundingClientRect();
-    panel.style.left = Math.max(8, Math.min(innerWidth-300, rect.right-260))+'px';
+    panel.style.left = Math.max(8, Math.min(innerWidth-288, rect.left+rect.width/2-140))+'px';
     panel.style.bottom = innerHeight-rect.top+8+'px';
-    panel.style.maxHeight = Math.max(96,rect.top-16)+'px';
     panel.showPopover();
-    panel.querySelector<HTMLElement>('[aria-checked=true]')?.focus();
+    panel.querySelector('input')?.focus({preventScroll:true});
   }
   return <>
     <button type="button" className="model-toggle" ref={trigger} disabled={disabled}
-      aria-label={'Chat model: '+name} aria-haspopup="menu" aria-expanded="false"
-      onClick={open} onKeyDown={e=>{if (['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();open();}}}>
-      {name}<ChevronDown size={15}/>
-    </button>
-    <div ref={menu} popover="auto" role="menu" aria-label="Chat model" className="model-menu"
+      aria-label={'Chat model: '+name+' '+effort} aria-haspopup="dialog" aria-expanded="false"
+      onClick={open}>{name}</button>
+    <div ref={menu} popover="auto" role="dialog" aria-label="Choose model and reasoning effort" className="model-menu"
       onToggle={e=>trigger.current?.setAttribute('aria-expanded',String(e.newState==='open'))}
       onKeyDown={e=>{
-        const buttons=Array.from(e.currentTarget.querySelectorAll('button'));
-        const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
-        if (e.key==='Escape' || e.key==='Tab') {
-          if (e.key==='Escape') {e.preventDefault();e.stopPropagation();}
+        if (['Escape','Enter','Tab'].includes(e.key)) {
+          if (e.key!=='Tab') {e.preventDefault();e.stopPropagation();}
           menu.current?.hidePopover();trigger.current?.focus();
-        } else if (['ArrowUp','ArrowDown','Home','End'].includes(e.key)){
-          e.preventDefault();
-          buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:
-            (index+buttons.length+(e.key==='ArrowUp'?-1:1))%buttons.length].focus();
         }
       }}>
-      {choices.map(([id,title,hint])=><button type="button" key={id} role="menuitemradio" tabIndex={-1}
-        aria-checked={id===value} onClick={()=>{select(id);menu.current?.hidePopover();trigger.current?.focus();}}>
-        <span>{title}<small>{hint}</small></span>{id===value && <Check size={17}/>}
-      </button>)}
+      <div><Zap size={15}/><strong>{name}</strong> <span>{effort}</span></div>
+      <input type="range" min={0} max={choices.length-1} step={1} value={index}
+        aria-label="Model and reasoning effort" aria-valuetext={name+' '+effort}
+        style={{'--progress':(index*100/(choices.length-1))+'%'} as React.CSSProperties}
+        onChange={e=>select(choices[e.target.valueAsNumber][0])}/>
     </div>
   </>;
 }
-const labels = { local: 'FigureCheck', luna: 'Luna', terra: 'Terra', sol: 'Sol', astra: 'GPT-6.3 Astra' };
+const labels = { local: 'FigureCheck', luna: '6 Luna Medium', terra: '6.1 Terra Medium', sol: '6.2 Sol Medium', sol_xhigh: '6.2 Sol Extra High', astra: '6.3 Astra High' };
 
 function AnswerText({ reply }: { reply: Reply }) {
   // Only simple inline emphasis and citations resolved by the server. Never render model HTML.
@@ -284,6 +278,9 @@ function Chat({dialog, active, view, show}: {
     if (/^(?:undo|redo)(?: that| it| last change)?[.!?]?$/i.test(text.trim()) &&
         (history?.undo || history?.redo)) return /^redo/i.test(text.trim()) ? 'redo' : 'undo';
     if (enabled && search && !file) return 'research';
+    if (enabled && search === null && !file &&
+        (/^(?:please )?(?:research|search online|search the web)(?: (?:it|this|that))?[.!?]*$/i.test(text.trim())
+          || text.trim() === graphExamples[2])) return 'research';
     if (enabledForPlot() && !file && figureTask(text,turns.at(-1))) return 'plot';
     if (!enabled || !text.trim()) return 'local';
     const previous = turns.at(-1);
@@ -477,7 +474,7 @@ function Chat({dialog, active, view, show}: {
     // Keep measurements and scores in the conversation, never pending write permissions.
     if (reply.agent) delete reply.agent.cells;
     const { graph, location:nextView, ...message } = reply;
-    const turn: Turn = { question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local',
+    const turn: Turn = { timestamp: Date.now(), requestedModel: mode, question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local',
       intent: action, ...(file && {attachmentId:attachmentId(file),filename:file.name}) };
     const updated = [...turns, turn];
     if (nextView) {
@@ -524,7 +521,7 @@ function Chat({dialog, active, view, show}: {
     return [reply.warning, reply.answer, reply.outcome].filter(Boolean).join(' ').slice(0, 2400);
   }
   function finishApproval(answer: string, applied: boolean, undoCells?:string) {
-    const updated: Turn[] = [...turns, {question: 'Review decision', tableContext:true, mode:'local', intent:'agent',
+    const updated: Turn[] = [...turns, {timestamp:Date.now(), question: 'Review decision', tableContext:true, mode:'local', intent:'agent',
       reply:{ answer, applied, undoCells }}];
     setApproval(undefined);
     setTurns(updated);
@@ -581,6 +578,7 @@ function Chat({dialog, active, view, show}: {
         </button>
         <h3>Or try a prompt</h3>
         {graphExamples.map(text => <button type="button" key={text} disabled={busy} onClick={() => {
+          setSearch(text === graphExamples[2] ? true : null);
           setDraft(text); input.current?.focus();
         }}><ChartSpline size={17}/><span>{text}</span><ChevronRight size={16}/></button>)}
       </div>}
@@ -597,7 +595,7 @@ function Chat({dialog, active, view, show}: {
           <ChartSpline size={18}/><span>Preview an editable graph</span><ChevronRight size={16}/></button>
         {sid && <button type="button" onClick={()=>ask('Append these readings to my current table','plot')}>Add rows to this table<ChevronRight size={16}/></button>}
       </div>}
-      {turns.map(({ question, reply, filename, mode: source }, i) => {
+      {turns.map(({ question, reply, filename, timestamp, requestedModel, mode: source }, i) => {
         const link = lessonLink(reply);
         const follow = reply.follow;
         return <div key={i} className="help-turn">
@@ -652,6 +650,11 @@ function Chat({dialog, active, view, show}: {
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
           <div className="message-actions">
             <CopyButton label="Copy response" value={() => replyText(reply)}/>
+            <small className="reply-meta">{source === 'local' && requestedModel && reply.warning
+              ? 'Requested: '+labels[requestedModel] : labels[source]}
+              {timestamp && <> · <time dateTime={new Date(timestamp).toISOString()} title={new Date(timestamp).toLocaleString()}>
+                {new Date(timestamp).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</time></>}
+            </small>
           </div>
           {!busy && i === turns.length - 1 && <div className="help-next">
             {!!reply.figureCount && sid && !reply.graph && <button type="button" onClick={()=>{
@@ -711,8 +714,7 @@ function Chat({dialog, active, view, show}: {
               setApprovedTable('');
               try { sessionStorage.setItem('fc-table-sharing',e.target.checked ? 'on' : 'off'); } catch { /* In memory only. */ }
             }}/>Share current table</label>}
-          {!file && <button type="button" disabled={busy} title="Search the web without sharing your table"
-            aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
+
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
         <small>{web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
@@ -781,7 +783,9 @@ function Chat({dialog, active, view, show}: {
           value={pendingQuestion ? "" : draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
         {enabled && <ModelPicker value={retry==='local'?model:retry} disabled={busy}
           select={id=>{setRetry('local');setModel(id);}}/>}
-        {enabled && !connected && (docked || view === 'floating') && <LiveVoice delegate={delegateVoice}/>}
+        {enabled && !connected && (docked || view === 'floating') && <LiveVoice model={labels[retry === "local" ? model : retry]} delegate={delegateVoice}/>}
+          {enabled && !file && <button className="web-toggle" type="button" disabled={busy} title="Search the web without sharing your table"
+            aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
         <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || (!draft.trim() && !file)}><ArrowUp size={22}/></button>
       </div>
       <div className="help-footer">
@@ -796,7 +800,7 @@ function Chat({dialog, active, view, show}: {
 export function installHelpChat() {
   const generated = new URLSearchParams(location.search).get('generated_by');
   const status = document.getElementById('preview-state');
-  if (status && (generated === 'luna' || generated === 'terra' || generated === 'sol' || generated === 'astra')) {
+  if (status && (generated === 'luna' || generated === 'terra' || generated === 'sol' || generated === 'sol_xhigh' || generated === 'astra')) {
     const image = new URLSearchParams(location.search).has('from_image');
     status.textContent = image ? 'AI transcription · ' + labels[generated] + ' by OpenAI. Check the values in Data table.'
       : 'Graph generated by OpenAI · ' + labels[generated] + '. Verify the data and fit.';

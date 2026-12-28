@@ -59,32 +59,32 @@ GLASS_CSS = r"""
 }
 html[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #191c21; --surface: #22262d; --panel: #282e37;
-    --panel-soft: #232831; --text: #f0f3f8; --muted: #b4bdca;
-    --line: #3c4450; --line-strong: #566170;
-    --accent: #8cc8f4; --accent-hover: #a6d8ff; --accent-soft: #20374c;
-    --focus: #88c4f4; --blue: #8cc8f4; --blue-soft: #20374c; --green: #83d8ae;
+    --bg: #101113; --surface: #191a1d; --panel: #242529;
+    --panel-soft: #202125; --text: #f6f6f7; --muted: #bdc0c8;
+    --line: #383a40; --line-strong: #555962;
+    --accent: #92c5ff; --accent-hover: #a6d8ff; --accent-soft: #203451;
+    --focus: #88c4f4; --blue: #92c5ff; --blue-soft: #203451; --green: #83d8ae;
     --danger: #ffb9ad; --danger-bg: #452c2a;
-    --glass: rgba(39,45,55,.88); --glass-edge: rgba(255,255,255,.19);
+    --glass: rgba(35,36,40,.88); --glass-edge: rgba(255,255,255,.19);
     --glass-shine: rgba(255,255,255,.08); --glass-low: rgba(255,255,255,.02);
-    --canvas-end: #232830; --shadow: 0 12px 36px rgba(0,0,0,.22);
+    --canvas-end: #1c1d21; --shadow: 0 12px 36px rgba(0,0,0,.22);
     --button-shadow: inset 0 1px 0 var(--glass-edge), 0 2px 5px rgba(0,0,0,.18);
-    --selected: #344153;
+    --selected: #2d4564;
 }
 @media (prefers-color-scheme: dark) {
     html[data-theme="system"] {
         color-scheme: dark;
-        --bg: #191c21; --surface: #22262d; --panel: #282e37;
-        --panel-soft: #232831; --text: #f0f3f8; --muted: #b4bdca;
-        --line: #3c4450; --line-strong: #566170;
-        --accent: #8cc8f4; --accent-hover: #a6d8ff; --accent-soft: #20374c;
-        --focus: #88c4f4; --blue: #8cc8f4; --blue-soft: #20374c; --green: #83d8ae;
+        --bg: #101113; --surface: #191a1d; --panel: #242529;
+        --panel-soft: #202125; --text: #f6f6f7; --muted: #bdc0c8;
+        --line: #383a40; --line-strong: #555962;
+        --accent: #92c5ff; --accent-hover: #a6d8ff; --accent-soft: #203451;
+        --focus: #88c4f4; --blue: #92c5ff; --blue-soft: #203451; --green: #83d8ae;
         --danger: #ffb9ad; --danger-bg: #452c2a;
-        --glass: rgba(39,45,55,.88); --glass-edge: rgba(255,255,255,.19);
+        --glass: rgba(35,36,40,.88); --glass-edge: rgba(255,255,255,.19);
         --glass-shine: rgba(255,255,255,.08); --glass-low: rgba(255,255,255,.02);
-        --canvas-end: #232830; --shadow: 0 12px 36px rgba(0,0,0,.22);
+        --canvas-end: #1c1d21; --shadow: 0 12px 36px rgba(0,0,0,.22);
         --button-shadow: inset 0 1px 0 var(--glass-edge), 0 2px 5px rgba(0,0,0,.18);
-        --selected: #344153;
+        --selected: #2d4564;
     }
 }
 body {
