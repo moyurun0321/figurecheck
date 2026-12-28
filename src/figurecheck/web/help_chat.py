@@ -767,11 +767,8 @@ def respond(
             if progress:
                 progress("Switching to Sol", "This request needs multiple steps.")
         elif not _reserve(mode != "luna"):
-            error = ("FigureCheck can't accept another advanced request. Try Luna or wait for capacity."
-                     if mode != "luna" else "FigureCheck can't accept another AI request. Try again in a minute.")
-            return HTTPStatus.TOO_MANY_REQUESTS, json.dumps({
-                "error": error + " FigureCheck also has rolling 24-hour limits."
-            }).encode()
+            from figurecheck.web.ai_limits import limit_message
+            return HTTPStatus.TOO_MANY_REQUESTS, json.dumps({"error": limit_message()}).encode()
         if intent == "research":
             return _research(question, history, mode, create_session, sessions, progress)
         workspace = data.get("workspace")

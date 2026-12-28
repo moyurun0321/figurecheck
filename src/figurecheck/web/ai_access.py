@@ -61,16 +61,26 @@ def _limit(action, subject, minute, day):
     return ai_limits.reserve((action, subject, minute, day))
 
 
+def _owner(subject):
+    """Only a server-verified identity can match the configured Supabase user."""
+    try:
+        uid = UUID(os.getenv("FIGURECHECK_AI_OWNER_ID", "").strip())
+    except ValueError:
+        return False
+    return uid.int != 0 and secrets.compare_digest(subject, digest(str(uid)))
+
+
 def allow_attempt(advanced):
-    # All retries, including automatic model upgrades, must pay the same allowance.
     user = _subject.get()
-    rules = [("requests", "global", 10, 200)]
+    if _owner(user):
+        return True
+    rules = [("requests", "global", 20, 400)]
     if user:
-        rules.append(("requests", user, 6, 36))
+        rules.append(("requests", user, 12, 96))
     if advanced:
-        rules.append(("advanced", "global", 10, 30))
+        rules.append(("advanced", "global", 12, 90))
         if user:
-            rules.append(("advanced", user, 2, 6))
+            rules.append(("advanced", user, 6, 24))
     return ai_limits.reserve(*rules)
 
 
@@ -167,8 +177,8 @@ def _live(data, user):
         return _result(400)
     if len(offer) > 64000 or "m=audio " not in offer or "m=video " in offer:
         return _result(400)
-    if not ai_limits.reserve(("voice", user, 1, 3), ("voice", "global", 3, 20)):
-        return _result(429)
+    if not _owner(user) and not ai_limits.reserve(("voice", user, 1, 3), ("voice", "global", 3, 20)):
+        return _result(429, error=ai_limits.limit_message())
     client = HTTPSConnection("api.openai.com", timeout=15)
     try:
         body = {"session": {"model": "gpt-live-1.2",
@@ -227,7 +237,7 @@ def endpoint(path, stream, length, content_type, site, authorization, *, session
                 user = owner
         elif path != "/help/connect" and not (path == "/help/disconnect" and credential):
             if authorization and not _limit("verify", "server", 100, 6000):
-                return _result(429)
+                return _result(429, error=ai_limits.limit_message())
             if not AUTH_SLOTS.acquire(timeout=2):
                 return _result(429, error="FigureCheck sign-in is busy. Try again in a few seconds.")
             try:
@@ -236,8 +246,8 @@ def endpoint(path, stream, length, content_type, site, authorization, *, session
                 AUTH_SLOTS.release()
         if not user and not (path == "/help/connect" or (path == "/help/disconnect" and credential)):
             return _result(401, error="Sign in to use online AI. Built-in help is always available.")
-        if user and path != "/help/disconnect" and not _limit("api", user, 15, 140):
-            return _result(429)
+        if user and path != "/help/disconnect" and not _owner(user) and not _limit("api", user, 24, 240):
+            return _result(429, error=ai_limits.limit_message())
         data = json.loads(stream.read(size).decode())
         if not isinstance(data, dict):
             return _result(400)

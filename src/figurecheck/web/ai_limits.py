@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from contextlib import closing
+from contextvars import ContextVar
+from math import ceil
 from hashlib import sha256
 import logging
 import os
@@ -10,9 +12,10 @@ from pathlib import Path
 import sqlite3
 from time import time
 
-_DAY = 86_400
+_WINDOW = 5 * 3600
+_wait = ContextVar("ai_wait", default=0)
 _logger = logging.getLogger(__name__)
-# (logical bucket, account or service, per minute, per rolling 24 hours)
+# (logical bucket, account or service, per minute, per rolling five hours)
 Rule = tuple[str, str, int, int]
 
 
@@ -20,19 +23,41 @@ def _bucket(action, subject):
     return sha256((action + ":" + subject).encode()).hexdigest()
 
 
-def _windows(connection, rules, now):
-    connection.execute("DELETE FROM attempts WHERE charged_at <= ?", (now - _DAY,))
-    pending = []
-    for action, subject, minute, day in rules:
-        bucket = _bucket(action, subject)
-        daily, recent = connection.execute(
-            "SELECT count(*), count(*) FILTER (WHERE charged_at > ?) FROM attempts WHERE bucket = ?",
-            (now - 60, bucket),
-        ).fetchone()
-        if daily >= day or recent >= minute:
-            return False
-        pending.append((bucket, now))
-    connection.executemany("INSERT INTO attempts (bucket, charged_at) VALUES (?, ?)", pending)
+def limit_message():
+    seconds = _wait.get()
+    if not seconds:
+        return "FigureCheck couldn't check AI availability. Please try again shortly."
+    minutes = ceil(seconds / 60)
+    hours, minutes = divmod(minutes, 60)
+    parts = [f"{n} {unit}{'s' if n != 1 else ''}" for n, unit in
+             ((hours, "hour"), (minutes, "minute")) if n]
+    return "You've reached a FigureCheck usage limit. Try again in " + " ".join(parts) + "."
+
+
+def _windows(connection, rules, now, *, shared=False):
+    table, mark = ("figurecheck_private.ai_attempts", "%s") if shared else ("attempts", "?")
+    # Shared RLS permits pruning only after 24h, independently of the usage window.
+    connection.execute(f"DELETE FROM {table} WHERE charged_at <= {mark}", (now - 86400,))
+    limits = {_bucket(a, s): (minute, total) for a, s, minute, total in rules}
+    slots = ", ".join([mark] * len(limits))
+    timestamps = {key: [] for key in limits}
+    for key, stamp in connection.execute(
+        f"SELECT bucket, charged_at FROM {table} WHERE bucket IN ({slots}) "
+        f"AND charged_at > {mark} ORDER BY charged_at DESC", (*limits, now - _WINDOW)
+    ):
+        timestamps[key].append(stamp)
+    wait = 0
+    for key, (minute, total) in limits.items():
+        stamps = timestamps[key]
+        for size, span in ((minute, 60), (total, _WINDOW)):
+            if len(stamps) >= size:
+                wait = max(wait, stamps[size - 1] + span - now)
+    if wait > 0:
+        _wait.set(ceil(wait))
+        return False
+    with closing(connection.cursor()) as cursor:
+        cursor.executemany(f"INSERT INTO {table} (bucket, charged_at) VALUES ({mark}, {mark})",
+                           [(key, now) for key in limits])
     return True
 
 
@@ -85,20 +110,21 @@ def _shared(url, rules):
         options = dict(host="aws-0-ap-northeast-1.pooler.supabase.com", port=6543, dbname="postgres",
                        user="figurecheck_usage.hlmtvesvjaxnjeqartos",
                        password=os.environ["FIGURECHECK_AI_LIMIT_PASSWORD"])
-    buckets = [_bucket(action, subject) for action, subject, _, _ in rules]
     try:
         with psycopg.connect(url, connect_timeout=4, sslmode="verify-full", sslrootcert=os.getenv(
             "FIGURECHECK_AI_LIMIT_CA", trust
-        ), prepare_threshold=None, autocommit=True, **options) as db:
-            return db.execute(
-                "SELECT figurecheck_private.claim_ai_allowance(%s::text[], %s::integer[], %s::integer[])",
-                (buckets, [r[2] for r in rules], [r[3] for r in rules]),
-            ).fetchone()[0] is True
+        ), prepare_threshold=None, autocommit=False, **options) as db:
+            # Serialize with older workers using the existing claim function's lock.
+            db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            db.execute("SELECT pg_catalog.pg_advisory_xact_lock(81913, 231)")
+            now = db.execute("SELECT extract(epoch FROM clock_timestamp())::float8").fetchone()[0]
+            return _windows(db, rules, now, shared=True)
     except psycopg.Error as exc:
         raise _StoreFailure(_failure_category(exc)) from None
 
 
 def reserve(*rules: Rule) -> bool:
+    _wait.set(0)
     try:
         url = os.environ.get("FIGURECHECK_AI_LIMIT_DATABASE_URL", "").strip()
         if url or os.environ.get("FIGURECHECK_AI_LIMIT_PASSWORD"):

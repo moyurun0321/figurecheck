@@ -58,7 +58,7 @@ def test_denied_optional_upgrade_keeps_luna_but_not_at_the_expense_of_limits(mon
     status, result = call("/help/ask", prompt, "Bearer signed")
     assert status == 200 and result["mode"] == "luna" and attempts == [True, False]
     status, result = call("/help/ask", dict(prompt, mode="sol"), "Bearer signed")
-    assert status == 429 and "advanced" in result["error"] and attempts == [True, False, True]
+    assert status == 429 and result["error"] and attempts == [True, False, True]
     monkeypatch.setattr(help_chat, "_reserve", lambda advanced: False)
     assert call("/help/ask", prompt, "Bearer signed")[0] == 429
 
@@ -74,6 +74,20 @@ def test_busy_worker_waits_before_returning_busy_message(monkeypatch):
     lock.acquire.assert_called_with(timeout=5)
     assert call("/help/ask", {"question":"test"}, "Bearer signed")[0] == 200
     lock.release.assert_called_once()
+
+
+def test_owner_requires_verified_identity_and_can_be_revoked(monkeypatch):
+    uid = "23456789-1234-4567-9123-456789abcdef"
+    owner = ai_access.digest(uid)
+    monkeypatch.setattr(ai_access, "_web_user", lambda auth: owner if auth == "Bearer verified" else "")
+    monkeypatch.setattr(ai_access.ai_limits, "reserve", lambda *rules: rules[0][0] == "verify")
+    for setting in ("", "invalid", "12345678-1234-4567-9123-456789abcdef", uid):
+        monkeypatch.setenv("FIGURECHECK_AI_OWNER_ID", setting)
+        status, _ = call("/help/ask", {"question":"test","mode":"sol"}, "Bearer verified")
+        assert status == (200 if setting == uid else 429)
+    assert call("/help/ask", {"question":"test","owner":uid})[0] == 401
+    monkeypatch.delenv("FIGURECHECK_AI_OWNER_ID")
+    assert call("/help/ask", {"question":"test"}, "Bearer verified")[0] == 429
 
 
 def test_astra(monkeypatch):
@@ -225,12 +239,12 @@ def test_connection_is_short_single_use_and_same_account_limit(monkeypatch):
     assert call("/help/ask", {"question": "ask"}, access)[0] == 401
     assert call("/help/desktop", {"question": "ask", "workspace": "other"}, access)[0] == 400
     assert call("/help/desktop", {"question": "ask", "measurements": "{}"}, access)[0] == 403
-    for _ in range(3):
+    for _ in range(6):
         assert call("/help/ask", {"question":"test"}, "Bearer signed")[0] == 200
         assert call("/help/desktop", {"question":"test"}, access)[0] == 200
     assert call("/help/ask", {"question":"test"}, "Bearer signed")[0] == 429
     assert call("/help/desktop", {"question":"test"}, access)[0] == 429
-    assert _charges() == 6
+    assert _charges() == 12
     now[0] += 1801
     assert call("/help/desktop", {"question":"test"}, access)[0] == 401
 

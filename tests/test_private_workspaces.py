@@ -161,6 +161,23 @@ def test_expiry_is_absolute_and_idle_and_recovery_is_independent(monkeypatch):
     assert not private.workspaces
 
 
+def test_rolling_five_hour_reset(monkeypatch):
+    now = 100000
+    monkeypatch.setattr(ai_limits, "time", lambda: now)
+    rule = ("advanced", "test", 1, 2)
+    assert ai_limits.reserve(rule)
+    assert not ai_limits.reserve(rule)
+    assert "1 minute" in ai_limits.limit_message()
+    now += 60
+    assert ai_limits.reserve(rule)
+    assert not ai_limits.reserve(rule)
+    assert "4 hours 59 minutes" in ai_limits.limit_message()
+    now += 17939
+    assert not ai_limits.reserve(rule)
+    now += 1
+    assert ai_limits.reserve(rule)
+
+
 def test_parallel_rate_reservations_survive_process_restart(monkeypatch):
     rule = ("call", "synthetic account", 6, 8)
     with ThreadPoolExecutor(12) as pool:
