@@ -529,6 +529,8 @@ test('streamed chat reassembles split UTF-8, handles failures and previews a pri
   assert.deepEqual(accepted.graph, graph);
   assert.equal(accepted.usedModel, 'sol');
   assert.equal(accepted.generated, true);
+  result = {status:429, result:{error:'FigureCheck is busy.'}};
+  assert.deepEqual(await ask(), {answer:'FigureCheck is busy.', warning:'No changes made.', clarify:true});
   result = {status:503, result:{error:'No verified sources.'}};
   assert.equal((await ask()).answer, 'No verified sources.');
   result = null;

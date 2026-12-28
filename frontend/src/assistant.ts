@@ -445,7 +445,11 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     window.dispatchEvent(new Event('figurecheck-disconnect'));
     return {answer:"This connection expired. Reconnect to use AI, or continue with built-in help."};
   }
-  if (response.status === 429) return { ...local, warning: 'Request limit reached. No changes made.' };
+  if (response.status === 429) {
+    const problem = await response.json().catch(() => null);
+    return { answer: problem?.error || 'FigureCheck is limiting requests. Please try again later.',
+      warning: 'No changes made.', clarify: true };
+  }
   if (response.status >= 500) {
     if (web) {
       const problem = await response.json().catch(() => ({}));

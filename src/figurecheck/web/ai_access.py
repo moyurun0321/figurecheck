@@ -228,8 +228,8 @@ def endpoint(path, stream, length, content_type, site, authorization, *, session
         elif path != "/help/connect" and not (path == "/help/disconnect" and credential):
             if authorization and not _limit("verify", "server", 100, 6000):
                 return _result(429)
-            if not AUTH_SLOTS.acquire(blocking=False):
-                return _result(429)
+            if not AUTH_SLOTS.acquire(timeout=2):
+                return _result(429, error="FigureCheck sign-in is busy. Try again in a few seconds.")
             try:
                 user = _web_user(authorization)
             finally:

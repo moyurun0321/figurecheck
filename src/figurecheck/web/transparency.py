@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.5.6", "AI request handling", "Busy requests wait briefly. If an automatic Sol upgrade is unavailable, Luna can continue within its allowance. Request limits no longer show unrelated tutorials."),
     ("2.5.5", "Music for the homepage demo", "The 84-second walkthrough now has an original instrumental soundtrack on phones and desktops. Captions and chapter links are unchanged."),
     ("2.5.4", "Research, follow-ups and a new demo", "Queue follow-ups while AI works. Fast keeps your chosen model and effort; complex Luna requests can move to Sol. Web research uses cited evidence, never a built-in graph. Compare approved measurements in a separate step with search disabled. The homepage demo now includes a practice CSV and chapter links."),
     ("2.5.3", "Sign-in and AI graph fixes", "Sign in from the homepage or microphone prompt. Follow progress in chat, open cited graphs in the editor, and use the smoother model slider or lightning button for Luna Fast."),

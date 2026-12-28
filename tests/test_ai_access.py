@@ -46,6 +46,36 @@ def test_live_audio_only(monkeypatch):
     assert call("/help/live", payload, auth)[0] == 429
 
 
+def test_denied_optional_upgrade_keeps_luna_but_not_at_the_expense_of_limits(monkeypatch):
+    identify(monkeypatch)
+    attempts = []
+    def reserve(advanced):
+        attempts.append(advanced)
+        return not advanced
+    monkeypatch.setattr(help_chat, "_reserve", reserve)
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: {"answer": "Which region?", "clarify": True})
+    prompt = {"intent": "research", "question": "Graph annual rainfall"}
+    status, result = call("/help/ask", prompt, "Bearer signed")
+    assert status == 200 and result["mode"] == "luna" and attempts == [True, False]
+    status, result = call("/help/ask", dict(prompt, mode="sol"), "Bearer signed")
+    assert status == 429 and "advanced" in result["error"] and attempts == [True, False, True]
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: False)
+    assert call("/help/ask", prompt, "Bearer signed")[0] == 429
+
+
+def test_busy_worker_waits_before_returning_busy_message(monkeypatch):
+    from unittest.mock import Mock
+    identify(monkeypatch)
+    lock = Mock()
+    lock.acquire.side_effect = [False, False, False, True]
+    monkeypatch.setattr(help_chat, "_busy", lock)
+    status, result = call("/help/ask", {"question":"test"}, "Bearer signed")
+    assert status == 429 and "busy" in result["error"]
+    lock.acquire.assert_called_with(timeout=5)
+    assert call("/help/ask", {"question":"test"}, "Bearer signed")[0] == 200
+    lock.release.assert_called_once()
+
+
 def test_astra(monkeypatch):
     identify(monkeypatch)
     assert call("/help/ask", {"mode": "astra", "question": "Explain regression"}, "Bearer signed")[0] == 200

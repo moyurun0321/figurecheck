@@ -752,16 +752,26 @@ def respond(
     if intent == "plot" and _read_only(question):
         intent = "ask"
     if not _busy.acquire(blocking=False):
-        return HTTPStatus.TOO_MANY_REQUESTS, b"{}"
+        if progress:
+            progress("Waiting for FigureCheck", "Another request is finishing.")
+        if not _busy.acquire(timeout=5):
+            return HTTPStatus.TOO_MANY_REQUESTS, b'{"error":"FigureCheck is busy. Try again in a few seconds."}'
     token = fast_tiers.set([] if fast else None)
     try:
         history = _history(data, research=intent in ("research", "research_table"))
-        if mode == "luna" and not preset and _complex_request(question, intent, history):
+        # A denied atomic reservation spends nothing. Keep the requested model
+        # when the optional upgrade is unavailable, still enforcing its allowance.
+        upgrade = mode == "luna" and not preset and _complex_request(question, intent, history)
+        if upgrade and _reserve(True):
             mode = "sol"
             if progress:
                 progress("Switching to Sol", "This request needs multiple steps.")
-        if not _reserve(mode != "luna"):
-            return HTTPStatus.TOO_MANY_REQUESTS, b"{}"
+        elif not _reserve(mode != "luna"):
+            error = ("FigureCheck can't accept another advanced request. Try Luna or wait for capacity."
+                     if mode != "luna" else "FigureCheck can't accept another AI request. Try again in a minute.")
+            return HTTPStatus.TOO_MANY_REQUESTS, json.dumps({
+                "error": error + " FigureCheck also has rolling 24-hour limits."
+            }).encode()
         if intent == "research":
             return _research(question, history, mode, create_session, sessions, progress)
         workspace = data.get("workspace")
