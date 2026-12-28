@@ -122,6 +122,22 @@ def _web_output(rows, url="https://example.org/science", *, cite=True):
                       {"type":"message","content":[{"type":"output_text","text":text,"annotations":annotations}]}]}
 
 
+def test_web_data_with_trailing_citations_and_markdown(monkeypatch):
+    raw = _web_output([[2010, 10], [2011, 12]])
+    part = raw["output"][1]["content"][0]
+    table = part["text"].splitlines()[2].replace('"Scatter"', '"Column"')
+    part["text"] = "FIGURECHECK_TABLE\n```json\n" + table + "\n```\nEND_TABLE\nCounts (link)"
+    start = part["text"].index("(link)")
+    part["annotations"][0].update(start_index=start, end_index=start+6)
+    part["annotations"].append({"type": "url_citation", "url": None})
+    part["annotations"].append(dict(part["annotations"][0], url="https://example.org/report"))
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: help_chat._research_reply(raw))
+    reply = _ask(intent="research", question="Graph annual counts from 2010 to 2011")
+    assert reply["graph"]["kind"] == "Column"
+    assert reply["answer"] == "Counts  [1] [2]" and len(reply["sources"]) == 2
+    assert reply["readings"]["rows"] == [[2010, 10], [2011, 12]]
+
+
 def test_research_only_builds_cited_explicit_graphs_and_keeps_the_source(monkeypatch):
     def ask(*a, **kw):
         return help_chat._research_reply(_web_output([[1,5],[2,7]]))
@@ -153,43 +169,39 @@ def test_malformed_or_uncited_web_transcriptions_never_create_data(monkeypatch):
     assert not app.SESSIONS
 
 
-def test_jma_graph_uses_checked_values_when_search_returns_the_wrong_measure(monkeypatch):
-    result = help_chat._research_reply(_web_output([[2019, 4], [2020, 7]], "https://www.jma.go.jp/example"))
-    result["dataset"].update(title="Flood warnings", headers=["Year", "Flood warnings"])
-    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: result)
-    reply = _ask(intent="research", question="Graph annual JMA tsunami warning issuances in Japan")
-    assert "not live results" in reply["answer"]
-    assert reply["graph"]["ys"] == ["Tsunami warnings", "Major tsunami warnings"]
-    assert reply["graph"]["source"] == "Published table"
-    assert len(app.SESSIONS) == 1
+def test_missing_series_preserves_cited_explanation_without_sample_graph(monkeypatch):
+    def search(*args, **kwargs):
+        return {"answer": "The report explains the cause [1] but has no complete counts.",
+                "sources": [{"url": "https://example.org/reports", "title": "Reports"}]}
+    monkeypatch.setattr(help_chat, "_ask", search)
+    reply = _ask(intent="research", mode="sol_xhigh",
+                 question="Graph annual JMA tsunami warning/advisory issuances in Japan and tell me what caused these")
+    assert "cause" in reply["answer"] and "warning" in reply and reply["mode"] == "sol_xhigh"
+    assert "graph" not in reply and not app.SESSIONS
 
 
-def test_jma_clarification_preserves_measure_type_not_weather_or_us(monkeypatch):
-    history = [{"web":True,"question":"Plot annual tsunami warning issuances over the years",
-                "answer":"Do you mean NOAA or a different source?"}]
-    monkeypatch.setattr(help_chat,"_ask",lambda *a,**kw: pytest.fail("Checked reference should not need a search"))
-    reply = _ask(intent="research",history=history,question="Japan JMA")
-    assert reply["graph"]["source"] == "Published table" and reply["mode"] == "local"
-    session, query = _session(reply["graph"])
-    assert query["y_col"] == ["Tsunami warnings"] and query["y_cols"] == ["Major tsunami warnings"]
-    assert session["df"]["Year"].tolist() == list(range(2013,2025))
-    assert session["df"].iloc[-1].tolist() == [2024,5,2]
-    assert not research_data.published_example("Graph JMA heavy rain warnings by year", [])
-    assert not research_data.published_example("Graph JMA tsunami warnings since 2020 by year", [])
-    assert not research_data.published_example("What does this mean?",help_chat._history({"history":history},research=True))
+def test_clarification_carries_the_requested_period_through_retry(monkeypatch):
+    calls = []
+    def search(question, history, lesson, mode, summary, image, **kwargs):
+        calls.append((question, history, mode, kwargs))
+        rows = [[2011, 2], [2012, 3]] if len(calls) == 1 else [[year, year-2000] for year in range(2011, 2027)]
+        result = help_chat._research_reply(_web_output(rows))
+        result["dataset"].update(headers=["Year", "Public warnings"], x_label="Year")
+        return result
+    monkeypatch.setattr(help_chat,"_ask",search)
+    history = [{"web":True,"question":"I want to graph the EEW occurrences in Japan every year from 2011 to 2026",
+                "answer":"Public warnings or all forecasts?"}]
+    reply = _ask(intent="research",history=history,question="public EEW 緊急地震速報警報")
+    assert len(calls) == 2 and calls[0][:3] == calls[1][:3] and calls[1][3]["stage"] == "retry"
+    assert calls[0][1][0]["content"] == history[0]["question"] and calls[0][2] == "sol"
+    assert reply["graph"]["source"] == "Web research" and reply["mode"] == "sol"
+    assert len(reply["readings"]["rows"]) == 16 and len(app.SESSIONS) == 1
 
 
-def test_published_example_never_overrides_the_next_research_subject():
-    history = [{"role": "user", "content": "Graph annual tsunami warning issuances"},
-               {"role": "assistant", "content": "Which agency?"},
-               {"role": "user", "content": "Japan JMA"}]
-    assert research_data.published_example("Please research", history)
-    for question in ("Graph CO2 levels", "Chart annual earthquakes", "Tsunami warnings by province",
-                     "Only advisories please", "Compare the two", "Graph annual sunshine totals"):
-        assert not research_data.published_example(question, history)
-    finished = [*history, {"role": "assistant", "content": "Opened editable graph: JMA"}]
-    assert not research_data.published_example("Enterprise reports", finished)
-    assert not research_data.published_example("Plot it", finished)
+def test_unrelated_incomplete_annual_data_never_fills_gaps(monkeypatch):
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: help_chat._research_reply(_web_output([[2018,3],[2020,1]])))
+    reply = _ask(intent="research",question="Plot annual rainfall in Oslo from 2018 to 2020")
+    assert "2019" in reply["warning"] and not app.SESSIONS
 
 
 def test_draft_keeps_missing_uncertainties_distinct_from_missing_points():

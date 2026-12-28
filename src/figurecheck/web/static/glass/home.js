@@ -45,7 +45,15 @@
   });
   const failed = () => { demo.querySelector(':scope > p').hidden = false; };
   video.addEventListener('error',failed);
-  video.querySelector('source:last-child').addEventListener('error',failed);
+  video.querySelector('source:last-of-type').addEventListener('error',failed);
+  for (const chapter of demo.querySelectorAll('[data-demo-seek]')) {
+    chapter.addEventListener('click', () => {
+      video.currentTime = Number(chapter.dataset.demoSeek);
+      demo.scrollTop = 0;
+      video.focus({ preventScroll: true });
+      video.play().catch(() => {});
+    });
+  }
   demo.querySelector('button').onclick = () => demo.close();
   demo.onclick = event => { if (event.target === demo) demo.close(); };
   demo.onclose = () => {

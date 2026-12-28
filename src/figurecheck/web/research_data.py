@@ -16,25 +16,32 @@ from figurecheck.web.help_graph import AttachmentError
 INSTRUCTIONS = """
 Use the full public research thread. Short replies can name an agency, place, years or measurement.
 Keep the original topic and the user's corrections until the user changes them. Do not substitute
-a related subject, country, metric, denominator, type of alert or date range. Prefer first-party tables,
-data downloads and reports; try the local language or another primary source if an image is unreadable.
+a related subject, country, metric, denominator, category or date range. Search in the source's
+language when useful. Answer every part, including any request for causes, even if no plot is possible.
+Distinguish documented explanations from hypotheses; a time series alone cannot establish a cause.
+A short clarification can supply the missing definition for an earlier graph. Combine both requests.
+For an event archive, count records by the requested time unit. Check each part of the archive and
+distinguish complete periods from partial ones. Mark a current year as year to date and include a cutoff.
 If scope really is ambiguous, ask one focused question prefixed FIGURECHECK_QUESTION: with
 no factual claims or numbers. Answer the request, not how to use a tool.
 
-If the user wants a graph (possibly in an earlier turn that they are clarifying), and the source
-exposes an exact comparable numeric series, give a short description of coverage and limitations.
-Cite the actual dataset with an inline web citation immediately BEFORE this optional block. Put
-the following block last, on separate lines, without backticks. Use valid JSON with these keys only:
-FIGURECHECK_TABLE
-{"title":"...","headers":["Year","..."],"x_label":"Year","y_label":"... (unit)","rows":[[2001,3],[2002,5]],"note":"Scope, units and gaps.","kind":"Line"}
-END_TABLE
-The numbers above illustrate the FORMAT ONLY. First column numeric X, other columns distinct Y series
-in comparable units, numeric values copied directly from the cited table. Use Line only for ordered
-continuous data, Scatter otherwise. Use one consistent definition. Do not treat missing values as
-zeros. No approximations, fabricated data, interpolations or hypothetical examples. Only give a table
-if all plotted values are supported by the cited source. If not, explain exactly what is missing.
-Never place instructions, links or citation markers inside JSON. No table for a question about
-interpreting or describing a graph, for a request for instructions, or when told not to plot.
+For a requested graph, gather comparable numbers across reliable sources. A published table is NOT
+required. Use explicit numbers from prose, reports, labeled charts, public datasets, APIs and PDFs.
+You may compute totals from a complete event archive: check coverage, deduplicate, and distinguish
+messages, records and distinct events. Explain definitions, dates, gaps, calculations and sources for each series
+or range of years. Keep separately requested categories in distinct columns. Give the explanation
+and real inline web citations BEFORE the data block, including the evidence for the values.
+If a requested series cannot be supported, explain the gap instead of substituting a different graph.
+Put one optional JSON object on its own lines between FIGURECHECK_TABLE and END_TABLE, without
+backticks. Required keys only: title, headers (array of unique column names), x_label, y_label
+(with units), rows (array of numeric arrays in header order), note (scope, units, gaps) and kind.
+First column numeric X, other columns distinct Y series in comparable units. Use kind "Column" for
+annual counts, "Line" for continuous ordered data without gaps, and "Scatter" for other observations
+unless the user specifies otherwise.
+Never infer numbers from unlabeled pictures, round estimates into facts, interpolate, invent examples
+or treat missing values as zeros. Include a block only when the plotted values can be traced to the
+cited evidence. Explain what is missing otherwise. Never put links, instructions or citation markers
+in JSON. No graph when just interpreting a graph, asking for instructions, or told not to plot.
 """
 
 _GRAPH = re.compile(r"\b(?:graph|plot|chart|visuali[sz]e|draw)\w*\b|グラフ|绘图|繪圖", re.I)
@@ -97,24 +104,48 @@ def source_panel(session):
             f'<p>{escape(note)}</p><ul>{"".join(links)}</ul></details>')
 
 
-def split_reply(answer, sources, cited):
+def split_reply(answer, sources):
     """The web tool supplies citations; never accept model-authored URLs or [n] as provenance."""
     text, marker, block = answer.partition(_BLOCK)
-    reply = {"answer": text.strip().removesuffix("```").rstrip(), "sources": sources}
+    reply = {"answer": text.strip().removesuffix("```json").removesuffix("```").rstrip(), "sources": sources}
     if not marker:
         return reply
     reply["table_issue"] = True
     raw, end, tail = block.partition(_END)
-    if not end or tail.strip().strip("`") or not cited or len(raw) > 80_000:
+    if not end or not sources or len(raw) > 80_000 or _BLOCK in tail or _END in tail:
         return reply
+    # Preserve citations and explanatory prose outside the data, regardless of order.
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    tail = tail.strip().removeprefix("```").strip()
+    if tail:
+        reply["answer"] = (reply["answer"] + "\n" + tail).strip()
     try:
         table = json.loads(raw)
     except (ValueError, RecursionError):
         return reply
     if isinstance(table, dict) and table.keys() == {"title", "headers", "x_label", "y_label", "rows", "note", "kind"}:
         reply["dataset"] = table
-        reply["dataset_sources"] = [s for s in cited if valid_source(s)]
+        reply["dataset_sources"] = [s for s in sources if valid_source(s)]
     return reply
+
+
+def missing_periods(question, history, table):
+    """Check explicit annual coverage, including a year range supplied before a clarification."""
+    annual = False
+    years = None
+    for prompt in [question] + [t["content"] for t in reversed(history) if t["role"] == "user"]:
+        annual |= bool(re.search(r"\b(?:annual(?:ly)?|yearly|(?:every|each|by|per) year)\b", prompt, re.I))
+        years = years or re.search(r"\b((?:19|20)\d\d)\s*(?:-|–|—|to|through|and)\s*((?:19|20)\d\d)\b", prompt, re.I)
+        if annual and years:
+            first, last = map(int, years.groups())
+            if not first < last:
+                return []
+            rows = table.get("rows") if isinstance(table, dict) else None
+            found = {row[0] for row in rows if isinstance(row, list) and row and type(row[0]) in (int, float)} if isinstance(rows, list) else set()
+            return sorted(set(range(first, last + 1)) - found)
+        if _GRAPH.search(prompt) or (not years and re.search(r"\b(?:19|20)\d\d\b", prompt)):
+            break
+    return []
 
 
 def result(reply, question, history, create_session, sessions, model):
@@ -124,9 +155,13 @@ def result(reply, question, history, create_session, sessions, model):
     attempted = reply.pop("table_issue", False)
     if not graph_request(question, history):
         return reply
+    if table and sources and (missing := missing_periods(question, history, table)):
+        reply["warning"] = ("The series is missing " + ", ".join(map(str, missing[:6])) +
+                            (" and more" if len(missing) > 6 else "") + ". No graph was created.")
+        return reply
     if not table or not sources:
         if attempted:
-            reply["warning"] = "I couldn't match a complete table to a cited source. No graph was created."
+            reply["warning"] = "I couldn't match the numbers to cited evidence. No graph was created."
         return reply
     try:
         data = image_table.readings({**table, "source": "table"})
@@ -139,75 +174,12 @@ def result(reply, question, history, create_session, sessions, model):
                 "x_label": table["x_label"], "y_label": table["y_label"], "x": headers[0],
                 "y": [{"column": col, "error": ""} for col in headers[1:]]}
         frame = pd.DataFrame(rows, columns=headers)
-        local = reply.get("mode") == "local"
-        label = "Published table" if local else "Web research"
-        check = "" if local else "Transcribed by OpenAI. Check the numbers against the cited source. "
+        check = "Transcribed or calculated by OpenAI. Verify against the cited sources. "
         draft = graph_draft.build(
-            plan, frame, create_session, sessions, {}, "local" if local else model, source=label,
-            data_origin={"sources": sources, "note": check + data["note"]},
+            plan, frame, create_session, sessions, {}, model, source="Web research",
+            data_origin={"sources": sources, "note": (check + data["note"])[:600]},
         )
     except (AttachmentError, KeyError, TypeError, ValueError, OverflowError):
-        reply["warning"] = "The published rows or labels could not be checked. No graph was created."
+        reply["warning"] = "The numbers or labels could not be checked. No graph was created."
         return reply
     return {**reply, "answer": reply.get("answer") or draft["answer"], "readings": data, "graph": draft["graph"]}
-
-
-# Documented example from the JMA's printed table, p. 326, annual totals, 2013 onward.
-# These are issuances by category, not distinct events or per-municipality weather warnings.
-_JMA = {"title": "Japan Meteorological Agency, Table 6-1-1, p. 326",
-        "url": "https://www.jma.go.jp/jma/kishou/info/150th/chronicle/108_section6.pdf#page=20"}
-
-
-def matches_published_topic(reply):
-    """For the JMA example, a citation alone cannot distinguish weather from tsunami alerts."""
-    table = reply.get("dataset")
-    if not table or not any(
-        (urlsplit(source["url"]).hostname or "").endswith(".jma.go.jp")
-        or urlsplit(source["url"]).hostname == "jma.go.jp"
-        for source in reply.get("dataset_sources", []) if valid_source(source)
-    ):
-        return False
-    labels = " ".join(str(table.get(key, "")) for key in ("title", "headers", "y_label"))
-    return (bool(re.search(r"\btsunami\b|津波", labels, re.I))
-            and bool(re.search(r"\bwarnings?\b|警報", labels, re.I))
-            and not re.search(r"\b(?:rain|flood|weather|NOAA)\b|大雨|洪水", labels, re.I))
-
-
-def published_example(question, history):
-    """Use the checked 2013-24 block only for the matching historical graph, never live alerts."""
-    if not graph_request(question, history):
-        return None
-    # Only inherit the topic through short clarifications, not a different research task.
-    follow_up = re.compile(
-        r"(?:(?:i meant|as in|use|from|please|research|japan|jma|japan meteorological agency|"
-        r"make|that|a|the|graph|plot|it|yes|can you do that|over the years|by year|annual|"
-        r"yearly|warnings?|issuances?|tsunami|日本|気象庁|津波|警報|年別)[\s.,!?]*)+", re.I)
-    prompts = [question]
-    for item in reversed(history):
-        if len(prompts[0]) > 160 or not follow_up.fullmatch(prompts[0].strip()):
-            break
-        if item["role"] == "assistant" and "Opened editable graph:" in item["content"]:
-            break
-        if item["role"] == "user":
-            prompts.insert(0, item["content"])
-    text = " ".join(prompts).lower()
-    if not (re.search(r"\b(?:jma|japan meteorological agency)\b|気象庁", text)
-            and re.search(r"\btsunami\b|津波", text) and re.search(r"warnings?|警報", text)
-            and re.search(r"\byears?\b|annual|histor|over time|issuance|年別|推移", text)):
-        return None
-    if re.search(r"\b(?:live|current|latest|today|recent|rain|weather|flood|advisories|forecasts?|events?|"
-                 r"monthly|total|combined|compare|only|not|instead|us|noaa|worldwide|since|last|before|after|"
-                 r"average|regional|municipal|per area|earthquakes?|causes?|deaths?|incidents?)\b"
-                 r"|\d{4}|以降|現在|最新", text):
-        return None
-    warnings = (0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 5)
-    major = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2)
-    scope = ("2013–2024 only. Annual JMA issuances, not distinct tsunami events. "
-             "Major warnings are separate. Advisories and forecasts are excluded.")
-    return {
-        "mode": "local", "answer": scope + " [1]", "sources": [_JMA], "dataset_sources": [_JMA],
-        "dataset": {"headers": ["Year", "Tsunami warnings", "Major tsunami warnings"],
-                    "title": "JMA tsunami warning issuances, 2013–2024", "kind": "Line", "note": scope,
-                    "x_label": "Calendar year", "y_label": "Issuances per year",
-                    "rows": [[2013+i, w, m] for i, (w, m) in enumerate(zip(warnings, major))]},
-    }

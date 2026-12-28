@@ -47,6 +47,14 @@ body:has(#demo[open]) { overflow:hidden; }
 #demo.portrait video { aspect-ratio:9/16; }
 #demo details,#demo p { padding:0 18px; }
 #demo details { color:var(--soft-ink); font-size:14px; }
+#demo .demo-data { float:right; margin:12px 16px 8px 6px; font-size:14px; }
+#demo ol { list-style:none; padding:0; margin:0 0 12px; clear:both; }
+#demo li { display:grid; align-items:center; grid-template-columns:minmax(205px,35%) 1fr; gap:8px; padding:8px 0; border-top:1px solid var(--grid); }
+#demo li button { color:var(--accent); font:inherit; font-weight:600; text-align:left; border-radius:4px; }
+#demo.portrait li { display:block; }
+#demo.portrait li span { display:block; }
+#demo.portrait .demo-data { float:none; display:block; margin:10px 18px 0; }
+#demo.portrait video { max-height:calc(94dvh - 152px); }
 #demo details p { margin:0 0 12px; padding:0; }
 #demo summary { padding:12px 0; cursor:pointer; }
 @media(max-width:380px) { .home .home-shortcuts a { font-size:14px; gap:4px; } .home-shortcuts { gap:0 10px; } }

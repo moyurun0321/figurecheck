@@ -48,3 +48,11 @@ node frontend/tests/first-run.browser.cjs http://127.0.0.1:8820
 - Verify the index, captions, chapter links, media range requests, metadata and sitemap
   with `python -m pytest tests/test_web_wsgi.py`. Check phone and desktop playback.
   Commit the lessons, not the intermediate captures.
+
+## Refresh the homepage demo
+
+Use the same local server and tools. Run `node scripts/record-demo.cjs` and then
+`node scripts/render-demo.cjs` from the repository root. The demo uses Cart-motion.csv
+in the lessons folder. Its demo.json drives the on-screen text, captions and chapter links.
+Check both landscape and portrait MP4 files, the poster and chapter seeking. Leave the
+working frames in the ignored output/demo directory.

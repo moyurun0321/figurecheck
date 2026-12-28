@@ -25,6 +25,8 @@ export type AgentReport = {
 export type Reply = Answer & {
   agent?: AgentReport;
   usedModel?: Mode;
+  tier?: 'Fast' | 'Standard' | 'Fast requested';
+
   addedColumn?: string;
   warning?: string;
   generated?: boolean;
@@ -153,7 +155,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
   const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
   const personal = /\b(my|our|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b/.test(q);
   const publicGraph = /\b(graph|plot|chart|visuali[sz]e|trend)\b/.test(q)
-    && /\b(over (?:the )?(?:years|decades)|historical|per year|year by year|annually|annual|worldwide|since (?:19|20)\d\d|(?:19|20)\d\d\s*(?:to|through|[-–])\s*(?:19|20)\d\d)\b/.test(q)
+    && /\b(over (?:the )?(?:years|decades)|historical|(?:each|every|per) year|year by year|yearly|annually|annual|worldwide|since (?:19|20)\d\d|(?:19|20)\d\d\s*(?:to|through|[-–])\s*(?:19|20)\d\d)\b/.test(q)
     && !/\b(this|these|existing|current|our|my|example|sample|simulated|theoretical)\b|=/.test(q);
   if (!file && !tutorial && !personal && (research || publicGraph)) return 'research';
   // Keep agency names, years and short corrections in the public thread, not the workspace.
@@ -361,15 +363,16 @@ async function readAssistantResponse(response: Response, progress?: ReportProgre
 export async function askAssistant(mode: Exclude<Mode, 'local'>, question: string, turns: Turn[],
   local: Answer, file: File | null, share: boolean, sid: string | undefined,
   intent: Exclude<Intent, 'local'>, signal: AbortSignal, progress?: ReportProgress, preset?: Preset, approve?: Approve,
-  connection?:string): Promise<Reply> {
+  connection?:string, fast=false, compareTable=false): Promise<Reply> {
   const declined: Reply = {answer:'No changes applied.'};
   const stale: Reply = {answer:'The workspace changed. Request a fresh proposal.'};
   const plot = window.figurecheckPlot;
   const web = intent === 'research';
   const appending = !!(sid && plot && file && !readOnlyQuestion(question) && intent==='plot' && appendIntent(question));
-  const current = sid && !web && !file ? sid : undefined;
-  // An attachment is its own source. Never bundle another table or its private history.
-  if (file || web || !current) share = false;
+  // A checked preference alone never authorizes table use on a public search.
+  const compare = web && compareTable && share && !!sid && !file;
+  const current = sid && (!web || compare) && !file ? sid : undefined;
+  if (file || !current) share = false;
   const previous = turns.at(-1)?.reply;
   if (intent==='undo' && previous?.undoReceipt) return undoProject(previous.undoReceipt,signal,approve);
   if (intent==='undo' && previous?.undoCells && window.figurecheckCells) {
@@ -425,13 +428,13 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (!connection && progress) headers.Accept = 'application/x-ndjson';
   const response = await readAssistantResponse(await fetch(connection ? '/offline/ai' : '/help/ask', {
     method: 'POST', headers, signal,
-    body: JSON.stringify({ mode, question, intent, preset,
+    body: JSON.stringify({ mode, question, intent:compare ? 'research_table' : intent, preset, ...(fast && {fast:true}),
       history: file ? conversation(turns.filter(t => t.attachmentId === attachmentId(file)), false, true)
         : conversation(turns, web, share),
       ...(connection && {connection, online:true}),
       ...(share && current && {consent:true}),
       ...(appending && {destination:'append'}),
-      ...(!web && {
+      ...((!web || compare) && {
         lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
         settings: share && current && prepared ? JSON.stringify(prepared.settings) : undefined, state: share ? prepared?.state : undefined,
         startup: startup ? JSON.stringify(Object.fromEntries(['workspace_mode','language','theme'].map(k=>[k,startup.get(k)]))) : undefined,
@@ -457,13 +460,14 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     return { answer: data.error || 'Could not get a response. Please try again. No changes were made.', clarify: !!file };
   }
   const reply: Reply = { answer: data.answer, generated: data.mode !== 'local', warning: data.warning, sources: data.sources,
-    ...(data.clarify && {clarify:true}) };
-  if (data.mode === 'sol' || data.mode === 'local') reply.usedModel = data.mode;
+    ...(data.clarify && {clarify:true}),
+    ...(fast && {tier:data.tier === 'fast' ? 'Fast' : data.tier === 'default' ? 'Standard' : 'Fast requested'}) };
+  if (['sol','sol_xhigh','luna','terra','astra','local'].includes(data.mode)) reply.usedModel = data.mode;
   if (appending && prepared && plot) {
     if(!data.readings)return {answer:'I could not read a complete table. Please check the headings and values.'};
     if(signal.aborted || plot.stamp()!==prepared.stamp)return stale;
     const imported=await appendReadings(data.readings,prepared.stamp,signal,approve);
-    return {...imported,generated:reply.generated,usedModel:reply.usedModel};
+    return {...imported,generated:reply.generated,usedModel:reply.usedModel,tier:reply.tier};
   }
   const proposeFigure = async (edits:PlotEdits):Promise<Reply> => {
     if (!prepared || !plot) return stale;
@@ -475,7 +479,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     if(!await approve?.({title:'Add a figure to this project?',changes:[
       ['New figure',name],['Data','Same measurements. Keep the current graph.'],...previewEdits(edits).changes.filter(([k])=>k!=='Graph title')]}))return declined;
     if(signal.aborted || prepared?.stamp!==plot?.stamp())return stale;
-    return {...await addFigure(edits,name,signal), generated:reply.generated,usedModel:reply.usedModel};
+    return {...await addFigure(edits,name,signal), generated:reply.generated,usedModel:reply.usedModel,tier:reply.tier};
   };
   if (intent === 'agent' && data.agent && prepared && plot) {
     if (signal.aborted || prepared.stamp !== plot.stamp()) return {answer: 'The workspace changed. Run the analysis again.'};
@@ -497,7 +501,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     if (report.figureSet) {
       progress?.('Checking each figure...');
       const batch = await addFigures(report.figureSet,prepared.stamp,signal,approve);
-      return {...batch,generated:reply.generated,usedModel:reply.usedModel};
+      return {...batch,generated:reply.generated,usedModel:reply.usedModel,tier:reply.tier};
     }
     const separate = report.newFigure ?? newFigureIntent(question);
     if(separate && (report.cells || column)){
@@ -558,7 +562,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     }
   } else if ((intent === 'plot' || intent === 'agent' || web) && !readOnlyQuestion(question) &&
       ((!current && intent === 'plot') || data.graph?.source === 'Theoretical curve' ||
-       (web && ['Web research','Published table'].includes(data.graph?.source) && data.readings && data.sources?.length)) &&
+       (web && data.graph?.source === 'Web research' && data.readings && data.sources?.length)) &&
       (/^\/(?:app)?\?sid=[a-f0-9]{32}&/.test(data.graph?.url) ||
         (/^\/app\?view=[a-zA-Z0-9_-]{20}$/.test(data.graph?.url) && /^[a-f0-9]{32}$/.test(data.graph.workspace)))) {
     if (prepared && plot && prepared.stamp !== plot.stamp()) {
@@ -583,7 +587,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       if (!await approve?.({title:batch ? 'Open '+batch.previews.length+' figures in one project?' : 'Open a new editable graph?',
         changes, sources:data.sources, previews:batch?.previews,
         applyLabel:batch ? 'Open '+batch.previews.length+' figures' : undefined,
-        preview:batch ? undefined : graph.url.replace(/^\/(app)?\?/, '/plot?')})) return declined;
+        preview:batch ? undefined : graph.url.replace(/^\/(app)?\?/, '/plot?')})) return web ? {...reply, outcome:declined.answer} : declined;
       if (signal.aborted || (plot && (prepared?.stamp ?? initialStamp) !== plot.stamp())) return stale;
       reply.graph = graph;
       reply.openedGraph = true;

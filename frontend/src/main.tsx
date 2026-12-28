@@ -293,7 +293,7 @@ function discover() {
     input.before(wrapper); wrapper.append(input); changed = layer(wrapper, 'field') || changed;
   });
   document.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach(input => {
-    if (rangeUpdates.has(input) || !getGlassEngine()) return;
+    if (rangeUpdates.has(input) || input.closest('.model-track') || !getGlassEngine()) return;
     input.dataset.fcRange = '';
     let host = input.closest<HTMLElement>('.dual-range');
     if (!host) { host = document.createElement('span'); input.before(host); host.append(input); }

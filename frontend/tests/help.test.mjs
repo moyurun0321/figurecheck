@@ -144,6 +144,15 @@ test('clarifications stay in the active chat instead of matching generic tutoria
   assert.equal(route('How do I change the legend?', helpAnswer('legend'), null), 'local');
 });
 
+test('a new public time series and a scope clarification stay on the web route', () => {
+  const prompt = 'Plot ferry passengers every year in British Columbia';
+  const intent = route(prompt, helpAnswer(prompt), null);
+  assert.equal(intent, 'research');
+  const prior = {intent, question:prompt, reply:{generated:true, clarify:true, answer:'Which routes?'}};
+  assert.equal(route('Just passenger ferries to the islands', {}, null, prior), 'research');
+  assert.notEqual(route('Graph my measurements every year', {}, null, prior), 'research');
+});
+
 test('the text transcript retains every turn and isolates web-only follow-ups', () => {
   const turns = Array.from({length: 40}, (_, i) => ({
     question: 'Turn ' + i, intent: 'plot', mode: i % 2 ? 'luna' : 'terra',
@@ -495,9 +504,9 @@ test('streamed chat reassembles split UTF-8, handles failures and previews a pri
   t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
   globalThis.window = {};
   const progress = [];
-  const graph = {source:'Published table', url:'/app?view='+'a'.repeat(20), workspace:'1'.repeat(32),
+  const graph = {source:'Web research', url:'/app?view='+'a'.repeat(20), workspace:'1'.repeat(32),
     title:'Test', x:'Year', y:'Count', rows:2};
-  let result = {status:200, result:{answer:'Table', graph, mode:'local',
+  let result = {status:200, result:{answer:'Table', graph, mode:'sol',
     sources:[{title:'Table',url:'https://example.org/source'}],
     readings:{headers:['Year','Count'],source:'table',rows:[[2019,1],[2020,2]]}}};
   t.mock.method(globalThis, 'fetch', async (_, options) => {
@@ -516,7 +525,10 @@ test('streamed chat reassembles split UTF-8, handles failures and previews a pri
       assert.equal(proposal.preview,graph.url.replace('/app?', '/plot?'));
       return true;
     });
-  assert.deepEqual((await ask()).graph, graph);
+  const accepted = await ask();
+  assert.deepEqual(accepted.graph, graph);
+  assert.equal(accepted.usedModel, 'sol');
+  assert.equal(accepted.generated, true);
   result = {status:503, result:{error:'No verified sources.'}};
   assert.equal((await ask()).answer, 'No verified sources.');
   result = null;

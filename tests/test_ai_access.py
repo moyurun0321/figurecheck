@@ -53,20 +53,74 @@ def test_astra(monkeypatch):
 
 
 @pytest.mark.parametrize("mode,model,effort", [
-    ("fast", "gpt-6-luna", "none"),
     ("luna", "gpt-6-luna", "medium"), ("terra", "gpt-6.1-terra", "medium"),
     ("sol", "gpt-6.2-sol", "medium"), ("sol_xhigh", "gpt-6.2-sol", "xhigh"),
     ("astra", "gpt-6.3-astra", "high"),
 ])
-def test_model_presets(monkeypatch, mode, model, effort):
+@pytest.mark.parametrize("fast", [False, True])
+def test_model_presets(monkeypatch, mode, model, effort, fast):
     from unittest.mock import MagicMock
     client = MagicMock()
+    identify(monkeypatch)
+    monkeypatch.setattr(help_chat, "_ask", real_ask)
     monkeypatch.setattr(help_chat, "HTTPSConnection", lambda *a, **kw: client)
-    client.getresponse.return_value.status = 503
-    real_ask("Find annual counts", [], "", mode, "", "", research=True)
+    client.getresponse.return_value.status = 200
+    client.getresponse.return_value.read.return_value = json.dumps({
+        "status":"completed", "service_tier":"fast" if fast else "default", "output":[{"type":"message",
+        "content":[{"type":"output_text","text":"FIGURECHECK_QUESTION: Which measurement?"}]}]})
+    status, result = call("/help/ask", {"intent":"research","mode":mode,"question":"Find annual counts",
+                                        "fast":fast}, "Bearer signed")
+    assert status == 200 and result["clarify"] and result["mode"] == mode
+    assert result.get("tier") == ("fast" if fast else None)
+    assert help_chat.fast_tiers.get() is None
     body = json.loads(client.request.call_args.args[2])
     assert (body["model"], body["reasoning"]["effort"]) == (model, effort)
     assert body["tools"] == [{"type": "web_search"}] and body["tool_choice"] == "required"
+    assert body.get("service_tier") == ("fast" if fast else None)
+
+
+def test_only_a_citation_can_turn_a_search_lead_into_a_source(monkeypatch):
+    from unittest.mock import MagicMock
+    identify(monkeypatch)
+    client = MagicMock()
+    monkeypatch.setattr(help_chat, "_ask", real_ask)
+    monkeypatch.setattr(help_chat, "HTTPSConnection", lambda *a, **kw: client)
+    response = client.getresponse.return_value
+    response.status = 200
+    lead = "https://example.org/undated-news"
+    search = {"type": "web_search_call", "status": "completed",
+              "action": {"sources": [{"url": lead}, {"url": "javascript:bad"}]}}
+    answer = {"type": "message", "content": [{"type": "output_text", "text": "Records (link)",
+              "annotations": [{"type": "url_citation", "start_index": 8, "end_index": 14,
+                               "url": "https://example.org/registry", "title": "Records"}]}]}
+    response.read.side_effect = [json.dumps({"status": "completed", "output": items})
+                                 for items in ([search], [search, answer])]
+    status, result = call("/help/ask", {"intent":"research", "question":"Find the original transit records"},
+                          "Bearer signed")
+    first, second = [json.loads(c.args[2]) for c in client.request.call_args_list]
+    assert first["include"] == ["web_search_call.action.sources"]
+    assert lead in str(second["input"]) and "javascript:" not in str(second["input"])
+    assert status == 200 and result["sources"] == [{"url": "https://example.org/registry", "title": "Records"}]
+    assert lead not in str(result) and "graph" not in result
+
+
+def test_table_and_search_are_separate_calls_with_explicit_consent(monkeypatch):
+    identify(monkeypatch)
+    sid,_ = app._create_web_session(pd.DataFrame({"private":[1,2,3],"B":[2,4,6]}),"demo.csv",{})
+    calls = []
+    def ask(question, history, lesson, mode, summary, image, **kwargs):
+        calls.append((mode, history, summary, kwargs))
+        return {"answer":"Evidence [1]", "sources":[{"url":"https://example.org","title":"Reference"}]}
+    monkeypatch.setattr(help_chat, "_ask", ask)
+    body = {"intent":"research_table","question":"Compare these to published observations",
+            "table":sid,"workspace":sid,"state":"x_col=private&y_col=B","history":[
+                {"question":"Secret","answer":"Private","web":False}]}
+    assert call("/help/ask", body, "Bearer signed")[0] == 403 and not calls
+    status, result = call("/help/ask", {**body,"consent":True}, "Bearer signed")
+    assert status == 200 and "Your table" in result["answer"]
+    assert calls[0] == ("sol", [], "", {"research":True})
+    assert "private" in calls[1][2] and calls[1][3] == {"stage":"compare"}
+    assert len(calls) == 2
 
 
 def _charges():
@@ -263,7 +317,7 @@ def test_desktop_imports_live_trial_formulas_and_cited_graphs_into_local_project
     assert local["table_formulas"]["1", "Mean Distance"] == "=AVERAGE(B2,C2)"
     searches = []
 
-    def unavailable(question, history, lesson, mode, summary, image, *, research):
+    def unavailable(question, history, lesson, mode, summary, image, *, research, stage=''):
         assert research and not summary and not image
         searches.append(question)
         return {}
@@ -271,8 +325,6 @@ def test_desktop_imports_live_trial_formulas_and_cited_graphs_into_local_project
     monkeypatch.setattr(help_chat, "_ask", unavailable)
     status, reply = offline_ai._request({**client, "intent": "research",
                                          "question": "Graph JMA tsunami warning issuances over the years"})
-    assert status == 200 and "new_project" not in reply
-    cited = app.SESSIONS[parse_qs(urlsplit(reply["graph"]["url"]).query)["sid"][0]]
-    assert searches == ["Graph JMA tsunami warning issuances over the years"]
-    assert cited is not local and "www.jma.go.jp" in cited["data_origin"]["sources"][0]["url"]
-    assert len(cited["df"]) == 12 and len(app.SESSIONS) == 2
+    assert status == 503 and "new_project" not in reply and "graph" not in reply
+    assert searches and set(searches) == {"Graph JMA tsunami warning issuances over the years"}
+    assert len(app.SESSIONS) == 1

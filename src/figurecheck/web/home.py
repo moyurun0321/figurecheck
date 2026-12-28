@@ -7,7 +7,9 @@ from urllib.parse import parse_qs
 from figurecheck import __version__
 from figurecheck.core.fitting import fit_curve
 from figurecheck.web import help_chat
-from figurecheck.web.lessons import COVER, MEDIA_PATH, PORTRAIT, PROMO, promo_metadata, video_shelf
+from figurecheck.web.lessons import (
+    COVER, DEMO, DEMO_CAPTIONS, DEMO_DATA, MEDIA_PATH, PORTRAIT, PROMO, promo_metadata, video_shelf,
+)
 from figurecheck.web.releases import offline_release, windows_release
 from figurecheck.web.tutorials import tutorial_practice
 from figurecheck.web.ui import page, site_header
@@ -75,6 +77,11 @@ def preview(body):
 
 
 def render() -> bytes:
+    minutes, seconds = divmod(DEMO["seconds"], 60)
+    chapters = "".join(
+        f'<li><button type="button" data-demo-seek="{at}">{at//60}:{at%60:02} {escape(name)}</button>'
+        f'<span>{escape(text)}</span></li>' for at, name, text in DEMO["chapters"]
+    )
     plots = examples()
     choices = "".join(
         f'<button type="button" data-example="{i}" aria-pressed="{"true" if not i else "false"}">{p["label"]}</button>'
@@ -107,7 +114,7 @@ def render() -> bytes:
           <div class="hero-actions">
             <a href="/app" class="home-primary" data-analytics-event="open_app">Start graphing <span data-phone-icon="arrow"></span></a>
             <a class="home-demo" href="{MEDIA_PATH}{PROMO}" id="watch-demo" aria-haspopup="dialog" aria-controls="demo"
-               data-analytics-event="watch_promo"><span data-phone-icon="play"></span>Watch demo <small>0:28</small></a>
+               data-analytics-event="watch_promo"><span data-phone-icon="play"></span>Watch demo <small>{minutes}:{seconds:02}</small></a>
           </div>
           <div class="home-shortcuts">
             {ai}
@@ -117,20 +124,17 @@ def render() -> bytes:
           </div>
         </div>
         <dialog id="demo" aria-labelledby="demo-title">
-          <header><h2 id="demo-title">FigureCheck in 28 seconds</h2>
+          <header><h2 id="demo-title">How fast is the cart?</h2>
             <button type="button" aria-label="Close video" data-phone-icon="close" autofocus></button>
           </header>
           <video aria-labelledby="demo-title" controls preload="none" playsinline data-poster="{MEDIA_PATH}{COVER}">
             <source media="(max-width: 640px) and (orientation: portrait)" src="{MEDIA_PATH}{PORTRAIT}" type="video/mp4">
             <source src="{MEDIA_PATH}{PROMO}" type="video/mp4">
+            <track kind="captions" src="{MEDIA_PATH}{DEMO_CAPTIONS}" srclang="en" label="English">
           </video>
           <p hidden>Playback unavailable. <a href="{MEDIA_PATH}{PROMO}">Open the video directly</a></p>
-          <details><summary>Video transcript</summary>
-            <p>One point falls 2.07 m below the fitted curve. How would you spot it?</p>
-            <p>Paste your data, choose X and Y, and make a chart. Fit a curve without code.
-            The residual plot shows the point 2.07 m below the curve at 1.6 seconds.</p>
-            <p>On a phone, pinch to zoom in. Export the plot as PDF, PNG or SVG, or export the Python code.</p>
-          </details>
+          <a class="demo-data" href="{MEDIA_PATH}{DEMO_DATA}" download>Download cart data (CSV)</a>
+          <details><summary>Video transcript</summary><ol>{chapters}</ol></details>
         </dialog>
         <figure class="home-plot">
           <div class="plot-area">

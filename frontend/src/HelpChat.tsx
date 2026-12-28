@@ -61,20 +61,18 @@ const choices = [
   ['astra', '6.3 Astra', 'High'],
 ] as const;
 
-function ModelPicker({value, disabled, select}: {
+function ModelPicker({value, disabled, select, fast, setFast}: {
   value: Exclude<Mode,'local'>; disabled:boolean; select:(v:Exclude<Mode,'local'>)=>void
+  fast:boolean; setFast:(on:boolean)=>void
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const previous = useRef<Exclude<Mode,'local'|'fast'>>('luna');
-  const fast = value === 'fast';
-  const index = fast ? 0 : choices.findIndex(([id])=>id===value);
+  const index = Math.max(0, choices.findIndex(([id])=>id===value));
   const [drag, setDrag] = useState<number|null>(null);
   const pointer = useRef<number|null>(null);
   const last = choices.length - 1;
   const position = drag ?? index;
-  const [,name,level] = choices[Math.round(position)];
-  const effort = fast && drag === null ? 'Fast' : level;
+  const [,name,effort] = choices[Math.round(position)];
   function positionAt(e: React.PointerEvent<HTMLDivElement>) {
     const {left,width} = e.currentTarget.getBoundingClientRect();
     return Math.max(0,Math.min(last,(e.clientX-left-14)*last/Math.max(1,width-28)));
@@ -90,8 +88,8 @@ function ModelPicker({value, disabled, select}: {
   }
   return <>
     <button type="button" className="model-toggle" ref={trigger} disabled={disabled}
-      aria-label={'Chat model: '+name+' '+effort} aria-haspopup="dialog" aria-expanded="false"
-      onClick={open}>{fast ? <><Zap size={14} fill="currentColor"/>Luna Fast</> : choices[index][1]}</button>
+      aria-label={'Chat model: '+name+' '+effort+(fast?', Fast mode':'')} aria-haspopup="dialog" aria-expanded="false"
+      onClick={open}>{fast && <Zap size={14} fill="currentColor"/>}{choices[index][1]}</button>
     <div ref={menu} popover="auto" role="dialog" aria-label="Choose model and reasoning effort" className="model-menu"
       onToggle={e=>trigger.current?.setAttribute('aria-expanded',String(e.newState==='open'))}
       onKeyDown={e=>{
@@ -101,19 +99,16 @@ function ModelPicker({value, disabled, select}: {
         }
       }}>
       <div><button type="button" className="fast-toggle" aria-label="Fast mode" aria-pressed={fast}
-        title={fast ? 'Restore '+labels[previous.current] : 'Fast mode: Luna without extra reasoning'}
-        onClick={()=>{
-          if (value==='fast') select(previous.current);
-          else {previous.current=value;select('fast');}
-        }}><Zap size={16} fill={fast?'currentColor':'none'}/></button>
-        <div className="model-preview" data-top={position>last-.5 && !fast}>
+        title={fast ? 'Turn off Fast mode' : 'Request faster processing with the same model and reasoning'}
+        onClick={()=>setFast(!fast)}><Zap size={16} fill={fast?'currentColor':'none'}/></button>
+        <div className="model-preview" data-top={position>last-.5}>
           <strong aria-live="polite">{effort}</strong>
-          <small>GPT-{fast && drag===null ? '6 Luna' : name}</small>
+          <small>GPT-{name}</small>
         </div>
         <button className="preset-reset" type="button" title="Reset to Luna Medium" aria-label="Reset to Luna Medium"
-          onClick={()=>select('luna')}><RotateCcw size={15}/></button></div>
-      <div className="model-track" data-dragging={drag!==null} data-fast={fast && drag===null}
-        data-top={position>last-.5 && !fast}
+          onClick={()=>{select('luna');setFast(false);}}><RotateCcw size={15}/></button></div>
+      <div className="model-track" data-dragging={drag!==null} data-fast={fast}
+        data-top={position>last-.5}
         style={{'--progress':(position*100/last)+'%'} as React.CSSProperties}
         onPointerDown={e=>{
           if (!e.isPrimary || e.button!==0 || disabled) return;
@@ -131,7 +126,7 @@ function ModelPicker({value, disabled, select}: {
         }}
         onLostPointerCapture={()=>{pointer.current=null;setDrag(null);}}>
         <div className="model-rail" aria-hidden="true">
-          <span className="model-fill">{Array.from({length:32},(_,i)=>
+          <span className="model-fill">{fast && Array.from({length:32},(_,i)=>
             <i key={i} style={{top: (12+i*37%77)+'%',animationDelay:-(i*0.317)+'s',animationDuration:(1.25+i%7*.21)+'s'}}/>
           )}</span>
           {choices.map(([id])=><i key={id}/>)}
@@ -237,6 +232,11 @@ function Chat({dialog, active, view, show}: {
   const [restored] = useState(() => transcript(sid));
   const [turns, setTurns] = useState<Turn[]>(restored.turns);
   const [draft, setDraft] = useState('');
+  const [queue, setQueue] = useState<string[]>([]);
+  const [paused, setPaused] = useState(false);
+  const inFlight = useRef(false);
+  const nextMessages = useRef({draft, queue});
+  nextMessages.current = {draft, queue};
   const [returnNote,setReturnNote] = useState('');
   useLayoutEffect(()=>{
     try {
@@ -330,7 +330,21 @@ function Chat({dialog, active, view, show}: {
   const lastFile = useRef<File | null>(null);
   const [status, setStatus] = useState('');
   const [activity, setActivity] = useState<Activity[]>([]);
-  const [model, setModel] = useState<Exclude<Mode, 'local'>>('luna');
+  const [model, setModel] = useState<Exclude<Mode, 'local'>>(() => {
+    try {
+      const saved = sessionStorage.getItem('fc-chat-model');
+      return choices.find(([id])=>id===saved)?.[0] ?? 'luna';
+    } catch { return 'luna'; }
+  });
+  const [fast, setFast] = useState(() => {
+    try { return sessionStorage.getItem('fc-chat-fast') === 'on'; } catch { return false; }
+  });
+  useLayoutEffect(()=>{
+    try {
+      sessionStorage.setItem('fc-chat-model',model);
+      sessionStorage.setItem('fc-chat-fast',fast ? 'on' : 'off');
+    } catch { /* Preferences are optional. */ }
+  },[model,fast]);
   const [retry, setRetry] = useState<Mode>('local');
   const [approving, setApproving] = useState(false);
   const busy = !!status || approving;
@@ -349,8 +363,7 @@ function Chat({dialog, active, view, show}: {
         (history?.undo || history?.redo)) return /^redo/i.test(text.trim()) ? 'redo' : 'undo';
     if (enabled && search && !file) return 'research';
     if (enabled && search === null && !file &&
-        (/^(?:please )?(?:research|search online|search the web)(?: (?:it|this|that))?[.!?]*$/i.test(text.trim())
-          || text.trim() === graphExamples[2])) return 'research';
+        /^(?:please )?(?:research|search online|search the web)(?: (?:it|this|that))?[.!?]*$/i.test(text.trim())) return 'research';
     if (enabledForPlot() && !file && figureTask(text,turns.at(-1))) return 'plot';
     if (!enabled || !text.trim()) return 'local';
     const previous = turns.at(-1);
@@ -382,12 +395,41 @@ function Chat({dialog, active, view, show}: {
     else window.location.assign('/app?signin=ai');
   }
   function cancel() {
+    setPaused(true);
+    finishRequest();
+  }
+  function finishRequest() {
     controller.current?.abort();
     controller.current = null;
     setPendingQuestion('');
     setStatus('');
     setActivity([]);
   }
+  // Only an approved graph navigation may carry queued messages into another workspace.
+  function carryDraft(target:string) {
+    const next = nextMessages.current;
+    inFlight.current = true;
+    if (!next.draft && !next.queue.length) return true;
+    try {
+      sessionStorage.setItem(projectKey(target)+'.pending', JSON.stringify({...next, until:Date.now()+60000}));
+      return true;
+    } catch {
+      inFlight.current = false;
+      return false;
+    }
+  }
+  useLayoutEffect(()=>{
+    if (!sid) return;
+    try {
+      const key = projectKey(sid)+'.pending';
+      const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+      sessionStorage.removeItem(key);
+      if (saved?.until > Date.now() && Array.isArray(saved.queue)) {
+        setDraft(saved.draft);
+        setQueue(saved.queue);
+      }
+    } catch { /* No draft to restore. */ }
+  },[sid]);
   useLayoutEffect(() => {
     // A restored back/forward-cache page must not bring back a cleared thread.
     function restore(event: PageTransitionEvent) {
@@ -489,6 +531,8 @@ function Chat({dialog, active, view, show}: {
     revision.current = null;
     setApproval(undefined);
     setEdit(null);
+    if (!queue.length) setPaused(false);
+    if (!edit && text === draft) setDraft('');
     const local = helpAnswer(question, last);
     const undoing = action === 'undo' || action === 'redo';
     const mode = retry === 'local' ? model : retry;
@@ -517,19 +561,27 @@ function Chat({dialog, active, view, show}: {
           const recentPdf = turns.slice(-3).some(turn => turn.reply.agent?.export === 'PDF');
           reply = await doFigureTask(task,question,turns.at(-1),request.signal,approve,recentPdf);
         } else {
-          const needsTable = !!table && needsMeasurements(question,action,file);
+          const compare = action === 'research' && !!table && !file && share &&
+            (search === true || needsMeasurements(question,'ask',null));
+          const needsTable = compare || (!!table && needsMeasurements(question,action,file));
           let shareNow = needsTable && share && approvedTable === scope;
           if (needsTable && !shareNow) {
-            shareNow = await approve({title:share ? 'Share this table for this chat?' : 'Share this table just once?',
+            shareNow = await approve({title:compare ? 'Compare your table with web results?' : share ? 'Share this table for this chat?' : 'Share this table just once?',
               applyLabel:'Share and send', changes:[['Recipient','FigureCheck and OpenAI'],
-              ['Sent','All rows in this table, graph settings and this chat.'],
+              ...(compare ? [['Web search','Your question and prior public searches. No table or private chat.']] as [string,string][] : []),
+              ['Sent',compare ? 'Your table and graph settings go to OpenAI separately, with search tools off.' : 'All rows in this table, graph settings and this chat.'],
               ['Access',share ? 'For requests about this table until you uncheck sharing, clear chat or reload.' : 'This request only. Sharing stays off.']]});
-            if (!shareNow || request.signal.aborted) {cancel();return;}
+            if (request.signal.aborted) return;
+            if (!shareNow) {cancel();return;}
             if (share) setApprovedTable(scope);
           }
           tableContext = shareNow || !!file || !!typedRows(question) || !!typedCell(question);
           reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
-            shareNow, sid, action, request.signal, progress, preset, approve, connected);
+            shareNow, sid, action, request.signal, progress, preset, approve, connected, fast, compare);
+          if (compare && reply.generated && reply.clarify && !reply.sources) {
+            // A public clarification comes before the private comparison step.
+            tableContext = false;
+          }
           if (reply.signIn) setApprovedTable('');
         }
         if (!request.signal.aborted && reply.agent && window.figurecheckPlot && !reply.warning) {
@@ -554,9 +606,9 @@ function Chat({dialog, active, view, show}: {
           outcome:'Unapplied proposal (revise, do not assume it was applied): '+outline,
           sources:declined.sources};
         revision.current=null;
-        setDraft('');
       }
-      cancel();
+      finishRequest();
+      if (reply.signIn || reply.warning || reply.clarify || reply.answer === 'No changes applied.') setPaused(true);
     }
     lastFile.current = reply.generated ? file : null;
     // Keep measurements and scores in the conversation, never pending write permissions.
@@ -566,6 +618,7 @@ function Chat({dialog, active, view, show}: {
       intent: action, ...(file && {attachmentId:attachmentId(file),filename:file.name}) };
     const updated = [...turns, turn];
     if (nextView) {
+      if (!carryDraft(sid)) {setPaused(true);setReturnNote('Keep this page open to finish your queued messages.');return;}
       record(sid,updated);
       try {sessionStorage.setItem('fc-open-chat',sid);} catch {}
       window.figurecheckLeaving?.();
@@ -583,8 +636,8 @@ function Chat({dialog, active, view, show}: {
       if (['Image transcription','Chart estimate'].includes(graph.source)) destination.searchParams.set('from_image', '1');
       const graphSid = graph.workspace || destination.searchParams.get('sid')!;
       const related = file ? updated.filter(t=>t.attachmentId === attachmentId(file)) :
-        action === 'research' ? updated.filter(t=>t.intent === 'research' && !t.tableContext) : updated;
-      if (record(graphSid, related)) {
+        action === 'research' ? updated.filter(t=>t.intent === 'research' && (!t.tableContext || t===turn)) : updated;
+      if (record(graphSid, related) && carryDraft(graphSid)) {
         record(sid, sid ? turns : []);
         try {sessionStorage.setItem('fc-graph-conversation',graphSid);} catch {}
         window.figurecheckLeaving?.();
@@ -597,8 +650,7 @@ function Chat({dialog, active, view, show}: {
     }
     setTurns(updated);
     if (!undoing && (reply.generated || reply.applied || graph || action === 'local') && !reply.warning) {
-      if (!edit && text === draft) setDraft('');
-      setRetry('local'); setSearch(null);
+      setRetry('local');
       if (action !== 'local' && !reply.clarify && !(file && action === 'ask')) setFile(null);
     }
     if (!dialog.open && log.current) log.current.dataset.newReply = 'true';
@@ -608,6 +660,20 @@ function Chat({dialog, active, view, show}: {
     if (reply.agent && !reply.applied) return 'A proposal is waiting in chat. Nothing applied yet.';
     return [reply.warning, reply.answer, reply.outcome].filter(Boolean).join(' ').slice(0, 2400);
   }
+  const waitingForDecision = !!(approval?.cells?.length || (approval && last?.agent?.canExclude && last.agent.points?.length));
+  const queuing = !!pendingQuestion || !!queue.length || waitingForDecision;
+  function submit() {
+    if (!queuing) { void ask(draft); return; }
+    if (!draft.trim()) return;
+    setQueue(items=>[...items,draft.trim()]);
+    setDraft('');
+  }
+  useLayoutEffect(()=>{
+    if (!queue.length || paused || busy || proposal || waitingForDecision || controller.current || inFlight.current) return;
+    const [question,...rest] = queue;
+    setQueue(rest);
+    void ask(question);
+  },[queue,paused,busy,proposal,waitingForDecision,turns]);
   function finishApproval(answer: string, applied: boolean, undoCells?:string) {
     const updated: Turn[] = [...turns, {timestamp:Date.now(), question: 'Review decision', tableContext:true, mode:'local', intent:'agent',
       reply:{ answer, applied, undoCells }}];
@@ -639,8 +705,8 @@ function Chat({dialog, active, view, show}: {
         <button type="button" aria-label="Redo graph change" title={history.redoColumn ? 'Redo graph and restore ' + history.redoColumn : 'Redo graph change'} disabled={busy || !history.redo}
           onClick={() => ask('Redo', 'redo')}><Redo2 size={18}/></button>
       </>}
-      <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file)}
-        onClick={() => { cancel(); setReturnNote(''); setApproval(undefined); record(sid, []); setTurns([]); setDraft(''); setApprovedTable(''); setEdit(null); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
+      <button type="button" aria-label="Clear chat" title="Clear chat" disabled={approving || (!turns.length && !draft && !busy && !file && !queue.length)}
+        onClick={() => { cancel(); setQueue([]); setPaused(false); setReturnNote(''); setApproval(undefined); record(sid, []); setTurns([]); setDraft(''); setApprovedTable(''); setEdit(null); setFile(null); setRetry('local'); setSearch(null); lastFile.current = null; input.current?.focus(); }}><RotateCcw size={18}/></button>
       {window.figurecheckChatPane && <button type="button" className="help-dock-toggle"
         aria-label={docked ? 'Undock chat' : 'Dock chat'} title={docked ? 'Undock chat' : 'Dock chat as a pane'}
         onClick={() => show(docked ? 'floating' : 'docked')}>
@@ -666,7 +732,7 @@ function Chat({dialog, active, view, show}: {
         </button>
         <h3>Or try a prompt</h3>
         {graphExamples.map(text => <button type="button" key={text} disabled={busy} onClick={() => {
-          setSearch(text === graphExamples[2] ? true : null);
+          setSearch(null);
           setDraft(text); input.current?.focus();
         }}><ChartSpline size={17}/><span>{text}</span><ChevronRight size={16}/></button>)}
       </div>}
@@ -733,8 +799,10 @@ function Chat({dialog, active, view, show}: {
             title={link.title + ' (opens in a new tab)'}><Play size={16} aria-hidden/>Watch: {link.chapter}</a>}
           <div className="message-actions">
             <CopyButton label="Copy response" value={() => replyText(reply)}/>
-            <small className="reply-meta">{source === 'local' && requestedModel && reply.warning
-              ? 'Requested: '+labels[requestedModel] : labels[source]}
+            <small className="reply-meta">{source === 'local' && turns[i].intent === 'research' && reply.sources?.length
+              ? 'FigureCheck AI · Published table' + (requestedModel ? ' · Requested: '+labels[requestedModel] : '')
+              : source === 'local' && requestedModel && reply.warning ? 'Requested: '+labels[requestedModel] : labels[source]}
+              {reply.generated && reply.tier && ' · '+reply.tier}
               {timestamp && <> · <time dateTime={new Date(timestamp).toISOString()} title={new Date(timestamp).toLocaleString()}>
                 {new Date(timestamp).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</time></>}
             </small>
@@ -794,8 +862,8 @@ function Chat({dialog, active, view, show}: {
             onClick={()=>ask('Make this a graph','plot')}>Preview an editable graph</button>}
           {file && isTable(file) && !busy && <button type="button" onClick={openTable}
             title="Start a separate project with this file. No request to OpenAI.">Open table without AI</button>}
-          {table && !file && <label><input type="checkbox" disabled={busy || web}
-            checked={share && !web} onChange={e => {
+          {table && !file && <label><input type="checkbox" disabled={busy}
+            checked={share} onChange={e => {
               setShare(e.target.checked);
               setApprovedTable('');
               try { sessionStorage.setItem('fc-table-sharing',e.target.checked ? 'on' : 'off'); } catch { /* In memory only. */ }
@@ -803,7 +871,9 @@ function Chat({dialog, active, view, show}: {
 
           {retry !== 'local' && <button type="button" onClick={() => setRetry('local')}>{labels[retry]} <X size={14}/></button>}
         </div>
-        <small>{web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
+        <small>{web && table && !file && share && (search === true || needsMeasurements(draft,'ask',null))
+          ? 'Web search gets your question, not the table. OpenAI compares approved data separately.'
+          : web ? 'OpenAI web search receives this question and prior web exchanges, not your table.' :
           localDraft ? 'Handled in FigureCheck without sending your table to OpenAI.' :
           requestsTable && (!share || approvedTable !== scope) ? 'You’ll be asked before sharing your table, graph settings and chat with OpenAI.' :
           requestsTable ? 'OpenAI receives your question, table, graph settings and chat. Uncheck to stop sharing.' :
@@ -855,26 +925,36 @@ function Chat({dialog, active, view, show}: {
           <button type="button" autoFocus onClick={()=>proposal.decide(false)}>Cancel</button>
         </section> : !!status && !pendingQuestion && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
+      {!!queue.length && <div className="help-queue" aria-label="Queued messages" role="region">
+        <small role="status">{waitingForDecision || proposal ? 'Waiting for your review' : paused ? 'Paused' : 'Queued'} · {queue.length}</small>
+        {paused && !busy && !waitingForDecision && <button type="button" onClick={()=>setPaused(false)}>Resume</button>}
+        {queue.map((text,index)=><div key={index}>
+          <span title={text}>{text}</span>
+          <button type="button" aria-label={'Remove queued message '+(index+1)} title="Remove from queue"
+            onClick={()=>setQueue(items=>items.filter((_,i)=>i!==index))}><X size={15}/></button>
+        </div>)}
+      </div>}
       <div className="help-compose" role="group" aria-label="Message">
         {enabled && <button type="button" className="attach-toggle" disabled={busy}
           aria-label="Attach file" title="Attach a table, image or PDF"
           onClick={()=>{setSearch(null);picker.current?.click();}}><Plus size={21}/></button>}
-        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={file ? 'What should I plot?' : building ? "Describe your graph..." : enabled ? "Ask a question or describe a change..." : "Ask about FigureCheck..."}
+        <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={queuing ? "Add a follow-up..." : file ? 'What should I plot?' : building ? "Describe your graph..." : enabled ? "Ask a question or describe a change..." : "Ask about FigureCheck..."}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              ask(draft);
+              submit();
             }
           }}
-          value={pendingQuestion ? "" : draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
-        {enabled && <ModelPicker value={retry==='local'?model:retry} disabled={busy}
+          value={draft} readOnly={busy && !pendingQuestion} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
+        {enabled && <ModelPicker value={retry==='local'?model:retry} disabled={busy} fast={fast} setFast={setFast}
           select={id=>{setRetry('local');setModel(id);}}/>}
         {enabled && !connected && (docked || view === 'floating') && <LiveVoice
-          model={labels[retry === "local" ? model : retry]} delegate={delegateVoice}
+          model={labels[retry === "local" ? model : retry]+(fast?' · Fast':'')} delegate={delegateVoice}
           busy={busy} signIn={() => signIn(draft, true)}/>}
-          {enabled && !file && <button className="web-toggle" type="button" disabled={busy} title="Search the web without sharing your table"
+          {enabled && !file && <button className="web-toggle" type="button" disabled={busy} title="Search the web. Table comparison runs separately."
             aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
-        <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || (!draft.trim() && !file)}><ArrowUp size={22}/></button>
+        <button type="button" onClick={submit} aria-label="Send question" title={queuing?'Queue follow-up':'Send'}
+          disabled={busy && !pendingQuestion || (!draft.trim() && (queuing || !file))}><ArrowUp size={22}/></button>
       </div>
       <div className="help-footer">
         <a href="/tutorial" target="_blank" rel="noopener noreferrer"><BookOpen size={15} aria-hidden/>All tutorials</a>

@@ -253,7 +253,7 @@ def endpoint(path, stream, length, content_type, site, authorization, *, session
                 return _remote_ask(data, read_table)
             # Legacy clients can include edit fields in a search request. Never read those fields.
             if data.get("intent") == "research":
-                data = {k: v for k, v in data.items() if k in ("intent", "question", "mode", "history")}
+                data = {k: v for k, v in data.items() if k in ("intent", "question", "mode", "history", "fast")}
             consent = data.pop("consent", False)
             if data.get("table") and data.get("table") != data.get("workspace"):
                 return _result(400, error="Reopen the active project.")

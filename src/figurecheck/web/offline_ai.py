@@ -23,7 +23,7 @@ def _call(path, data, access=""):
     headers = {"Content-Type": "application/json"}
     if access:
         headers["Authorization"] = "Desktop " + access
-    client = HTTPSConnection("figurecheck.app", timeout=55 if access else 15)
+    client = HTTPSConnection("figurecheck.app", timeout=140 if access else 15)
     try:
         client.request("POST", path, raw, headers)
         response = client.getresponse()
@@ -75,7 +75,7 @@ def _request(data):
     if action != "ask" or data.pop("online", False) is not True:
         return 403, {"error": "Confirm going online first."}
     args = {k: v for k, v in data.items() if k in (
-        "mode", "question", "history", "file", "lesson", "settings", "intent", "preset", "startup", "destination",
+        "mode", "fast", "question", "history", "file", "lesson", "settings", "intent", "preset", "startup", "destination",
     )}
     if data.get("table"):
         if data.get("consent") is not True or data.get("table") != data.get("workspace") or data.get("intent") == "research":

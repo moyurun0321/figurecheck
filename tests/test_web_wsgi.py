@@ -79,7 +79,7 @@ def test_tutorial_media_and_chapters_match_each_guide():
     index = _request("/tutorial")[2].decode()
     sitemap = ET.fromstring(_request("/sitemap.xml")[2])
     videos = sitemap.findall(".//{http://www.google.com/schemas/sitemap-video/1.1}content_loc")
-    assert {video.text for video in videos} == {f"https://figurecheck.app{MEDIA_PATH}FigureCheck-Promo-2.mp4"} | {
+    assert {video.text for video in videos} == {f"https://figurecheck.app{MEDIA_PATH}FigureCheck-Promo-3.mp4"} | {
         f"https://figurecheck.app{MEDIA_PATH}{slug}.mp4" for slug in tutorial_slugs()
     }
     assert set(LESSONS) == set(tutorial_slugs())
@@ -125,7 +125,14 @@ def test_home_promo_is_on_demand_and_supports_both_screen_shapes():
     assert 'id="watch-demo"' in home and 'aria-controls="demo"' in home
     assert home.count("<video ") == 1 and 'controls preload="none" playsinline' in home
     assert "<video " not in _request("/app")[2].decode()
-    assert '"duration":"PT28S"' in home and 'Video transcript' in home
+    assert '"duration":"PT84S"' in home and 'Video transcript' in home
+    assert '1:24' in home and 'data-demo-seek="44"' in home and 'kind="captions"' in home
+    captions = _request(MEDIA_PATH + "FigureCheck-Promo-3.vtt")[2].decode()
+    assert captions.startswith("WEBVTT") and "00:01:24.000" in captions and captions.count("-->") == 12
+    csv_status, csv_headers, data = _request(MEDIA_PATH + "Cart-motion.csv")
+    assert csv_status.startswith("200") and csv_headers["Content-Type"].startswith("text/csv")
+    assert len(data.splitlines()) == 9 and b"3,5.8,0.35" in data
+    assert _request(MEDIA_PATH + "demo.json")[0].startswith("404")
     assert home.index(PORTRAIT) < home.index('src="' + MEDIA_PATH + PROMO + '"')
     for filename in (PROMO, PORTRAIT):
         status, headers, block = _request(MEDIA_PATH + filename, byte_range="bytes=0-31")
@@ -303,17 +310,15 @@ def test_chat_stream_keeps_auth_errors_and_graph_results_separate(monkeypatch):
     assert headers["Cache-Control"] == "no-store" and "Content-Length" not in headers
     *updates, final = map(json.loads, payload.splitlines())
     assert [event["progress"] for event in updates] == [
-        "Searching the web", "Reading the published table", "Preparing the graph"]
+        "Switching to Sol", "Searching the web", "Checking other sources"]
     assert all(set(event) == {"progress", "detail"} for event in updates)
-    graph = final["result"]["graph"]
-    assert final["status"] == 200 and _view(graph["url"])["sid"] == [graph["workspace"]]
+    assert final["status"] == 503 and "graph" not in final["result"]
     _, _, payload = request("Graph annual unrelated observations")
     failure = json.loads(payload.splitlines()[-1])
     assert failure["status"] == 503 and "No verified" in failure["result"]["error"]
 
 
-@pytest.mark.parametrize("published", [False, True])
-def test_research_graph_opens_with_private_view_and_sources(monkeypatch, published):
+def test_research_graph_opens_with_private_view_and_sources(monkeypatch):
     from figurecheck.web import help_chat
 
     monkeypatch.setenv("OPENAI_API_KEY", "mock-only")
@@ -325,11 +330,11 @@ def test_research_graph_opens_with_private_view_and_sources(monkeypatch, publish
 
     def search(*args, **kwargs):
         assert kwargs["research"]
-        return {} if published else {"answer": "Annual counts [1]", "sources": [source],
-                                     "dataset_sources": [source], "dataset": table}
+        return {"answer": "Annual counts [1]", "sources": [source],
+                "dataset_sources": [source], "dataset": table}
 
     monkeypatch.setattr(help_chat, "_ask", search)
-    question = "Graph annual JMA tsunami warning issuances in Japan" if published else "Graph annual counts"
+    question = "Graph annual counts"
     body = json.dumps({"question": question, "intent": "research", "mode": "sol"}).encode()
     status, _, payload = _request("/help/ask", method="POST", body=body, content_type="application/json")
     assert status == "200 OK", payload
@@ -341,7 +346,7 @@ def test_research_graph_opens_with_private_view_and_sources(monkeypatch, publish
     assert sid == graph["workspace"] and sid not in url
     session = SESSIONS[sid]
     assert session["data_origin"]["sources"] == reply["sources"]
-    assert len(session["df"]) == (12 if published else 2)
+    assert len(session["df"]) == 2
     assert _request(url.replace("/app?", "/plot?"))[2].startswith(b"\x89PNG")
     assert b"Original data sources" in _request(url)[2]
 

@@ -243,6 +243,10 @@ dialog.help-chat.help-builder[open]:not(.help-docked) {
 .help-builder:not(.help-docked) .help-welcome.builder-start {padding-top:clamp(20px,7dvh,84px)}
 .help-builder .builder-start .builder-file { min-height:100px; border-radius:16px; padding:18px; }
 .help-chat footer {container-type:inline-size}
+.help-chat .help-queue {max-height:110px;overflow:auto;border-top:1px solid var(--line);padding-top:4px}
+.help-queue > div {display:flex;align-items:center;font-size:14px}
+.help-queue span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.help-queue button {min-height:30px;padding:4px 8px}
 .help-chat .help-compose {padding:5px; gap:2px; flex-wrap:wrap; border-radius:28px}
 .help-chat .help-compose textarea {flex:1 1 0; margin-inline:6px}
 .help-chat .help-compose button:not([aria-label="Send question"]) {
@@ -284,26 +288,19 @@ dialog.help-chat.help-builder[open]:not(.help-docked) {
 .model-rail .model-fill {position:absolute;left:-14px;height:100%;width:calc(14px + var(--progress));overflow:hidden;
   border-radius:20px 0 0 20px;background:#0985f5;transition:width 180ms cubic-bezier(.2,.8,.2,1)}
 .model-track[data-top=true] .model-fill {background:linear-gradient(110deg,#88afff,#b5a6ff,#812fff)}
-.model-rail > i {z-index:1;width:0;height:0;box-shadow:0 0 0 2px #ffffff85;border-radius:50%}
+.model-rail > i {z-index:1;flex:0 0 4px;height:4px;margin-inline:-2px;background:#ffffff85;border-radius:50%}
 @media (prefers-reduced-motion:no-preference) {
-  .model-fill i {position:absolute;height:2px;width:2px;border-radius:50%;background:white;animation:streak linear infinite}
-  .model-track[data-fast=true] .model-fill i {width:5px;animation-duration:.65s!important}
+  .model-track[data-fast=true] .model-fill i {position:absolute;height:2px;width:2px;border-radius:50%;background:white;animation:streak linear infinite}
 }
 @keyframes streak {0% {left:100%;opacity:0} 22% {opacity:.9} 75% {opacity:.5} 100% {left:0;opacity:0}}
 .model-rail b {position:absolute;left:var(--progress);z-index:2;width:28px;height:28px;background:white;border-radius:50%;
   box-shadow:0 1px 5px #0005;transform:translateX(-50%);transition:left 180ms cubic-bezier(.2,.8,.2,1),transform 120ms ease}
 .model-track[data-dragging=true] .model-rail b {transition-property:transform;transform:translateX(-50%) scale(1.16)}
 .model-track[data-dragging=true] .model-fill {transition:none}
-.model-track[data-fast=true] .model-fill {background:#1469cb;width:calc(100% + 28px);border-radius:20px}
 .model-menu .fast-toggle:active {transform:scale(1.08)}
 @media (prefers-reduced-motion:no-preference) {
-  .model-track[data-fast=true] .model-fill {
-    background:linear-gradient(110deg,#1469cb 36%,#65daff 50%,#1469cb 64%) 0 0 / 300% 100%;
-    animation:fast-sweep 560ms ease-out;
-  }
   .fast-toggle[aria-pressed=true] svg {animation:bolt-pulse 380ms ease-out}
 }
-@keyframes fast-sweep {from {background-position:100% 0} to {background-position:0 0}}
 @keyframes bolt-pulse {50% {transform:scale(1.32) rotate(8deg)}}
 @media (prefers-reduced-motion:reduce) {
   .model-rail b,.model-rail .model-fill {transition:none}

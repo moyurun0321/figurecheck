@@ -15,9 +15,13 @@ from figurecheck.web.private_workspaces import script_tag
 _ROOT = Path(__file__).with_name("static") / "lessons"
 LESSONS = json.loads((_ROOT / "index.json").read_text(encoding="utf-8"))
 MEDIA_PATH = "/static/lessons/"
-PROMO = "FigureCheck-Promo-2.mp4"
-PORTRAIT = "FigureCheck-Vertical-2.mp4"
-COVER = "FigureCheck-Cover.jpg"
+PROMO = "FigureCheck-Promo-3.mp4"
+PORTRAIT = "FigureCheck-Vertical-3.mp4"
+COVER = "FigureCheck-Cover-3.jpg"
+DEMO = json.loads((_ROOT / "demo.json").read_text(encoding="utf-8"))
+DEMO_CAPTIONS = PROMO.replace(".mp4", ".vtt")
+DEMO_DATA = "Cart-motion.csv"
+_PREVIOUS_DEMO = ("FigureCheck-Promo-2.mp4", "FigureCheck-Vertical-2.mp4", "FigureCheck-Cover.jpg")
 STEP_SECONDS = 7
 RECORDING_DATE = "2026-12-14T18:00:00+09:00"
 MEDIA_REVISION = RECORDING_DATE[:10].replace("-", "")
@@ -32,9 +36,14 @@ def _captions(slug: str) -> bytes:
         return f"00:{seconds // 60:02}:{seconds % 60:02}.000"
 
     cues = ["WEBVTT"]
-    for i, step in enumerate(LESSONS[slug]["steps"]):
-        start = i * STEP_SECONDS
-        cues.append(f"{time(start)} --> {time(start + STEP_SECONDS)}\n{escape(step['text'], quote=False)}")
+    if slug == PROMO.removesuffix(".mp4"):
+        lines = [(at, text) for at, _, text in DEMO["chapters"]]
+        end = DEMO["seconds"]
+    else:
+        lines = [(i * STEP_SECONDS, step["text"]) for i, step in enumerate(LESSONS[slug]["steps"])]
+        end = len(lines) * STEP_SECONDS
+    for (start, line), (stop, _) in zip(lines, lines[1:] + [(end, "")]):
+        cues.append(f"{time(start)} --> {time(stop)}\n{escape(line, quote=False)}")
     return ("\n\n".join(cues) + "\n").encode("utf-8")
 
 
@@ -88,14 +97,16 @@ class MediaResponse:
 def media_response(path: str, byte_range: str = "") -> MediaResponse:
     filename = path.removeprefix(MEDIA_PATH)
     slug, _, extension = filename.rpartition(".")
-    if extension == "vtt" and slug in LESSONS:
+    if extension == "vtt" and (slug in LESSONS or filename == DEMO_CAPTIONS):
         text = _captions(slug)
         return MediaResponse(HTTPStatus.OK, {
             "Content-Type": "text/vtt; charset=utf-8", "Content-Length": str(len(text)),
             "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff",
         }, captions=text)
     types = {"jpg": "image/jpeg", "mp4": "video/mp4"}
-    if filename not in (PROMO, PORTRAIT, COVER) and (slug not in LESSONS or extension not in types):
+    if filename == DEMO_DATA:
+        types["csv"] = "text/csv; charset=utf-8"
+    elif filename not in (PROMO, PORTRAIT, COVER, *_PREVIOUS_DEMO) and (slug not in LESSONS or extension not in types):
         return MediaResponse(HTTPStatus.NOT_FOUND, {"Content-Length": "0"})
     asset = _ROOT / f"{slug}.{extension}"
     if not asset.is_file():
@@ -138,12 +149,12 @@ def promo_metadata() -> dict[str, str]:
     base = "https://figurecheck.app" + MEDIA_PATH
     return {
         "@type": "VideoObject",
-        "name": "FigureCheck in 28 seconds",
-        "description": "Plot a dataset, fit a curve, inspect a residual and export the result in FigureCheck.",
+        "name": "How fast is the cart? A FigureCheck walkthrough",
+        "description": "Graph cart measurements, add error bars, interpret a linear fit and residuals, and export a PDF and project.",
         "contentUrl": base + PROMO,
         "thumbnailUrl": base + COVER,
-        "duration": "PT28S",
-        "uploadDate": "2026-12-13T11:18:27+09:00",
+        "duration": f"PT{DEMO['seconds']}S",
+        "uploadDate": "2026-12-28T19:15:00+09:00",
         "inLanguage": "en",
     }
 

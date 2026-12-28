@@ -1,0 +1,17 @@
+{
+  "seconds": 84,
+  "chapters": [
+    [0,"How fast is this cart?","Eight measurements tell us how far it traveled. Can they tell us its speed?"],
+    [6,"Open the measurements","Choose Open data file to import the cart CSV. You can also paste a spreadsheet."],
+    [13,"Check the columns","Time goes on X. Distance goes on Y. The third column holds the measurement error."],
+    [20,"Read the error bars","Each distance has an uncertainty of 0.35 m. The bars extend that far above and below each point."],
+    [28,"Fit a straight line","Open Fit and select Linear. A straight line tests whether speed is roughly constant."],
+    [36,"Read the slope","The line rises 1.993 meters each second. That gives a speed of about 2 m/s."],
+    [44,"Check the fit","Turn on Show residuals to see each measured distance minus the fitted distance."],
+    [51,"Look below zero","At 3 seconds the cart was 0.29 m behind the prediction. Look for a pattern across all eight points."],
+    [59,"Export a PDF","Open Export and choose PDF. The chart stays sharp when you resize it for a report."],
+    [67,"Keep an editable copy","Choose File, then Download project. Reopen that file to change the data or fit."],
+    [75,"Try it yourself","Open the cart data. Change the distance at 3 seconds and see how the slope responds."],
+    [81,"FigureCheck","Start your own graph at figurecheck.app/app."]
+  ]
+}
