@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { ArrowUp, BookOpen, ChartSpline, Check, ChevronLeft, ChevronRight, Copy, Globe, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
+import { AnswerText } from './AnswerText';
 import { helpAnswer, lessonLink } from './help';
 import { askAssistant, attachmentId, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Activity, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
 import { doFigureTask, figureTask } from './figureRequests';
@@ -67,6 +68,10 @@ function ModelPicker({value, disabled, select, fast, setFast}: {
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const tipId = React.useId();
+  const [showCost, setShowCost] = useState(false);
+  const tipTimer = useRef<number | undefined>(undefined);
+  useLayoutEffect(()=>()=>window.clearTimeout(tipTimer.current),[]);
   const index = Math.max(0, choices.findIndex(([id])=>id===value));
   const [drag, setDrag] = useState<number|null>(null);
   const pointer = useRef<number|null>(null);
@@ -83,7 +88,9 @@ function ModelPicker({value, disabled, select, fast, setFast}: {
     const rect = trigger.current!.getBoundingClientRect();
     panel.style.left = Math.max(8, Math.min(innerWidth-288, rect.left+rect.width/2-140))+'px';
     panel.style.bottom = innerHeight-rect.top+8+'px';
+    setShowCost(false);
     panel.showPopover();
+    panel.style.setProperty('--tip-x', Math.max(0, 46-panel.getBoundingClientRect().left)+'px');
     panel.querySelector('input')?.focus({preventScroll:true});
   }
   return <>
@@ -99,8 +106,18 @@ function ModelPicker({value, disabled, select, fast, setFast}: {
         }
       }}>
       <div><button type="button" className="fast-toggle" aria-label="Fast mode" aria-pressed={fast}
-        title={fast ? 'Turn off Fast mode' : 'Request faster processing with the same model and reasoning'}
+        aria-describedby={tipId}
+        onPointerDown={e=>{
+          if (e.pointerType==='mouse') return;
+          window.clearTimeout(tipTimer.current);
+          setShowCost(true);
+          tipTimer.current=window.setTimeout(()=>setShowCost(false),2500);
+        }}
         onClick={()=>setFast(!fast)}><Zap size={16} fill={fast?'currentColor':'none'}/></button>
+        <span role="tooltip" className="fast-usage-tip" id={tipId} data-visible={showCost}>
+          <strong>Faster responses</strong>
+          <span>2× usage</span>
+        </span>
         <div className="model-preview" data-top={position>last-.5}>
           <strong aria-live="polite">{effort}</strong>
           <small>GPT-{name}</small>
@@ -140,21 +157,6 @@ function ModelPicker({value, disabled, select, fast, setFast}: {
   </>;
 }
 const labels = { local: 'FigureCheck', fast: '6 Luna Fast', luna: '6 Luna Medium', terra: '6.1 Terra Medium', sol: '6.2 Sol Medium', sol_xhigh: '6.2 Sol Extra High', astra: '6.3 Astra High' };
-
-function AnswerText({ reply }: { reply: Reply }) {
-  // Only simple inline emphasis and citations resolved by the server. Never render model HTML.
-  return <p>{reply.answer.split(/(\[\d+\]|\*\*[^*\n]+\*\*|\x60[^\x60\n]+\x60)/).map((part, i) => {
-    if (i % 2 === 0) return part;
-    if (part.startsWith('**')) return <strong key={i}>{part.slice(2,-2)}</strong>;
-    if (part.startsWith('\x60')) return <code key={i}>{part.slice(1,-1)}</code>;
-    const source = reply.sources?.[Number(part.slice(1, -1)) - 1];
-    if (!source || !/^https?:\/\//i.test(source.url)) return part;
-    try {
-      return <a className="help-cite" key={i} href={source.url} target="_blank" rel="noopener noreferrer"
-        title={source.title} aria-label={source.title}>{part} {new URL(source.url).hostname.replace(/^www\./, '')}</a>;
-    } catch {return part;}
-  })}</p>;
-}
 
 function Question({text, filename}:{text:string;filename?:string}) {
   return <div className="help-question">{filename && <span><Paperclip size={14}/>{filename}</span>}{text}</div>;
@@ -260,6 +262,7 @@ function Chat({dialog, active, view, show}: {
   }, [draft, view]);
   const [file, setFile] = useState<File | null>(null);
   const [pendingQuestion,setPendingQuestion] = useState('');
+  const [findings,setFindings] = useState<Reply>();
   const [previewError,setPreviewError] = useState('');
   const [previewImage,setPreviewImage] = useState('');
   const [previewLoaded,setPreviewLoaded] = useState(false);
@@ -282,6 +285,7 @@ function Chat({dialog, active, view, show}: {
   const [approval, setApproval] = useState<Approval>();
   const [destinations, setDestinations] = useState<string[]>([]);
   const [proposal, setProposal] = useState<(Proposal & {decide: (value: boolean) => void}) | null>(null);
+  const research = proposal?.research ?? findings;
   const [previewIndex, setPreviewIndex] = useState(0);
   const [archiveCombined, setArchiveCombined] = useState(false);
   const selectedPreview = proposal?.previews?.[previewIndex];
@@ -370,7 +374,7 @@ function Chat({dialog, active, view, show}: {
     const sameFile = file && previous?.attachmentId === attachmentId(file);
     let intent = route(text, helpAnswer(text, last), file, file && !sameFile ? undefined : previous);
     if (intent === 'research' && search === false) intent='ask';
-    if (building && !readOnlyQuestion(text) && intent !== 'research' && intent !== 'local') return 'plot';
+    if (building && !readOnlyQuestion(text) && intent !== 'research' && intent !== 'local' && intent !== 'ask') return 'plot';
     if (intent === 'local' && retry !== 'local') intent='ask';
     // A continuing task should not switch to public search just because a column has a science name.
     if (enabledForPlot() && !file && search === null && turns.at(-1)?.tableContext &&
@@ -402,6 +406,7 @@ function Chat({dialog, active, view, show}: {
     controller.current?.abort();
     controller.current = null;
     setPendingQuestion('');
+    setFindings(undefined);
     setStatus('');
     setActivity([]);
   }
@@ -481,10 +486,10 @@ function Chat({dialog, active, view, show}: {
     };
   }, [dialog, enabled, sid]);
   useLayoutEffect(() => {
-    const lastTurn = log.current?.lastElementChild;
+    const lastTurn = research ? log.current?.querySelector<HTMLElement>('.pending-research') : log.current?.lastElementChild;
     if (lastTurn instanceof HTMLElement && log.current && dialog.open)
-      log.current.scrollTop = pendingQuestion ? log.current.scrollHeight : lastTurn.offsetTop;
-  }, [turns, dialog, pendingQuestion, proposal, previewLoaded, activity]);
+      log.current.scrollTop = pendingQuestion && !research ? log.current.scrollHeight : lastTurn.offsetTop;
+  }, [turns, dialog, pendingQuestion, proposal, previewLoaded, activity, research]);
   useLayoutEffect(() => {
     if (view === 'minimized') document.querySelector<HTMLButtonElement>('.help-restore')?.focus({preventScroll:true});
     if (view !== 'minimized' && log.current && log.current.scrollHeight > log.current.clientHeight &&
@@ -547,8 +552,9 @@ function Chat({dialog, active, view, show}: {
       setPendingQuestion(question);
       input.current?.blur();
       setStatus(undoing ? 'Updating figure' : file ? 'Reading your file' : 'Thinking');
-      const progress = (message: string, detail?: string) => {
+      const progress = (message: string, detail?: string, result?:Reply) => {
         if (request.signal.aborted) return;
+        if (result) setFindings(result);
         setStatus(message);
         if (!detail || detail === steps.at(-1)?.detail) return;
         steps.push({message, detail});
@@ -594,7 +600,8 @@ function Chat({dialog, active, view, show}: {
       } catch (error) {
         reply = task ? {answer: error instanceof Error && !(error instanceof TypeError) ? error.message :
             'Could not update the figure. Check the current table and try again.'}
-          : error instanceof TypeError ? {...local,warning:'Online AI could not connect. Showing built-in help.'}
+          : action==='research' ? {answer:'Research was interrupted. Please retry your question.', clarify:true}
+          : error instanceof TypeError ? {answer:'Online AI could not connect. Please retry your question.'}
           : { answer: error instanceof Error ? error.message : 'Request failed. Please try again.' };
       }
       if (request.signal.aborted) return;
@@ -602,7 +609,8 @@ function Chat({dialog, active, view, show}: {
       if (declined) {
         const outline = declined.changes.filter(([label]) => !/^Row \d/.test(label)).slice(0,12)
           .map(([name,value])=>name+': '+value).join('; ').slice(0,1400);
-        reply = {answer:'Preview not applied. What would you like to change?', clarify:true,
+        reply = {...declined.research, answer:(declined.research ? declined.research.answer+'\n\n' : '')+
+          'Preview not applied. What would you like to change?', clarify:true,
           outcome:'Unapplied proposal (revise, do not assume it was applied): '+outline,
           sources:declined.sources};
         revision.current=null;
@@ -773,7 +781,7 @@ function Chat({dialog, active, view, show}: {
           {activity?.length ? <ActivityLog steps={activity}/> : null}
           {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
           {reply.warning && <strong role="alert">{reply.warning}</strong>}
-          <AnswerText reply={reply}/>
+          <AnswerText reply={reply} CopyButton={CopyButton}/>
           {!!reply.sources?.length && <details className="help-sources">
             <summary>{reply.sources.length===1 ? 'Source' : 'Sources ('+reply.sources.length+')'}</summary>
             {reply.sources.filter(s=>/^https?:\/\//i.test(s.url)).map((s,n)=>
@@ -831,9 +839,13 @@ function Chat({dialog, active, view, show}: {
           </div>}
         </div>;
       })}
-      {pendingQuestion && <div className="help-turn">
+      {pendingQuestion && <div className="help-turn pending-research">
         <Question text={pendingQuestion} filename={file?.name}/>
         <ActivityLog steps={activity} active={proposal ? undefined : status} cancel={cancel}/>
+        {research && <>
+          <small className="help-credit">AI-generated by OpenAI · {labels[research.usedModel || model]} · Web research</small>
+          <AnswerText reply={research} CopyButton={CopyButton}/>
+        </>}
       </div>}
       {needsPreview && <div className="help-preview" aria-live="polite">
         {proposal?.previews && selectedPreview && <div className="help-preview-nav">

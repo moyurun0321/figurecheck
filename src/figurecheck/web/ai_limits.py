@@ -34,7 +34,7 @@ def limit_message():
     return "You've reached a FigureCheck usage limit. Try again in " + " ".join(parts) + "."
 
 
-def _windows(connection, rules, now, *, shared=False):
+def _windows(connection, rules, now, *, shared=False, units=1):
     table, mark = ("figurecheck_private.ai_attempts", "%s") if shared else ("attempts", "?")
     # Shared RLS permits pruning only after 24h, independently of the usage window.
     connection.execute(f"DELETE FROM {table} WHERE charged_at <= {mark}", (now - 86400,))
@@ -50,18 +50,21 @@ def _windows(connection, rules, now, *, shared=False):
     for key, (minute, total) in limits.items():
         stamps = timestamps[key]
         for size, span in ((minute, 60), (total, _WINDOW)):
-            if len(stamps) >= size:
-                wait = max(wait, stamps[size - 1] + span - now)
+            # Reserve every unit together, waiting for enough of the newest entries to expire.
+            if units > size:
+                return False
+            if len(stamps) + units > size:
+                wait = max(wait, stamps[size - units] + span - now)
     if wait > 0:
         _wait.set(ceil(wait))
         return False
     with closing(connection.cursor()) as cursor:
         cursor.executemany(f"INSERT INTO {table} (bucket, charged_at) VALUES ({mark}, {mark})",
-                           [(key, now) for key in limits])
+                           [(key, now) for key in limits for _ in range(units)])
     return True
 
 
-def _local(rules):
+def _local(rules, units):
     path = Path(os.environ.get("FIGURECHECK_AI_LIMIT_DB") or Path.home() / ".figurecheck" / "allowances.sqlite3")
     if not path.is_absolute() or path.is_symlink():
         return False
@@ -71,7 +74,7 @@ def _local(rules):
         db.execute("CREATE TABLE IF NOT EXISTS attempts (bucket TEXT NOT NULL, charged_at REAL NOT NULL)")
         db.execute("CREATE INDEX IF NOT EXISTS by_bucket ON attempts(bucket, charged_at)")
         db.execute("CREATE INDEX IF NOT EXISTS by_time ON attempts(charged_at)")
-        return _windows(db, rules, time())
+        return _windows(db, rules, time(), units=units)
 
 
 class _StoreFailure(ConnectionError):
@@ -97,7 +100,7 @@ def _failure_category(error):
     return "database"
 
 
-def _shared(url, rules):
+def _shared(url, rules, units=1):
     import psycopg
 
     options = {}
@@ -118,20 +121,22 @@ def _shared(url, rules):
             db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             db.execute("SELECT pg_catalog.pg_advisory_xact_lock(81913, 231)")
             now = db.execute("SELECT extract(epoch FROM clock_timestamp())::float8").fetchone()[0]
-            return _windows(db, rules, now, shared=True)
+            return _windows(db, rules, now, shared=True, units=units)
     except psycopg.Error as exc:
         raise _StoreFailure(_failure_category(exc)) from None
 
 
-def reserve(*rules: Rule) -> bool:
+def reserve(*rules: Rule, units: int = 1) -> bool:
     _wait.set(0)
+    if type(units) is not int or units not in (1, 2):
+        return False
     try:
         url = os.environ.get("FIGURECHECK_AI_LIMIT_DATABASE_URL", "").strip()
         if url or os.environ.get("FIGURECHECK_AI_LIMIT_PASSWORD"):
-            return _shared(url, rules)
+            return _shared(url, rules, units)
         if os.getenv("FIGURECHECK_REQUIRE_SHARED_AI_LIMITS") == "1" or os.getenv("RENDER"):
             return False
-        return _local(rules)
+        return _local(rules, units)
     except (OSError, ImportError, ValueError, sqlite3.Error):
         _logger.error("AI allowance check failed. No provider request was authorized.")
         return False

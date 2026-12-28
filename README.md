@@ -1,4 +1,4 @@
-# FigureCheck v2.5.7
+# FigureCheck v2.6.0
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 
@@ -163,10 +163,17 @@ A local cell edit such as “set B2 to 3.5” or “append rows (1, 3), (2, 4)�
 Users see the proposed values and destinations before accepting any edit. Review the source
 image or PDF before accepting any transcribed numbers. Chart coordinates are estimates.
 
+Chat supports Markdown tables, LaTeX, code and simple flowcharts. Public graph research
+runs separately from graph creation: review cited findings even when the graph is unavailable.
+The app checks transcription against the answer, not the original publications. Inspect the
+sources before relying on values. Function plots are calculated locally from approved expressions.
+
 Optional AI requires a verified Supabase account. Configure OPENAI_API_KEY on the HTTPS
 backend only, never in browser code, desktop packages, project files or Git. Paired
 Windows users have a separate short-lived permission for AI only. Both clients share one
-server-side usage budget. Remote work receives the question and relevant conversation.
+server-side usage budget. Each Standard model attempt costs one allowance unit and each
+Fast attempt costs two, including retries and follow-up calls. These are not token counts.
+Remote work receives the question and relevant conversation.
 Share current table starts checked. Confirm before sending measurements for analysis,
 or uncheck it to keep the table out of the request.
 Model requests use store=false. This does not imply zero provider retention. The assistant

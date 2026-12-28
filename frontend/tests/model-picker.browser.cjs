@@ -45,7 +45,18 @@ async function check(browser,width) {
   await page.mouse.up();
   await page.waitForTimeout(280);
   assert.equal(await input.inputValue(),'3');
-  await fast.click();
+  const cost = menu.getByRole('tooltip');
+  if(width<500) await fast.tap();
+  else {
+    await fast.hover();
+    await cost.waitFor();
+    await fast.click();
+  }
+  await cost.waitFor();
+  assert.match(await cost.textContent(),/2× usage/);
+  const tip=await cost.boundingBox();
+  assert.ok(tip.x>=0 && tip.x+tip.width<=width && tip.y>=0);
+  await page.screenshot({path:'output/demo/fast-cost-'+width+'.png'});
   await page.waitForTimeout(220);
   assert.match(await menu.textContent(),/Extra High/);
   assert.ok(await menu.locator('.model-fill i').count()>0);

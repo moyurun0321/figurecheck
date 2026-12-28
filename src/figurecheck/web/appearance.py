@@ -32,6 +32,7 @@ def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
         "document.css": "text/css; charset=utf-8",
         "updates.js": "text/javascript; charset=utf-8",
         "glass.js": "text/javascript; charset=utf-8",
+        "answer-tools.js": "text/javascript; charset=utf-8",
         "cloud.js": "text/javascript; charset=utf-8",
         "cloud.js.LEGAL.txt": "text/plain; charset=utf-8",
         "glass.css": "text/css; charset=utf-8",

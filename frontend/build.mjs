@@ -28,6 +28,17 @@ await build({
 });
 appendFileSync(resolve(output, 'glass.js.LEGAL.txt'),
   '\nPapa Parse\n' + readFileSync(resolve(dirname(require.resolve('papaparse')), 'LICENSE'), 'utf8').replaceAll('\r\n','\n'));
+// Only rich replies load the Markdown, MathML and layout libraries.
+await build({
+  entryPoints:['src/answerTools.ts'], outfile:resolve(output,'answer-tools.js'),
+  bundle:true, minify:true, format:'esm', target:['es2022'], legalComments:'inline',
+});
+const diagramRequire = createRequire(require.resolve('@dagrejs/dagre'));
+const notices = ['marked','katex','@dagrejs/dagre','@dagrejs/graphlib'].map(name=>{
+  const entry = (name === '@dagrejs/graphlib' ? diagramRequire : require).resolve(name);
+  return name+'\n'+readFileSync(resolve(dirname(entry),'../LICENSE'),'utf8').replaceAll('\r\n','\n');
+});
+appendFileSync(resolve(output,'glass.js.LEGAL.txt'),'\n'+notices.join('\n'));
 const cli = resolve(dirname(require.resolve('@tailwindcss/cli/package.json')), 'dist/index.mjs');
 const css = spawnSync(process.execPath, [cli, '-i', 'src/glass.css', '-o', resolve(output, 'glass.css'), '--minify'], { stdio: 'inherit' });
 if (css.status !== 0) process.exit(css.status || 1);

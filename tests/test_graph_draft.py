@@ -112,9 +112,8 @@ def test_invalid_columns_cannot_be_invented_or_create_a_project(bad):
 
 
 def _web_output(rows, url="https://example.org/science", *, cite=True):
-    table = {"title":"Temperature and rate", "kind":"Scatter", "x_label":"Temperature", "y_label":"Rate",
-             "headers":["Temperature","Rate"],"rows":rows,"note":"Example table."}
-    text = "Published observations (link)\nFIGURECHECK_TABLE\n" + json.dumps(table) + "\nEND_TABLE"
+    text = "Published observations (link)\n| Temperature | Rate |\n| --- | --- |\n"
+    text += "\n".join("| " + " | ".join(map(str, row)) + " |" for row in rows)
     start = text.index("(link)")
     annotations = [{"type":"url_citation","title":"Reference","url":url,
                     "start_index":start, "end_index":start+6}] if cite else []
@@ -125,8 +124,7 @@ def _web_output(rows, url="https://example.org/science", *, cite=True):
 def test_web_data_with_trailing_citations_and_markdown(monkeypatch):
     raw = _web_output([[2010, 10], [2011, 12]])
     part = raw["output"][1]["content"][0]
-    table = part["text"].splitlines()[2].replace('"Scatter"', '"Column"')
-    part["text"] = "FIGURECHECK_TABLE\n```json\n" + table + "\n```\nEND_TABLE\nCounts (link)"
+    part["text"] = "| Year | Count |\n| --- | --- |\n| 2010 | 10 |\n| 2011 | 12 |\nCounts (link)"
     start = part["text"].index("(link)")
     part["annotations"][0].update(start_index=start, end_index=start+6)
     part["annotations"].append({"type": "url_citation", "url": None})
@@ -134,7 +132,7 @@ def test_web_data_with_trailing_citations_and_markdown(monkeypatch):
     monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: help_chat._research_reply(raw))
     reply = _ask(intent="research", question="Graph annual counts from 2010 to 2011")
     assert reply["graph"]["kind"] == "Column"
-    assert reply["answer"] == "Counts  [1] [2]" and len(reply["sources"]) == 2
+    assert reply["answer"].endswith("Counts  [1] [2]") and len(reply["sources"]) == 2
     assert reply["readings"]["rows"] == [[2010, 10], [2011, 12]]
 
 
@@ -186,15 +184,15 @@ def test_clarification_carries_the_requested_period_through_retry(monkeypatch):
         calls.append((question, history, mode, kwargs))
         rows = [[2011, 2], [2012, 3]] if len(calls) == 1 else [[year, year-2000] for year in range(2011, 2027)]
         result = help_chat._research_reply(_web_output(rows))
-        result["dataset"].update(headers=["Year", "Public warnings"], x_label="Year")
+        result["answer"] = result["answer"].replace("Temperature | Rate", "Year | Public warnings")
         return result
     monkeypatch.setattr(help_chat,"_ask",search)
     history = [{"web":True,"question":"I want to graph the EEW occurrences in Japan every year from 2011 to 2026",
                 "answer":"Public warnings or all forecasts?"}]
     reply = _ask(intent="research",history=history,question="public EEW 緊急地震速報警報")
     assert len(calls) == 2 and calls[0][:3] == calls[1][:3] and calls[1][3]["stage"] == "retry"
-    assert calls[0][1][0]["content"] == history[0]["question"] and calls[0][2] == "sol"
-    assert reply["graph"]["source"] == "Web research" and reply["mode"] == "sol"
+    assert calls[0][1][0]["content"] == history[0]["question"] and calls[0][2] == "sol_xhigh"
+    assert reply["graph"]["source"] == "Web research" and reply["mode"] == "sol_xhigh"
     assert len(reply["readings"]["rows"]) == 16 and len(app.SESSIONS) == 1
 
 
@@ -202,6 +200,103 @@ def test_unrelated_incomplete_annual_data_never_fills_gaps(monkeypatch):
     monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: help_chat._research_reply(_web_output([[2018,3],[2020,1]])))
     reply = _ask(intent="research",question="Plot annual rainfall in Oslo from 2018 to 2020")
     assert "2019" in reply["warning"] and not app.SESSIONS
+
+
+@pytest.mark.parametrize("mode", ["sol_xhigh", "astra"])
+@pytest.mark.parametrize("request_text,explanation,expression", [
+    ("Plot zeta", "The zeta function on the critical line", "abs(zeta(0.5+i*x))"),
+    ("Draw the curve", "The error function", "erf(x)"),
+])
+def test_public_math_followup_computes_function_locally(monkeypatch, mode, request_text, explanation, expression):
+    from unittest.mock import MagicMock
+    client = MagicMock()
+    monkeypatch.setattr(help_chat, "HTTPSConnection", lambda *a, **kw: client)
+    response = client.getresponse.return_value
+    response.status = 200
+    response.read.return_value = json.dumps({"status": "completed", "output": [
+        {"type": "function_call", "name": "plot_function", "status": "completed",
+         "arguments": json.dumps({"expression": expression, "lower": 0, "upper": 30})}]})
+    reply = _ask(intent="research", mode=mode, question=request_text, history=[
+        {"web": False, "question": "Private", "answer": "secret"},
+        {"web": True, "question": "Explain the definition", "answer": explanation}])
+    params = json.loads(client.request.call_args.args[2])
+    assert params["tools"][1]["name"] == "plot_function" and params["tool_choice"] == "auto"
+    assert "secret" not in str(params) and explanation in str(params)
+    assert params["model"] == help_chat.MODELS[mode] and client.request.call_count == 1
+    graph = reply["graph"]
+    session, _ = _session(graph)
+    values = session["df"]["y"]
+    assert graph["source"] == "Theoretical curve" and reply["mode"] == mode
+    assert len(values) == 401 and values.iloc[0] == pytest.approx(1.4603545088095868 if "zeta" in expression else 0)
+    if "zeta" in expression:
+        assert values.iloc[188:190].min() < 0.04
+    assert not research_data.function_request("Plot annual counts from 1992 to 1996", params["input"][:-1])
+
+
+@pytest.mark.parametrize("expression", ["zeta(x)", "gamma(x)", "abs(zeta(1+i*x))", "eval(x)", "imag(erf(0.5+i*x))"])
+def test_function_tool_rejects_poles_overflow_or_code(expression):
+    with pytest.raises(ValueError):
+        help_graph.theoretical_curve({"expression": expression, "lower": -1, "upper": 32}, app._create_web_session)
+    assert not app.SESSIONS
+
+
+def test_unconstrained_web_answer_before_private_graph_preview(monkeypatch):
+    from unittest.mock import MagicMock
+    client = MagicMock()
+    monkeypatch.setattr(help_chat, "HTTPSConnection", lambda *a, **kw: client)
+    response = client.getresponse.return_value
+    response.status = 200
+    raw = _web_output([[2013, 5], [2014, "1,234"]])
+    part = raw["output"][1]["content"][0]
+    part["text"] = part["text"].replace("Temperature | Rate", "Year | Observations")
+    response.read.side_effect = [TimeoutError("sensitive error"), json.dumps({"status": "completed", **raw})]
+    reply = _ask(intent="research",question="Can you graph how many measurements from 2013 to 2014?")
+    first, retry = [json.loads(c.args[2]) for c in client.request.call_args_list]
+    assert first["model"] == "gpt-6.2-sol" and first["reasoning"] == {"effort":"xhigh"}
+    assert "text" not in first and "FIGURECHECK_TABLE" not in first["instructions"]
+    assert "FigureCheck" not in first["instructions"] and first["store"] is False
+    assert retry["tool_choice"] == "required" and "sensitive" not in str(reply)
+    assert reply["readings"]["rows"] == [[2013,5],[2014,1234]]
+    assert reply["graph"]["kind"] == "Column" and reply["mode"] == "sol_xhigh"
+
+
+@pytest.mark.parametrize("wrong", [False, True, None])
+def test_transcription_never_invents_numbers_or_discards_the_public_answer(monkeypatch, wrong):
+    calls = []
+    def ask(question, history, lesson, mode, summary, image, **kwargs):
+        calls.append(kwargs)
+        prose = "2001 had 79 observations. 2002 had 47 observations. [1]"
+        if kwargs.get("research"):
+            assert summary == ""
+            return {"sources":[{"title":"Annual report", "url":"https://example.org/report"}], "answer":prose}
+        assert kwargs["stage"] == "extract" and not history and prose in summary
+        if wrong is None:
+            raise TimeoutError("secret")
+        return {"title":"Observations","kind":"Column","x_label":"Year","y_label":"Count","note":"Annual",
+                "headers":["Year","Count"],"rows":[{"quote":"2001 had 79","values":[2001,47 if wrong else 79]},
+                                                    {"quote":"2002 had 47","values":[2002,47]}]}
+    monkeypatch.setattr(help_chat, "_ask", ask)
+    reply = _ask(intent="research",question="Plot annual observations from 2001 to 2002")
+    assert len(calls)==2 and "79 observations" in reply["answer"] and "secret" not in str(reply)
+    if wrong is False:
+        assert reply["readings"]["rows"] == [[2001,79],[2002,47]]
+    else:
+        assert "graph" not in reply and reply["sources"] and reply["warning"] and not app.SESSIONS
+
+
+def test_incomplete_japanese_range_is_not_filled_or_replaced(monkeypatch):
+    answer = "Observations [1]\n| 年 | Total |\n|---|---|\n| 2017 | 1 |\n| 2019 | 0 |"
+    calls = []
+    def ask(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 2:
+            assert kwargs["missing"] == [2018]
+            raise TimeoutError
+        return {"answer":answer, "sources":[{"title":"Annual report", "url":"https://example.org/report"}]}
+    monkeypatch.setattr(help_chat, "_ask", ask)
+    result = _ask(intent="research",question="2017年から2019年までの記録をグラフ化")
+    assert len(calls) == 2 and result["answer"] == answer and "2018" in result["warning"]
+    assert "graph" not in result and not app.SESSIONS
 
 
 def test_draft_keeps_missing_uncertainties_distinct_from_missing_points():

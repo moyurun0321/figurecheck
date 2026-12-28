@@ -167,6 +167,20 @@ test('the text transcript retains every turn and isolates web-only follow-ups', 
   assert.deepEqual(conversation(turns, true), [{question:'Science question', answer:'Study [1]', web:true}]);
 });
 
+test('research stays public and diagrams stay in conversation', () => {
+  const prior={intent:'research',reply:{generated:true,answer:'A complex function.',sources:[{title:'Study'}]}};
+  for(const topic of ['Explain the zeta function','Can you explain the gamma function?','What is a mathematical proof?'])
+    assert.equal(route(topic,helpAnswer(topic),null),'research');
+  assert.notEqual(route('Explain the Excel function',helpAnswer('function'),null),'research');
+  for(const q of ['Plot zeta','2015年から2021年までの観測をグラフ化','Can you graph how many events from 2013 to 2026?'])
+    assert.equal(route(q,{},null,prior),'research');
+  for(const q of ['Draw a flowchart of the water cycle','Make a diagram of an atom','Use LaTeX please']) {
+    assert.equal(route(q,{},null,prior),'ask');
+    assert.equal(workspaceIntent(q,'ask',true,null),'ask');
+  }
+  assert.notEqual(route('自分の表を2013年から2026年までグラフ化',{},null,prior),'research');
+});
+
 test('route questions, research, plot changes and undo independently', () => {
   for (const [question, intent] of [
     ['How do I set my plot color?', 'local'],
@@ -537,6 +551,24 @@ test('streamed chat reassembles split UTF-8, handles failures and previews a pri
   await assert.rejects(ask(), /connection ended/);
 });
 
+test('an interrupted graph retains its cited answer but never opens a project', async t=>{
+  const original=globalThis.window;
+  t.after(()=>{if(original===undefined)delete globalThis.window;else globalThis.window=original;});
+  globalThis.window={};
+  const research={answer:'Findings [1]',sources:[{title:'Record',url:'https://example.org/a'}],usedModel:'sol_xhigh'};
+  t.mock.method(globalThis,'fetch',async()=>new Response(
+    JSON.stringify({progress:'Checking the numbers',research})+'\n',
+    {headers:{'Content-Type':'application/x-ndjson'}}));
+  const seen=[];
+  const reply=await askAssistant('luna','Graph annual observations',[],{},null,false,undefined,
+    'research',new AbortController().signal,(_,__,answer)=>seen.push(answer),undefined,()=>assert.fail());
+  assert.equal(seen[0].answer,research.answer);
+  assert.equal(reply.answer,research.answer);
+  assert.equal(reply.graph,undefined);
+  assert.equal(reply.usedModel,'sol_xhigh');
+  assert.match(reply.warning,/No changes/);
+});
+
 test('a sourced dataset opens only after preview and consent; research payload omits session info',async t=>{
   const original=globalThis.window;
   t.after(()=>{if(original===undefined)delete globalThis.window;else globalThis.window=original;});
@@ -557,6 +589,7 @@ test('a sourced dataset opens only after preview and consent; research payload o
     assert.match(proposal.preview,/^\/plot\?sid=/);
     assert.ok(proposal.changes.some(([name,val])=>name==='Vertical (Y)' && val==='A, B'));
     assert.equal(proposal.sources.length,1);
+    assert.equal(proposal.research.answer,reply.answer);
     return true;
   });
   assert.deepEqual(approved.graph,graph);

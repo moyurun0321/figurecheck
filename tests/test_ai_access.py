@@ -111,7 +111,7 @@ def test_model_presets(monkeypatch, mode, model, effort, fast):
     client.getresponse.return_value.status = 200
     client.getresponse.return_value.read.return_value = json.dumps({
         "status":"completed", "service_tier":"fast" if fast else "default", "output":[{"type":"message",
-        "content":[{"type":"output_text","text":"FIGURECHECK_QUESTION: Which measurement?"}]}]})
+        "content":[{"type":"output_text","text":"Which measurement?"}]}]})
     status, result = call("/help/ask", {"intent":"research","mode":mode,"question":"Find annual counts",
                                         "fast":fast}, "Bearer signed")
     assert status == 200 and result["clarify"] and result["mode"] == mode
@@ -119,8 +119,24 @@ def test_model_presets(monkeypatch, mode, model, effort, fast):
     assert help_chat.fast_tiers.get() is None
     body = json.loads(client.request.call_args.args[2])
     assert (body["model"], body["reasoning"]["effort"]) == (model, effort)
-    assert body["tools"] == [{"type": "web_search"}] and body["tool_choice"] == "required"
+    assert body["tools"] == [{"type": "web_search"}] and body["tool_choice"] == "auto"
     assert body.get("service_tier") == ("fast" if fast else None)
+
+
+def test_fast_attempts_cost_two_units_including_retry_then_standard_costs_one(monkeypatch):
+    identify(monkeypatch)
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: {})
+    status, _ = call("/help/ask", {"question":"Graph annual energy use","fast":True,
+                                    "intent":"research","mode":"sol_xhigh"}, "Bearer signed")
+    assert status == 503 and _charges() == 4
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: {"answer":"Done"})
+    assert call("/help/ask", {"question":"Explain inertia","mode":"sol"}, "Bearer signed")[0] == 200
+    assert _charges() == 5
+    # One remaining advanced slot cannot fund Fast. No unit is spent on a rejected upgrade.
+    assert call("/help/ask", {"question":"Hello","mode":"sol","fast":True}, "Bearer signed")[0] == 429
+    assert _charges() == 5
+    assert call("/help/ask", {"question":"Hello","mode":"sol"}, "Bearer signed")[0] == 200
+    assert _charges() == 6
 
 
 def test_only_a_citation_can_turn_a_search_lead_into_a_source(monkeypatch):
@@ -163,7 +179,7 @@ def test_table_and_search_are_separate_calls_with_explicit_consent(monkeypatch):
     status, result = call("/help/ask", {**body,"consent":True}, "Bearer signed")
     assert status == 200 and "Your table" in result["answer"]
     assert calls[0] == ("sol", [], "", {"research":True})
-    assert "private" in calls[1][2] and calls[1][3] == {"stage":"compare"}
+    assert "private" in calls[1][2] and calls[1][3]["stage"] == "compare" and not calls[1][3].get("research")
     assert len(calls) == 2
 
 

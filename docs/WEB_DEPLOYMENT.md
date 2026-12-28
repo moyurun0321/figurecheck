@@ -121,13 +121,15 @@ See [OFFLINE.md](OFFLINE.md).
   This account bypasses chat and voice usage quotas without consuming public capacity.
   Unset to revoke. Authentication, concurrency, voice duration and provider limits still apply.
   Owner requests are billable. Keep this setting out of client builds.
-- Shared per-user limits: 12 attempts per minute and 96 per rolling five hours, including
+- Model attempts cost one unit at Standard and two when requesting Fast. Units are reserved
+  together before the call, regardless of the eventual processing tier. Voice limits are separate.
+  Shared per-user limits: 12 units per minute and 96 per rolling five hours, including
   follow-up explanations or retries. Workspace requests can use up to three
   provider calls total: inspection, decision and at most one correction, or
   a plan with an explanation. Trial changes are discarded; the final proposal
   is checked against the original graph before review. Advanced calls have additional limits of
-  6 per minute and 24 per five hours. Global attempt limits are 20 per minute and 400 per
-  five hours, including at most 90 advanced calls. Local help remains available.
+  6 units per minute and 24 per five hours. Global limits are 20 units per minute and 400 per
+  five hours, including at most 90 advanced units. Local help remains available.
   Production counts are stored atomically in PostgreSQL, independently of the
   web process. Store only the dedicated limiter password in the service's
   FIGURECHECK_AI_LIMIT_PASSWORD for the configured FigureCheck project, or

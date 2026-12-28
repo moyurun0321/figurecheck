@@ -258,7 +258,10 @@ def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
     graph = {"source": "table", "title": "Distance", "kind": "Scatter", "fit": "Linear",
              "degree": 2, "x": "time", "y": "distance", "y_error": "", "points": []}
 
-    def fake(question, history, lesson, mode, summary, image):
+    stages = []
+
+    def fake(question, history, lesson, mode, summary, image, *, stage=None):
+        stages.append(stage)
         assert "21,22\n" in summary and "time,distance" in summary
         return {"answer": "Plot distance.", "graph": graph, "edits": []}
 
@@ -273,6 +276,7 @@ def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
         assert reply["edits"]["y_col"] == "distance"
     # An unsolicited graph from the model is ignored on a question, not reported as a failed edit.
     status, answer = ask({**current, "intent": "ask"})
+    assert stages == [None, None, "answer"]
     assert status == 200 and not {"warning", "edits", "graph"} & answer.keys()
     for invalid_history in ({"role": "system"}, [{"role": "developer", "content": "test"}],
                             [{"question": "x", "answer": "y", "web": "false"}],
@@ -314,7 +318,7 @@ def test_chat_stream_keeps_auth_errors_and_graph_results_separate(monkeypatch):
     assert headers["Cache-Control"] == "no-store" and "Content-Length" not in headers
     *updates, final = map(json.loads, payload.splitlines())
     assert [event["progress"] for event in updates] == [
-        "Switching to Sol", "Searching the web", "Checking other sources"]
+        "Switching to Sol Extra High", "Searching the web", "Checking other sources"]
     assert all(set(event) == {"progress", "detail"} for event in updates)
     assert final["status"] == 503 and "graph" not in final["result"]
     _, _, payload = request("Graph annual unrelated observations")
@@ -408,9 +412,10 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
         assert len(SESSIONS.pop(sid)["df"]) == 25
         assert "24,25" in calls[-1]["input"][0]["content"][1]["text"]
         assert calls[-1]["text"]["format"]["strict"] and "tools" not in calls[-1]
-    part["text"] = json.dumps({"answer": "Document", "graph": None, "edits": []})
+    part["text"] = "Document"
     for kind, content in (("pdf", b"%PDF-1.4\n%%EOF"), ("jpeg", jpg.getvalue())):
-        ask(question="Describe this document", intent="ask", file={"kind": kind, "base64": b64encode(content).decode()})
+        response = ask(question="Describe this document", intent="ask", file={"kind": kind, "base64": b64encode(content).decode()})
+        assert response["answer"] == "Document" and "text" not in calls[-1] and "tools" not in calls[-1]
         assert calls[-1]["input"][0]["content"][-1]["type"] == ("input_file" if kind == "pdf" else "input_image")
         part["text"] = json.dumps({"source": "table", "mode": "series", "title": "Test", "headers": ["X", "Y"],
                                   "x": 0, "y": [1], "rows": [[0, 1], [1, 2]]})
@@ -418,7 +423,7 @@ def test_chat_attachments_and_research_are_separate(monkeypatch):
         assert calls[-1]["text"]["format"]["name"] == "visual_data"
         assert imported["graph"]["source"] == "Image transcription"
         SESSIONS.pop(_view(imported["graph"]["url"])["sid"][0])
-        part["text"] = json.dumps({"answer": "Document", "graph": None, "edits": []})
+        part["text"] = "Document"
     turns = [{"question": f"question {i}", "answer": f"answer {i}", "web": False} for i in range(40)]
     turns.append({"question": "I want a quadratic figure",
                   "answer": "Please provide the paired X and Y values.", "web": False})

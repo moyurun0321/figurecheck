@@ -136,6 +136,7 @@ function interpretRequest(text:string) {
   return /\b(?:interpret|read|understand|explain|evaluate|analy[sz]e)\s+(?:the |our |my |this |these |those |its )?(?:results?|fit|data|pattern|points|measurements|graph|plot|equation|trend|residuals?|slope|series)\b|\b(?:this|these|our|my) (?:results?|graph|fit|data|points|measurements) (?:mean|say|imply|suggest|show)\b/i.test(text);
 }
 
+const richExplanation = /\b(?:diagrams?|flow\s?charts?|schematics?|mind maps?|latex|markdown table)\b/i;
 export function route(question: string, local: Answer, file: File | null, prior?: Turn): Intent {
   const previous = prior?.reply;
   const q = question.toLowerCase().trim().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
@@ -146,6 +147,8 @@ export function route(question: string, local: Answer, file: File | null, prior?
   // Simple navigation questions work locally even in an ongoing AI conversation.
   if (!file && !local.unmatched && /^(?:what (?:is|are|do|does)|how (?:do i|to)|where (?:do i|to)|explain) /.test(q)
       && /\b(?:combine with|tabs|autocomplete|formula suggestions|how do i start|where do i start)\b/.test(q)) return 'local';
+  if (!file && richExplanation.test(q)
+      && !/\b(?:plot|graph|edit|append|insert|research|search)\b/.test(q)) return 'ask';
   const publicThread = prior?.intent === 'research' && !prior.tableContext && (!previous?.outcome || previous.clarify) && !previous?.openedGraph;
   if (!file && prior && !publicThread && /^(?:(?:can|could|would) you (?:do|apply) (?:this|that|it)|(?:no,? )?(?:as in|i meant?) .+|how (?:can|should) (?:this|it) be interpreted|what does (?:this|it) mean)$/.test(q)) {
     return readOnlyQuestion(q) ? 'ask' : 'agent';
@@ -153,11 +156,14 @@ export function route(question: string, local: Answer, file: File | null, prior?
   const tutorial = /^(how (can|do|would|should|to)|where|can i|show me how|teach me|what button|why can't i)\b/.test(q);
   const research = /\b(research|search (online|the web|the internet)|look up|cite|citations?|references|sources|published studies|papers|literature)\b/.test(q);
   const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
-  const personal = /\b(my|our|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b/.test(q);
-  const publicGraph = /\b(graph|plot|chart|visuali[sz]e|trend)\b/.test(q)
-    && /\b(over (?:the )?(?:years|decades)|historical|(?:each|every|per) year|year by year|yearly|annually|annual|worldwide|since (?:19|20)\d\d|(?:19|20)\d\d\s*(?:to|through|[-–])\s*(?:19|20)\d\d)\b/.test(q)
+  const personal = /\b(my|our|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b|この表|添付|自分の|私の/.test(q);
+  const publicGraph = /\b(graph|plot|chart|visuali[sz]e|trend)\b|グラフ/.test(q)
+    && /\b(over (?:the )?(?:years|decades)|historical|(?:each|every|per) year|year by year|yearly|annually|annual|worldwide|since (?:19|20)\d\d)\b|毎年|年別|(?:19|20)\d\d年?\s*(?:to|through|and|から|[-–—〜～])\s*(?:19|20)\d\d/.test(q)
     && !/\b(this|these|existing|current|our|my|example|sample|simulated|theoretical)\b|=/.test(q);
-  if (!file && !tutorial && !personal && (research || publicGraph)) return 'research';
+  const mathTopic = /\b(?:theorem|hypothesis|proof|conjecture|calculus|integrals?|derivatives?|[a-z]+ function)\b/.test(q)
+    && /^(?:(?:can|could) you |please )?(?:explain|what|why|how does|tell me|describe|define)\b/.test(q)
+    && !/\b(?:my|this|these|spreadsheet|manual|formula|cell|excel|fitted|copy|column|curve fit)\b/.test(q);
+  if (!file && !tutorial && !personal && (research || publicGraph || mathTopic)) return 'research';
   // Keep agency names, years and short corrections in the public thread, not the workspace.
   if (!file && publicThread && !personal && !tutorial &&
       !/\b(fit|equation|axis|axes|color|colour|title|legend|edit|export|undo|pdf|residuals?|column|current|this graph|points|error bars?)\b|=/.test(q) &&
@@ -253,7 +259,7 @@ async function attachment(file: File) {
 
 export type Proposal = {
   title: string; changes: [string,string][]; applyLabel?:string; destination?:Destination;
-  preview?: string; sources?: Reply['sources'];
+  preview?: string; sources?: Reply['sources']; research?: Reply;
   previews?: {name:string;src:string}[];
   archive?: {checked:boolean};
   renderPreview?: (choice:string, signal:AbortSignal)=>Promise<string>;
@@ -312,6 +318,8 @@ export function needsMeasurements(text:string, intent:Intent, file:File | null) 
 
 export function workspaceIntent(text:string, base:Intent, existing:boolean, file:File|null): Intent {
   if (!existing || file || ['undo','redo','local'].includes(base)) return base;
+  if (base==='ask' && richExplanation.test(text)
+      && !needsMeasurements(text,base,file)) return base;
   if (base === 'research') {
     // The same statistic may be a general science question or a request about this plot.
     if (/\b(?:research|search|sources?|references?|citations?|look up|literature|published|papers?)\b/i.test(text)) return base;
@@ -328,7 +336,7 @@ export function workspaceIntent(text:string, base:Intent, existing:boolean, file
   return base;
 }
 
-type ReportProgress = (message: string, detail?: string) => void;
+type ReportProgress = (message: string, detail?: string, research?: Reply) => void;
 
 // A response can end in an error after the first milestone was sent. Only the
 // terminal record carries the result; never treat partial progress as success.
@@ -347,7 +355,12 @@ async function readAssistantResponse(response: Response, progress?: ReportProgre
         if (!line.trim()) continue;
         const event = JSON.parse(line);
         if (typeof event.progress === 'string') {
-          progress?.(event.progress, typeof event.detail === 'string' ? event.detail : '');
+          const detail = typeof event.detail === 'string' ? event.detail : '';
+          const finding = event.research;
+          if (typeof finding?.answer === 'string' && Array.isArray(finding.sources) && finding.sources.length) {
+            progress?.(event.progress, detail, {answer:finding.answer, sources:finding.sources,
+              generated:true, usedModel:finding.usedModel});
+          } else progress?.(event.progress, detail);
         } else if (Number.isInteger(event.status) && event.result && typeof event.result === 'object') {
           return Response.json(event.result, {status: event.status});
         }
@@ -426,20 +439,35 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   const headers:Record<string,string> = {'Content-Type': 'application/json'};
   if (token) headers.Authorization = 'Bearer ' + token;
   if (!connection && progress) headers.Accept = 'application/x-ndjson';
-  const response = await readAssistantResponse(await fetch(connection ? '/offline/ai' : '/help/ask', {
-    method: 'POST', headers, signal,
-    body: JSON.stringify({ mode, question, intent:compare ? 'research_table' : intent, preset, ...(fast && {fast:true}),
-      history: file ? conversation(turns.filter(t => t.attachmentId === attachmentId(file)), false, true)
-        : conversation(turns, web, share),
-      ...(connection && {connection, online:true}),
-      ...(share && current && {consent:true}),
-      ...(appending && {destination:'append'}),
-      ...((!web || compare) && {
-        lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
-        settings: share && current && prepared ? JSON.stringify(prepared.settings) : undefined, state: share ? prepared?.state : undefined,
-        startup: startup ? JSON.stringify(Object.fromEntries(['workspace_mode','language','theme'].map(k=>[k,startup.get(k)]))) : undefined,
-      }) }),
-  }), progress);
+  let findings: Reply | undefined;
+  const onProgress: ReportProgress = (message, detail, research) => {
+    if (web && research) {
+      findings = research;
+      progress?.(message, detail, research);
+    } else progress?.(message, detail);
+  };
+  const interrupted = () => ({...findings!, warning:'The graph could not finish. Your research is below. No changes made.'});
+  let response: Response;
+  try {
+    response = await readAssistantResponse(await fetch(connection ? '/offline/ai' : '/help/ask', {
+      method: 'POST', headers, signal,
+      body: JSON.stringify({ mode, question, intent:compare ? 'research_table' : intent, preset, ...(fast && {fast:true}),
+        history: file ? conversation(turns.filter(t => t.attachmentId === attachmentId(file)), false, true)
+          : conversation(turns, web, share),
+        ...(connection && {connection, online:true}),
+        ...(share && current && {consent:true}),
+        ...(appending && {destination:'append'}),
+        ...((!web || compare) && {
+          lesson: intent === 'ask' && !turns.length ? local.lesson : undefined, file: upload, workspace: current, table: share ? current : undefined,
+          settings: share && current && prepared ? JSON.stringify(prepared.settings) : undefined, state: share ? prepared?.state : undefined,
+          startup: startup ? JSON.stringify(Object.fromEntries(['workspace_mode','language','theme'].map(k=>[k,startup.get(k)]))) : undefined,
+        }) }),
+    }), onProgress);
+  } catch (error) {
+    if (findings && !signal.aborted) return interrupted();
+    throw error;
+  }
+  if (findings && !response.ok) return interrupted();
   if (response.status === 401 && !connection) return signIn;
   if (response.status === 401 && connection) {
     window.dispatchEvent(new Event('figurecheck-disconnect'));
@@ -453,11 +481,12 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (response.status >= 500) {
     if (web) {
       const problem = await response.json().catch(() => ({}));
-      return {answer: problem?.error || 'The research request could not finish. Try again or attach the source table.',
+      return {answer: problem?.error || (response.status === 504 ? 'The web search timed out. Please try again.' :
+        'The research service did not return an answer. Please try again.'),
         warning:'No changes made.', clarify:true};
     }
     return file ? {answer:'I couldn’t read your attachment online. Retry or open the data file directly.', warning:'No changes made.'}
-      : {...local, warning:'Online AI is unavailable. Showing built-in help. Nothing changed.'};
+      : {answer:'Online AI is unavailable. Please try again.', warning:'No changes made.'};
   }
   const data = await response.json();
   if (!response.ok || typeof data.answer !== 'string') {
@@ -570,9 +599,16 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       (/^\/(?:app)?\?sid=[a-f0-9]{32}&/.test(data.graph?.url) ||
         (/^\/app\?view=[a-zA-Z0-9_-]{20}$/.test(data.graph?.url) && /^[a-f0-9]{32}$/.test(data.graph.workspace)))) {
     if (prepared && plot && prepared.stamp !== plot.stamp()) {
-      return {answer: 'The workspace changed. Ask for the graph again.'};
+      return web ? {...reply, warning:stale.answer} : stale;
     }
-    if (!signal.aborted && (!plot || prepared || await plot.prepare(false))) {
+    if (web && plot && !prepared) {
+      try {
+        if (!await plot.prepare(false) || initialStamp !== plot.stamp()) return {...reply, warning:stale.answer};
+      } catch {
+        return {...reply, warning:'Save your current work before opening a new graph.'};
+      }
+    }
+    if (!signal.aborted && (web || !plot || prepared || await plot.prepare(false))) {
       const graph = data.graph as NonNullable<Reply['graph']>;
       const { source, title, rows, domain, x, y, ys, errors, missing } = graph;
       const batch=graph.figures?.length ? describeFigures(graph.figures,graph.workspace || new URL(graph.url,location.origin).searchParams.get('sid')!) : null;
@@ -589,10 +625,11 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       if (web && source === 'Web research') changes.push(['Check','AI-transcribed values. Verify against the source before using.']);
       if (data.readings) changes.push(...readingLines(data.readings));
       if (!await approve?.({title:batch ? 'Open '+batch.previews.length+' figures in one project?' : 'Open a new editable graph?',
-        changes, sources:data.sources, previews:batch?.previews,
+        changes, sources:data.sources, previews:batch?.previews, research:web && reply.sources?.length ? reply : undefined,
         applyLabel:batch ? 'Open '+batch.previews.length+' figures' : undefined,
         preview:batch ? undefined : graph.url.replace(/^\/(app)?\?/, '/plot?')})) return web ? {...reply, outcome:declined.answer} : declined;
-      if (signal.aborted || (plot && (prepared?.stamp ?? initialStamp) !== plot.stamp())) return stale;
+      if (signal.aborted || (plot && (prepared?.stamp ?? initialStamp) !== plot.stamp()))
+        return web ? {...reply, warning:stale.answer} : stale;
       reply.graph = graph;
       reply.openedGraph = true;
       if (batch) reply.figureCount=batch.previews.length;

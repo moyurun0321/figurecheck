@@ -38,6 +38,20 @@ _GRAPH = _object({
     "points": {"type": "array", "items": _object({"x": {"type": "number"}, "y": {"type": "number"}})},
 })
 _CURVE = _object({"expression": _TEXT, "lower": {"type": "number"}, "upper": {"type": "number"}})
+SPECIAL_FUNCTIONS = ("zeta", "gamma", "erf", "erfc", "digamma", "j0", "j1", "i0", "i1", "sinc")
+CURVE_GUIDE = """For a mathematical function, use a calculated curve, not web observations. Use x,
+pi, e, explicit multiplication, ^, sin, cos, tan, exp, sqrt, log, abs, or a single special function
+of x: """ + ", ".join(SPECIAL_FUNCTIONS) + """. sinc is normalized. Avoid poles and discontinuities.
+For zeta, gamma, erf, erfc or digamma on a complex vertical line use abs, real or imag around
+the function, e.g. abs(gamma(0.5+i*x)). Choose a meaningful interval and projection from the
+conversation, describe that choice, or ask a short question if the choice is unclear."""
+
+CURVE_TOOL = {
+    "type": "function", "name": "plot_function", "strict": True,
+    "description": "Plot a mathematical function only, never approximate empirical observations. " + CURVE_GUIDE,
+    "parameters": _CURVE,
+}
+
 _BOOL = {
     "show_gradient_bounds", "highlight_outliers", "log_x", "log_y", "show_legend", "show_data_legend", "invert_y_axis", "show_residuals",
     "force_fit_point", "show_fit_point", "force_fit_slope", "show_sd", "show_95",
@@ -251,6 +265,38 @@ def curve_title(expression: str) -> str:
                            lambda match: match[1].translate(powers), expression)
 
 
+def _function_samples(expression, x):
+    """Evaluate a bounded special function or a projection along a vertical complex slice."""
+    match = re.fullmatch(
+        r"(?:(abs|real|imag)\(([a-z0-9]+)\(([+-]?\d+(?:\.\d+)?)\+i\*x\)\)|([a-z0-9]+)\(x\))",
+        expression.replace(" ", "").lower(),
+    )
+    if not match or (name := match[2] or match[4]) not in SPECIAL_FUNCTIONS:
+        return evaluate_manual_function(expression, x)
+    from scipy import special
+
+    if np.max(np.abs(x)) > 10000:
+        raise ValueError
+    arg = x
+    if match[1]:
+        offset = float(match[3])
+        if name not in {"zeta", "gamma", "erf", "erfc", "digamma"} or abs(offset) > 100:
+            raise ValueError
+        arg = offset + 1j * x
+    crosses_real = not match[1] or x[0] <= 0 <= x[-1]
+    lo, hi = float(arg.real[0]), float(arg.real[-1])
+    if crosses_real and ((name == "zeta" and lo <= 1 <= hi) or
+                         (name in {"gamma", "digamma"} and np.ceil(lo) <= min(0, hi))):
+        raise ValueError
+    with np.errstate(all="ignore"):
+        values = getattr(special, name)(arg)
+        if match[1]:
+            values = {"abs": np.abs, "real": np.real, "imag": np.imag}[match[1]](values)
+    if not np.all(np.isfinite(values)):
+        raise ValueError
+    return values
+
+
 def theoretical_curve(curve: dict, create_session, settings: dict | None = None) -> dict:
     """Sample a theoretical function with the same restricted parser as Manual function."""
     if not isinstance(curve, dict) or curve.keys() != _CURVE["properties"].keys():
@@ -266,7 +312,7 @@ def theoretical_curve(curve: dict, create_session, settings: dict | None = None)
     expression = re.sub(r"\bx2\b", "x^2", expression.replace("²", "^2").replace("³", "^3"))
     x = np.linspace(lower, upper, 401)
     try:
-        y = evaluate_manual_function(expression, x)
+        y = _function_samples(expression, x)
     except (SyntaxError, ArithmeticError, RecursionError, TypeError) as exc:
         raise ValueError from exc
     if np.any(np.abs(y) > 1e100) or len(np.unique(x)) != len(x):

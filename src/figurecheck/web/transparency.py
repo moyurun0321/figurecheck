@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.6.0", "Research first, graph second", "Read cited findings before reviewing an editable graph. Chat supports equations, diagrams, copyable tables and code. Mathematical plots can use special functions such as zeta and gamma. Public graph research can step up from Luna to Sol Extra High. Fast uses two allowance units per attempt instead of one."),
     ("2.5.7", "Shorter AI limits", "AI usage rolls off after five hours instead of a day. Chat shows how long to wait when a limit is reached."),
     ("2.5.6", "AI request handling", "Busy requests wait briefly. If an automatic Sol upgrade is unavailable, Luna can continue within its allowance. Request limits no longer show unrelated tutorials."),
     ("2.5.5", "Music for the homepage demo", "The 84-second walkthrough now has an original instrumental soundtrack on phones and desktops. Captions and chapter links are unchanged."),

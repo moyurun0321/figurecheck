@@ -81,7 +81,8 @@ def allow_attempt(advanced):
         rules.append(("advanced", "global", 12, 90))
         if user:
             rules.append(("advanced", user, 6, 24))
-    return ai_limits.reserve(*rules)
+    # Model calls, including retries, use the same server-side tier as the provider request.
+    return ai_limits.reserve(*rules, units=2 if help_chat.fast_tiers.get() is not None else 1)
 
 
 def _result(status, **data):

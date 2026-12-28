@@ -178,6 +178,26 @@ def test_rolling_five_hour_reset(monkeypatch):
     assert ai_limits.reserve(rule)
 
 
+def test_fast_needs_two_free_units_in_every_window(monkeypatch):
+    now = 100000
+    monkeypatch.setattr(ai_limits, "time", lambda: now)
+    user, service = ("model", "account", 3, 4), ("model", "service", 5, 5)
+    assert ai_limits.reserve(user, service, units=2)
+    assert not ai_limits.reserve(user, service, units=2)
+    assert "1 minute" in ai_limits.limit_message()
+    assert ai_limits.reserve(user, service)
+    now += 60
+    assert not ai_limits.reserve(user, service, units=2)
+    assert "4 hours 59 minutes" in ai_limits.limit_message()
+    assert ai_limits.reserve(user, service)
+    assert ai_limits.reserve(service)
+    assert not ai_limits.reserve(user, units=0)
+    now += 18000
+    with ThreadPoolExecutor(6) as pool:
+        assert sum(pool.map(lambda _: ai_limits.reserve(service, units=2), range(6))) == 2
+    assert ai_limits.reserve(service)
+
+
 def test_parallel_rate_reservations_survive_process_restart(monkeypatch):
     rule = ("call", "synthetic account", 6, 8)
     with ThreadPoolExecutor(12) as pool:
