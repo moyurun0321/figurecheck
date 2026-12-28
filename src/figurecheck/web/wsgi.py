@@ -79,7 +79,7 @@ def _security_headers(content_type: str, cache_control: str) -> list[tuple[str, 
         ("Cross-Origin-Resource-Policy", "same-origin"),
         ("X-Content-Type-Options", "nosniff"),
         ("X-Frame-Options", "DENY"),
-        ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+        ("Permissions-Policy", "camera=(), microphone=(self), geolocation=()"),
     ]
     if content_type.startswith("text/html"):
         offline = os.getenv("FIGURECHECK_OFFLINE") == "1"

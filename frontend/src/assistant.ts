@@ -2,7 +2,7 @@ import type { Answer } from './help';
 import { clipboardBlock } from './clipboard';
 import { appendIntent, appendReadings, readingLines, addFigure, addFigures, describeFigures, type FigureSet, type PlannedFigure, newFigureIntent, typedRows, typedCell, undoProject, type UndoReceipt, type Destination } from './projectActions';
 
-export type Mode = 'local' | 'luna' | 'terra' | 'sol';
+export type Mode = 'local' | 'luna' | 'terra' | 'sol' | 'astra';
 export type CellChange = { address: string; before: string; after: string };
 export type Preset = 'inspect' | 'fit' | 'publish' | 'gradients';
 type Calculation = {request: {source:string; name:string; expression:string}; stamp:string};

@@ -19,7 +19,7 @@ from figurecheck.web.lessons import LESSONS
 
 
 PATH = "/help/ask"
-MODELS = {"luna": "gpt-6-luna", "terra": "gpt-6.1-terra", "sol": "gpt-6.2-sol"}
+MODELS = {"luna": "gpt-6-luna", "terra": "gpt-6.1-terra", "sol": "gpt-6.2-sol", "astra": "gpt-6.3-astra"}
 _MAX_BODY = 1700000
 _INSTRUCTIONS = """You are FigureCheck's help assistant, not a general chatbot.
 Help with FigureCheck, scientific questions, calculations, data analysis and plots. Answer in the user's language in under 100 words. Use
@@ -193,7 +193,7 @@ ask for individual values, or instruct the user to perform the calculation manua
 Held-out scores compare candidates, not truth. Never infer causation or invent units."""
         output_format = {"type": "json_schema", "name": "explanation", "strict": True,
                          "schema": help_graph._object({"answer": {"type": "string"}})}
-    advanced = mode in ("terra", "sol")
+    advanced = mode != "luna"
     # The caller supplies only earlier public research turns for web requests.
     if research:
         summary = lesson = image = ""
@@ -597,13 +597,13 @@ def respond(
     if not isinstance(data, dict):
         return HTTPStatus.BAD_REQUEST, b"{}"
     mode = data.get("mode", "luna")
-    advanced = mode == "terra"
+    advanced = mode != "luna"
     allowed = {"question", "previous", "history", "lesson", "mode", "file", "table", "workspace", "settings",
                "intent", "state", "preset", "startup", "destination"}
     intent = data.get("intent", "ask")
     if intent not in ("ask", "plot", "research", "agent"):
         return HTTPStatus.BAD_REQUEST, b"{}"
-    if mode not in ("luna", "terra") or data.keys() - allowed:
+    if not isinstance(mode, str) or mode not in MODELS or data.keys() - allowed:
         return HTTPStatus.BAD_REQUEST, b"{}"
     if any(not isinstance(v, str) or len(v) > {"question": 4000, "settings": 5000, "state": 48000}.get(k, 500) for k, v in data.items()
            if k not in ("file", "history")):

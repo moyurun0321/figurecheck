@@ -22,6 +22,33 @@ def isolate(monkeypatch):
     monkeypatch.setattr(offline_ai, "_links", {})
 
 
+def test_live_audio_only(monkeypatch):
+    from unittest.mock import MagicMock
+    identify(monkeypatch)
+    client = MagicMock()
+    monkeypatch.setattr(ai_access, "HTTPSConnection", lambda *a, **kw: client)
+    response = client.getresponse.return_value
+    response.status = 201
+    response.read.return_value = b'{"transport":{"sdp":"v=0 answer"},"secret":"private"}'
+    payload = {"sdp": "v=0\\r\\nm=audio 9", "consent": True}
+    auth = "Bearer signed"
+    assert call("/help/live", payload)[0] == 401
+    assert call("/help/live", dict(payload, consent=False), auth)[0] == 400
+    assert call("/help/live", dict(payload, sdp="v=0 m=audio m=video "), auth)[0] == 400
+    client.request.assert_not_called()
+    assert call("/help/live", payload, auth) == (200, {"sdp": "v=0 answer"})
+    session = json.loads(client.request.call_args.args[2])["session"]
+    assert session["model"] == "gpt-live-1.2"
+    assert session["delegation"] == {"type": "client"}
+    assert call("/help/live", payload, auth)[0] == 429
+
+
+def test_astra(monkeypatch):
+    identify(monkeypatch)
+    assert call("/help/ask", {"mode": "astra", "question": "Explain regression"}, "Bearer signed")[0] == 200
+    assert help_chat.MODELS["astra"] == "gpt-6.3-astra"
+
+
 def _charges():
     # One global and one account entry are reserved together for each call.
     with sqlite3.connect(os.environ["FIGURECHECK_AI_LIMIT_DB"]) as db:
