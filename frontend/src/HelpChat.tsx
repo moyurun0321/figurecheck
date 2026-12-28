@@ -51,6 +51,58 @@ function record(sid: string, turns: Turn[]) {
   }
 }
 import { LiveVoice } from './LiveVoice';
+import { ChevronDown, Plus } from 'lucide-react';
+
+const choices = [
+  ['luna', 'Luna', 'Quick questions and everyday graphs'],
+  ['terra', 'Terra', 'Images and visual analysis'],
+  ['sol', 'Sol', 'Multi-step analysis'],
+  ['astra', '6.3 Astra', 'Complex reasoning and research'],
+] as const;
+
+function ModelPicker({value, disabled, select}: {
+  value: Exclude<Mode,'local'>; disabled:boolean; select:(v:Exclude<Mode,'local'>)=>void
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const name = choices.find(([id])=>id===value)?.[1];
+  function open() {
+    const panel = menu.current!;
+    if (panel.matches(':popover-open')) return panel.hidePopover();
+    const rect = trigger.current!.getBoundingClientRect();
+    panel.style.left = Math.max(8, Math.min(innerWidth-300, rect.right-260))+'px';
+    panel.style.bottom = innerHeight-rect.top+8+'px';
+    panel.style.maxHeight = Math.max(96,rect.top-16)+'px';
+    panel.showPopover();
+    panel.querySelector<HTMLElement>('[aria-checked=true]')?.focus();
+  }
+  return <>
+    <button type="button" className="model-toggle" ref={trigger} disabled={disabled}
+      aria-label={'Chat model: '+name} aria-haspopup="menu" aria-expanded="false"
+      onClick={open} onKeyDown={e=>{if (['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();open();}}}>
+      {name}<ChevronDown size={15}/>
+    </button>
+    <div ref={menu} popover="auto" role="menu" aria-label="Chat model" className="model-menu"
+      onToggle={e=>trigger.current?.setAttribute('aria-expanded',String(e.newState==='open'))}
+      onKeyDown={e=>{
+        const buttons=Array.from(e.currentTarget.querySelectorAll('button'));
+        const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
+        if (e.key==='Escape' || e.key==='Tab') {
+          if (e.key==='Escape') {e.preventDefault();e.stopPropagation();}
+          menu.current?.hidePopover();trigger.current?.focus();
+        } else if (['ArrowUp','ArrowDown','Home','End'].includes(e.key)){
+          e.preventDefault();
+          buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:
+            (index+buttons.length+(e.key==='ArrowUp'?-1:1))%buttons.length].focus();
+        }
+      }}>
+      {choices.map(([id,title,hint])=><button type="button" key={id} role="menuitemradio" tabIndex={-1}
+        aria-checked={id===value} onClick={()=>{select(id);menu.current?.hidePopover();trigger.current?.focus();}}>
+        <span>{title}<small>{hint}</small></span>{id===value && <Check size={17}/>}
+      </button>)}
+    </div>
+  </>;
+}
 const labels = { local: 'FigureCheck', luna: 'Luna', terra: 'Terra', sol: 'Sol', astra: 'GPT-6.3 Astra' };
 
 function AnswerText({ reply }: { reply: Reply }) {
@@ -643,21 +695,10 @@ function Chat({dialog, active, view, show}: {
     <footer>
       {returnNote && <small role="status">{returnNote}</small>}
       {!busy && connectionPanel}
-      {enabled && <div className="help-share">
-        <select style={{width:'auto',maxWidth:'calc(100% - 52px)'}} aria-label="Chat model" disabled={busy} value={retry === 'local' ? model : retry}
-          onChange={e => {setRetry('local'); setModel(e.target.value as typeof model);}}>
-          <option value="luna">Luna · Fast</option>
-          <option value="terra">Terra</option>
-          <option value="sol">Sol</option>
-          <option value="astra">GPT-6.3 Astra · Complex tasks</option>
-        </select>
-        {!connected && (docked || view === 'floating') && <LiveVoice delegate={delegateVoice}/>}
-      </div>}
       {(enabled || !!status || !!proposal) && <>
         {enabled && <><div className="help-share">
-          <button type="button" disabled={busy} title={file ? 'Remove attachment' : 'Attach or paste an image, CSV, TSV, XLSX or PDF'}
-            onClick={() => {setSearch(null); if(file){setFile(null);lastFile.current=null;}else picker.current?.click();}}>
-            {file ? <><X size={16}/>{file.name}</> : <><Paperclip size={16}/>Attach file</>}</button>
+          {file && <button type="button" disabled={busy} title="Remove attachment"
+            onClick={() => {setFile(null);lastFile.current=null;}}><X size={16}/>{file.name}</button>}
           <input hidden type="file" accept=".csv,.tsv,.xlsx,.pdf,image/jpeg,image/png,image/webp" ref={picker}
             onChange={e => { const selected = e.target.files?.[0]; if (selected) {setSearch(null);setFile(selected);} e.target.value = ''; }}/>
           {file && turns.length > 0 && !busy && !draft && !sameAttachment && <button type="button"
@@ -727,6 +768,9 @@ function Chat({dialog, active, view, show}: {
         </section> : !!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <div className="help-compose" role="group" aria-label="Message">
+        {enabled && <button type="button" className="attach-toggle" disabled={busy}
+          aria-label="Attach file" title="Attach a table, image or PDF"
+          onClick={()=>{setSearch(null);picker.current?.click();}}><Plus size={21}/></button>}
         <textarea rows={1} ref={input} aria-label="Ask FigureCheck" placeholder={file ? 'What should I plot?' : building ? "Describe your graph..." : enabled ? "Ask a question or describe a change..." : "Ask about FigureCheck..."}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -735,6 +779,9 @@ function Chat({dialog, active, view, show}: {
             }
           }}
           value={pendingQuestion ? "" : draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
+        {enabled && <ModelPicker value={retry==='local'?model:retry} disabled={busy}
+          select={id=>{setRetry('local');setModel(id);}}/>}
+        {enabled && !connected && (docked || view === 'floating') && <LiveVoice delegate={delegateVoice}/>}
         <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || (!draft.trim() && !file)}><ArrowUp size={22}/></button>
       </div>
       <div className="help-footer">

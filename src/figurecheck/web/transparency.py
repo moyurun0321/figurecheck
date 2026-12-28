@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.5.1", "Full-screen graph builder", "Start an AI graph in full screen. Attach a file with + and choose a model beside the microphone."),
     ("2.5.0", "Voice and model selection", "Choose Luna, Terra, Sol or GPT-6.3 Astra in chat. Start GPT-Live 1.2 with the microphone on the web. Spoken tasks use the chat tools and edit previews."),
     ("2.4.1", "Public usage statistics", 'See active browser counts and server activity on the <a href="/stats">usage page</a>.'),
     ("2.4.0", "More ways to show your data", 'Choose Column or Horizontal bar to compare named measurements, Histogram to count values in intervals, or Box plot to compare groups. Select one numeric column and choose Make chart to start a histogram. Click a bar or a box to inspect it. Stats summarizes the raw values, and the original table stays editable.'),

@@ -213,3 +213,40 @@
 .help-preview-nav button:disabled { opacity:.4; cursor:default; }
 .help-chat .help-plan .help-archive { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:13px; }
 .help-chat .help-archive input { width:17px; height:17px; flex:none; margin:0; }
+
+dialog.help-chat.help-builder[open]:not(.help-docked) {
+  inset:var(--chat-top,0) 0 auto; margin:0; width:100%; height:var(--chat-height,100dvh); max-height:none; max-width:none;
+  border:none; border-radius:0; background:var(--surface);
+}
+.help-chat.help-builder:not(.help-docked) :is(.help-log,footer) {
+  padding-inline:max(14px,calc((100% - 760px)/2)); background:var(--surface);
+}
+.help-builder:not(.help-docked) footer { border-top:none; padding-bottom:max(16px,env(safe-area-inset-bottom)); }
+.help-builder:not(.help-docked) .help-welcome.builder-start {padding-top:clamp(20px,7dvh,84px)}
+.help-builder .builder-start .builder-file { min-height:100px; border-radius:16px; padding:18px; }
+.help-chat footer {container-type:inline-size}
+.help-chat .help-compose {padding:5px; gap:2px; flex-wrap:wrap; border-radius:28px}
+.help-chat .help-compose textarea {flex:1 1 0; margin-inline:6px}
+.help-chat .help-compose button:not([aria-label="Send question"]) {
+  background:transparent; color:var(--text); width:38px; min-height:38px;
+}
+.help-chat .help-compose button.model-toggle {width:auto; border-radius:20px; font-size:14px; gap:4px; padding-inline:9px}
+.help-chat .help-compose button:not([aria-label="Send question"]):hover:not(:disabled),
+.help-chat .help-compose button[aria-expanded=true] {background:var(--accent-soft)}
+.help-chat .help-compose button[aria-pressed=true] {color:#dc4242}
+.help-compose > small {order:9;flex-basis:100%;text-align:center}
+.help-chat .model-menu {
+  position:fixed; inset:auto; margin:0; box-sizing:border-box; width:min(292px,calc(100vw - 16px));
+  background:var(--panel); color:var(--text); padding:6px; border-radius:16px;
+  border:1px solid var(--line); box-shadow:0 8px 32px rgb(0 0 0 / 18%); overflow:auto;
+}
+.help-chat .help-compose .model-menu button[role] {
+  width:100%; border-radius:11px; padding:10px 12px; justify-content:space-between;
+  text-align:left; font-size:15px; outline-offset:-2px;
+}
+.help-chat .help-compose .model-menu button[aria-checked=true] {background:var(--accent-soft)}
+.help-chat .model-menu small {display:block; font-size:12px; font-weight:400; color:var(--muted)}
+@container (max-width:475px) {
+  .help-chat .help-compose textarea {order:-1;flex:1 0 90%;margin:8px 12px 2px}
+  .help-chat .attach-toggle {margin-right:auto}
+}
