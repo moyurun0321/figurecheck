@@ -48,7 +48,9 @@
   video.querySelector('source:last-of-type').addEventListener('error',failed);
   for (const chapter of demo.querySelectorAll('[data-demo-seek]')) {
     chapter.addEventListener('click', () => {
-      video.currentTime = Number(chapter.dataset.demoSeek);
+      // At a shared cue boundary Chrome can keep both captions active after seeking.
+      const start = Number(chapter.dataset.demoSeek);
+      video.currentTime = start > 0 ? start + 0.02 : 0;
       demo.scrollTop = 0;
       video.focus({ preventScroll: true });
       video.play().catch(() => {});
