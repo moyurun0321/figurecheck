@@ -46,12 +46,15 @@ def _request(
     body: bytes = b"",
     content_type: str = "application/x-www-form-urlencoded",
     byte_range: str = "",
+    accept: str = "",
 ):
     captured: dict[str, object] = {}
+    chunks = []
 
     def start_response(status, headers):
         captured["status"] = status
         captured["headers"] = dict(headers)
+        return chunks.append
 
     path_info, _, query = path.partition("?")
     environ = {
@@ -61,12 +64,14 @@ def _request(
         "CONTENT_LENGTH": str(len(body)),
         "CONTENT_TYPE": content_type,
         "HTTP_RANGE": byte_range,
+        "HTTP_ACCEPT": accept,
         "HTTP_COOKIE": f"__Host-fc-browser={_COOKIE}",
         "HTTP_HOST": "figurecheck.app",
         "wsgi.url_scheme": "https",
         "wsgi.input": BytesIO(body),
     }
-    payload = b"".join(application(environ, start_response))
+    chunks.extend(application(environ, start_response))
+    payload = b"".join(chunks)
     return str(captured["status"]), captured["headers"], payload
 
 
@@ -276,6 +281,71 @@ def test_help_validates_changes_and_keeps_current_table_in_place(monkeypatch):
     pd.testing.assert_frame_equal(SESSIONS["source"]["df"], df)
 
 
+def test_chat_stream_keeps_auth_errors_and_graph_results_separate(monkeypatch):
+    from figurecheck.web import help_chat
+
+    monkeypatch.setenv("OPENAI_API_KEY", "mock-only")
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: True)
+    monkeypatch.setattr(help_chat, "_ask", lambda *args, **kwargs: {})
+    monkeypatch.setattr("figurecheck.web.ai_access._web_user", lambda _: None)
+
+    def request(question):
+        body = json.dumps({"question": question, "intent": "research"}).encode()
+        return _request("/help/ask", method="POST", body=body, content_type="application/json",
+                        accept="application/x-ndjson")
+
+    query = "Graph annual JMA tsunami warning issuances in Japan"
+    status, headers, payload = request(query)
+    assert status.startswith("401") and b"progress" not in payload
+    monkeypatch.setattr("figurecheck.web.ai_access._web_user", lambda _: "stream-test")
+    status, headers, payload = request(query)
+    assert headers["Content-Type"].startswith("application/x-ndjson")
+    assert headers["Cache-Control"] == "no-store" and "Content-Length" not in headers
+    *updates, final = map(json.loads, payload.splitlines())
+    assert [event["progress"] for event in updates] == [
+        "Searching the web", "Reading the published table", "Preparing the graph"]
+    assert all(set(event) == {"progress", "detail"} for event in updates)
+    graph = final["result"]["graph"]
+    assert final["status"] == 200 and _view(graph["url"])["sid"] == [graph["workspace"]]
+    _, _, payload = request("Graph annual unrelated observations")
+    failure = json.loads(payload.splitlines()[-1])
+    assert failure["status"] == 503 and "No verified" in failure["result"]["error"]
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_research_graph_opens_with_private_view_and_sources(monkeypatch, published):
+    from figurecheck.web import help_chat
+
+    monkeypatch.setenv("OPENAI_API_KEY", "mock-only")
+    monkeypatch.setattr("figurecheck.web.ai_access._web_user", lambda _: "test-research")
+    monkeypatch.setattr(help_chat, "_reserve", lambda advanced: True)
+    source = {"title": "Observations", "url": "https://example.org/observations"}
+    table = {"title": "Annual counts", "kind": "Line", "x_label": "Year", "y_label": "Count",
+             "headers": ["Year", "Count"], "rows": [[2019, 2], [2020, 3]], "note": "Annual observations."}
+
+    def search(*args, **kwargs):
+        assert kwargs["research"]
+        return {} if published else {"answer": "Annual counts [1]", "sources": [source],
+                                     "dataset_sources": [source], "dataset": table}
+
+    monkeypatch.setattr(help_chat, "_ask", search)
+    question = "Graph annual JMA tsunami warning issuances in Japan" if published else "Graph annual counts"
+    body = json.dumps({"question": question, "intent": "research", "mode": "sol"}).encode()
+    status, _, payload = _request("/help/ask", method="POST", body=body, content_type="application/json")
+    assert status == "200 OK", payload
+    reply = json.loads(payload)
+    graph = reply["graph"]
+    url = graph["url"]
+    assert url.startswith("/app?view=") and "sid=" not in url
+    sid = _view(url)["sid"][0]
+    assert sid == graph["workspace"] and sid not in url
+    session = SESSIONS[sid]
+    assert session["data_origin"]["sources"] == reply["sources"]
+    assert len(session["df"]) == (12 if published else 2)
+    assert _request(url.replace("/app?", "/plot?"))[2].startswith(b"\x89PNG")
+    assert b"Original data sources" in _request(url)[2]
+
+
 def test_chat_attachments_and_research_are_separate(monkeypatch):
     from base64 import b64encode
 
@@ -405,6 +475,19 @@ def test_fit_exclusion_actions_keep_source_data_and_can_be_restored():
         pd.testing.assert_frame_equal(SESSIONS[sid]["df"], df)
     finally:
         SESSIONS.pop(sid, None)
+
+
+def test_home_sign_in_uses_configured_account_and_stays_offline_safe(monkeypatch):
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("FIGURECHECK_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    html = _request("/")[2].decode()
+    header = html.partition("</header>")[0]
+    assert 'href="/app?signin=account">Sign in</a>' in header
+    assert header.index("Sign in</a>") < header.index("Open app")
+    assert "/static/glass/cloud.js" in html and 'id="save-manager"' not in html
+    assert 'id="google-sign-in-button"' in _request("/app?signin=account")[2].decode()
+    monkeypatch.setenv("FIGURECHECK_OFFLINE", "1")
+    assert b"signin=account" not in _request("/")[2]
 
 
 def test_production_auth_callback_can_complete_supabase_sign_in(monkeypatch):

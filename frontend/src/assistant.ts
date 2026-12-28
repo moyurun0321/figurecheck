@@ -2,7 +2,7 @@ import type { Answer } from './help';
 import { clipboardBlock } from './clipboard';
 import { appendIntent, appendReadings, readingLines, addFigure, addFigures, describeFigures, type FigureSet, type PlannedFigure, newFigureIntent, typedRows, typedCell, undoProject, type UndoReceipt, type Destination } from './projectActions';
 
-export type Mode = 'local' | 'luna' | 'terra' | 'sol' | 'sol_xhigh' | 'astra';
+export type Mode = 'local' | 'fast' | 'luna' | 'terra' | 'sol' | 'sol_xhigh' | 'astra';
 export type CellChange = { address: string; before: string; after: string };
 export type Preset = 'inspect' | 'fit' | 'publish' | 'gradients';
 type Calculation = {request: {source:string; name:string; expression:string}; stamp:string};
@@ -46,7 +46,9 @@ export type Reply = Answer & {
 
 export type Action = 'undo' | 'redo';
 export type Intent = 'local' | 'research' | 'plot' | 'ask' | 'agent' | Action;
+export type Activity = {message: string; detail?: string};
 export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent; tableContext?: boolean; timestamp?:number; requestedModel?:Mode;
+  activity?:Activity[];
   attachmentId?:string; filename?:string };
 
 // File identity, not a filename, links follow-up questions to the same upload. No file bytes in tab storage.
@@ -324,9 +326,41 @@ export function workspaceIntent(text:string, base:Intent, existing:boolean, file
   return base;
 }
 
+type ReportProgress = (message: string, detail?: string) => void;
+
+// A response can end in an error after the first milestone was sent. Only the
+// terminal record carries the result; never treat partial progress as success.
+async function readAssistantResponse(response: Response, progress?: ReportProgress) {
+  if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson')) return response;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      pending += decoder.decode(value, {stream: !done});
+      const lines = pending.split('\n');
+      pending = lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (typeof event.progress === 'string') {
+          progress?.(event.progress, typeof event.detail === 'string' ? event.detail : '');
+        } else if (Number.isInteger(event.status) && event.result && typeof event.result === 'object') {
+          return Response.json(event.result, {status: event.status});
+        }
+      }
+      if (done) break;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  throw new Error('The connection ended before the answer arrived. Please try again.');
+}
+
 export async function askAssistant(mode: Exclude<Mode, 'local'>, question: string, turns: Turn[],
   local: Answer, file: File | null, share: boolean, sid: string | undefined,
-  intent: Exclude<Intent, 'local'>, signal: AbortSignal, progress?: (message: string) => void, preset?: Preset, approve?: Approve,
+  intent: Exclude<Intent, 'local'>, signal: AbortSignal, progress?: ReportProgress, preset?: Preset, approve?: Approve,
   connection?:string): Promise<Reply> {
   const declined: Reply = {answer:'No changes applied.'};
   const stale: Reply = {answer:'The workspace changed. Request a fresh proposal.'};
@@ -388,7 +422,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (signal.aborted) return declined;
   const headers:Record<string,string> = {'Content-Type': 'application/json'};
   if (token) headers.Authorization = 'Bearer ' + token;
-  const response = await fetch(connection ? '/offline/ai' : '/help/ask', {
+  if (!connection && progress) headers.Accept = 'application/x-ndjson';
+  const response = await readAssistantResponse(await fetch(connection ? '/offline/ai' : '/help/ask', {
     method: 'POST', headers, signal,
     body: JSON.stringify({ mode, question, intent, preset,
       history: file ? conversation(turns.filter(t => t.attachmentId === attachmentId(file)), false, true)
@@ -401,17 +436,22 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
         settings: share && current && prepared ? JSON.stringify(prepared.settings) : undefined, state: share ? prepared?.state : undefined,
         startup: startup ? JSON.stringify(Object.fromEntries(['workspace_mode','language','theme'].map(k=>[k,startup.get(k)]))) : undefined,
       }) }),
-  });
+  }), progress);
   if (response.status === 401 && !connection) return signIn;
   if (response.status === 401 && connection) {
     window.dispatchEvent(new Event('figurecheck-disconnect'));
     return {answer:"This connection expired. Reconnect to use AI, or continue with built-in help."};
   }
   if (response.status === 429) return { ...local, warning: 'Request limit reached. No changes made.' };
-  if (response.status >= 500) return web || file ?
-    {answer: web ? 'I couldn’t retrieve a cited source. Try again or attach the original table.' :
-      'I couldn’t read your attachment online. Retry or open the data file directly.',warning:'No changes made.'} :
-    {...local, warning:'Online AI is unavailable. Showing built-in help. Nothing changed.'};
+  if (response.status >= 500) {
+    if (web) {
+      const problem = await response.json().catch(() => ({}));
+      return {answer: problem?.error || 'The research request could not finish. Try again or attach the source table.',
+        warning:'No changes made.', clarify:true};
+    }
+    return file ? {answer:'I couldn’t read your attachment online. Retry or open the data file directly.', warning:'No changes made.'}
+      : {...local, warning:'Online AI is unavailable. Showing built-in help. Nothing changed.'};
+  }
   const data = await response.json();
   if (!response.ok || typeof data.answer !== 'string') {
     return { answer: data.error || 'Could not get a response. Please try again. No changes were made.', clarify: !!file };

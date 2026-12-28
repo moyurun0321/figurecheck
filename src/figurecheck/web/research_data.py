@@ -5,7 +5,7 @@ from __future__ import annotations
 from html import escape
 import json
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 import pandas as pd
 
@@ -141,13 +141,14 @@ def result(reply, question, history, create_session, sessions, model):
         frame = pd.DataFrame(rows, columns=headers)
         local = reply.get("mode") == "local"
         label = "Published table" if local else "Web research"
-        draft = graph_draft.build(plan, frame, create_session, sessions, {}, "local" if local else model, source=label)
+        check = "" if local else "Transcribed by OpenAI. Check the numbers against the cited source. "
+        draft = graph_draft.build(
+            plan, frame, create_session, sessions, {}, "local" if local else model, source=label,
+            data_origin={"sources": sources, "note": check + data["note"]},
+        )
     except (AttachmentError, KeyError, TypeError, ValueError, OverflowError):
         reply["warning"] = "The published rows or labels could not be checked. No graph was created."
         return reply
-    sid = parse_qs(urlsplit(draft["graph"]["url"]).query)["sid"][0]
-    check = "" if local else "Transcribed by OpenAI. Check the numbers against the cited source. "
-    sessions[sid]["data_origin"] = {"sources": sources, "note": check + data["note"]}
     return {**reply, "answer": reply.get("answer") or draft["answer"], "readings": data, "graph": draft["graph"]}
 
 
@@ -155,6 +156,21 @@ def result(reply, question, history, create_session, sessions, model):
 # These are issuances by category, not distinct events or per-municipality weather warnings.
 _JMA = {"title": "Japan Meteorological Agency, Table 6-1-1, p. 326",
         "url": "https://www.jma.go.jp/jma/kishou/info/150th/chronicle/108_section6.pdf#page=20"}
+
+
+def matches_published_topic(reply):
+    """For the JMA example, a citation alone cannot distinguish weather from tsunami alerts."""
+    table = reply.get("dataset")
+    if not table or not any(
+        (urlsplit(source["url"]).hostname or "").endswith(".jma.go.jp")
+        or urlsplit(source["url"]).hostname == "jma.go.jp"
+        for source in reply.get("dataset_sources", []) if valid_source(source)
+    ):
+        return False
+    labels = " ".join(str(table.get(key, "")) for key in ("title", "headers", "y_label"))
+    return (bool(re.search(r"\btsunami\b|津波", labels, re.I))
+            and bool(re.search(r"\bwarnings?\b|警報", labels, re.I))
+            and not re.search(r"\b(?:rain|flood|weather|NOAA)\b|大雨|洪水", labels, re.I))
 
 
 def published_example(question, history):

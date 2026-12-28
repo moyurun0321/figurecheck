@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { ArrowUp, BookOpen, ChartSpline, Check, ChevronLeft, ChevronRight, Copy, Globe, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, attachmentId, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
+import { askAssistant, attachmentId, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Activity, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
 import { doFigureTask, figureTask } from './figureRequests';
 import { useOnlineAI } from './OnlineAI';
 import {typedRows, typedCell} from './projectActions';
@@ -66,8 +66,19 @@ function ModelPicker({value, disabled, select}: {
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const index = choices.findIndex(([id])=>id===value);
-  const [,name,effort] = choices[index];
+  const previous = useRef<Exclude<Mode,'local'|'fast'>>('luna');
+  const fast = value === 'fast';
+  const index = fast ? 0 : choices.findIndex(([id])=>id===value);
+  const [drag, setDrag] = useState<number|null>(null);
+  const pointer = useRef<number|null>(null);
+  const last = choices.length - 1;
+  const position = drag ?? index;
+  const [,name,level] = choices[Math.round(position)];
+  const effort = fast && drag === null ? 'Fast' : level;
+  function positionAt(e: React.PointerEvent<HTMLDivElement>) {
+    const {left,width} = e.currentTarget.getBoundingClientRect();
+    return Math.max(0,Math.min(last,(e.clientX-left-14)*last/Math.max(1,width-28)));
+  }
   function open() {
     const panel = menu.current!;
     if (panel.matches(':popover-open')) return panel.hidePopover();
@@ -80,24 +91,60 @@ function ModelPicker({value, disabled, select}: {
   return <>
     <button type="button" className="model-toggle" ref={trigger} disabled={disabled}
       aria-label={'Chat model: '+name+' '+effort} aria-haspopup="dialog" aria-expanded="false"
-      onClick={open}>{name}</button>
+      onClick={open}>{fast ? <><Zap size={14} fill="currentColor"/>Luna Fast</> : choices[index][1]}</button>
     <div ref={menu} popover="auto" role="dialog" aria-label="Choose model and reasoning effort" className="model-menu"
       onToggle={e=>trigger.current?.setAttribute('aria-expanded',String(e.newState==='open'))}
       onKeyDown={e=>{
-        if (['Escape','Enter','Tab'].includes(e.key)) {
-          if (e.key!=='Tab') {e.preventDefault();e.stopPropagation();}
+        if (e.key==='Escape' || (e.key==='Enter' && e.target instanceof HTMLInputElement)) {
+          e.preventDefault();e.stopPropagation();
           menu.current?.hidePopover();trigger.current?.focus();
         }
       }}>
-      <div><Zap size={15}/><strong>{name}</strong> <span>{effort}</span></div>
-      <input type="range" min={0} max={choices.length-1} step={1} value={index}
-        aria-label="Model and reasoning effort" aria-valuetext={name+' '+effort}
-        style={{'--progress':(index*100/(choices.length-1))+'%'} as React.CSSProperties}
-        onChange={e=>select(choices[e.target.valueAsNumber][0])}/>
+      <div><button type="button" className="fast-toggle" aria-label="Fast mode" aria-pressed={fast}
+        title={fast ? 'Restore '+labels[previous.current] : 'Fast mode: Luna without extra reasoning'}
+        onClick={()=>{
+          if (value==='fast') select(previous.current);
+          else {previous.current=value;select('fast');}
+        }}><Zap size={16} fill={fast?'currentColor':'none'}/></button>
+        <div className="model-preview" data-top={position>last-.5 && !fast}>
+          <strong aria-live="polite">{effort}</strong>
+          <small>GPT-{fast && drag===null ? '6 Luna' : name}</small>
+        </div>
+        <button className="preset-reset" type="button" title="Reset to Luna Medium" aria-label="Reset to Luna Medium"
+          onClick={()=>select('luna')}><RotateCcw size={15}/></button></div>
+      <div className="model-track" data-dragging={drag!==null} data-fast={fast && drag===null}
+        data-top={position>last-.5 && !fast}
+        style={{'--progress':(position*100/last)+'%'} as React.CSSProperties}
+        onPointerDown={e=>{
+          if (!e.isPrimary || e.button!==0 || disabled) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          pointer.current=e.pointerId;
+          setDrag(positionAt(e));
+        }}
+        onPointerMove={e=>{if(pointer.current===e.pointerId) setDrag(positionAt(e));}}
+        onPointerUp={e=>{
+          if(pointer.current!==e.pointerId) return;
+          pointer.current=null;
+          select(choices[Math.round(positionAt(e))][0]);
+          setDrag(null);
+        }}
+        onLostPointerCapture={()=>{pointer.current=null;setDrag(null);}}>
+        <div className="model-rail" aria-hidden="true">
+          <span className="model-fill">{Array.from({length:32},(_,i)=>
+            <i key={i} style={{top: (12+i*37%77)+'%',animationDelay:-(i*0.317)+'s',animationDuration:(1.25+i%7*.21)+'s'}}/>
+          )}</span>
+          {choices.map(([id])=><i key={id}/>)}
+          <b/>
+        </div>
+        <input type="range" min={0} max={last} step={1} value={Math.round(position)}
+          aria-label="Model and reasoning effort" aria-valuetext={name+' '+effort}
+          onChange={e=>select(choices[e.target.valueAsNumber][0])}/>
+      </div>
     </div>
   </>;
 }
-const labels = { local: 'FigureCheck', luna: '6 Luna Medium', terra: '6.1 Terra Medium', sol: '6.2 Sol Medium', sol_xhigh: '6.2 Sol Extra High', astra: '6.3 Astra High' };
+const labels = { local: 'FigureCheck', fast: '6 Luna Fast', luna: '6 Luna Medium', terra: '6.1 Terra Medium', sol: '6.2 Sol Medium', sol_xhigh: '6.2 Sol Extra High', astra: '6.3 Astra High' };
 
 function AnswerText({ reply }: { reply: Reply }) {
   // Only simple inline emphasis and citations resolved by the server. Never render model HTML.
@@ -160,6 +207,27 @@ function CopyButton({label, value}: {label: string; value: () => string}) {
   </button>;
 }
 
+function ActivityLog({steps, active, cancel}: {
+  steps: Activity[]; active?: string; cancel?: () => void;
+}) {
+  if (!active && !steps.length) return null;
+  const entries = steps.map(({message, detail}, i) => {
+    const Icon = message.includes('web') ? Globe : message.includes('graph') ? ChartSpline : Check;
+    return <li key={i}><Icon size={15} aria-hidden/><span>{detail || message}</span></li>;
+  });
+  if (!active) return <details className="help-activity">
+    <summary>{steps.length === 1 ? '1 step' : steps.length + ' steps'}</summary>
+    <ul>{entries}</ul>
+  </details>;
+  return <div className="help-activity">
+    <ul>{entries.slice(-3)}</ul>
+    <div className="help-thinking">
+      <span role="status"><Sparkles size={16} aria-hidden/>{active}</span>
+      <button type="button" onClick={cancel}>Cancel</button>
+    </div>
+  </div>;
+}
+
 function Chat({dialog, active, view, show}: {
   dialog: HTMLDialogElement; active: string; view: View; show: (view: View) => void;
 }) {
@@ -178,7 +246,8 @@ function Chat({dialog, active, view, show}: {
       dialog.removeAttribute('data-resume-question');
       if(saved.until > Date.now() && typeof saved.text==='string') {
         setDraft(saved.text);
-        setReturnNote(saved.attached?'Signed in. Reattach the file, then review and send.':'Signed in. Your draft is ready to review and send.');
+        setReturnNote(saved.attached ? 'Signed in. Reattach the file, then review and send.' :
+          saved.voice ? 'Signed in. Select the microphone to start voice chat.' : 'Signed in. Your draft is ready to review and send.');
       }
     } catch {}
   },[dialog,sid,view]);
@@ -260,6 +329,7 @@ function Chat({dialog, active, view, show}: {
   const [search, setSearch] = useState<boolean | null>(null);
   const lastFile = useRef<File | null>(null);
   const [status, setStatus] = useState('');
+  const [activity, setActivity] = useState<Activity[]>([]);
   const [model, setModel] = useState<Exclude<Mode, 'local'>>('luna');
   const [retry, setRetry] = useState<Mode>('local');
   const [approving, setApproving] = useState(false);
@@ -300,11 +370,23 @@ function Chat({dialog, active, view, show}: {
   const localDraft = !file && !!draft && (['local','undo','redo'].includes(intent) ||
     !!typedCell(draft) || !!typedRows(draft) || (enabledForPlot() && !!figureTask(draft,turns.at(-1))));
   const requestsTable = table && needsMeasurements(draft,intent,file);
+  function signIn(text: string, voice = false) {
+    setDraft(text);
+    show('closed');
+    try {
+      sessionStorage.setItem('fc-ai-signin-draft', JSON.stringify({
+        sid, text, voice, attached: !!file || !!lastFile.current, until: Date.now() + 600000
+      }));
+    } catch { /* Sign-in still works without tab storage. */ }
+    if (window.figurecheckAiIdentity) window.figurecheckAiIdentity.signIn();
+    else window.location.assign('/app?signin=ai');
+  }
   function cancel() {
     controller.current?.abort();
     controller.current = null;
     setPendingQuestion('');
     setStatus('');
+    setActivity([]);
   }
   useLayoutEffect(() => {
     // A restored back/forward-cache page must not bring back a cleared thread.
@@ -360,7 +442,7 @@ function Chat({dialog, active, view, show}: {
     const lastTurn = log.current?.lastElementChild;
     if (lastTurn instanceof HTMLElement && log.current && dialog.open)
       log.current.scrollTop = pendingQuestion ? log.current.scrollHeight : lastTurn.offsetTop;
-  }, [turns, dialog, pendingQuestion, proposal, previewLoaded]);
+  }, [turns, dialog, pendingQuestion, proposal, previewLoaded, activity]);
   useLayoutEffect(() => {
     if (view === 'minimized') document.querySelector<HTMLButtonElement>('.help-restore')?.focus({preventScroll:true});
     if (view !== 'minimized' && log.current && log.current.scrollHeight > log.current.clientHeight &&
@@ -411,6 +493,7 @@ function Chat({dialog, active, view, show}: {
     const undoing = action === 'undo' || action === 'redo';
     const mode = retry === 'local' ? model : retry;
     let reply: Reply = local;
+    const steps: Activity[] = [];
     let tableContext = false;
     const task = enabledForPlot() && !file && !undoing && action !== 'research' && action !== 'local' &&
       (!preset || preset==='publish') ? figureTask(question,turns.at(-1)) : undefined;
@@ -419,9 +502,14 @@ function Chat({dialog, active, view, show}: {
       controller.current = request;
       setPendingQuestion(question);
       input.current?.blur();
-      setStatus(undoing ? 'Updating figure...' : action === 'research' ? 'Searching the web...' :
-        file && action !== 'ask' ? 'Reading your file...' :
-        action === 'agent' ? 'Checking the graph and testing options...' : action === 'plot' ? 'Building your graph...' : 'Thinking...');
+      setStatus(undoing ? 'Updating figure' : file ? 'Reading your file' : 'Thinking');
+      const progress = (message: string, detail?: string) => {
+        if (request.signal.aborted) return;
+        setStatus(message);
+        if (!detail || detail === steps.at(-1)?.detail) return;
+        steps.push({message, detail});
+        setActivity([...steps]);
+      };
       try {
         const approve = (change:Proposal) => review(change, request.signal);
         if (task) {
@@ -441,7 +529,7 @@ function Chat({dialog, active, view, show}: {
           }
           tableContext = shareNow || !!file || !!typedRows(question) || !!typedCell(question);
           reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
-            shareNow, sid, action, request.signal, setStatus, preset, approve, connected);
+            shareNow, sid, action, request.signal, progress, preset, approve, connected);
           if (reply.signIn) setApprovedTable('');
         }
         if (!request.signal.aborted && reply.agent && window.figurecheckPlot && !reply.warning) {
@@ -474,7 +562,7 @@ function Chat({dialog, active, view, show}: {
     // Keep measurements and scores in the conversation, never pending write permissions.
     if (reply.agent) delete reply.agent.cells;
     const { graph, location:nextView, ...message } = reply;
-    const turn: Turn = { timestamp: Date.now(), requestedModel: mode, question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local',
+    const turn: Turn = { ...(steps.length && {activity:steps}), timestamp: Date.now(), requestedModel: mode, question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local',
       intent: action, ...(file && {attachmentId:attachmentId(file),filename:file.name}) };
     const updated = [...turns, turn];
     if (nextView) {
@@ -595,7 +683,7 @@ function Chat({dialog, active, view, show}: {
           <ChartSpline size={18}/><span>Preview an editable graph</span><ChevronRight size={16}/></button>
         {sid && <button type="button" onClick={()=>ask('Append these readings to my current table','plot')}>Add rows to this table<ChevronRight size={16}/></button>}
       </div>}
-      {turns.map(({ question, reply, filename, timestamp, requestedModel, mode: source }, i) => {
+      {turns.map(({ question, reply, filename, activity, timestamp, requestedModel, mode: source }, i) => {
         const link = lessonLink(reply);
         const follow = reply.follow;
         return <div key={i} className="help-turn">
@@ -616,6 +704,7 @@ function Chat({dialog, active, view, show}: {
             {edit?.index !== i && question !== 'Review decision' && <button type="button" title="Edit prompt"
               aria-label="Edit prompt" disabled={busy} onClick={() => setEdit({index:i,text:question})}><Pencil size={16}/></button>}
           </div>
+          {activity?.length ? <ActivityLog steps={activity}/> : null}
           {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
           {reply.warning && <strong role="alert">{reply.warning}</strong>}
           <AnswerText reply={reply}/>
@@ -624,14 +713,8 @@ function Chat({dialog, active, view, show}: {
             {reply.sources.filter(s=>/^https?:\/\//i.test(s.url)).map((s,n)=>
               <a href={s.url} key={n} target="_blank" rel="noopener noreferrer">{s.title}</a>)}
           </details>}
-          {reply.signIn && !returnNote && i === turns.length - 1 && <button type="button" onClick={()=>{
-            setDraft(question);show('closed');
-            try {
-              sessionStorage.setItem('fc-ai-signin-draft',JSON.stringify({sid,text:question,attached:!!file || !!lastFile.current,until:Date.now()+600000}));
-            } catch { /* Sign-in is still available if tab storage is disabled. */ }
-            if(window.figurecheckAiIdentity)window.figurecheckAiIdentity.signIn();
-            else window.location.assign('/app?signin=ai');
-          }}>Sign in with Google</button>}
+          {reply.signIn && !returnNote && !busy && i === turns.length - 1 &&
+            <button type="button" onClick={() => signIn(question)}>Sign in with Google</button>}
           {reply.agent && <AgentResult report={reply.agent} downloaded={reply.downloaded}
             approval={!status && i === turns.length - 1 ? approval : undefined} onBusy={setApproving} onFinish={finishApproval}/>}
           {reply.applied && reply.agent && <div className="help-applied"><Check size={15}/>
@@ -680,7 +763,10 @@ function Chat({dialog, active, view, show}: {
           </div>}
         </div>;
       })}
-      {pendingQuestion && <div className="help-turn"><Question text={pendingQuestion} filename={file?.name}/></div>}
+      {pendingQuestion && <div className="help-turn">
+        <Question text={pendingQuestion} filename={file?.name}/>
+        <ActivityLog steps={activity} active={proposal ? undefined : status} cancel={cancel}/>
+      </div>}
       {needsPreview && <div className="help-preview" aria-live="polite">
         {proposal?.previews && selectedPreview && <div className="help-preview-nav">
           <button type="button" title="Previous figure" aria-label="Previous figure" disabled={!previewIndex}
@@ -767,7 +853,7 @@ function Chat({dialog, active, view, show}: {
             proposal.decide(false);
           }}>Revise</button>}
           <button type="button" autoFocus onClick={()=>proposal.decide(false)}>Cancel</button>
-        </section> : !!status && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
+        </section> : !!status && !pendingQuestion && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       <div className="help-compose" role="group" aria-label="Message">
         {enabled && <button type="button" className="attach-toggle" disabled={busy}
@@ -783,7 +869,9 @@ function Chat({dialog, active, view, show}: {
           value={pendingQuestion ? "" : draft} readOnly={busy} onChange={event => setDraft(event.target.value)} maxLength={4000} autoComplete="off"/>
         {enabled && <ModelPicker value={retry==='local'?model:retry} disabled={busy}
           select={id=>{setRetry('local');setModel(id);}}/>}
-        {enabled && !connected && (docked || view === 'floating') && <LiveVoice model={labels[retry === "local" ? model : retry]} delegate={delegateVoice}/>}
+        {enabled && !connected && (docked || view === 'floating') && <LiveVoice
+          model={labels[retry === "local" ? model : retry]} delegate={delegateVoice}
+          busy={busy} signIn={() => signIn(draft, true)}/>}
           {enabled && !file && <button className="web-toggle" type="button" disabled={busy} title="Search the web without sharing your table"
             aria-label="Web search" aria-pressed={web} onClick={() => setSearch(!web)}><Globe size={18}/></button>}
         <button type="button" onClick={() => ask(draft)} aria-label="Send question" title="Send" disabled={busy || (!draft.trim() && !file)}><ArrowUp size={22}/></button>
@@ -800,7 +888,7 @@ function Chat({dialog, active, view, show}: {
 export function installHelpChat() {
   const generated = new URLSearchParams(location.search).get('generated_by');
   const status = document.getElementById('preview-state');
-  if (status && (generated === 'luna' || generated === 'terra' || generated === 'sol' || generated === 'sol_xhigh' || generated === 'astra')) {
+  if (status && (generated === 'fast' || generated === 'luna' || generated === 'terra' || generated === 'sol' || generated === 'sol_xhigh' || generated === 'astra')) {
     const image = new URLSearchParams(location.search).has('from_image');
     status.textContent = image ? 'AI transcription · ' + labels[generated] + ' by OpenAI. Check the values in Data table.'
       : 'Graph generated by OpenAI · ' + labels[generated] + '. Verify the data and fit.';

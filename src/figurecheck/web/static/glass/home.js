@@ -3,6 +3,26 @@
   document.querySelectorAll('[data-windows-only]').forEach(el=>el.hidden=mac);
   document.querySelectorAll('[data-mac-only]').forEach(el=>el.hidden=!mac);
   if (mac && location.hash === '#mac') document.getElementById('mac')?.scrollIntoView();
+  const account = document.querySelector('.mast-account');
+  const config = window.FIGURECHECK_SUPABASE;
+  if (account && config?.url && window.supabase?.createClient) {
+    // Use the app's existing session, but only handle OAuth callbacks in the app.
+    const {auth} = window.supabase.createClient(config.url, config.publishableKey, {
+      auth: {detectSessionInUrl: false}
+    });
+    let userId;
+    auth.onAuthStateChange((_event, session) => {
+      account.textContent = session ? 'Account' : 'Sign in';
+      if (userId !== session?.user?.id) {
+        userId = session?.user?.id;
+        document.dispatchEvent(new Event('figurecheck-ai-identity-changed'));
+      }
+    });
+    window.figurecheckAiIdentity = {
+      token: async () => (await auth.getSession()).data?.session?.access_token || '',
+      signIn: () => location.assign('/app?signin=ai')
+    };
+  }
   const demo = document.getElementById('demo');
   const watch = document.getElementById('watch-demo');
   const video = demo.querySelector('video');

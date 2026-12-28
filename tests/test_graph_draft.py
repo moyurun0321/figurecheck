@@ -153,6 +153,17 @@ def test_malformed_or_uncited_web_transcriptions_never_create_data(monkeypatch):
     assert not app.SESSIONS
 
 
+def test_jma_graph_uses_checked_values_when_search_returns_the_wrong_measure(monkeypatch):
+    result = help_chat._research_reply(_web_output([[2019, 4], [2020, 7]], "https://www.jma.go.jp/example"))
+    result["dataset"].update(title="Flood warnings", headers=["Year", "Flood warnings"])
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: result)
+    reply = _ask(intent="research", question="Graph annual JMA tsunami warning issuances in Japan")
+    assert "not live results" in reply["answer"]
+    assert reply["graph"]["ys"] == ["Tsunami warnings", "Major tsunami warnings"]
+    assert reply["graph"]["source"] == "Published table"
+    assert len(app.SESSIONS) == 1
+
+
 def test_jma_clarification_preserves_measure_type_not_weather_or_us(monkeypatch):
     history = [{"web":True,"question":"Plot annual tsunami warning issuances over the years",
                 "answer":"Do you mean NOAA or a different source?"}]

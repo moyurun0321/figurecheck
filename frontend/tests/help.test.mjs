@@ -490,6 +490,39 @@ test('an attached measurement file and its follow-ups do not turn into tutorials
   assert.match(helpAnswer('What are the different tabs?').answer,/Style/);
 });
 
+test('streamed chat reassembles split UTF-8, handles failures and previews a private graph', async t => {
+  const original = globalThis.window;
+  t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
+  globalThis.window = {};
+  const progress = [];
+  const graph = {source:'Published table', url:'/app?view='+'a'.repeat(20), workspace:'1'.repeat(32),
+    title:'Test', x:'Year', y:'Count', rows:2};
+  let result = {status:200, result:{answer:'Table', graph, mode:'local',
+    sources:[{title:'Table',url:'https://example.org/source'}],
+    readings:{headers:['Year','Count'],source:'table',rows:[[2019,1],[2020,2]]}}};
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.equal(options.headers.Accept, 'application/x-ndjson');
+    const encoded = new TextEncoder().encode('{"progress":"Searching","detail":"日本"}\n' +
+      (result ? JSON.stringify(result)+'\n' : ''));
+    const body = new ReadableStream({start(controller) {
+      for (const byte of encoded) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    }});
+    return new Response(body, {headers:{'Content-Type':'application/x-ndjson; charset=utf-8'}});
+  });
+  const ask = () => askAssistant('sol','Graph annual counts',[],{},null,false,undefined,
+    'research',new AbortController().signal,(...args)=>progress.push(args),undefined,async proposal=>{
+      assert.deepEqual(progress[0], ['Searching','日本']);
+      assert.equal(proposal.preview,graph.url.replace('/app?', '/plot?'));
+      return true;
+    });
+  assert.deepEqual((await ask()).graph, graph);
+  result = {status:503, result:{error:'No verified sources.'}};
+  assert.equal((await ask()).answer, 'No verified sources.');
+  result = null;
+  await assert.rejects(ask(), /connection ended/);
+});
+
 test('a sourced dataset opens only after preview and consent; research payload omits session info',async t=>{
   const original=globalThis.window;
   t.after(()=>{if(original===undefined)delete globalThis.window;else globalThis.window=original;});

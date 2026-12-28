@@ -98,7 +98,7 @@ def render() -> bytes:
     """ if offline else ""
     body = f"""
     <link rel="stylesheet" href="/static/glass/home.css?v={__version__}">
-    {site_header()}
+    {site_header("home")}
     <main class="home">
       <section class="home-hero" aria-label="Scientific graph maker">
         <div class="hero-copy">

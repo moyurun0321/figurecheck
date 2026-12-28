@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.5.3", "Sign-in and AI graph fixes", "Sign in from the homepage or microphone prompt. Follow progress in chat, open cited graphs in the editor, and use the smoother model slider or lightning button for Luna Fast."),
     ("2.5.2", "AI presets and dark mode", "Choose a model and reasoning level with one slider, review voice sharing before starting a call, and use the new charcoal theme."),
     ("2.5.1", "Full-screen graph builder", "Start an AI graph in full screen. Attach a file with + and choose a model beside the microphone."),
     ("2.5.0", "Voice and model selection", "Choose Luna, Terra, Sol or GPT-6.3 Astra in chat. Start GPT-Live 1.2 with the microphone on the web. Spoken tasks use the chat tools and edit previews."),

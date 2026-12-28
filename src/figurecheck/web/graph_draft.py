@@ -81,7 +81,8 @@ def _mean(frame, names, ylabel):
     return mean, formulas
 
 
-def build(plan, original, create_session, sessions, preferences, model, *, source="Spreadsheet", question=""):
+def build(plan, original, create_session, sessions, preferences, model, *, source="Spreadsheet", question="",
+          data_origin=None):
     """Resolve named columns against the original rows and create an isolated preview."""
     if not isinstance(plan, dict):
         raise AttachmentError("I couldn't read the graph plan. Which columns should I plot?")
@@ -182,6 +183,8 @@ def build(plan, original, create_session, sessions, preferences, model, *, sourc
     title = title or (ylabel or ys[0]) + " vs " + x
     sid, _ = create_session(frame, source + ".csv", preferences)
     sessions[sid]["table_formulas"] = formulas
+    if data_origin is not None:
+        sessions[sid]["data_origin"] = data_origin
     query = {
         "sid": sid, "workspace": "figure", "settings_present": 1, "active_tab": "data",
         "graph_type": kind, "x_col": x, "y_col": ys[0], "y_cols": ys[1:], "group_col": group,

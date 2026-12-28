@@ -21,10 +21,10 @@ def supabase_browser_config() -> dict[str, str]:
     return {"url": url, "publishableKey": key}
 
 
-def persistence_head_html() -> str:
+def persistence_head_html(*, defer: bool = False) -> str:
     config = supabase_browser_config()
     config_json = json.dumps(config, ensure_ascii=True).replace("</", "<\\/")
-    sdk = f'<script src="{SUPABASE_SDK}"></script>' if config["url"] else ""
+    sdk = f'<script{" defer" if defer else ""} src="{SUPABASE_SDK}"></script>' if config["url"] else ""
     return f"{sdk}{script_tag()}window.FIGURECHECK_SUPABASE={config_json};</script>"
 
 
@@ -726,7 +726,11 @@ PERSISTENCE_JS = r"""
     async function aiToken() {
         return (await cloudClient?.auth.getSession())?.data?.session?.access_token || "";
     }
-    window.figurecheckAiIdentity = {token: aiToken, signIn: openManager};
+    function openSignIn() {
+        openManager();
+        if (cloudClient && !authSession) signInButton.focus();
+    }
+    window.figurecheckAiIdentity = {token: aiToken, signIn: openSignIn};
     async function pairDesktop(revoke) {
         const token = await aiToken();
         if (!token) { openManager(); return; }
@@ -1016,11 +1020,19 @@ PERSISTENCE_JS = r"""
     initializeCloud().then(async function (callbackHandled) {
         if (callbackHandled) return;
         await refreshLists();
-        const pairingRequested = new URLSearchParams(location.search).get("connect") === "windows";
-        if (pairingRequested || new URLSearchParams(location.search).get("signin") === "ai") {
-            openManager();
+        const params = new URLSearchParams(location.search);
+        const pairingRequested = params.get("connect") === "windows";
+        const signIn = params.get("signin");
+        if (pairingRequested || signIn === "ai" || signIn === "account") {
+            if (signIn) {
+                params.delete("signin");
+                history.replaceState(history.state, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
+            }
+            openSignIn();
             if (pairingRequested && pairing && authSession) pairing.open = true;
-            if (!authSession) setStatus(pairingRequested ? "Sign in to connect the Windows app to online AI." : "Sign in for online AI.");
+            if (!authSession && cloudClient && (pairingRequested || signIn === "ai")) {
+                setStatus(pairingRequested ? "Sign in to connect the Windows app to online AI." : "Sign in for online AI.");
+            }
         }
         let reopenAfterAuth = false;
         try {

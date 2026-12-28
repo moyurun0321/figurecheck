@@ -1,17 +1,27 @@
 import {useEffect, useRef, useState} from 'react';
 import {Mic, PhoneOff} from 'lucide-react';
 
-export function LiveVoice({delegate,model}: {model:string; delegate: (question:string) => Promise<string>}) {
+export function LiveVoice({delegate, model, signIn, busy}: {
+  model: string; delegate: (question: string) => Promise<string>; signIn: () => void; busy: boolean;
+}) {
   const consent = useRef<HTMLDialogElement>(null);
   const current = useRef(delegate);
   current.current = delegate;
   const [status, setStatus] = useState('');
   const [active, setActive] = useState(false);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  useEffect(() => { if (busy) setNeedsSignIn(false); }, [busy]);
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => {
     const end = () => stop.current?.();
+    const reset = () => { end(); setNeedsSignIn(false); };
     window.addEventListener('pagehide', end);
-    return () => { window.removeEventListener('pagehide', end); end(); };
+    document.addEventListener('figurecheck-ai-identity-changed', reset);
+    return () => {
+      window.removeEventListener('pagehide', end);
+      document.removeEventListener('figurecheck-ai-identity-changed', reset);
+      end();
+    };
   }, []);
 
   async function start() {
@@ -41,8 +51,8 @@ export function LiveVoice({delegate,model}: {model:string; delegate: (question:s
     timer = window.setTimeout(fail, 35000);
     try {
       const token = await window.figurecheckAiIdentity?.token();
-      if (!token) return end('Sign in to use voice.');
       if (controller.signal.aborted) return;
+      if (!token) { end(); setNeedsSignIn(true); return; }
       const mic = await navigator.mediaDevices.getUserMedia({audio:true});
       if (controller.signal.aborted) { mic.getTracks().forEach(t => t.stop()); return; }
       stream = mic;
@@ -101,6 +111,7 @@ export function LiveVoice({delegate,model}: {model:string; delegate: (question:s
         headers:{'Content-Type':'application/json', Authorization:'Bearer ' + token},
         body:JSON.stringify({consent:true, sdp:pc.localDescription?.sdp})
       });
+      if (response.status === 401) { end(); setNeedsSignIn(true); return; }
       if (response.status === 429) return end('Voice limit reached. Try later.');
       if (!response.ok) return fail();
       await pc.setRemoteDescription({type:'answer', sdp:(await response.json()).sdp});
@@ -112,7 +123,14 @@ export function LiveVoice({delegate,model}: {model:string; delegate: (question:s
   return <>
     <button type="button" title={active ? 'End call' : 'Start GPT-Live 1.2'}
       aria-label={active ? 'End call' : 'Start GPT-Live 1.2'} aria-pressed={active}
-      onClick={() => active ? stop.current?.() : consent.current?.showModal()}>
+      disabled={busy && !active}
+      onClick={async () => {
+        if (active) return stop.current?.();
+        setStatus('');
+        const token = await window.figurecheckAiIdentity?.token().catch(() => '');
+        setNeedsSignIn(!token);
+        if (token && !consent.current?.open) consent.current?.showModal();
+      }}>
       {active ? <PhoneOff size={18}/> : <Mic size={18}/>}
     </button>
     <dialog className="voice-consent" ref={consent} aria-labelledby="voice-title"
@@ -126,6 +144,8 @@ export function LiveVoice({delegate,model}: {model:string; delegate: (question:s
         <button type="button" onClick={()=>void start()}>Start voice</button>
       </div>
     </dialog>
-    {status && <small role="status">{status}</small>}
+    {needsSignIn && !busy ? <small role="status" className="voice-sign-in">
+      <button type="button" onClick={signIn}>Sign in to use voice</button>
+    </small> : status && <small role="status">{status}</small>}
   </>;
 }

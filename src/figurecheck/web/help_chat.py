@@ -21,7 +21,8 @@ from figurecheck.web.lessons import LESSONS
 PATH = "/help/ask"
 MODELS = {"luna": "gpt-6-luna", "terra": "gpt-6.1-terra", "sol": "gpt-6.2-sol", "astra": "gpt-6.3-astra"}
 MODELS["sol_xhigh"] = MODELS["sol"]
-EFFORT = {"luna": "medium", "terra": "medium", "sol": "medium", "sol_xhigh": "xhigh", "astra": "high"}
+MODELS["fast"] = MODELS["luna"]
+EFFORT = {"fast": "none", "luna": "medium", "terra": "medium", "sol": "medium", "sol_xhigh": "xhigh", "astra": "high"}
 _MAX_BODY = 1700000
 _INSTRUCTIONS = """You are FigureCheck's help assistant, not a general chatbot.
 Help with FigureCheck, scientific questions, calculations, data analysis and plots. Answer in the user's language in under 100 words. Use
@@ -425,7 +426,8 @@ def _figure_batch(frame, state, question, count, mode, plan):
             "agent": {"steps": [], "figureSet": batch, "canExclude": False}}
 
 
-def _run_agent(question, history, mode, summary, image, frame, state, preset="", *, create_session=None, settings=None):
+def _run_agent(question, history, mode, summary, image, frame, state, preset="", *, create_session=None, settings=None,
+               progress=None):
     """Inspect, decide and validate on copies. The first provider attempt was reserved by respond."""
     escalation = ""
     inspected = []
@@ -462,6 +464,8 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
             attempts += 1
             instruction = ("Final round: propose, answer or clarify. No further inspection available."
                            if attempts == 3 or escalation else "Inspect first when decisions depend on results.")
+            if progress:
+                progress("Reviewing the results" if inspected else "Revising the plan" if escalation else "Checking the graph")
             plan = _ask(question, history, "", mode, summary + "\n" + instruction, image, stage="plan")
         try:
             plan = _validated_plan(plan, read_only, frame)
@@ -502,7 +506,12 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
                 elif re.search(r"\b(?:paired t[- ]?test|paired (?:samples?|observations?|data)|"
                                r"matched (?:pairs?|rows|measurements)|each row is a pair)\b", question, re.I):
                     plan["paired"] = True
+            if progress and (plan.get("tools") or plan.get("calculate")):
+                progress("Running calculations")
             report = agent.execute(plan, frame, state)
+            if progress and report.get("steps"):
+                count = len(report["steps"])
+                progress("Reviewing results", f"Ran {count} graph check{'s' if count != 1 else ''}.")
             if read_only or plan.get("next") == "answer":
                 report.update(edits={}, canExclude=False, readOnly=True)
             elif (plan.get("next") == "propose" and plan.get("destination") != "new_figure"
@@ -513,7 +522,7 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
             if inspecting:
                 if not report["steps"]:
                     raise ValueError("Select a tool to inspect or return the complete proposal.")
-                if attempts >= 3 or escalation or time.monotonic() >= deadline or not _reserve(mode != "luna"):
+                if attempts >= 3 or escalation or time.monotonic() >= deadline or not _reserve(mode not in ("luna", "fast")):
                     raise help_graph.AttachmentError(
                         "I reached the limit for this task before finishing. Nothing changed. Try one step at a time."
                     )
@@ -554,13 +563,15 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
     if escalation:
         report["steps"].insert(0, {"name": "Revise plan", "detail": escalation})
     elif (not inspected and report["steps"] and not report.get("cells") and not report.get("plotted")
-          and time.monotonic() < deadline and (preset or _reserve(mode != "luna"))):
+          and time.monotonic() < deadline and (preset or _reserve(mode not in ("luna", "fast")))):
         observations = _observations(report)
         try:
             labels = {k: v for k, v in parse_qs(state).items() if k in ("x_label", "y_label")}
             context = "Axis labels: " + json.dumps(labels) + "\nTool results: " + observations
             if report.get("readOnly"):
                 context += "\nExplain the current graph. Do not propose an edit as if it were already applied."
+            if progress:
+                progress("Explaining the results")
             result = _ask(question, history, "", mode, context, "", stage="explain")
             if isinstance(result.get("answer"), str) and result["answer"].strip():
                 answer = result["answer"]
@@ -580,9 +591,40 @@ def _run_agent(question, history, mode, summary, image, frame, state, preset="",
     return {"answer": answer, "agent": report, "mode": mode}
 
 
+def _research(question, history, mode, create_session, sessions, progress):
+    fallback = research_data.published_example(question, history)
+    graph = research_data.graph_request(question, history)
+    clarification = fallback and history and not research_data.graph_request(question, [])
+    result = {}
+    if not clarification:
+        if progress:
+            progress("Searching the web", "Looking for a published table with exact values." if graph else "")
+        try:
+            result = _ask(question, history, "", mode, "", "", research=True)
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            if not fallback:
+                raise
+        if fallback and not research_data.matches_published_topic(result):
+            result = {}
+        if result.get("dataset_sources") and progress:
+            count = len(result["dataset_sources"])
+            progress("Checking the table", f"Found {count} cited source{'s' if count != 1 else ''}.")
+        result = research_data.result(result, question, history, create_session, sessions, mode)
+    if fallback and not result.get("graph"):
+        if progress:
+            progress("Reading the published table", "Using JMA's 2013–2024 figures, not live alerts.")
+        fallback["answer"] = "Using the built-in published table, not live results. " + fallback["answer"]
+        result = research_data.result(fallback, question, history, create_session, sessions, mode)
+    if not result.get("sources") and not result.get("clarify"):
+        return HTTPStatus.SERVICE_UNAVAILABLE, b'{"error":"No verified web sources returned. Try again."}'
+    if progress and result.get("graph"):
+        progress("Preparing the graph", f"Checked {result['graph']['rows']} rows for the editable table.")
+    return HTTPStatus.OK, json.dumps(result, allow_nan=False).encode()
+
+
 def respond(
     stream: BinaryIO, length: str, content_type: str, site: str,
-    *, sessions: dict, read_table, create_session, desktop: bool = False,
+    *, sessions: dict, read_table, create_session, desktop: bool = False, progress=None,
 ) -> tuple[HTTPStatus, bytes]:
     """Serve the same JSON endpoint in the local web app and on Render."""
     if not enabled():
@@ -599,7 +641,7 @@ def respond(
     if not isinstance(data, dict):
         return HTTPStatus.BAD_REQUEST, b"{}"
     mode = data.get("mode", "luna")
-    advanced = mode != "luna"
+    advanced = mode not in ("luna", "fast")
     allowed = {"question", "previous", "history", "lesson", "mode", "file", "table", "workspace", "settings",
                "intent", "state", "preset", "startup", "destination"}
     intent = data.get("intent", "ask")
@@ -626,24 +668,7 @@ def respond(
         if not _reserve(advanced):
             return HTTPStatus.TOO_MANY_REQUESTS, b"{}"
         if intent == "research":
-            fallback = research_data.published_example(question, history)
-            # A short clarification can resolve an existing request to a checked table.
-            if fallback and history and not research_data.graph_request(question, []):
-                result = fallback
-            else:
-                try:
-                    result = _ask(question, history, "", mode, "", "", research=True)
-                except (OSError, ValueError, KeyError, TypeError):
-                    if not fallback:
-                        raise
-                    result = {}
-                if fallback and (not result.get("dataset") or not result.get("dataset_sources")):
-                    result = fallback
-                    result["answer"] = "Using the built-in published table, not live results. " + result["answer"]
-            if not result.get("sources") and not result.get("clarify"):
-                return HTTPStatus.SERVICE_UNAVAILABLE, b'{"error":"No verified web sources returned. Try again."}'
-            result = research_data.result(result, question, history, create_session, sessions, mode)
-            return HTTPStatus.OK, json.dumps(result, allow_nan=False).encode()
+            return _research(question, history, mode, create_session, sessions, progress)
         workspace = data.get("workspace")
         if data.get("table") and data["table"] != workspace:
             return HTTPStatus.BAD_REQUEST, b"{}"
@@ -666,6 +691,8 @@ def respond(
                 active = workflow.view(active, parse_qs(data["state"], max_num_fields=4000))
             except (ValueError, KeyError, ArithmeticError) as exc:
                 raise help_graph.AttachmentError("Reopen the active table before asking for an analysis.") from exc
+        if progress and data.get("file"):
+            progress("Reading your file")
         frame, image = help_graph.attachment(data, {workspace: active} if workspace else {}, read_table)
         append = data.get("destination") == "append"
         if append and (intent != "plot" or not data.get("file") or _read_only(question) or data.get("table")):
@@ -686,6 +713,8 @@ def respond(
                 and not re.search(r"\b(?:style|restyle|match|recolor|colour|color|current graph)\b", question, re.I)):
             # The attachment is the source; do not include an unrelated open table or its history.
             prior = [] if append or data.get("table") else history
+            if progress:
+                progress("Reading the measurements")
             visual = _ask(("Append readings. " if append else "") + question, prior, "", mode, "", image, stage="image")
             if not visual:
                 raise help_graph.AttachmentError("The image reader didn't respond. Keep the attachment and retry.")
@@ -715,16 +744,22 @@ def respond(
             if re.search(r"\bsk-[a-zA-Z0-9_-]{12,}", summary):
                 raise help_graph.AttachmentError("Remove secret keys before sharing the data.")
             response = _run_agent(question, history, mode, summary, image, frame, state, preset,
-                                  create_session=create_session, settings=preferences)
+                                  create_session=create_session, settings=preferences, progress=progress)
             return HTTPStatus.OK, json.dumps(response, allow_nan=False).encode()
         if attached_table and intent == "plot":
+            if progress:
+                progress("Choosing the axes", f"Read {len(frame)} rows and {len(frame.columns)} columns.")
             result = _ask(question, history, "", mode, summary, "", stage="table")
             if not result:
                 raise help_graph.AttachmentError("I couldn't plan this graph. Keep the file attached and retry, or open it directly.")
             if "graph" not in result:
+                if progress and result.get("action") == "plot":
+                    progress("Checking the graph against your table")
                 response = graph_draft.build(result, frame, create_session, sessions, preferences, mode, question=question)
                 return HTTPStatus.OK, json.dumps(response, allow_nan=False).encode()
         else:
+            if progress:
+                progress("Preparing the graph" if intent == "plot" else "Thinking")
             result = _ask(question, history, data.get("lesson", ""), mode, summary, image)
         if not isinstance(result.get("answer"), str) or not result["answer"].strip():
             return HTTPStatus.SERVICE_UNAVAILABLE, b"{}"

@@ -414,13 +414,26 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
     )
 
 
-def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
-    path = environ.get("PATH_INFO", "/")
-    if path in ai_access.PATHS:
+def _ai_response(environ, start_response, path):
+    # Write milestones while this request still owns its private workspace scope.
+    stream = path == "/help/ask" and "application/x-ndjson" in environ.get("HTTP_ACCEPT", "").split(",")
+    write = None
+
+    def progress(message, detail=""):
+        nonlocal write
+        if write is None:
+            mime = "application/x-ndjson; charset=utf-8"
+            write = start_response("200 OK", [
+                ("Content-Type", mime), ("X-Accel-Buffering", "no"), *_security_headers(mime, "no-store")
+            ])
+        write(json.dumps({"progress": message, "detail": detail}).encode() + b"\n")
+
+    try:
         status, payload = ai_access.endpoint(
             path, environ["wsgi.input"], environ.get("CONTENT_LENGTH", "0"),
             environ.get("CONTENT_TYPE", ""), environ.get("HTTP_SEC_FETCH_SITE", ""),
             environ.get("HTTP_AUTHORIZATION", ""),
+            progress=progress if stream else None,
             sessions=SESSIONS, read_table=_read_table_bytes, create_session=_create_web_session,
         )
         if status == 200 and path == "/help/ask":
@@ -433,7 +446,20 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
                 else:
                     graph["workspace"] = _first(figures.expand(SESSIONS, parse_qs(url.split("?", 1)[1])), "sid")
                 payload = json.dumps(reply).encode()
-        return _response(start_response, payload, "application/json; charset=utf-8", status=status)
+    except Exception:
+        if write is None:
+            raise
+        # Headers are committed. Never append an HTML error page to a chat response.
+        status, payload = HTTPStatus.INTERNAL_SERVER_ERROR, b'{"error":"Could not finish this request."}'
+    if write is not None:
+        return [json.dumps({"status": int(status), "result": json.loads(payload)}).encode() + b"\n"]
+    return _response(start_response, payload, "application/json; charset=utf-8", status=status)
+
+
+def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
+    path = environ.get("PATH_INFO", "/")
+    if path in ai_access.PATHS:
+        return _ai_response(environ, start_response, path)
     body = _request_body(
         environ,
         _max_project_bytes() if path in {"/project/restore", "/project/import"} else None,

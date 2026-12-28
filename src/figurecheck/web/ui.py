@@ -14,6 +14,7 @@ from figurecheck.web.persistence_ui import (
     PERSISTENCE_JS,
     persistence_head_html,
     save_manager_html,
+    supabase_browser_config,
 )
 
 
@@ -5432,6 +5433,8 @@ def page(
     script = private_workspaces.script_tag()
     analytics = "" if offline or not lightweight else GOOGLE_TAG.replace("<script>", script)
     persistence_head = "" if lightweight else persistence_head_html()
+    if lightweight and canonical_path == "/" and supabase_browser_config()["url"]:
+        persistence_head = persistence_head_html(defer=True)
     editor_css = "" if lightweight else f'<link rel="stylesheet" href="/static/glass/document.css?v={__version__}">'
     if lightweight:
         footer = f'{script}{PUBLIC_JS}</script><script defer src="/static/glass/learning.js?v={__version__}"></script>'
@@ -5490,6 +5493,10 @@ def site_header(active: str = "") -> str:
         f'<a href="/{path}"' + (' aria-current="page"' if active == path else "") + f'>{label}</a>'
         for path, label in links
     )
+    account = (
+        '<a class="mast-account" href="/app?signin=account">Sign in</a>'
+        if active == "home" and supabase_browser_config()["url"] else ""
+    )
     opening = (
         '<button type="button" id="startup-saves-button" class="site-open" aria-label="Open saved work"><span data-phone-icon="saved"></span><span class="saved-long">Open saved work</span><span class="saved-compact">Saves</span></button>'
         if active == "app" else
@@ -5501,6 +5508,7 @@ def site_header(active: str = "") -> str:
       <nav id="site-links" aria-label="Main">{nav}</nav>
       <div class="mast-actions">
         <a href="/tutorial" class="mast-help" data-help-chat aria-label="Help chat" title="Help chat" data-phone-icon="tutorials"></a>
+        {account}
         {opening}
         <button type="button" class="mast-menu" aria-label="Navigation" aria-expanded="false" aria-controls="site-links" data-phone-icon="menu"></button>
       </div>

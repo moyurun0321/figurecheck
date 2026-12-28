@@ -53,6 +53,7 @@ def test_astra(monkeypatch):
 
 
 @pytest.mark.parametrize("mode,model,effort", [
+    ("fast", "gpt-6-luna", "none"),
     ("luna", "gpt-6-luna", "medium"), ("terra", "gpt-6.1-terra", "medium"),
     ("sol", "gpt-6.2-sol", "medium"), ("sol_xhigh", "gpt-6.2-sol", "xhigh"),
     ("astra", "gpt-6.3-astra", "high"),

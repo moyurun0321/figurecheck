@@ -27,6 +27,10 @@ body .site-mast #site-links a { color:var(--guide-ink); padding:12px 0; }
 body .site-mast #site-links a:is(:hover,[aria-current]) { color:var(--guide-blue); }
 body .site-mast #site-links a[aria-current] { text-decoration:underline 2px; text-underline-offset:8px; }
 .site-mast .mast-actions { gap:12px; }
+body .site-mast .mast-account {
+  display:flex; align-items:center; min-height:40px; padding-inline:6px; color:var(--guide-ink); white-space:nowrap;
+}
+body .site-mast .mast-account:hover { color:var(--guide-blue); }
 #startup-saves-button .saved-compact { display:none; }
 body .site-mast .site-open {
   height:40px; gap:8px; padding:0 18px; white-space:nowrap;
@@ -176,7 +180,7 @@ body:has(.watch-desk:modal) { overflow:hidden; }
 }
 .watch-items img { width:82px; height:auto; aspect-ratio:16/9; border-radius:4px; }
 .watch-items button small { color:var(--guide-muted); margin-left:auto; }
-@media(max-width:970px) {
+@media(max-width:1020px) {
   body .site-mast { gap:12px; min-height:68px; }
   .mast-actions { margin-left:auto; }
   .site-mast .mast-menu { display:flex; }
@@ -226,10 +230,21 @@ body:has(.watch-desk:modal) { overflow:hidden; }
 }
 @media(max-width:460px) {
   body .site-mast { gap:4px; }
-  .upload-page .site-open [data-phone-icon], .watch-desk footer svg, .home .site-mast .site-open span { display:none; }
+  body .site-mast .mast-account { font-size:14px; }
+  .upload-page .site-open [data-phone-icon], .watch-desk footer svg, .site-mast:has(.mast-account) .site-open span { display:none; }
   .upload-page .site-mast #startup-saves-button { font-size:13px; padding-inline:10px; }
   [data-recent] button { gap:6px; }
   [data-recent] span:last-child { font-size:11px; }
+}
+
+@media(max-width:394px) {
+  body .site-mast:has(.mast-account) .brand-title { font-size:16px; gap:4px; }
+  body .site-mast:has(.mast-account) .brand-mark { width:24px; height:24px; flex-basis:24px; }
+  body .site-mast .mast-account { padding-inline:3px; font-size:13px; }
+  body .site-mast:has(.mast-account) .site-open { padding-inline:9px; font-size:13px; }
+}
+@media(max-width:345px) {
+  .site-mast:has(.mast-account) .brand-mark { display:none; }
 }
 @media(max-width:365px) {
   body .site-mast .brand-title { font-size:17px; }

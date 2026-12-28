@@ -196,14 +196,15 @@ def _live(data, user):
     return _result(503, error="Voice is unavailable. Try text chat.")
 
 
-def _dispatch(data, sessions, read_table, create_session, desktop=False):
+def _dispatch(data, sessions, read_table, create_session, desktop=False, progress=None):
     raw = json.dumps(data, allow_nan=False, ensure_ascii=False).encode()
     return help_chat.respond(BytesIO(raw), str(len(raw)), "application/json", "same-origin",
                              sessions=sessions, read_table=read_table, create_session=create_session,
-                             desktop=desktop)
+                             desktop=desktop, progress=progress)
 
 
-def endpoint(path, stream, length, content_type, site, authorization, *, sessions, read_table, create_session):
+def endpoint(path, stream, length, content_type, site, authorization, *, sessions, read_table, create_session,
+             progress=None):
     if not help_chat.enabled():
         return _result(503, error="Online AI is not available. You can still use local help.")
     if site not in ("", "same-origin") or content_type.split(";")[0].strip() != "application/json":
@@ -262,7 +263,7 @@ def endpoint(path, stream, length, content_type, site, authorization, *, session
                 data.pop("settings", None)
             if data.get("state") and not data.get("table"):
                 return _result(403, error="Choose Share current table to send analysis settings.")
-            return _dispatch(data, sessions, read_table, create_session)
+            return _dispatch(data, sessions, read_table, create_session, progress=progress)
         finally:
             _subject.reset(context)
     except (HTTPException, OSError):
