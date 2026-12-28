@@ -1,12 +1,16 @@
 # FigureCheck releases
 
-Work on dev. Test each update, then push the tested commit to the dev branch
-of moyurun0321/figurecheck for automatic Render staging. Verify the staging
-health check and share the preview with the user.
+Test each update before pushing to moyurun0321/figurecheck. Render deploys
+dev to dev.figurecheck.app and main to figurecheck.app.
 
-Only promote the reviewed commit to main and tag a release after explicit
-user confirmation for that update. Never merge new, unreviewed commits into
-a promotion. Verify https://figurecheck.app/healthz after shipping.
+Bug fixes have standing approval to ship to dev and main together. If dev
+contains unapproved changes, apply just the fix to main and test both
+revisions. Never promote unrelated changes with a fix.
+
+For features or mixed updates, push to dev first and share the preview.
+Only promote the reviewed revision to main after explicit user confirmation.
+Tag releases only when approved. Verify /healthz and the affected workflow
+on each site after deployment.
 
 Keep production credentials and customer data out of staging. Use synthetic
 test data and separate development services.
