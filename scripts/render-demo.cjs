@@ -8,6 +8,7 @@ const root = path.resolve(__dirname,"../src/figurecheck/web/static");
 const asset = path.join(root,"lessons");
 const output = path.resolve(__dirname,"../output/demo");
 const {seconds,chapters} = require(path.join(asset,"demo.json"));
+const score = path.join(__dirname,"cart-demo-score.m4a");
 const shots = require(path.join(output,"shots.json"));
 const points = fs.readFileSync(path.join(asset,"Cart-motion.csv"),"utf8").trim().split(/\r?\n/).slice(1)
   .map(row=>row.split(",").map(Number));
@@ -192,6 +193,7 @@ async function encode(portrait) {
   }
   const p=spawn("ffmpeg",["-hide_banner","-loglevel","error","-y","-nostdin","-f","rawvideo",
     "-pix_fmt","rgba","-s",w+"x"+h,"-r",String(FPS),"-i","pipe:0",
+    "-i",score,"-map","0:v:0","-map","1:a:0","-c:a","copy",
     "-c:v","libx264","-threads","4","-g",String(2*FPS),"-preset","veryfast","-crf","18",
     "-pix_fmt","yuv420p","-movflags","+faststart","-t",String(seconds),target],
     {stdio:["pipe","ignore","inherit"],windowsHide:true});

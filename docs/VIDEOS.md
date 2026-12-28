@@ -54,5 +54,7 @@ node frontend/tests/first-run.browser.cjs http://127.0.0.1:8820
 Use the same local server and tools. Run `node scripts/record-demo.cjs` and then
 `node scripts/render-demo.cjs` from the repository root. The demo uses Cart-motion.csv
 in the lessons folder. Its demo.json drives the on-screen text, captions and chapter links.
+The renderer copies the 84-second stereo instrumental in `scripts/cart-demo-score.m4a`
+into both versions without re-encoding it. Match the music length if the timing changes.
 Check both landscape and portrait MP4 files, the poster and chapter seeking. Leave the
 working frames in the ignored output/demo directory.

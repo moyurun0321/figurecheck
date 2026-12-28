@@ -133,11 +133,15 @@ def test_home_promo_is_on_demand_and_supports_both_screen_shapes():
     assert csv_status.startswith("200") and csv_headers["Content-Type"].startswith("text/csv")
     assert len(data.splitlines()) == 9 and b"3,5.8,0.35" in data
     assert _request(MEDIA_PATH + "demo.json")[0].startswith("404")
-    assert home.index(PORTRAIT) < home.index('src="' + MEDIA_PATH + PROMO + '"')
+    assert home.index(f'src="{MEDIA_PATH}{PORTRAIT}?v={__version__}"') < home.index(
+        f'src="{MEDIA_PATH}{PROMO}?v={__version__}"')
     for filename in (PROMO, PORTRAIT):
         status, headers, block = _request(MEDIA_PATH + filename, byte_range="bytes=0-31")
         assert status.startswith("206") and headers["Content-Type"] == "video/mp4"
         assert len(block) == 32 and block[4:8] == b"ftyp"
+        # Both fast-start MP4s must advertise an AAC audio track before the media data.
+        metadata = _request(MEDIA_PATH + filename, byte_range="bytes=0-131071")[2].split(b"mdat", 1)[0]
+        assert b"soun" in metadata and b"mp4a" in metadata
     assert _request(MEDIA_PATH + COVER)[2].startswith(b"\xff\xd8")
     assert _request(MEDIA_PATH + "FigureCheck-Promo-2.jpg")[0].startswith("404")
 

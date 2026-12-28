@@ -113,7 +113,7 @@ def render() -> bytes:
           <p>Paste a table, fit a curve, and export a chart for your report.</p>
           <div class="hero-actions">
             <a href="/app" class="home-primary" data-analytics-event="open_app">Start graphing <span data-phone-icon="arrow"></span></a>
-            <a class="home-demo" href="{MEDIA_PATH}{PROMO}" id="watch-demo" aria-haspopup="dialog" aria-controls="demo"
+            <a class="home-demo" href="{MEDIA_PATH}{PROMO}?v={__version__}" id="watch-demo" aria-haspopup="dialog" aria-controls="demo"
                data-analytics-event="watch_promo"><span data-phone-icon="play"></span>Watch demo <small>{minutes}:{seconds:02}</small></a>
           </div>
           <div class="home-shortcuts">
@@ -128,11 +128,11 @@ def render() -> bytes:
             <button type="button" aria-label="Close video" data-phone-icon="close" autofocus></button>
           </header>
           <video aria-labelledby="demo-title" controls preload="none" playsinline data-poster="{MEDIA_PATH}{COVER}">
-            <source media="(max-width: 640px) and (orientation: portrait)" src="{MEDIA_PATH}{PORTRAIT}" type="video/mp4">
-            <source src="{MEDIA_PATH}{PROMO}" type="video/mp4">
+            <source media="(max-width: 640px) and (orientation: portrait)" src="{MEDIA_PATH}{PORTRAIT}?v={__version__}" type="video/mp4">
+            <source src="{MEDIA_PATH}{PROMO}?v={__version__}" type="video/mp4">
             <track kind="captions" src="{MEDIA_PATH}{DEMO_CAPTIONS}" srclang="en" label="English">
           </video>
-          <p hidden>Playback unavailable. <a href="{MEDIA_PATH}{PROMO}">Open the video directly</a></p>
+          <p hidden>Playback unavailable. <a href="{MEDIA_PATH}{PROMO}?v={__version__}">Open the video directly</a></p>
           <a class="demo-data" href="{MEDIA_PATH}{DEMO_DATA}" download>Download cart data (CSV)</a>
           <details><summary>Video transcript</summary><ol>{chapters}</ol></details>
         </dialog>
