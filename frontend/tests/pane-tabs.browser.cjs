@@ -106,12 +106,16 @@ assert.match(root, /^(http:\/\/127\.0\.0\.1:\d+|https:\/\/dev\.figurecheck\.app)
     await cell.fill("16");
     await cell.press("Enter");
     await remote.press("Enter");
-    assert.match(await sheet.locator("header small").textContent(),/not applied/);
     assert.equal(+await cell.inputValue(),16);
+    await page.waitForFunction(()=>!document.querySelector(".table-editor.dirty"));
+    assert.match(await sheet.locator("header small").textContent(),/not applied/);
+    assert.equal(+await remote.inputValue(),16);
     await remote.fill("19");
     await remote.press("Escape");
     assert.equal(+await cell.inputValue(),16);
     await remote.fill("=3*7");
+    await remote.press("Tab");
+    assert.doesNotMatch(await sheet.locator("header small").textContent(),/not applied/);
     await back(sheet);
     assert.equal(await cell.getAttribute("data-cell-formula"),"=3*7");
     await page.waitForFunction(()=>!document.querySelector(".table-editor.dirty"));

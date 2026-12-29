@@ -5524,7 +5524,7 @@ def page(
 <script src="/static/glass/workbench.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/document.js?v={__version__}" defer></script>
 <script src="/static/glass/pane-resize.js?v={__version__}" defer></script>
-<script src="/static/glass/pane-tabs.js?v={__version__}" defer></script>
+<script src="/static/glass/pane-tabs.js?v={__version__}&amp;build={__build_timestamp__}" defer></script>
 <script src="/static/glass/series-fits.js?v={__version__}" defer></script>
 <script src="/static/glass/regression.js?v={__version__}" defer></script>
 <script src="/static/glass/workflow.js?v={__version__}" defer></script>

@@ -92,10 +92,11 @@
       if (!editing) return;
       const {cell, row, offset} = editing;
       editing = null;
-      if (previous !== value &&
-          (offset !== editor.dataset.rowOffset || row !== cell.closest("tr")?.dataset.rowId ||
-           !window.figurecheckSheet.editFromPane(cell,previous,value))) {
-        conflict = "That cell changed in the main table. Your last edit was not applied.";
+      if (previous !== value) {
+        const applied = offset === editor.dataset.rowOffset && row === cell.closest("tr")?.dataset.rowId &&
+          window.figurecheckSheet.editFromPane(cell,previous,value);
+        // Enter also focuses the next cell. Keep conflicts visible until a successful edit.
+        conflict = applied ? "" : "That cell changed in the main table. Your last edit was not applied.";
       }
       refresh();
     }
@@ -139,7 +140,6 @@
     table.addEventListener("focusin", e => {
       const cell = e.target.source;
       if (!cell) return;
-      conflict = "";
       previous = raw(cell);
       editing = {cell, input:e.target, row:cell.closest("tr").dataset.rowId, offset:editor.dataset.rowOffset};
       e.target.value = previous;
@@ -172,7 +172,7 @@
         const backwards = e.key === "ArrowUp" || (e.key === "Enter" && e.shiftKey);
         const row = td.parentElement.rowIndex+(backwards?-1:1);
         e.target.blur();
-        table.rows[row]?.cells[td.cellIndex]?.firstElementChild?.focus();
+        if (!conflict) table.rows[row]?.cells[td.cellIndex]?.firstElementChild?.focus();
       }
     };
     doc.defaultView.addEventListener("pagehide",()=>commit(),{once:true});
