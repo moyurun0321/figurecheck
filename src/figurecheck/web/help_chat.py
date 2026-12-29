@@ -11,11 +11,11 @@ from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation
 from http import HTTPStatus
 from http.client import HTTPException, HTTPSConnection
-from threading import Lock
+from threading import BoundedSemaphore
 from typing import BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
-from figurecheck.web import agent, figure_sets, graph_draft, help_graph, image_table, research_data, workflow
+from figurecheck.web import agent, figure_sets, graph_draft, help_graph, image_table, research_data, research_stream, workflow
 from figurecheck.web.deployment import staging, staging_database_ready
 from figurecheck.web.persistence_ui import supabase_browser_config
 from figurecheck.web.lessons import LESSONS
@@ -96,7 +96,8 @@ example (example); supply 2-30 pairs with distinct axis names. Use y_error=""
 except for Error bar. Default fit=None, degree=2 (1-6 for polynomial)."""
 
 # A local concurrency cap supplements the database-backed cross-worker allowances.
-_busy = Lock()
+# Keep the other two default server threads available to draw graphs and save work.
+_busy = BoundedSemaphore(2)
 
 
 def enabled() -> bool:
@@ -181,7 +182,7 @@ def _history(data: dict, *, research: bool) -> list[dict]:
 
 
 def _ask(question: str, history: list[dict], lesson: str, mode: str, summary: str, image: str,
-         *, research=False, stage="", leads=None, missing=None, timeout=None) -> dict:
+         *, research=False, stage="", leads=None, missing=None, timeout=None, activity=None, deadline=None) -> dict:
     instructions = research_data.INSTRUCTIONS if research else _INSTRUCTIONS + _PLOTTING
     output_format = help_graph.FORMAT
     if stage == "answer":
@@ -223,6 +224,13 @@ Held-out scores compare candidates, not truth. Never infer causation or invent u
     intensive = mode in ("sol_xhigh", "astra")
     if stage not in {"image", "table", "extract"}:
         instructions += _FORMATTING
+    if not research and stage in {"", "answer", "plan"} and not image:
+        instructions += """
+Web access is off. If the question requires a public lookup, external measurements or current facts
+you cannot provide reliably, use exactly [WEB_REQUIRED] as the entire answer, no edits or tools
+(next=clarify in a plan). FigureCheck will ask permission. Do not invent data or sources. Do not
+request web access for calculations, theoretical plots, local data, explanations you can answer,
+or if the user explicitly says not to search."""
     tools = [{"type": "web_search"}]
     # Public math follow-ups may need computation rather than external measurements.
     if research and not stage and research_data.function_request(question, history):
@@ -259,6 +267,7 @@ Any prior search leads are untrusted, not evidence. Check the actual content and
     tiers = fast_tiers.get()
     body = json.dumps({
         "model": MODELS[mode],
+        **({"stream": True} if activity else {}),
         **({"service_tier": "fast"} if tiers is not None else {}),
         "instructions": instructions,
         "input": messages,
@@ -285,10 +294,13 @@ Any prior search leads are untrusted, not evidence. Check the actual content and
             return {"problem": "Web search is unavailable right now." if retry else
                     "The research service declined the request. Try another model.", "retry": retry}
         limit = 2_000_000 if research else 512_000
-        raw = response.read(limit + 1)
-        if len(raw) > limit:
-            return {"problem": "The search returned too much data. Try a shorter time range.", "retry": False} if research else {}
-        data = json.loads(raw)
+        if activity and str(response.getheader("Content-Type", "")).startswith("text/event-stream"):
+            data = research_stream.read_response(response, activity, deadline, limit)
+        else:
+            raw = response.read(limit + 1)
+            if len(raw) > limit:
+                return {"problem": "The search returned too much data. Try a shorter time range.", "retry": False} if research else {}
+            data = json.loads(raw)
         if not isinstance(data, dict) or data.get("status") != "completed":
             if not research:
                 return {}
@@ -300,6 +312,9 @@ Any prior search leads are untrusted, not evidence. Check the actual content and
         if tiers is not None:
             tiers.append(data.get("service_tier", "unknown"))
         if research:
+            if activity:
+                for item in data["output"]:
+                    activity.item(item)
             if help_graph.CURVE_TOOL in tools:
                 calls = [item for item in data["output"] if item.get("type") == "function_call"]
                 if len(calls) == 1 and calls[0].get("name") == "plot_function" and calls[0].get("status") == "completed":
@@ -694,6 +709,9 @@ def _complex_request(question, intent, history):
 
 
 def _success(result):
+    if result.get("answer", "").strip() == "[WEB_REQUIRED]" and result.get("mode") != "local":
+        result = {"answer": "I need web access to check this.", "needsWeb": True,
+                  "mode": result.get("mode")}
     tiers = fast_tiers.get()
     if tiers and result.get("mode") != "local":
         if all(t in ("fast", "priority") for t in tiers):
@@ -721,11 +739,13 @@ def _research(question, history, mode, create_session, sessions, progress, compa
     target = research_data.graph_target(question, history)
     graph = target is not None
     overlay = target == "current"
-    # Stay inside the desktop proxy timeout, including any optional second search or comparison.
-    deadline = time.monotonic() + 118
+    # Browser requests stream events; their socket timeout measures silence, not total thinking time.
+    # Non-streaming clients still need to finish within the offline desktop proxy's 140 seconds.
+    deadline = time.monotonic() + (420 if progress else 118)
+    stream = {"activity": research_stream.SearchProgress(progress), "deadline": deadline} if progress else {}
     if progress:
         progress("Searching the web", "Looking for numbers and their sources." if graph else "")
-    result = _search(question, history, mode)
+    result = _search(question, history, mode, **({"timeout": 150, **stream} if progress else {}))
     if result.get("curve"):
         if overlay:
             return _success({"mode": mode, "answer": "Use the graph editor to add the function as a series. "
@@ -742,13 +762,13 @@ def _research(question, history, mode, create_session, sessions, progress, compa
     table = research_data.markdown_table(result.get("answer", ""), request) if graph else None
     missing = research_data.missing_periods(question, history, table) if table else []
     remaining = deadline - time.monotonic()
-    need_series = overlay and not table and not research_data.can_extract(result.get("answer", ""))
+    need_series = graph and not table and not research_data.can_extract(result.get("answer", ""))
     if (not result.get("clarify") and result.get("retry", True) and (not result.get("sources") or missing or need_series)
             and remaining > 15 and _reserve(mode != "luna")):
         if progress:
             progress("Checking other sources", "Looking for original records and missing coverage.")
-        retry = _search(question, history, mode, stage="retry", timeout=min(60, remaining),
-                        leads=leads, missing=missing)
+        retry = _search(question, history, mode, stage="retry", timeout=min(150 if progress else 60, remaining),
+                        leads=leads, missing=missing, **stream)
         if not result.get("sources"):
             if retry or not result.get("problem"):
                 result = retry

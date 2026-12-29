@@ -2314,7 +2314,7 @@ def _refresh_figure(body: bytes) -> bytes:
         return json.dumps({"error": str(exc)}).encode()
 
 
-def _axis_setup(axis: str, cols: list[str], spec: FigureSpec) -> str:
+def _axis_setup(axis: str, cols: list[str], spec: FigureSpec, *, categories=None) -> str:
     """Keep an ordinary column selection separate from optional derived values."""
     x = axis == "x"
     letter = axis.upper()
@@ -2326,7 +2326,7 @@ def _axis_setup(axis: str, cols: list[str], spec: FigureSpec) -> str:
     return f"""
       <div class="field-row axis-column">
         <label for="{axis}-column">{'Horizontal (X)' if x else 'Vertical (Y)'}</label>
-        <select id="{axis}-column" name="{axis}_col">{_options(cols, column)}</select>
+        <select id="{axis}-column" name="{axis}_col">{_options(categories or cols, column)}</select>
       </div>
       <details class="axis-math pro-only" data-axis-math="{axis}"{' open' if operation != 'None' or transform != 'None' else ''}>
         <summary>Calculate {letter} from columns</summary>
@@ -2656,7 +2656,7 @@ def _render_app_page(
                     <span>Show percent instead of count</span></label>
                 </div>
                 <p class="note" data-no-pairs>Choose two columns with numbers on the same rows, or check the visible range in Style.</p>
-                {_axis_setup("x", all_cols if spec.graph_type in SUMMARY_CHARTS else cols, spec)}
+                {_axis_setup("x", cols, spec, categories=all_cols)}
                 {_axis_setup("y", cols, spec)}
                 <div id="extra-series-list"></div>
                 <button type="button" class="button" id="add-series" data-icon="plus" aria-expanded="false" aria-controls="series-choices">Add another <span data-xy-only>Y </span>column</button>

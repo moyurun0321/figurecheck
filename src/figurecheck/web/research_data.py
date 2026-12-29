@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
 
-from figurecheck.core.models import DISTRIBUTIONS
+from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS
 from figurecheck.web import agent, graph_draft, image_table, workflow
 from figurecheck.web.calculated import match_observations
 from figurecheck.web.help_graph import AttachmentError, _object, _TEXT
@@ -23,9 +23,11 @@ doesn't resolve them, ask one short clarification question instead, without maki
 Answer in the user's language with inline citations next to supported claims. Explain what was counted,
 how you calculated it and any limitations. Answer every part of the request. Separate evidence from inference.
 For a graph, research the underlying question first. Give the exact comparable values in an ordinary Markdown
-table when possible, one numeric X column followed by the requested series, with descriptive headings and units.
+table when possible, with one X column (numbers, dates or exact category names, e.g. cities) followed by
+the requested numeric series, with descriptive headings and units. For a category comparison use the names
+as X, not rank numbers. Omit extra rank, notes and source columns. Cite each row inline or below the table.
 For an additional series on an existing graph, keep the range from the public conversation. Provide
-one table of just the new measure and its matching X values, not the old series. Keep cells numeric.
+one table of just the new measure and its matching X values, not the old series. Keep all Y cells numeric.
 Put qualifiers such as preliminary status and cutoff dates in notes identifying the relevant rows.
 Cite the evidence near the table. Reports, prose, labeled charts, APIs, PDFs and event archives are all valid
 sources. For archive totals, check coverage, deduplicate and distinguish events from individual notifications.
@@ -158,7 +160,7 @@ def _cells(line):
 
 
 def markdown_table(answer, request):
-    """Recognize a single unambiguous numeric table. Never skip a malformed observation."""
+    """Keep category labels verbatim and require a numeric value for every measurement."""
     lines = answer.splitlines()
     separators = [i for i, line in enumerate(lines) if i and "|" in line and
                   all(re.fullmatch(r":?-{2,}:?", cell) for cell in _cells(line))]
@@ -169,12 +171,19 @@ def markdown_table(answer, request):
     qualifiers = []
     if not 2 <= len(headers) <= 26:
         return None
+    ranked = len(headers) > 2 and headers[0].casefold() in {"#", "rank", "no.", "順位"}
+    if ranked:
+        headers = headers[1:]
     rows = []
 
     for line in lines[start + 1:]:
         if "|" not in line:
             break
         cells = _cells(_CITE.sub("", line).replace("−", "-"))
+        if ranked:
+            if not cells[0].isdigit():
+                return None
+            cells = cells[1:]
         if len(cells) != len(headers):
             return None
         for i, cell in enumerate(cells[1:], 1):
@@ -182,20 +191,31 @@ def markdown_table(answer, request):
             if qualifier:
                 cells[i] = qualifier[1]
                 qualifiers.append(f"{cells[0]} {headers[i]}: {qualifier[2]}.")
-        if not all(_NUMBER.fullmatch(c) and len(c) <= 40 for c in cells):
+        if not all(_NUMBER.fullmatch(c) and len(c) <= 40 for c in cells[1:]):
             return None
-        rows.append([_numeric(c) for c in cells])
+        x = cells[0]
+        if _NUMBER.fullmatch(x) and len(x) <= 40:
+            x = _numeric(x)
+        elif not image_table.category_label(x) or not any(c.isalpha() for c in x):
+            return None
+        rows.append([x, *(_numeric(c) for c in cells[1:])])
         if len(rows) > 250:
             return None
     if not rows:
         return None
     annual = all(type(r[0]) is int and 1900 <= r[0] <= 2099 for r in rows)
-    kind = "Column" if annual else "Scatter"
+    named = any(isinstance(r[0], str) for r in rows)
+    if named and (not all(isinstance(r[0], str) for r in rows)
+                  or len({r[0].casefold() for r in rows}) != len(rows)):
+        return None
+    kind = "Column" if annual or named else "Scatter"
     for pattern, label in [(r"\bline\b|折れ線", "Line"), (r"\bscatter\b|散布図", "Scatter"),
                            (r"\bcolumn\b|棒グラフ", "Column"), (r"\bbar\b", "Bar")]:
         if re.search(pattern, request, re.I):
             kind = label
             break
+    if named and kind not in BAR_CHARTS:
+        return None
     y_label = ", ".join(headers[1:])
     note = " ".join(" ".join([*qualifiers, *lines[:start - 1]]).split())[:300]
     return {"title": f"{y_label} by {headers[0]}"[:200], "kind": kind, "x_label": headers[0],
@@ -240,6 +260,9 @@ def checked_extraction(draft, answer):
 def annual_range(question, history, table):
     """Use the latest range within the current public graph request, including a clarification."""
     annual = isinstance(table, dict) and bool(re.search(r"\byear\b|年", str(table.get("x_label", "")), re.I))
+    if (not annual and table and table.get("rows") and isinstance(table["rows"][0][0], str)
+            and not re.search(r"\b(?:every|each|by) year\b|年別", question, re.I)):
+        return set()
     years = None
     for prompt in [question] + [t["content"] for t in reversed(history) if t["role"] == "user"]:
         annual |= bool(re.search(r"\b(?:annual(?:ly)?|yearly|(?:every|each|by|per) year|how many)\b|毎年|年別", prompt, re.I))
@@ -286,7 +309,9 @@ def overlay(table, frame, state):
     candidates = []
     for i, header in enumerate(headers[1:], 1):
         if header.casefold().removesuffix(" (your data)") == spec.y_col.casefold():
-            existing = dict(zip(pd.to_numeric(frame[spec.x_col], errors="coerce"),
+            keys = (frame[spec.x_col] if isinstance(data["rows"][0][0], str)
+                    else pd.to_numeric(frame[spec.x_col], errors="coerce"))
+            existing = dict(zip(keys,
                                 pd.to_numeric(frame[spec.y_col], errors="coerce")))
             if not all(existing.get(row[0]) == row[i] for row in data["rows"]):
                 raise ValueError("The repeated measurements disagree with your current graph.")
@@ -305,7 +330,8 @@ def overlay(table, frame, state):
                                "detail": f"{len(updated)} source values matched. {headers[0]} to {spec.x_col}."})
     # Avoid labeling a comparison of two quantities with only the old unit.
     if not spec.y_cols:
-        report["edits"]["y_label"] = f"{spec.y_col} and {name}"[:180]
+        axis = "x_label" if spec.graph_type == "Bar" else "y_label"
+        report["edits"][axis] = f"{spec.y_col} and {name}"[:180]
         report["edits"]["title"] = f"{spec.y_col} and {name} by {spec.x_col}"[:180]
     return report
 

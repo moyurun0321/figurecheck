@@ -32,6 +32,32 @@ def test_overlay_has_a_bounded_lifetime():
         *history, {"role": "assistant", "content": "Added series to the current graph."}]) is None
 
 
+def test_named_category_research_preview_and_reordered_overlay(monkeypatch):
+    from figurecheck.web.calculated import match_observations
+
+    answer = ("Annual measurements [1]\n| Rank | Location | Days |\n|---|---|---:|\n"
+              "| 1 | **Test Bay** | 99 [1] |\n| 2 | 町 A | 101 (preliminary) |")
+    monkeypatch.setattr(help_chat, "_ask", lambda *a, **kw: {
+        "answer": answer, "sources": [{"url": "https://example.org/weather", "title": "Weather"}]})
+    reply = _ask(intent="research", question="worldwide", history=[
+        {"question": "Compare days per year across locations and plot a graph",
+         "answer": "Which region?", "web": True}])
+    assert reply["graph"]["kind"] == "Column"
+    assert reply["readings"]["rows"] == [["Test Bay", 99], ["町 A", 101]]
+    frame = pd.DataFrame({"Location": ["町 A", "Test Bay"], "Wind": [1, 2]})
+    table = research_data.markdown_table(answer, "bar chart")
+    assert table["kind"] == "Bar"
+    report = research_data.overlay(table, frame, "graph_type=Column&x_col=Location&y_col=Wind")
+    updated, stamp = match_observations(frame, report["column"]["request"])
+    assert updated["Days"].tolist() == [101, 99] and stamp == report["column"]["stamp"]
+    assert list(frame) == ["Location", "Wind"]
+
+
+@pytest.mark.parametrize("row", ["Alpha | 3", "Beta | NA", "Beta | 5 mm", "=A1 | 5", "2 | 45", " | 2", "N/A | 3"])
+def test_reject_ambiguous_category_tables(row):
+    assert research_data.markdown_table(f"City | Days\n---|---\nAlpha | 23\n{row}", "graph") is None
+
+
 def test_cited_comparison_table_keeps_the_original_series_and_partial_note():
     frame = pd.DataFrame({"Year": [2024, 2025], "Test A": [14, 12]})
     table = research_data.markdown_table(
@@ -155,6 +181,62 @@ def _web_output(rows, url="https://example.org/science", *, cite=True):
                     "start_index":start, "end_index":start+6}] if cite else []
     return {"output":[{"type":"web_search_call","status":"completed"},
                       {"type":"message","content":[{"type":"output_text","text":text,"annotations":annotations}]}]}
+
+
+def test_slow_stream_keeps_only_sites_until_citations_arrive(monkeypatch):
+    from unittest.mock import MagicMock
+    from figurecheck.web import research_stream
+
+    now = [20.]
+    monkeypatch.setattr(help_chat.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(research_stream, "monotonic", lambda: now[0])
+    output = _web_output([["North", 5], ["South", 8]])
+    search = output["output"][0]
+    search["action"] = {"url": "https://www.met.example.org/a?q=secret", "sources": [
+        {"url": u} for u in ("https://met.example.org/b", "https://bad@bad.org", "file:///bad", "javascript:test")]}
+    events = iter([
+        {"type": "response.created"},
+        {"type": "response.output_item.done", "item": search},
+        {"type": "response.output_text.delta", "delta": "unverified secret"},
+        {"type": "response.output_text.annotation.added",
+         "annotation": output["output"][1]["content"][0]["annotations"][0]},
+        {"type": "response.completed", "response": {"status": "completed", **output}},
+    ])
+    def line(_):
+        now[0] += 35
+        return ("data: " + json.dumps(next(events)) + "\n").encode()
+
+    client = MagicMock()
+    monkeypatch.setattr(help_chat, "HTTPSConnection", lambda *a, **kw: client)
+    response = client.getresponse.return_value
+    response.status = 200
+    response.getheader.return_value = "text/event-stream; charset=utf-8"
+    response.readline.side_effect = line
+    steps = []
+    status, body = help_chat._research("Plot observations by region", [], "sol_xhigh",
+                                      app._create_web_session, app.SESSIONS,
+                                      lambda *a, **kw: steps.append((a, kw)))
+    assert status == 200 and json.loads(body)["graph"]["kind"] == "Column"
+    assert now[0] > 180 and client.request.call_count == 1
+    assert json.loads(client.request.call_args.args[2])["stream"] is True
+    assert [k["site"] for a, k in steps if "site" in k] == ["met.example.org", "example.org"]
+    assert "secret" not in str(steps) and "secret" not in body.decode()
+    client.close.assert_called_once()
+
+
+def test_cut_off_stream_never_turns_into_a_graph(monkeypatch):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr(help_chat, "HTTPSConnection", lambda *a, **kw: client)
+    response = client.getresponse.return_value
+    response.status = 200
+    response.getheader.return_value = "text/event-stream"
+    response.readline.side_effect = [b'data: {"type":"response.output_text.delta","delta":"secret"}\n', b""] * 2
+    status, body = help_chat._research("Plot the counts", [], "luna", app._create_web_session, app.SESSIONS,
+                                      lambda *a, **kw: None)
+    assert status == 503 and client.request.call_count == 2 and not app.SESSIONS
+    assert b"secret" not in body
 
 
 def test_web_data_with_trailing_citations_and_markdown(monkeypatch):

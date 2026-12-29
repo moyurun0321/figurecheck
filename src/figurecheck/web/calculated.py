@@ -12,6 +12,8 @@ from figurecheck.core.fitting import evaluate_manual_function
 
 def match_observations(frame: pd.DataFrame, request: dict) -> tuple[pd.DataFrame, str]:
     """Join one public series by X, never by row order. Repeat the checks at commit."""
+    from figurecheck.web.image_table import category_label
+
     if not isinstance(request, dict) or request.keys() != {"source", "name", "observations"}:
         raise ValueError("Choose one series and its matching X column.")
     source, name, pairs = request["source"], request["name"], request["observations"]
@@ -24,16 +26,18 @@ def match_observations(frame: pd.DataFrame, request: dict) -> tuple[pd.DataFrame
     if not isinstance(pairs, list) or not 2 <= len(pairs) <= 250:
         raise ValueError("A series must have 2 to 250 observations.")
     by_x = {}
+    named = isinstance(pairs[0], list) and bool(pairs[0]) and isinstance(pairs[0][0], str)
     for pair in pairs:
         if (not isinstance(pair, list) or len(pair) != 2 or
-                not all(type(v) in (float, int) and abs(v) <= (2**53 - 1 if type(v) is int else 1e100)
-                        for v in pair)
-                or abs(pair[0]) > 2**53 - 1):
-            raise ValueError("Use numeric X values and measurements.")
+                not (category_label(pair[0]) if named else
+                     type(pair[0]) in (float, int) and abs(pair[0]) <= 2**53 - 1)
+                or type(pair[1]) not in (float, int)
+                or not abs(pair[1]) <= (2**53 - 1 if type(pair[1]) is int else 1e100)):
+            raise ValueError("Use matching X values and numeric measurements.")
         if pair[0] in by_x:
             raise ValueError("The source has more than one measurement for the same X value.")
         by_x[pair[0]] = pair[1]
-    x = pd.to_numeric(frame[source], errors="coerce")
+    x = frame[source] if named else pd.to_numeric(frame[source], errors="coerce")
     if x.isna().any() or not x.is_unique or len(x) != len(by_x) or not x.isin(list(by_x)).all():
         raise ValueError("Each X value needs one matching observation. Check for missing or repeated values.")
     updated = frame.copy(deep=False)
@@ -41,7 +45,10 @@ def match_observations(frame: pd.DataFrame, request: dict) -> tuple[pd.DataFrame
     digest = sha256(pd.util.hash_pandas_object(frame).values.tobytes())
     # The browser serializes 12.0 as 12. Compare the actual numeric pairs on both trips.
     digest.update(repr((tuple(frame), source, name)).encode())
-    digest.update(np.asarray(sorted(by_x.items()), dtype="<f8").tobytes())
+    if named:
+        digest.update(repr(sorted((key, float(value)) for key, value in by_x.items())).encode())
+    else:
+        digest.update(np.asarray(sorted(by_x.items()), dtype="<f8").tobytes())
     return updated, digest.hexdigest()
 
 

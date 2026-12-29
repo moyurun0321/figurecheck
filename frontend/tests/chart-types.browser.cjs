@@ -107,6 +107,14 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  assert.equal((await state()).graph_type,'Histogram');
  assert.equal((await state()).y_col,'Mass (g)');
  await open('Room,X,Y\nHall,1,3\nLobby,2,6\nBasement,3,9\nRoof,4,12');
+ await sel('#x-column').selectOption('Room',{force:true});
+ await pause(690);await settled();
+ assert.equal((await state()).graph_type,'Column');
+ assert.equal((await state()).x_col,'Room');
+ assert.equal((await state()).y_col,'Y');
+ assert.equal((await state()).x_label,'Room');
+ await pick('Scatter');
+ assert.equal((await state()).x_col,'X');
  const action={graph_type:'Bar',x_col:'Room',y_col:'Y',title:'Y by Room',x_label:'Y',y_label:'Room'};
  assert(await change(action,true));
  assert.equal((await state()).graph_type,'Scatter');

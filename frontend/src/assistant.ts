@@ -6,7 +6,7 @@ export type Mode = 'local' | 'fast' | 'luna' | 'terra' | 'sol' | 'sol_xhigh' | '
 export type CellChange = { address: string; before: string; after: string };
 export type Preset = 'inspect' | 'fit' | 'publish' | 'gradients';
 type Calculation = {request: {source:string; name:string} &
-  ({expression:string} | {observations:[number, number][]}); stamp:string};
+  ({expression:string} | {observations:[number | string, number][]}); stamp:string};
 type PlotEdits = Record<string, string | string[]>;
 export type AgentReport = {
   plotted?: string[];
@@ -24,6 +24,7 @@ export type AgentReport = {
   export?: string;
 };
 export type Reply = Answer & {
+  needsWeb?: boolean;
   agent?: AgentReport;
   publicAnswer?: string;
   usedModel?: Mode;
@@ -50,9 +51,10 @@ export type Reply = Answer & {
 
 export type Action = 'undo' | 'redo';
 export type Intent = 'local' | 'research' | 'plot' | 'ask' | 'agent' | Action;
-export type Activity = {message: string; detail?: string};
+export type Activity = {message: string; detail?: string; sites?: string[]};
 export type Turn = { question: string; reply: Reply; mode: Mode; intent: Intent; tableContext?: boolean; timestamp?:number; requestedModel?:Mode;
   activity?:Activity[];
+  elapsed?:number;
   attachmentId?:string; filename?:string };
 
 // File identity, not a filename, links follow-up questions to the same upload. No file bytes in tab storage.
@@ -142,6 +144,17 @@ function interpretRequest(text:string) {
   return /\b(?:interpret|read|understand|explain|evaluate|analy[sz]e)\s+(?:the |our |my |this |these |those |its )?(?:results?|fit|data|pattern|points|measurements|graph|plot|equation|trend|residuals?|slope|series)\b|\b(?:this|these|our|my) (?:results?|graph|fit|data|points|measurements) (?:mean|say|imply|suggest|show)\b/i.test(text);
 }
 
+export const avoidWeb = /\b(?:offline only|no (?:internet|web|online)|(?:don't|do not|never|without) (?:use |using |search(?:ing)? |access(?:ing)? |browse |browsing )?(?:the )?(?:web|internet|online|search|brows\w*))\b/i;
+
+export function needsPublicLookup(text:string) {
+  const q = text.replace(/’/g,"'");
+  if (avoidWeb.test(q) || /^(?:how (?:can|do|should) i|show me how|what button)\b/i.test(q.trim())) return false;
+  if (/\b(?:research|search (?:online|the web|the internet)|look up|cite|find sources|latest|as of today|today's)\b/i.test(q)) return true;
+  return /\b(?:graph|plot|compare|chart|visuali[sz]e|trend)\b|グラフ/i.test(q) &&
+    !/\b(?:my|our|attached|current|this|these|theoretical|example|sample|simulated|dummy|spreadsheet)\b|=/i.test(q) &&
+    /\b(?:historic(?:al)?|yearly|annual(?:ly)?|each year|every year|per year|year by year|over (?:the )?(?:years|decades)|worldwide|most populous|real[- ]world|since (?:19|20)\d\d)\b|\/\s*(?:year|yr)\b|毎年|年別|(?:19|20)\d\d年?\s*(?:to|through|and|から|[-–—〜～])\s*(?:19|20)\d\d/i.test(q);
+}
+
 const richExplanation = /\b(?:diagrams?|flow\s?charts?|schematics?|mind maps?|latex|markdown table)\b/i;
 export function route(question: string, local: Answer, file: File | null, prior?: Turn): Intent {
   const previous = prior?.reply;
@@ -163,9 +176,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
   const research = /\b(research|search (online|the web|the internet)|look up|cite|citations?|references|sources|published studies|papers|literature)\b/.test(q);
   const science = /\b(physics|chemistry|biology|astronomy|gravity|light speed|planck|constant|energy|velocity|acceleration|uncertainty propagation|thermodynamics|entropy|kinetics|reaction|molecules?|electrons?|atoms?|quantum|wavelength|orbit|stars?|galax(y|ies)|cepheids?|luminosity|mass|force|electric field|magnetic|temperature|enzyme|diffusion|photosynthesis|scientific|theory|law of|hypothesis|experiment|standard deviation|p.value|confidence interval|significance)\b/.test(q);
   const personal = /\b(my|our|attached|here|table|dataset|spreadsheet|csv|figurecheck)\b|この表|添付|自分の|私の/.test(q);
-  const publicGraph = /\b(graph|plot|chart|visuali[sz]e|trend)\b|グラフ/.test(q)
-    && /\b(over (?:the )?(?:years|decades)|historical|(?:each|every|per) year|year by year|yearly|annually|annual|worldwide|since (?:19|20)\d\d)\b|毎年|年別|(?:19|20)\d\d年?\s*(?:to|through|and|から|[-–—〜～])\s*(?:19|20)\d\d/.test(q)
-    && !/\b(this|these|existing|current|our|my|example|sample|simulated|theoretical)\b|=/.test(q);
+  const publicGraph = needsPublicLookup(q) && !/\bexisting\b/.test(q);
   const mathTopic = /\b(?:theorem|hypothesis|proof|conjecture|calculus|integrals?|derivatives?|[a-z]+ function)\b/.test(q)
     && /^(?:(?:can|could) you |please )?(?:explain|what|why|how does|tell me|describe|define)\b/.test(q)
     && !/\b(?:my|this|these|spreadsheet|manual|formula|cell|excel|fitted|copy|column|curve fit)\b/.test(q);
@@ -264,7 +275,7 @@ async function attachment(file: File) {
 }
 
 export type Proposal = {
-  title: string; changes: [string,string][]; applyLabel?:string; destination?:Destination;
+  title: string; changes: [string,string][]; applyLabel?:string; cancelLabel?:string; destination?:Destination;
   preview?: string; sources?: Reply['sources']; research?: Reply;
   previews?: {name:string;src:string}[];
   archive?: {checked:boolean};
@@ -273,7 +284,7 @@ export type Proposal = {
 };
 export type Approve = (proposal: Proposal) => Promise<boolean>;
 
-export type Readings = {headers: string[]; rows: number[][]; source: string; note?: string};
+export type Readings = {headers: string[]; rows: (number | string)[][]; source: string; note?: string};
 
 function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
   const changes: [string,string][] = [];
@@ -348,7 +359,7 @@ export function workspaceIntent(text:string, base:Intent, existing:boolean, file
   return base;
 }
 
-type ReportProgress = (message: string, detail?: string, research?: Reply) => void;
+type ReportProgress = (message: string, detail?: string, research?: Reply, site?: string) => void;
 
 // A response can end in an error after the first milestone was sent. Only the
 // terminal record carries the result; never treat partial progress as success.
@@ -372,7 +383,7 @@ async function readAssistantResponse(response: Response, progress?: ReportProgre
           if (typeof finding?.answer === 'string' && Array.isArray(finding.sources) && finding.sources.length) {
             progress?.(event.progress, detail, {answer:finding.answer, sources:finding.sources,
               generated:true, usedModel:finding.usedModel});
-          } else progress?.(event.progress, detail);
+          } else progress?.(event.progress, detail, undefined, typeof event.site === 'string' ? event.site : undefined);
         } else if (Number.isInteger(event.status) && event.result && typeof event.result === 'object') {
           return Response.json(event.result, {status: event.status});
         }
@@ -452,11 +463,12 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (token) headers.Authorization = 'Bearer ' + token;
   if (!connection && progress) headers.Accept = 'application/x-ndjson';
   let findings: Reply | undefined;
-  const onProgress: ReportProgress = (message, detail, research) => {
+  const onProgress: ReportProgress = (message, detail, research, site) => {
     if (web && research) {
       findings = research;
       progress?.(message, detail, research);
-    } else progress?.(message, detail);
+    } else if (web && site) progress?.(message, detail, undefined, site);
+    else progress?.(message, detail);
   };
   const interrupted = () => ({...findings!, warning:'The graph could not finish. Your research is below. No changes made.'});
   let response: Response;
@@ -504,6 +516,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
   if (!response.ok || typeof data.answer !== 'string') {
     return { answer: data.error || 'Could not get a response. Please try again. No changes were made.', clarify: !!file };
   }
+  if (data.needsWeb === true && !web) return {answer:data.answer,needsWeb:true};
   const reply: Reply = { answer: data.answer, generated: data.mode !== 'local', warning: data.warning, sources: data.sources,
     ...(data.clarify && {clarify:true}),
     ...(fast && {tier:data.tier === 'fast' ? 'Fast' : data.tier === 'default' ? 'Standard' : 'Fast requested'}) };

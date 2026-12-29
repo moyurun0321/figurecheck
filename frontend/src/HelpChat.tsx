@@ -1,11 +1,11 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { ArrowUp, BookOpen, ChartSpline, Check, ChevronLeft, ChevronRight, Copy, Globe, Maximize2, Minimize2, MessageCircleQuestion, MessageSquare, Minus, PanelRightOpen, Paperclip, Pencil, PictureInPicture2, Play, Redo2, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { AgentResult, type Approval } from './AgentResult';
 import { AnswerText } from './AnswerText';
 import { helpAnswer, lessonLink } from './help';
-import { askAssistant, attachmentId, needsMeasurements, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Activity, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
+import { askAssistant, attachmentId, avoidWeb, needsMeasurements, needsPublicLookup, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Activity, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
 import { doFigureTask, figureTask } from './figureRequests';
 import { useOnlineAI } from './OnlineAI';
 import {typedRows, typedCell} from './projectActions';
@@ -211,22 +211,40 @@ function CopyButton({label, value}: {label: string; value: () => string}) {
   </button>;
 }
 
-function ActivityLog({steps, active, cancel}: {
-  steps: Activity[]; active?: string; cancel?: () => void;
+function duration(ms:number) {
+  const seconds = Math.floor(Math.max(0,ms)/1000);
+  return seconds < 60 ? seconds + 's' : Math.floor(seconds/60) + 'm ' + seconds%60 + 's';
+}
+
+function WorkTimer({start}:{start:number}) {
+  const [now,setNow] = useState(Date.now);
+  useEffect(()=>{
+    const timer = window.setInterval(()=>setNow(Date.now()), 1000);
+    return ()=>window.clearInterval(timer);
+  },[]);
+  return <time role="timer" aria-label="Working time">{duration(now-start)}</time>;
+}
+
+function ActivityLog({steps, active, cancel, elapsed, start}: {
+  steps: Activity[]; active?: string; cancel?: () => void; elapsed?:number; start?:number;
 }) {
-  if (!active && !steps.length) return null;
-  const entries = steps.map(({message, detail}, i) => {
+  if (!active && !steps.length) return !elapsed || elapsed < 1000 ? null :
+    <div className="help-activity">Worked for {duration(elapsed)}</div>;
+  const entries = steps.map(({message, detail, sites}, i) => {
     const Icon = message.includes('web') ? Globe : message.includes('graph') ? ChartSpline : Check;
-    return <li key={i}><Icon size={15} aria-hidden/><span>{detail || message}</span></li>;
+    return <li key={i}><Icon size={15} aria-hidden/><span>{detail || message}
+      {sites?.length ? <span className="help-sites">{(active ? sites.slice(-4) : sites).join(' · ')}</span> : null}
+    </span></li>;
   });
   if (!active) return <details className="help-activity">
-    <summary>{steps.length === 1 ? '1 step' : steps.length + ' steps'}</summary>
+    <summary>{elapsed != null && 'Worked for '+duration(elapsed)+' · '}{steps.length === 1 ? '1 step' : steps.length + ' steps'}</summary>
     <ul>{entries}</ul>
   </details>;
   return <div className="help-activity">
     <ul>{entries.slice(-3)}</ul>
     <div className="help-thinking">
       <span role="status"><Sparkles size={16} aria-hidden/>{active}</span>
+      {start != null && <WorkTimer start={start}/>}
       <button type="button" onClick={cancel}>Cancel</button>
     </div>
   </div>;
@@ -345,6 +363,7 @@ function Chat({dialog, active, view, restore, show}: {
   const lastFile = useRef<File | null>(null);
   const [status, setStatus] = useState('');
   const [activity, setActivity] = useState<Activity[]>([]);
+  const [workingSince, setWorkingSince] = useState<number>();
   const [model, setModel] = useState<Exclude<Mode, 'local'>>(() => {
     try {
       const saved = sessionStorage.getItem('fc-chat-model');
@@ -377,7 +396,8 @@ function Chat({dialog, active, view, restore, show}: {
     if (/^(?:undo|redo)(?: that| it| last change)?[.!?]?$/i.test(text.trim()) &&
         (history?.undo || history?.redo)) return /^redo/i.test(text.trim()) ? 'redo' : 'undo';
     if (enabledForPlot() && !file && figureTask(text,turns.at(-1))) return 'plot';
-    if (enabled && search && !file) {
+    const offline = avoidWeb.test(text.replace(/’/g,"'"));
+    if (enabled && search && !file && !offline) {
       // Keep workspace commands and private measurements out of a sticky public search.
       if (enabledForPlot() && !/\b(?:research|search|look up|cite|sources?|published)\b/i.test(text) &&
           (/\b(?:y|f\s*\(\s*x\s*\))\s*=|\b(?:my|our|current|this) (?:table|data|dataset|measurements|series)\b/i.test(text) ||
@@ -392,7 +412,7 @@ function Chat({dialog, active, view, restore, show}: {
     const previous = turns.at(-1);
     const sameFile = file && previous?.attachmentId === attachmentId(file);
     let intent = route(text, helpAnswer(text, last), file, file && !sameFile ? undefined : previous);
-    if (intent === 'research' && search === false) intent='ask';
+    if (intent === 'research' && (search === false || offline)) intent='ask';
     if (building && !readOnlyQuestion(text) && intent !== 'research' && intent !== 'local' && intent !== 'ask') return 'plot';
     if (intent === 'local' && retry !== 'local') intent='ask';
     // A continuing task should not switch to public search just because a column has a science name.
@@ -406,7 +426,7 @@ function Chat({dialog, active, view, restore, show}: {
   const webPressed = web || search === true;
   function compareWithTable(question: string) {
     if (!table || file || !share) return false;
-    if (needsMeasurements(question,'ask',null)) return true;
+    if (needsMeasurements(question.replace(/\bcompare\b/ig,''),'ask',null)) return true;
     // Public clarifications like "all of them" continue the request for a second series.
     const overlay = /\b(?:same|current|existing|that) (?:chart|graph|plot|figure)\b|\boverlay\b|同じグラフ/i;
     if (overlay.test(question)) return true;
@@ -442,6 +462,7 @@ function Chat({dialog, active, view, restore, show}: {
     setFindings(undefined);
     setStatus('');
     setActivity([]);
+    setWorkingSince(undefined);
   }
   // Only an approved graph navigation may carry queued messages into another workspace.
   function carryDraft(target:string) {
@@ -577,51 +598,93 @@ function Chat({dialog, active, view, restore, show}: {
     const mode = retry === 'local' ? model : retry;
     let reply: Reply = local;
     const steps: Activity[] = [];
+    let elapsed:number|undefined;
     let tableContext = false;
     const task = enabledForPlot() && !file && !undoing && action !== 'research' && action !== 'local' &&
       (!preset || preset==='publish') ? figureTask(question,turns.at(-1)) : undefined;
     if ((task || enabled || undoing || typedRows(question) || typedCell(question)) && action !== 'local') {
       const request = new AbortController();
       controller.current = request;
+      let start = Date.now();
+      setWorkingSince(start);
       setPendingQuestion(question);
       input.current?.blur();
       setStatus(undoing ? 'Updating figure' : file ? 'Reading your file' : 'Thinking');
-      const progress = (message: string, detail?: string, result?:Reply) => {
+      const progress = (message: string, detail?: string, result?:Reply, site?:string) => {
         if (request.signal.aborted) return;
         if (result) setFindings(result);
         setStatus(message);
+        if (site) {
+          const previous = steps.at(-1);
+          if (previous?.sites) steps[steps.length-1] = {...previous, sites:[...previous.sites,site]};
+          else steps.push({message,detail:'Search results',sites:[site]});
+          setActivity([...steps]);
+          return;
+        }
         if (!detail || detail === steps.at(-1)?.detail) return;
         steps.push({message, detail});
         setActivity([...steps]);
       };
       try {
-        const approve = (change:Proposal) => review(change, request.signal);
+        const approve = async (change:Proposal) => {
+          const pausedAt = Date.now();
+          const accepted = await review(change, request.signal);
+          start += Date.now() - pausedAt;
+          if (!request.signal.aborted) setWorkingSince(start);
+          return accepted;
+        };
         if (task) {
           tableContext = true;
           const recentPdf = turns.slice(-3).some(turn => turn.reply.agent?.export === 'PDF');
           reply = await doFigureTask(task,question,turns.at(-1),request.signal,approve,recentPdf);
         } else {
-          const compare = action === 'research' && compareWithTable(question);
-          const needsTable = compare || (!!table && needsMeasurements(question,action,file));
-          let shareNow = needsTable && share && approvedTable === scope;
-          if (needsTable && !shareNow) {
-            shareNow = await approve({title:compare ? 'Use your table with web results?' : share ? 'Share this table for this chat?' : 'Share this table just once?',
-              applyLabel:'Share and send', changes:[['Recipient','FigureCheck and OpenAI'],
-              ...(compare ? [['Web search','Your question and prior public searches. No table or private chat.']] as [string,string][] : []),
-              ['Sent',compare ? 'Your table and graph settings go to OpenAI separately, with search tools off.' : 'All rows in this table, graph settings and this chat.'],
-              ['Access',share ? 'For requests about this table until you uncheck sharing, clear chat or reload.' : 'This request only. Sharing stays off.']]});
-            if (request.signal.aborted) return;
-            if (!shareNow) {cancel();return;}
-            if (share) setApprovedTable(scope);
+          const canAskWeb = !file && !preset && !undoing && enabled && !typedRows(question) &&
+            !typedCell(question) && !avoidWeb.test(question.replace(/’/g,"'"));
+          let needsPermission = action !== 'research' && canAskWeb && search !== true && needsPublicLookup(question);
+          let shareApproved = false;
+          // At most one non-web answer followed by one explicitly approved public lookup.
+          for (;;) {
+            if (needsPermission) {
+              const allow = await approve({title:'May I access the internet?',applyLabel:'Yes',cancelLabel:'No',
+                changes:[['Web search','OpenAI receives this question and prior web exchanges, not your table.'],
+                  ['Access','Web search stays on in this tab until you turn it off.']]});
+              if (request.signal.aborted) return;
+              if (!allow) {
+                reply = {answer:'I didn’t search the web. You can attach a source or paste the data here instead.'};
+                break;
+              }
+              chooseSearch(true);
+              action = 'research';
+              progress('Searching the web');
+            }
+            const compare = action === 'research' && compareWithTable(question);
+            const needsTable = compare || (!!table && needsMeasurements(question,action,file));
+            let shareNow = needsTable && (shareApproved || (share && approvedTable === scope));
+            if (needsTable && !shareNow) {
+              shareNow = await approve({title:compare ? 'Use your table with web results?' : share ? 'Share this table for this chat?' : 'Share this table just once?',
+                applyLabel:'Share and send', changes:[['Recipient','FigureCheck and OpenAI'],
+                ...(compare ? [['Web search','Your question and prior public searches. No table or private chat.']] as [string,string][] : []),
+                ['Sent',compare ? 'Your table and graph settings go to OpenAI separately, with search tools off.' : 'All rows in this table, graph settings and this chat.'],
+                ['Access',share ? 'For requests about this table until you uncheck sharing, clear chat or reload.' : 'This request only. Sharing stays off.']]});
+              if (request.signal.aborted) return;
+              if (!shareNow) {cancel();return;}
+              shareApproved = true;
+              if (share) setApprovedTable(scope);
+            }
+            tableContext = shareNow || !!file || !!typedRows(question) || !!typedCell(question);
+            reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
+              shareNow, sid, action, request.signal, progress, preset, approve, connected, fast, compare);
+            if (reply.needsWeb && canAskWeb && action !== 'research' && !request.signal.aborted) {
+              needsPermission = true;
+              continue;
+            }
+            if (compare && reply.generated && reply.clarify && !reply.sources) {
+              // A public clarification comes before the private comparison step.
+              tableContext = false;
+            }
+            if (reply.signIn) setApprovedTable('');
+            break;
           }
-          tableContext = shareNow || !!file || !!typedRows(question) || !!typedCell(question);
-          reply = await askAssistant(mode, question, turns, local, undoing ? null : file,
-            shareNow, sid, action, request.signal, progress, preset, approve, connected, fast, compare);
-          if (compare && reply.generated && reply.clarify && !reply.sources) {
-            // A public clarification comes before the private comparison step.
-            tableContext = false;
-          }
-          if (reply.signIn) setApprovedTable('');
         }
         if (!request.signal.aborted && reply.agent && window.figurecheckPlot && !reply.warning) {
           const stamp = window.figurecheckPlot.stamp();
@@ -648,6 +711,7 @@ function Chat({dialog, active, view, restore, show}: {
           sources:declined.sources};
         revision.current=null;
       }
+      if (steps.length || Date.now() - start >= 1000) elapsed = Math.max(0,Date.now()-start);
       finishRequest();
       if (reply.signIn || reply.warning || reply.clarify || reply.answer === 'No changes applied.') setPaused(true);
     }
@@ -655,7 +719,7 @@ function Chat({dialog, active, view, restore, show}: {
     // Keep measurements and scores in the conversation, never pending write permissions.
     if (reply.agent) delete reply.agent.cells;
     const { graph, location:nextView, ...message } = reply;
-    const turn: Turn = { ...(steps.length && {activity:steps}), timestamp: Date.now(), requestedModel: mode, question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local',
+    const turn: Turn = { ...(steps.length && {activity:steps}), elapsed, timestamp: Date.now(), requestedModel: mode, question, tableContext, reply: message, mode: reply.generated ? reply.usedModel ?? mode : 'local',
       intent: action, ...(file && {attachmentId:attachmentId(file),filename:file.name}) };
     const updated = [...turns, turn];
     if (nextView) {
@@ -795,7 +859,7 @@ function Chat({dialog, active, view, restore, show}: {
           <ChartSpline size={18}/><span>Preview an editable graph</span><ChevronRight size={16}/></button>
         {sid && <button type="button" onClick={()=>ask('Append these readings to my current table','plot')}>Add rows to this table<ChevronRight size={16}/></button>}
       </div>}
-      {turns.map(({ question, reply, filename, activity, timestamp, requestedModel, mode: source }, i) => {
+      {turns.map(({ question, reply, filename, activity, elapsed, timestamp, requestedModel, mode: source }, i) => {
         const link = lessonLink(reply);
         const follow = reply.follow;
         return <div key={i} className="help-turn">
@@ -816,7 +880,7 @@ function Chat({dialog, active, view, restore, show}: {
             {edit?.index !== i && question !== 'Review decision' && <button type="button" title="Edit prompt"
               aria-label="Edit prompt" disabled={busy} onClick={() => setEdit({index:i,text:question})}><Pencil size={16}/></button>}
           </div>
-          {activity?.length ? <ActivityLog steps={activity}/> : null}
+          <ActivityLog steps={activity ?? []} elapsed={elapsed}/>
           {reply.generated && <small className="help-credit">AI-generated by OpenAI · {labels[source]}{reply.sources && ' · Web research'}</small>}
           {reply.warning && <strong role="alert">{reply.warning}</strong>}
           <AnswerText reply={reply} CopyButton={CopyButton}/>
@@ -881,7 +945,7 @@ function Chat({dialog, active, view, restore, show}: {
       })}
       {pendingQuestion && <div className="help-turn pending-research">
         <Question text={pendingQuestion} filename={file?.name}/>
-        <ActivityLog steps={activity} active={proposal ? undefined : status} cancel={cancel}/>
+        <ActivityLog steps={activity} active={proposal ? undefined : status} start={workingSince} cancel={cancel}/>
         {research && <>
           <small className="help-credit">AI-generated by OpenAI · {labels[research.usedModel || model]} · Web research</small>
           <AnswerText reply={research} CopyButton={CopyButton}/>
@@ -957,9 +1021,10 @@ function Chat({dialog, active, view, restore, show}: {
             {new Set(destinations.filter(Boolean)).size!==destinations.filter(Boolean).length &&
               <small role="alert">Choose each column only once.</small>}
           </div>}
+          {proposal.cancelLabel ? <p className="help-permission">{proposal.changes.map(([,text])=>text).join(' ')}</p> :
           <dl tabIndex={0}>{proposal.changes.map(([term,value],i)=><React.Fragment key={i}>
              <dt>{term}</dt><dd>{value}</dd>
-          </React.Fragment>)}</dl>
+          </React.Fragment>)}</dl>}
           {proposal.archive && <label className="help-archive"><input type="checkbox" checked={archiveCombined}
             onChange={e=>setArchiveCombined(e.target.checked)}/>Archive the combined graph (restorable)</label>}
           <button type="button" disabled={(needsPreview && (!previewLoaded || !!previewError)) || (!!proposal.choice && !choice) || !!proposal.destination && (destinations.includes('') ||
@@ -974,7 +1039,7 @@ function Chat({dialog, active, view, restore, show}: {
             revision.current=proposal;
             proposal.decide(false);
           }}>Revise</button>}
-          <button type="button" autoFocus onClick={()=>proposal.decide(false)}>Cancel</button>
+          <button type="button" autoFocus onClick={()=>proposal.decide(false)}>{proposal.cancelLabel || 'Cancel'}</button>
         </section> : !!status && !pendingQuestion && <div role="status">{status} <button type="button" onClick={cancel}>Cancel</button></div>}
       </>}
       {!!queue.length && <div className="help-queue" aria-label="Queued messages" role="region">

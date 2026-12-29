@@ -419,7 +419,7 @@ def _ai_response(environ, start_response, path):
     stream = path == "/help/ask" and "application/x-ndjson" in environ.get("HTTP_ACCEPT", "").split(",")
     write = None
 
-    def progress(message, detail="", *, research=None):
+    def progress(message, detail="", *, research=None, site=None):
         nonlocal write
         if write is None:
             mime = "application/x-ndjson; charset=utf-8"
@@ -427,6 +427,8 @@ def _ai_response(environ, start_response, path):
                 ("Content-Type", mime), ("X-Accel-Buffering", "no"), *_security_headers(mime, "no-store")
             ])
         event = {"progress": message, "detail": detail}
+        if site:
+            event["site"] = site
         if research is not None:
             event["research"] = research
         write(json.dumps(event).encode() + b"\n")

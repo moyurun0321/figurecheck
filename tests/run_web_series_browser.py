@@ -14,7 +14,17 @@ class Quiet(WSGIRequestHandler):
 
 
 def research(question, history, lesson, mode, summary, image, **options):
+    if question.startswith("Find population") and not options.get("research"):
+        return {"answer": "[WEB_REQUIRED]"}
     assert options.get("research") and not summary and not image
+    if question.startswith(("Compare days", "Find population")):
+        import time
+        activity = options["activity"]
+        activity.item({"type": "web_search_call", "status": "completed",
+                       "action": {"sources": [{"url": "https://www.example.org/private-path?q=omitted"}]}})
+        time.sleep(1.7)
+        return {"answer": "Data [1]\n\n| Region | Count |\n|---|---:|\n| North | 9 |\n| South | 13 |",
+                "sources": [{"title": "Test", "url": "https://example.org/test"}]}
     if question.startswith("On the same"):
         return {"answer": "Local or all flights?", "clarify": True}
     if question.startswith("all flights"):

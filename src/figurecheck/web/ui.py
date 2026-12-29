@@ -1258,13 +1258,13 @@ APP_JS = r"""
     function chartColumns() {
         const all = Array.from(form.querySelector("[name=group_col]").options, option => option.value).filter(Boolean);
         const numeric = JSON.parse(form.dataset.numeric || "[]");
-        return {all, numeric, choices:numeric.length >= 2 ? numeric : all};
+        return {all, numeric};
     }
     function updateCategoryOptions(prefer) {
         const x = form.elements.namedItem("x_col"), y = form.elements.namedItem("y_col");
-        const {all, numeric, choices} = chartColumns();
+        const {all, numeric} = chartColumns();
         const bars = barChart(chartType.value);
-        const options = bars || distribution(chartType.value) ? all : choices;
+        const options = all;
         const firstLabel = all.find(name => !numeric.includes(name) && name !== form.elements.namedItem("group_col").value);
         const value = prefer && bars && firstLabel ? firstLabel : options.includes(x.value) ? x.value :
             options.find(name => name !== y.value && !errorHints.columns.includes(name)) || options[0];
@@ -2196,6 +2196,10 @@ APP_JS = r"""
                 showInlineError("Enter data or a name in the selected column first.");
                 return;
             }
+            if (role === "x" && !numericNames.has(names[0]) && !barChart(chartType.value)) {
+                assignControl(chartType, "Column");
+                updateCategoryOptions(false);
+            }
             if (role !== "group" && role !== "chart" && !(role === "x" && barChart(chartType.value)) &&
                 !names.every(name => numericNames.has(name))) {
                 showInlineError("Choose numbers for values, or a column of names for the categories of a bar chart.");
@@ -2225,8 +2229,10 @@ APP_JS = r"""
                 }
                 setSelectValue("x_col", names[0]);
                 setMultiValues("y_cols", selectedMultiValues("y_cols").filter(function (name) { return name !== names[0]; }));
-                updateAxisText("x", previousX, names[0]);
-                updateAutomaticTitle(previousX, previousY, names[0], previousY);
+                if (chartLayout(chartType.value) === "xy") {
+                    updateAxisText("x", previousX, names[0]);
+                    updateAutomaticTitle(previousX, previousY, names[0], previousY);
+                }
             } else if (role === "y") {
                 if (names[0] === previousX && !distribution(chartType.value)) {
                     showInlineError("X and Y must be different. Select X and Y together, then choose Make chart.");
@@ -2893,7 +2899,7 @@ APP_JS = r"""
             const nextY = single ? numbers[0] : !keep(y) || (!distribution(chartType?.value) && nextX === y && !bars) ?
                 axes.find(name => name !== nextX) || axes[0] : y;
             for (const select of form.querySelectorAll("select[name$='_col'], select[name$='err_upper'], select[name^='yerr_plus:'], select[data-error-series]")) {
-                const allowed = new Set(select.name === "group_col" || (bars && select.name === "x_col") ?
+                const allowed = new Set(select.name === "group_col" || select.name === "x_col" ?
                     result.columns : candidates);
                 allowed.delete(select.dataset.errorSeries);
                 for (const option of Array.from(select.options)) {
@@ -5051,6 +5057,11 @@ APP_JS = r"""
             if (!(target instanceof HTMLElement) || target.dataset.noAuto === "true" || target.closest(".fc-react-owned")) return;
             if (target.name === "histogram_bins" && target.value !== "") {
                 target.value = String(Math.min(100,Math.max(1,Math.round(Number(target.value)))));
+            }
+            // A name chosen for X is a category, not a numeric measurement.
+            if (target.name === "x_col" && chartLayout(chartType.value) === "xy" &&
+                !chartColumns().numeric.includes(target.value)) {
+                assignControl(chartType, "Column");
             }
             if (target === chartType || target.name === "histogram_percent") {
                 if (target === chartType) {

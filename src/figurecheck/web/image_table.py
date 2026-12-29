@@ -4,7 +4,7 @@ from __future__ import annotations
 from math import isfinite
 import pandas as pd
 
-from figurecheck.core.models import DISTRIBUTIONS
+from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS
 from figurecheck.web import graph_draft
 from figurecheck.web.help_graph import AttachmentError, _object, _TEXT
 
@@ -22,8 +22,9 @@ one per requested Y with shared X. Include clear, unique headers and axis labels
 Set x_error to the index of a clearly stated absolute X uncertainty column or -1. For each Y,
 put the index of its absolute uncertainty column or -1 in y_errors. Never combine trial errors
 or include error sizes as Y series. For a mean leave all y_errors at -1.
-Choose kind=Scatter for observations or Line for chronological series. Use Column or Bar for numeric
-categories. For Histogram and Box plot list the raw numeric columns in y, choose x=-1, no errors and
+Choose kind=Scatter for observations or Line for chronological series. Use Column or Bar for categories.
+Preserve the exact names (such as city names) as text in the category X column only. All other
+values must be numbers. For Histogram and Box plot list the raw numeric columns in y, choose x=-1, no errors and
 mode=series. Do not pass pre-counted frequencies as raw samples. Use fit=None unless the
 user requests a model, with degree=2 by default. Never infer a fit from a drawing.
 Use the caption: e.g. time for ten oscillations is not a period. Record any stated instrument uncertainties
@@ -45,13 +46,19 @@ FORMAT = {
         "fit": graph_draft.FORMAT["schema"]["properties"]["fit"], "degree": {"type": "integer"},
         "mode": {"type": "string", "enum": ["mean", "series", "figures"]},
         "x_label": _TEXT, "y_label": _TEXT, "note": _TEXT,
-        "rows": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+        "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["number", "string"]}}},
     }),
 }
 
 
+def category_label(value):
+    return (isinstance(value, str) and 0 < len(value) <= 120 and value == value.strip()
+            and value.isprintable() and not value.startswith(("=", "+", "-", "@"))
+            and value.casefold() not in {"?", "n/a", "null", "nan", "none", "unknown", "missing", "…", "...", "–", "—"})
+
+
 def readings(result, *, single=False):
-    """Approve only complete numeric transcriptions, never instructions or formulas."""
+    """Only a bar chart's category axis can carry labels. Never accept formulas."""
     if not isinstance(result, dict) or result.get("source") not in ("chart", "table"):
         note = result.get("note") if isinstance(result, dict) else None
         hint = note[:200] if isinstance(note, str) and note.isprintable() else ""
@@ -62,10 +69,12 @@ def readings(result, *, single=False):
                        and not h.startswith(("=", "+", "-", "@")) for h in headers)
             or len(set(h.casefold() for h in headers)) != len(headers)):
         raise AttachmentError("I couldn't distinguish the headings. Include the full header row.")
+    x = result.get("x", 0) if not single and result.get("kind") in BAR_CHARTS else None
     if (not isinstance(rows, list) or not (1 if single else 2) <= len(rows) <= 250 or any(
             not isinstance(row, list) or len(row) != len(headers) or any(
-                type(n) not in (int, float) or abs(n) > 1e100 or not isfinite(n)
-                or (isinstance(n, int) and abs(n) > 2**53 - 1) for n in row
+                not (i == x and category_label(n)) and
+                (type(n) not in (int, float) or abs(n) > 1e100 or not isfinite(n))
+                for i, n in enumerate(row)
             ) for row in rows)):
         raise AttachmentError("The rows didn't line up. Try a sharper image of the full table.")
     labels = [result.get(key, "") for key in ("title", "x_label", "y_label", "note")]

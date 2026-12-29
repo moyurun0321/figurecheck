@@ -42,9 +42,11 @@
 .help-activity li, .help-thinking, .help-thinking span { display:flex; align-items:center; gap:9px; }
 .help-activity li { align-items:baseline; }
 .help-activity li svg { align-self:flex-start; margin-top:2px; }
-.help-thinking { justify-content:space-between; }
+.help-sites { display:block; margin-top:3px; line-height:1.5; overflow-wrap:anywhere; }
+.help-thinking { flex-wrap:wrap; }
+.help-thinking time { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .help-thinking span { color:var(--text); font-size:15px; font-weight:550; }
-.help-chat .help-thinking button { color:var(--muted); font-weight:500; border-radius:6px; }
+.help-chat .help-thinking button { margin-left:auto; color:var(--muted); font-weight:500; border-radius:6px; }
 @media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
   .help-thinking span {
     background:linear-gradient(105deg,var(--muted) 36%,var(--text) 49%,var(--muted) 62%) 100% 0/250% 100%;
@@ -214,6 +216,7 @@
 
 .help-chat footer:has(.help-plan) > :not(.help-plan) { display:none; }
 .help-plan { padding-block:4px; color:var(--text); font-size:14px; }
+.help-plan .help-permission { margin:6px 0 12px; line-height:1.5; font-size:14px; color:var(--muted); }
 .help-plan dl {
   display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); gap:6px 12px;
   margin:10px 0; padding:10px; background:var(--surface); border:1px solid var(--line);
