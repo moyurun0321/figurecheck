@@ -16,7 +16,7 @@ class SearchProgress:
         self.sites = set()
         self.last_update = monotonic()
 
-    def _site(self, url):
+    def _site(self, url, action="Searching the web"):
         if not isinstance(url, str) or len(url) > 4096 or len(self.sites) >= 24:
             return
         try:
@@ -28,8 +28,11 @@ class SearchProgress:
                 or not re.fullmatch(r"(?=.{1,180}$)(?:[\w-]+\.)+[\w-]+", host) or host in self.sites):
             return
         self.sites.add(host)
-        self.progress("Searching the web", site=host)
+        self.progress(action, site=host)
         self.last_update = monotonic()
+
+    def file(self, url):
+        self._site(url, "Calculating from public records")
 
     def item(self, item):
         if item.get("type") == "web_search_call" and item.get("status") == "completed":

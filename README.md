@@ -1,4 +1,4 @@
-# FigureCheck v2.8.0
+# FigureCheck v2.9.0
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 
@@ -168,14 +168,22 @@ image or PDF before accepting any transcribed numbers. Chart coordinates are est
 
 Chat supports Markdown tables, LaTeX, code and simple flowcharts. Public graph research
 runs separately from graph creation: review cited findings even when the graph is unavailable.
-The app checks transcription against the answer, not the original publications. Inspect the
-sources before relying on values. Function plots are calculated locally from approved expressions.
+Sol and Astra can use OpenAI Code Interpreter for public graph research. They can calculate
+from cited observations or request one or two search-backed public CSV or XLSX files (under
+50 MB combined) as OpenAI file inputs. No model code runs on the FigureCheck server. Public
+research excludes private attachments and workspace data; comparisons use a separate call.
+The app checks the shape, dates and numeric values of calculated output or transcribes a
+cited answer. It cannot independently guarantee that the model interpreted the original
+records correctly. Inspect the sources and method before relying on values. Function plots
+are calculated locally from approved expressions.
 
 Optional AI requires a verified Supabase account. Configure OPENAI_API_KEY on the HTTPS
 backend only, never in browser code, desktop packages, project files or Git. Paired
 Windows users have a separate short-lived permission for AI only. Both clients share one
 server-side usage budget. Each Standard model attempt costs one allowance unit and each
 Fast attempt costs two, including retries and follow-up calls. These are not token counts.
+Public file calculations reserve an additional model attempt. Hosted tools may incur separate
+OpenAI charges for the server operator.
 Remote work receives the question and relevant conversation.
 Share current table starts checked. Confirm before sending measurements for analysis,
 or uncheck it to keep the table out of the request.

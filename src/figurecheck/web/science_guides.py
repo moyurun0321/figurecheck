@@ -543,6 +543,7 @@ def render_about_page() -> bytes:
         <h2>How FigureCheck uses AI</h2>
         <p><strong>Building FigureCheck.</strong> Moyuru Nakamori uses OpenAI&rsquo;s ChatGPT and Codex to help write and test code, draft science guides and worked examples, and produce tutorial videos. AI can make mistakes. Check the linked sources and calculations before relying on an example.</p>
         <p><strong>Ask AI is optional.</strong> When you send a request to OpenAI, it receives your message, relevant chat history and any files you attach. FigureCheck asks before sharing your current table and graph settings. Uncheck &ldquo;Share current table&rdquo; to stop sharing them in future requests. Review proposed edits before applying them, especially numbers read from an image.</p>
+        <p><strong>Web graphs.</strong> With web search on, Sol and Astra can use OpenAI&rsquo;s Python tool to calculate results from public records, including public spreadsheets. Your current table is kept separate from this search. Check the sources, dates and counting method before using a result.</p>
         <p><strong>Plotting and calculations.</strong> You can graph data, fit curves and run statistical tests without sending your table to OpenAI. FigureCheck uses numerical methods for these results. Its machine-learning fit checks are estimates, not proof that a model is right or wrong.</p>
       </section>
       <div class="public-grid">

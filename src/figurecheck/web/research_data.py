@@ -22,11 +22,13 @@ doesn't resolve them, ask one short clarification question instead, without maki
 
 Answer in the user's language with inline citations next to supported claims. Explain what was counted,
 how you calculated it and any limitations. Answer every part of the request. Separate evidence from inference.
-For a graph, research the underlying question first. Give the exact comparable values in an ordinary Markdown
-table when possible, with one X column (numbers, dates or exact category names, e.g. cities) followed by
-the requested numeric series, with descriptive headings and units. For a category comparison use the names
-as X, not rank numbers. Omit extra rank, notes and source columns. Cite each row inline or below the table.
-The chart is drawn separately. Give one Markdown table, not ASCII art or code. For comparisons, first look
+For a graph, research the underlying question first. You can calculate the series from public records;
+you do not need to find a precomputed table. If the user wants a breakdown, find the component records,
+not just a combined total. Use consistent definitions and avoid double counting. Preserve the requested
+range and one Y series per requested group, even when the previous answer gave only totals.
+The chart is drawn separately. When reporting values as Markdown, put the observations in a table with
+X first (numbers, years or exact category names), then numeric series with descriptive headings and units.
+Keep ranks, notes and sources out of the numeric columns. Cite the evidence near the table. For comparisons, first look
 for one dataset that covers all requested categories with the same definition, units and reference period.
 Check the requested number of categories before answering. Search again for missing members. If the user
 did not specify a period, choose one with broad, comparable coverage and state it. Keep missing categories
@@ -148,6 +150,10 @@ def source_panel(session):
 _CITE = re.compile(r"\[\d{1,3}\]")
 _NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?")
 _YEAR_RANGE = re.compile(r"(?<!\d)((?:19|20)\d\d)年?\s*(?:-|–|—|to|through|and|から|〜|～)\s*((?:19|20)\d\d)(?!\d)", re.I)
+_ANNUAL = re.compile(r"\b(?:annual(?:ly)?|yearly|(?:every|each|by|per|season) year|year on (?:the )?x|how many)\b|毎年|年別", re.I)
+_REFERENCE = re.compile(r"\b(?:it|them|the above|(?:that|this|these|those)(?!\s+\w)|"
+                        r"(?:that|this|these|those|the) (?:data|results|numbers|counts|table|values|series))\b|これ|それ", re.I)
+_CONFIRM = re.compile(r"(?:(?:yes|yeah|yep|sure|correct|please|ok(?:ay)?|go ahead|do it|はい)[\s,.!?]*)+", re.I)
 _TOKEN_EDGE = r"[\d.,+\-−]"
 
 
@@ -169,6 +175,10 @@ def markdown_table(answer, request):
     lines = answer.splitlines()
     separators = [i for i, line in enumerate(lines) if i and "|" in line and
                   all(re.fullmatch(r":?-{2,}:?", cell) for cell in _cells(line))]
+    if len(separators) > 1:
+        # A short summary (e.g. averages by group) can follow a time series.
+        # Never guess between two different annual tables.
+        separators = [i for i in separators if re.search(r"\byear\b|年", _cells(lines[i - 1])[0], re.I)]
     if len(separators) != 1:
         return None
     start = separators[0]
@@ -213,7 +223,7 @@ def markdown_table(answer, request):
     if named and (not all(isinstance(r[0], str) for r in rows)
                   or len({r[0].casefold() for r in rows}) != len(rows)):
         return None
-    kind = "Column" if annual or named else "Scatter"
+    kind = "Line" if annual and len(headers) > 2 else "Column" if annual or named else "Scatter"
     for pattern, label in [(r"\bstacked (?:horizontal )?bar", "Stacked bar"),
                            (r"\bstacked (?:vertical )?(?:column|bar)", "Stacked column"),
                            (r"\barea (?:chart|graph|plot)", "Area"), (r"\bstep (?:chart|graph|plot)", "Step"),
@@ -273,14 +283,23 @@ def annual_range(question, history, table):
             and not re.search(r"\b(?:every|each|by) year\b|年別", question, re.I)):
         return set()
     years = None
-    for prompt in [question] + [t["content"] for t in reversed(history) if t["role"] == "user"]:
-        annual |= bool(re.search(r"\b(?:annual(?:ly)?|yearly|(?:every|each|by|per) year|how many)\b|毎年|年別", prompt, re.I))
+    prompts = [question.strip()]
+    if (_CONFIRM.fullmatch(prompts[0]) and history and history[-1]["role"] == "assistant"
+            and history[-1]["content"].strip().endswith(("?", "？"))):
+        # A direct confirmation adopts the proposed period, not dates in arbitrary answers.
+        prompts.append(history[-1]["content"])
+    prompts.extend(t["content"] for t in reversed(history) if t["role"] == "user")
+    for prompt in prompts:
+        annual |= bool(_ANNUAL.search(prompt))
         years = years or _YEAR_RANGE.search(prompt)
         if annual and years:
             first, last = map(int, years.groups())
             if first < last:
                 return set(range(first, last + 1))
-        if _OVERLAY.search(prompt):
+        if not years and re.search(r"\b(?:this|last|current|next|past \d+|last \d+) (?:years?|seasons?)\b", prompt, re.I):
+            break
+        if _OVERLAY.search(prompt) or (_GRAPH.search(prompt) and _REFERENCE.search(prompt)
+                                       and not re.search(r"\b(?:19|20)\d\d\b", prompt)):
             continue
         if _GRAPH.search(prompt) or (not years and re.search(r"\b(?:19|20)\d\d\b", prompt)):
             break
@@ -292,6 +311,19 @@ def missing_periods(question, history, table):
     rows = table.get("rows") if isinstance(table, dict) else None
     found = {row[0] for row in rows if isinstance(row, list) and row and type(row[0]) in (int, float)} if isinstance(rows, list) else set()
     return sorted(expected - found)
+
+
+def needs_breakdown(question, history, table):
+    """A single combined column cannot satisfy an explicit request for several series."""
+    if not table or len(table.get("headers", [])) != 2:
+        return False
+    for prompt in [question, *(t["content"] for t in reversed(history) if t["role"] == "user")]:
+        if re.search(r"\b(?:multiple|separate|two|three|four|five|[2-9]|\d\d) (?:lines|series)\b|"
+                     r"\b\w+(?:,\s*(?:and\s+)?| and )\w+ as (?:separate )?(?:series|lines|seires)\b", prompt, re.I):
+            return True
+        if _GRAPH.search(prompt):
+            break
+    return False
 
 
 _COUNTS = "zero one two three four five six seven eight nine ten eleven twelve".split()
@@ -381,10 +413,17 @@ def result(reply, question, history, create_session, sessions, model):
     if not graph_request(question, history):
         return reply
     if table and sources and (missing := missing_periods(question, history, table)):
-        reply["warning"] = ("The series is missing " + ", ".join(map(str, missing[:6])) +
-                            (" and more" if len(missing) > 6 else "") + ". No graph was created.")
+        span = (f"{missing[0]} to {missing[-1]}" if len(missing) > 2 and missing[-1] - missing[0] + 1 == len(missing)
+                else ", ".join(map(str, missing[:6])) + (" and more" if len(missing) > 6 else ""))
+        reply["warning"] = f"The series is missing {span}. No graph was created."
         return reply
     if not table or not sources:
+        return reply
+    if needs_breakdown(question, history, table):
+        reply["warning"] = "I found one series but not the separate series you requested. No graph was created."
+        return reply
+    if len(table.get("rows", [])) == 1:
+        reply["warning"] = "I found only one observation, not enough to show a trend. No graph was created."
         return reply
     try:
         data = image_table.readings({**table, "source": "table"})
@@ -394,6 +433,9 @@ def result(reply, question, history, create_session, sessions, model):
             raise ValueError
         if not table["title"].strip() or not table["y_label"].strip() or len({row[0] for row in rows}) < 2:
             raise ValueError
+        if table["kind"] in ("Line", "Area", "Step") and all(
+                type(row[0]) is int and 1900 <= row[0] <= 2099 for row in rows):
+            rows.sort(key=lambda r: r[0])
         if table["kind"] in ("Line", "Area", "Step") and any(r[0] >= s[0] for r, s in zip(rows, rows[1:])):
             raise ValueError
         plan = {"action": "plot", "mode": "series", "kind": table["kind"], "title": table["title"],
