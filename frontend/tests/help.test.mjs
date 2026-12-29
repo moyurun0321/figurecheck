@@ -519,7 +519,7 @@ test('streamed chat reassembles split UTF-8, handles failures and previews a pri
   globalThis.window = {};
   const progress = [];
   const graph = {source:'Web research', url:'/app?view='+'a'.repeat(20), workspace:'1'.repeat(32),
-    title:'Test', x:'Year', y:'Count', rows:2};
+    title:'Test', x:'Year', y:'Count', rows:2, calculation:'Calculated from public records using Python.'};
   let result = {status:200, result:{answer:'Table', graph, mode:'sol',
     sources:[{title:'Table',url:'https://example.org/source'}],
     readings:{headers:['Year','Count'],source:'table',rows:[[2019,1],[2020,2]]}}};
@@ -537,6 +537,8 @@ test('streamed chat reassembles split UTF-8, handles failures and previews a pri
     'research',new AbortController().signal,(...args)=>progress.push(args),undefined,async proposal=>{
       assert.deepEqual(progress[0], ['Searching','日本']);
       assert.equal(proposal.preview,graph.url.replace('/app?', '/plot?'));
+      assert.ok(proposal.changes.some(([name,val])=>name==='Calculation' && val===graph.calculation));
+      assert.doesNotMatch(JSON.stringify(proposal.changes), /AI-transcribed/);
       return true;
     });
   const accepted = await ask();

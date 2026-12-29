@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from figurecheck.web import app, figures, help_chat, projects, research_data, research_files
+from figurecheck.web import app, figures, help_chat, projects, research_data, research_files, research_stream
 
 
 SITE = "https://github.com/science/census"
@@ -71,6 +71,7 @@ def test_research_followup_calculates_public_file_into_reopenable_multi_series_f
     assert status == 200
     assert reply["readings"]["rows"] == ROWS and reply["graph"]["ys"] == PLOT["headers"][1:]
     assert reply["graph"]["kind"] == "Line" and reply["graph"]["x"] == "Year"
+    assert "using Python" in reply["graph"]["calculation"]
     assert reply["sources"][0]["url"] == FILE and "private output" not in str(reply)
     assert "Calculating from public records" in str(events) and reservations == [True]
     assert len(app.SESSIONS) == 1
@@ -79,6 +80,7 @@ def test_research_followup_calculates_public_file_into_reopenable_multi_series_f
     session = app.SESSIONS[query["sid"][0]]
     saved = projects.serialize_web_project(session, query)
     assert saved["data_origin"]["sources"] == reply["sources"]
+    assert "using Python" in saved["data_origin"]["note"]
     frame, _, _, _, restored, _ = projects.restore_web_project(saved)
     assert frame.values.tolist() == ROWS and restored["y_cols"] == ["Central", "South"]
     search, calculate = [json.loads(c.args[2]) for c in client.request.call_args_list]
@@ -88,6 +90,16 @@ def test_research_followup_calculates_public_file_into_reopenable_multi_series_f
     assert calculate["tools"] == [research_files.PYTHON] and calculate["include"] == ["code_interpreter_call.outputs"]
     assert calculate["input"][-1]["content"][-1] == {"type": "input_file", "file_url": FILE}
     assert all(req["input"][:-1] == HISTORY for req in (search, calculate))
+
+
+def test_stream_heartbeat_preserves_calculation_even_on_previously_visited_site():
+    events = []
+    stream = research_stream.SearchProgress(lambda label, **kw: events.append(label))
+    stream.item({"type": "web_search_call", "status": "completed", "action": {"url": FILE}})
+    stream.file(FILE)
+    stream.last_update -= 11
+    stream.event({"type": "response.output_text.delta", "delta": "unverified text"})
+    assert events == ["Searching the web", "Calculating from public records"]
 
 
 def test_confirmed_assistant_range_and_new_topic_boundary():
@@ -123,6 +135,16 @@ def test_partial_or_aggregate_only_is_not_a_complete_answer(monkeypatch, table, 
     status, reply = run()
     assert status == 200 and search.call_count == 2 and message in reply["warning"]
     assert "graph" not in reply and not app.SESSIONS and reply["answer"] == table
+
+
+def test_two_of_three_lines_are_retried_and_not_presented_as_complete(monkeypatch):
+    search = MagicMock(return_value={"sources": [SOURCE], "answer": "Year|A|B\n---|---|---\n2010|2|3\n2011|4|5"})
+    monkeypatch.setattr(help_chat, "_ask", search)
+    status, reply = run("Graph annual counts as three separate lines from 2010 to 2011", [])
+    assert status == 200 and search.call_count == 2 and "separate series" in reply["warning"]
+    assert "graph" not in reply and not app.SESSIONS
+    assert not research_data.needs_breakdown("Plot 3 lines", [], PLOT)
+    assert not research_data.needs_breakdown("Plot 2003 series", [], PLOT)
 
 
 @pytest.mark.parametrize("url", [

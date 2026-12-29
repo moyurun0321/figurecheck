@@ -851,6 +851,7 @@ def _research(question, history, mode, create_session, sessions, progress, compa
         elif not missing and need_series:
             gaps = "Look for a dataset with multiple observations, not a single record."
         if progress:
+            stream["activity"].phase = "Checking other sources"
             detail = (f"Found {len(table['rows'])} of {expected} categories. Checking for the rest."
                       if partial else "Looking for original records and missing coverage.")
             progress("Checking other sources", detail)

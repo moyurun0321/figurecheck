@@ -294,7 +294,7 @@ function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
     if ('observations' in column.request) {
       const {observations} = column.request;
       changes.push(['Add column', name], ['Match by', source + ' (' + observations.length + ' values)'],
-        ['Source', 'Check the AI-transcribed values and any partial periods against the citations.']);
+        ['Source', 'Check the values and any partial periods against the citations.']);
     } else {
       changes.push(["Add column", name + " = " + column.request.expression + " (x = " + source + ")"]);
     }
@@ -664,7 +664,7 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       }
       for (const [col,count] of Object.entries(missing || {})) changes.push([col,count + ' incomplete rows not drawn']);
       for (const [col,count] of Object.entries(graph.missingErrors || {})) changes.push([col,count + ' missing error sizes; points kept']);
-      if (web && source === 'Web research') changes.push(['Check','AI-transcribed values. Verify against the source before using.']);
+      if (web && source === 'Web research') changes.push(['Check','Verify the values and date range against the cited sources.']);
       if (data.readings) changes.push(...readingLines(data.readings));
       if (!await approve?.({title:batch ? 'Open '+batch.previews.length+' figures in one project?' : 'Open a new editable graph?',
         changes, sources:data.sources, previews:batch?.previews, research:web && reply.sources?.length ? reply : undefined,

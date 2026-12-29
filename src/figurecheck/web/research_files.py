@@ -147,4 +147,5 @@ def calculated_reply(data, files):
             fields["rows"].sort(key=lambda r: r[0])
     except (AttachmentError, AttributeError, ValueError, TypeError, KeyError, IndexError, OverflowError):
         return None
+    fields["calculated"] = True
     return {"answer": answer or fields["note"] or fields["title"], "sources": sources, "dataset": fields}

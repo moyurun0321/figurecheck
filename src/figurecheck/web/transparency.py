@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.9.1", "Clearer research previews", "See when the AI is calculating from public records. Graph previews identify Python calculations and check for missing lines when you ask for a specific number of series."),
     ("2.9.0", "Calculate graphs from public records", "For web graphs, Sol and Astra can use Python to count and compare records in public spreadsheets. Follow-ups keep the requested years, check for missing groups and show a preview with the sources before you open the editable graph."),
     ("2.8.0", "More room for your graph and smarter sheets", "Hide the top bar, drag the chart editor into a resizable pane, and rename categories without changing your data. Pasted tables recognize headings and update the figure sooner. Try RAND, RANDBETWEEN and more spreadsheet functions, with F9 to recalculate."),
     ("2.7.0", "Five new chart types and flexible views", "Compare parts of a total with stacked columns or bars, show change with area and step charts, or compare distributions with violin plots. On desktop, drag tabs to reorder them, split the view or open a connected window."),

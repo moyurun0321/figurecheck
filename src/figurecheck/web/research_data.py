@@ -26,7 +26,8 @@ For a graph, research the underlying question first. You can calculate the serie
 you do not need to find a precomputed table. If the user wants a breakdown, find the component records,
 not just a combined total. Use consistent definitions and avoid double counting. Preserve the requested
 range and one Y series per requested group, even when the previous answer gave only totals.
-The chart is drawn separately. When reporting values as Markdown, put the observations in a table with
+The chart is drawn separately. Skip text drawings of charts. When reporting values as Markdown,
+put the observations in a table with
 X first (numbers, years or exact category names), then numeric series with descriptive headings and units.
 Keep ranks, notes and sources out of the numeric columns. Cite the evidence near the table. For comparisons, first look
 for one dataset that covers all requested categories with the same definition, units and reference period.
@@ -313,20 +314,28 @@ def missing_periods(question, history, table):
     return sorted(expected - found)
 
 
+_COUNTS = "zero one two three four five six seven eight nine ten eleven twelve".split()
+_SERIES_COUNT = re.compile(
+    r"\b([2-9]|1\d|2[0-5]|" + "|".join(_COUNTS[2:]) + r")\s+(?:separate\s+)?(?:lines|series)\b", re.I)
+
+
 def needs_breakdown(question, history, table):
-    """A single combined column cannot satisfy an explicit request for several series."""
-    if not table or len(table.get("headers", [])) != 2:
+    """Check requested groups, not just the total or the number of dates."""
+    if not table:
         return False
+    found = len(table.get("headers", [])) - 1
     for prompt in [question, *(t["content"] for t in reversed(history) if t["role"] == "user")]:
-        if re.search(r"\b(?:multiple|separate|two|three|four|five|[2-9]|\d\d) (?:lines|series)\b|"
+        if match := _SERIES_COUNT.search(prompt):
+            count = match[1].lower()
+            return found < (int(count) if count.isdigit() else _COUNTS.index(count))
+        if re.search(r"\b(?:multiple|separate) (?:lines|series)\b|"
                      r"\b\w+(?:,\s*(?:and\s+)?| and )\w+ as (?:separate )?(?:series|lines|seires)\b", prompt, re.I):
-            return True
+            return found < 2
         if _GRAPH.search(prompt):
             break
     return False
 
 
-_COUNTS = "zero one two three four five six seven eight nine ten eleven twelve".split()
 _COUNT = re.compile(
     r"\b(?:top|first|last|across|among|for|compare|plot|graph|show|of|in)\s+(?:the\s+)?"
     r"(\d{1,3}|" + "|".join(_COUNTS[2:]) + r")\s+(?!(?:years?|days?|months?|weeks?|hours?|minutes?|seconds?|"
@@ -420,7 +429,7 @@ def result(reply, question, history, create_session, sessions, model):
     if not table or not sources:
         return reply
     if needs_breakdown(question, history, table):
-        reply["warning"] = "I found one series but not the separate series you requested. No graph was created."
+        reply["warning"] = "I couldn't find all the separate series you requested. No graph was created."
         return reply
     if len(table.get("rows", [])) == 1:
         reply["warning"] = "I found only one observation, not enough to show a trend. No graph was created."
@@ -442,7 +451,8 @@ def result(reply, question, history, create_session, sessions, model):
                 "x_label": table["x_label"], "y_label": table["y_label"], "x": headers[0],
                 "y": [{"column": col, "error": ""} for col in headers[1:]]}
         frame = pd.DataFrame(rows, columns=headers)
-        check = "Transcribed or calculated by OpenAI. Verify against the cited sources. "
+        calculation = "Calculated from public records using Python." if table.get("calculated") else ""
+        check = (calculation or "Transcribed or calculated by OpenAI.") + " Verify against the cited sources. "
         target = category_target(question, history, table)
         coverage = ""
         if target and len(rows) != target:
@@ -455,6 +465,8 @@ def result(reply, question, history, create_session, sessions, model):
         )
         if coverage:
             draft["graph"]["coverage"] = coverage
+        if calculation:
+            draft["graph"]["calculation"] = calculation
     except (AttachmentError, KeyError, TypeError, ValueError, OverflowError):
         reply["warning"] = "The numbers or labels could not be checked. No graph was created."
         return reply
