@@ -3,10 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal, get_args
 
-GraphType = Literal["Scatter", "Line", "Error bar", "Column", "Bar", "Histogram", "Box plot"]
+GraphType = Literal[
+    "Scatter", "Line", "Error bar", "Area", "Step",
+    "Column", "Bar", "Stacked column", "Stacked bar",
+    "Histogram", "Box plot", "Violin plot",
+]
 GRAPH_TYPES = get_args(GraphType)
-BAR_CHARTS = ("Column", "Bar")
-DISTRIBUTIONS = ("Histogram", "Box plot")
+STACKED_CHARTS = ("Stacked column", "Stacked bar")
+HORIZONTAL_BARS = ("Bar", "Stacked bar")
+BAR_CHARTS = ("Column", "Bar", *STACKED_CHARTS)
+DISTRIBUTIONS = ("Histogram", "Box plot", "Violin plot")
 SUMMARY_CHARTS = BAR_CHARTS + DISTRIBUTIONS
 OutlierMethod = Literal[
     "Residual 1.5 IQR",

@@ -146,10 +146,65 @@ def test_chart_inspection_resolves_real_artists(kind):
     centre = patch.get_window_extent().get_points().mean(axis=0) / fig.bbox.size
     reading = inspect_plot.inspect(df, spec, float(centre[0]), float(1-centre[1]), .02)
     assert reading == patch._figurecheck_reading
-    assert reading["kind"] in ("bar","bin","box")
+    assert reading["kind"] in ("bar","bin","box","violin")
+    if kind == "Violin plot":
+        assert reading["kind"] == "violin" and "Median" in reading["detail"]
     if reading["kind"] == "bar":
         assert reading["key"] == "0" and "Delta" in reading["detail"]
     fig.clear()
+
+
+@pytest.mark.parametrize("kind", ["Stacked bar", "Stacked column"])
+def test_signed_stacks_preserve_rows_and_have_independent_bases(kind):
+    df = pd.DataFrame({"label": ["A", "B", "A", "C"], "low": [2, -4, 6, None],
+                       "mid": [-3, -1, 2, 9], "high": [4, 7, 1, 4]})
+    spec = FigureSpec("label", "low", y_cols=("mid", "high"), graph_type=kind)
+    fig, _ = create_figure(df, spec)
+    bars = fig.axes[0].patches
+    assert len(bars) == 11
+    start = [bar.get_x() if kind == "Stacked bar" else bar.get_y() for bar in bars]
+    assert start == [0, 0, 0, 0, -4, 6, 0, 2, 0, 8, 9]
+    assert bars[-1]._figurecheck_reading["key"] == "3"
+    assert "C: 4" in bars[-1]._figurecheck_reading["detail"]
+    assert "13" in bars[-1]._figurecheck_reading["detail"]
+    fig.clear()
+
+
+@pytest.mark.parametrize("values", [[1], [2, 2, 2]])
+def test_constant_violin_reports_values_without_inventing_spread(values):
+    df = pd.DataFrame({"reading": values})
+    spec = FigureSpec("reading", "reading", graph_type="Violin plot")
+    fig, _ = create_figure(df, spec)
+    FigureCanvasAgg(fig).draw()
+    assert not fig.axes[0].patches and app._plotted_columns(fig) == ["reading"]
+    centre = fig.axes[0].transData.transform([0, values[0]]) / fig.bbox.size
+    reading = inspect_plot.inspect(df, spec, float(centre[0]), float(1-centre[1]), .02)
+    assert reading["kind"] == "violin" and str(len(values)) in reading["detail"]
+    fig.clear()
+
+
+@pytest.mark.parametrize("kind", ["Area", "Step"])
+def test_numeric_chart_draws_sorted_points_fit_and_uncertainty_in_export(monkeypatch, kind):
+    df = pd.DataFrame({"x": [3, 1, 2, 4], "y": [6, 2, 4, 8], "err": [.5, .2, .3, .1]})
+    spec = FigureSpec("x", "y", graph_type=kind, yerr_col="err", fit_model="Linear", show_line_markers=False)
+    restored = app._spec_from_query(df, parse_qs(app._query_from_spec("test", spec)))
+    assert restored.graph_type == kind and restored.yerr_col == "err"
+    fig, fit = create_figure(df, restored)
+    assert fit.model == "Linear"
+    namespace = {}
+    monkeypatch.setattr(plt, "show", lambda: None)
+    try:
+        exec(generate_matplotlib_script(None, restored, embedded_csv=df.to_csv(index=False)), namespace)
+        for output in [fig, namespace["fig"]]:
+            ax = output.axes[0]
+            assert len(ax.collections) == (2 if kind == "Area" else 1)
+            line = next(line for line in ax.lines if line.get_label() == "Data")
+            np.testing.assert_allclose(line.get_xdata(), [1, 2, 3, 4])
+            assert line.get_drawstyle() == ("steps-post" if kind == "Step" else "default")
+            assert line.get_marker() in (None, "None")
+    finally:
+        fig.clear()
+        plt.close("all")
 
 
 def test_too_many_bars_rejected_without_truncation():

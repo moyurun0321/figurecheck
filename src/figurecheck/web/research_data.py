@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
 
-from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS
+from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS, HORIZONTAL_BARS
 from figurecheck.web import agent, graph_draft, image_table, workflow
 from figurecheck.web.calculated import match_observations
 from figurecheck.web.help_graph import AttachmentError, _object, _TEXT
@@ -214,7 +214,10 @@ def markdown_table(answer, request):
                   or len({r[0].casefold() for r in rows}) != len(rows)):
         return None
     kind = "Column" if annual or named else "Scatter"
-    for pattern, label in [(r"\bline\b|折れ線", "Line"), (r"\bscatter\b|散布図", "Scatter"),
+    for pattern, label in [(r"\bstacked (?:horizontal )?bar", "Stacked bar"),
+                           (r"\bstacked (?:vertical )?(?:column|bar)", "Stacked column"),
+                           (r"\barea (?:chart|graph|plot)", "Area"), (r"\bstep (?:chart|graph|plot)", "Step"),
+                           (r"\bline\b|折れ線", "Line"), (r"\bscatter\b|散布図", "Scatter"),
                            (r"\bcolumn\b|棒グラフ", "Column"), (r"\bbar\b", "Bar")]:
         if re.search(pattern, request, re.I):
             kind = label
@@ -365,7 +368,7 @@ def overlay(table, frame, state):
                                "detail": f"{len(updated)} source values matched. {headers[0]} to {spec.x_col}."})
     # Avoid labeling a comparison of two quantities with only the old unit.
     if not spec.y_cols:
-        axis = "x_label" if spec.graph_type == "Bar" else "y_label"
+        axis = "x_label" if spec.graph_type in HORIZONTAL_BARS else "y_label"
         report["edits"][axis] = f"{spec.y_col} and {name}"[:180]
         report["edits"]["title"] = f"{spec.y_col} and {name} by {spec.x_col}"[:180]
     return report
@@ -391,7 +394,7 @@ def result(reply, question, history, create_session, sessions, model):
             raise ValueError
         if not table["title"].strip() or not table["y_label"].strip() or len({row[0] for row in rows}) < 2:
             raise ValueError
-        if table["kind"] == "Line" and any(r[0] >= s[0] for r, s in zip(rows, rows[1:])):
+        if table["kind"] in ("Line", "Area", "Step") and any(r[0] >= s[0] for r, s in zip(rows, rows[1:])):
             raise ValueError
         plan = {"action": "plot", "mode": "series", "kind": table["kind"], "title": table["title"],
                 "x_label": table["x_label"], "y_label": table["y_label"], "x": headers[0],

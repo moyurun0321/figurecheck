@@ -1,0 +1,175 @@
+// Use a fresh guest session and synthetic measurements. No local projects or sign-in.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const root = process.argv[2] || "http://127.0.0.1:8820";
+assert.match(root, /^(http:\/\/127\.0\.0\.1:\d+|https:\/\/dev\.figurecheck\.app)$/);
+
+(async () => {
+  const browser = await chromium.launch({channel:"chrome", headless:true});
+  const errors = [];
+  try {
+    fs.mkdirSync("output/demo",{recursive:true});
+    const context = await browser.newContext({viewport:{width:1440,height:900}});
+    context.setDefaultTimeout(root.startsWith("https")?45000:12000);
+    context.on("page", p => p.on("pageerror", e=>errors.push(e.message.slice(0,150))));
+    await context.route("**/*", r=>new URL(r.request().url()).origin===root?r.continue():r.abort());
+    const page = await context.newPage();
+    const init = await page.request.post(root+"/upload", {multipart:{workspace_mode:"Pro",
+      datafile:{name:"Motion.csv",mimeType:"text/csv",buffer:Buffer.from("Time,Distance\n0,2\n1,4\n2,6\n3,10\n")}
+    },maxRedirects:0});
+    assert.ok(init.headers().location,"Missing workspace redirect: "+init.status());
+    const source = new URL(init.headers().location,root);
+    assert.equal(source.origin,root);
+    await page.goto(source.href);
+    const ready = () => page.waitForFunction(()=>!!window.figurecheckViews &&
+      !!document.querySelector("script[src*='pane-tabs.js']") && document.querySelector("#plot-preview")?.naturalWidth>300);
+    const tab = name => page.locator(".workspace-tab[data-workspace-tab="+name+"]");
+    const pane = name => page.locator(".workspace-page[data-workspace-page="+name+"]");
+    const toolbar = page.locator(".workspace-toolbar [data-popout-view]");
+    const order = () => page.locator(".workspace-tab").evaluateAll(tabs=>tabs.map(t=>t.dataset.workspaceTab));
+    const names = () => page.evaluate(()=>window.figurecheckViews.names());
+    const cell = page.locator('input[data-sheet-row="0"][data-sheet-column="1"]');
+    const change = (child,n) => {
+      const input = child.getByRole("textbox",{name:"Row 1, Distance",exact:true});
+      return input.fill(n).then(()=>input.press("Enter"));
+    };
+    const drag = async (el,target,frac=.5,cancel=false) => {
+      const from = await el.boundingBox(), to = await target.boundingBox();
+      assert.ok(from && to,"Visible drag target: "+el+" to "+target);
+      await page.mouse.move(from.x+from.width/2,from.y+from.height/2);
+      await page.mouse.down();
+      await page.mouse.move(to.x+to.width*frac,to.y+to.height/2,{steps:12});
+      await page.locator(".pane-drag-label").waitFor({state:"visible"});
+      if (cancel) await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await page.locator(".pane-drag-label").waitFor({state:"detached"});
+    };
+    const pop = async action => {
+      const [win] = await Promise.all([page.waitForEvent("popup"),action()]);
+      await win.getByRole("button",{name:"Return to workspace"}).waitFor();
+      assert.equal(win.url(),"about:blank");
+      assert.ok(await win.evaluate(()=>!window.opener));
+      return win;
+    };
+    const back = async win => {
+      await Promise.all([win.waitForEvent("close"),win.getByRole("button",{name:"Return to workspace"}).click()]);
+      await page.bringToFront();
+    };
+    await ready();
+    await tab("figure").click();
+    assert.deepEqual(await names(),["figure"]);
+    await drag(tab("data"),tab("figure"),.2);
+    assert.deepEqual((await order()).slice(0,2),["data","figure"]);
+    assert.deepEqual(await names(),["figure"],"Reordering a tab shouldn't activate it");
+    await page.reload();
+    await ready();
+    assert.deepEqual(await names(),["figure"],"The graph should still be active after reloading");
+    assert.deepEqual((await order()).slice(0,2),["data","figure"]);
+    await tab("data").press("Alt+Shift+ArrowRight");
+    assert.deepEqual((await order()).slice(0,2),["figure","data"]);
+    assert.deepEqual(await names(),["figure"],"Keyboard reorder shouldn't switch tabs");
+    await drag(tab("data"),pane("figure"),.93,true);
+    assert.deepEqual(await names(),["figure"]);
+    await drag(tab("data"),pane("figure"),.93);
+    assert.deepEqual(await names(),["figure","data"]);
+    await drag(pane("data").locator(".workspace-pane-header strong"),pane("figure"),.1);
+    assert.deepEqual(await names(),["data","figure"]);
+    assert.ok((await pane("data").boundingBox()).x < (await pane("figure").boundingBox()).x);
+    await page.screenshot({path:"output/demo/panes-split.png"});
+    const sheet = await pop(()=>pane("data").locator("[data-popout-view]").click());
+    assert.deepEqual(await names(),["figure"]);
+    const old = await page.locator("#plot-preview").getAttribute("src");
+    const remote = sheet.getByRole("textbox",{name:"Row 1, Distance",exact:true});
+    await remote.focus();
+    await remote.evaluate(input=>{
+      const clipboardData=new DataTransfer();
+      clipboardData.setData("text/plain","12\n13\n14");
+      input.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+    });
+    assert.equal(+await cell.inputValue(),12);
+    assert.equal(+await page.locator('[data-sheet-row="2"][data-sheet-column="1"]').inputValue(),14);
+    await remote.press("Control+z");
+    assert.equal(+await cell.inputValue(),2);
+    assert.equal(+await page.locator('[data-sheet-row="2"][data-sheet-column="1"]').inputValue(),6);
+    await change(sheet,"15");
+    assert.equal(await cell.inputValue(),"15");
+    await page.waitForFunction(src=>document.querySelector("#plot-preview").getAttribute("src")!==src,old);
+    await sheet.screenshot({path:"output/demo/panes-sheet.png"});
+    await sheet.getByRole("button",{name:/undo/i}).click();
+    assert.equal(+await cell.inputValue(),2);
+    await sheet.getByRole("button",{name:/redo/i}).click();
+    assert.equal(+await cell.inputValue(),15);
+    // A draft must never overwrite a change made in the other window.
+    await tab("data").click();
+    await remote.fill("999");
+    await cell.fill("16");
+    await cell.press("Enter");
+    await remote.press("Enter");
+    assert.match(await sheet.locator("header small").textContent(),/not applied/);
+    assert.equal(+await cell.inputValue(),16);
+    await remote.fill("19");
+    await remote.press("Escape");
+    assert.equal(+await cell.inputValue(),16);
+    await remote.fill("=3*7");
+    await back(sheet);
+    assert.equal(await cell.getAttribute("data-cell-formula"),"=3*7");
+    await page.waitForFunction(()=>!document.querySelector(".table-editor.dirty"));
+    assert.equal(+await cell.inputValue(),21);
+    await tab("figure").click();
+    await drag(tab("data"),pane("figure"),.1);
+    assert.deepEqual(await names(),["data","figure"]);
+    await pane("data").locator("[data-close-workspace-pane]").click();
+    const fig = await pop(()=>drag(tab("figure"),pane("figure")));
+    await fig.waitForFunction(()=>document.querySelector("main img")?.naturalWidth > 300);
+    assert.deepEqual(await names(),["data"]);
+    await fig.screenshot({path:"output/demo/panes-figure.png"});
+    const url = await fig.locator("main img").getAttribute("src");
+    await cell.fill("33");
+    await cell.press("Enter");
+    await fig.waitForFunction(src=>document.querySelector("main img").getAttribute("src")!==src,url);
+    await back(fig);
+    assert.deepEqual(await names(),["figure"]);
+    const add = async name=>{
+      await page.locator("#workspace-add-pane").click();
+      await page.locator("[data-add-workspace-pane="+name+"]").click();
+    };
+    await add("chat");
+    await pane("chat").locator("#help-title").waitFor();
+    assert.deepEqual(await names(),["figure","chat"]);
+    await drag(pane("chat").locator("#help-title"),pane("figure"),.15);
+    assert.deepEqual(await names(),["chat","figure"]);
+    const alongside = await pop(()=>pane("figure").locator("[data-popout-view]").click());
+    assert.deepEqual(await names(),["data","chat"]);
+    await back(alongside);
+    await page.waitForFunction(()=>window.figurecheckViews.names().includes("figure"));
+    assert.deepEqual(await names(),["chat","figure"]);
+    await pane("chat").locator(".help-dock-toggle").click();
+    await page.locator(".help-chat [aria-label^=Close]").last().click();
+    assert.deepEqual(await names(),["figure"]);
+    await page.emulateMedia({colorScheme:"dark"});
+    const active = await pop(()=>tab("data").press("Alt+Shift+ArrowUp"));
+    await active.screenshot({path:"output/demo/panes-dark.png"});
+    assert.ok(await active.evaluate(()=>getComputedStyle(document.body).backgroundColor!=="rgb(255, 255, 255)"));
+    await active.getByRole("textbox",{name:"Row 1, Distance",exact:true}).fill("42");
+    await active.close();
+    await page.waitForFunction(()=>document.querySelector('input[data-sheet-row="0"][data-sheet-column="1"]').value==="42");
+    await tab("figure").click();
+    await page.evaluate(()=>{window.open=()=>null;});
+    await toolbar.click();
+    await page.locator(".pane-notice").waitFor();
+    assert.match(await page.locator(".pane-notice").textContent(),/blocked/);
+    assert.deepEqual(await names(),["figure"]);
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(!await toolbar.isVisible());
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    const notice=await page.locator(".pane-notice").boundingBox();
+    if (notice) assert.ok(notice.y+notice.height<=760);
+    await page.screenshot({path:"output/demo/panes-phone.png"});
+    assert.deepEqual(errors,[]);
+    console.log("Reorder, keyboard, cancel, split, live table, undo/redo, live graph, rejoin, blocked pop-ups and mobile passed.");
+  } finally {
+    if (errors.length) console.error(errors);
+    await browser.close();
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});

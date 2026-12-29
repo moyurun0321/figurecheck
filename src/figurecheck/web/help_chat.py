@@ -82,8 +82,9 @@ Only when explicitly asked to change or plot the current data, return graph=null
 and edits for just the requested settings, preserving everything else. Use exact
 column names, true/false strings, #RRGGBB colors, numeric strings. For a quartic
 use fit_model=Polynomial and degree=4. To fit through (0,0), set force_fit_point,
-fit_point_x and fit_point_y. Use graph_type Scatter, Line or Error bar for XY graphs.
-Use Column or Bar for categories. For Histogram or Box plot use measurements in y_col, no x_col. Use
+fit_point_x and fit_point_y. Use graph_type Scatter, Line, Area, Step or Error bar for XY graphs.
+Use Column, Bar, Stacked column or Stacked bar for categories.
+For Histogram, Violin plot or Box plot use measurements in y_col, no x_col. Use
 legend_location e.g. upper left, best. Use axis labels with units where known.
 For max/min gradient lines, set show_gradient_bounds=true, gradient_mode=Automatic,
 graph_type=Error bar and use the exact Y uncertainty column yerr_col. Never invent errors.

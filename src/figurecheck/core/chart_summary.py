@@ -9,7 +9,7 @@ import numpy as np
 
 from figurecheck import __build_timestamp__, __version__
 from figurecheck.core.charts import chart_samples
-from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS
+from figurecheck.core.models import BAR_CHARTS, DISTRIBUTIONS, HORIZONTAL_BARS, STACKED_CHARTS
 
 
 def layout(kind):
@@ -21,12 +21,12 @@ def layout(kind):
 def labels(kind, x, y, percent=False):
     if kind == "Histogram":
         return f"Distribution of {y}", y, "Percent" if percent else "Count"
-    if kind == "Box plot":
+    if kind in ("Box plot", "Violin plot"):
         return f"Distribution of {y}", "", y
     if kind in BAR_CHARTS:
         if x == y:
             x = "Row"
-        return f"{y} by {x}", *((y, x) if kind == "Bar" else (x, y))
+        return f"{y} by {x}", *((y, x) if kind in HORIZONTAL_BARS else (x, y))
     return None
 
 
@@ -47,6 +47,13 @@ def overview(prepared, spec, *, compact=False):
         summary.append(f"<p><b>{len(edges)-1} equal intervals</b> from {edges[0]:.6g} to {edges[-1]:.6g}.</p>"
                        '<p class="note">Each bar counts values in one interval. The final interval includes '
                        'the upper endpoint. Percentages use the total for each series.</p>')
+    elif spec.graph_type == "Violin plot":
+        summary.append('<p class="note">Wider sections show where more readings cluster. The white dot is '
+                       'the median and the dark line spans the middle half. A flat line means all readings match. '
+                       'The shape is an estimate, not a count.</p>')
+    elif spec.graph_type in STACKED_CHARTS:
+        summary.append('<p class="note">Each color is one part of a category. Positive and negative values '
+                       'stack separately from zero. Error bars refer to individual parts, not the total.</p>')
     elif spec.graph_type == "Box plot":
         summary.append('<p class="note">The line marks the median. The box covers the middle half of the values. '
                        'Whiskers reach the furthest values within 1.5 box lengths of either end. '
@@ -88,7 +95,7 @@ def csv_bytes(df, spec, filename=None):
             for i, count in enumerate(sample.counts):
                 writer.writerow([edges[i], edges[i+1], i == len(sample.counts)-1,
                                  count, count * 100 / len(sample.values)])
-        elif sample.box is not None:
+        elif spec.graph_type == "Box plot" and sample.box is not None:
             writer.writerows([["Lower whisker", sample.box["whislo"]], ["Upper whisker", sample.box["whishi"]],
                               ["Outside whiskers", len(sample.box["fliers"])]])
     return output.getvalue().encode("utf-8-sig")

@@ -20,7 +20,7 @@ from figurecheck.core.data import (
     y_series_columns,
 )
 from figurecheck.core.fitting import evaluate_manual_function, fit_series
-from figurecheck.core.charts import create_chart, series_color
+from figurecheck.core.charts import create_chart, draw_series_line, series_color
 from figurecheck.core.models import SUMMARY_CHARTS, FigureSpec, FitResult
 from figurecheck.core.statistics import detect_xy_outliers, gradient_uncertainty, trend_band
 
@@ -161,9 +161,9 @@ def _plot_data_points(ax, data: pd.DataFrame, spec: FigureSpec, color: str, labe
                 capsize=3 * scale, markersize=5 * scale if excluded else 4 * scale,
                 label=legend_label, zorder=5 if excluded else 2,
             ).lines[0]
-        elif spec.graph_type == "Line" and not excluded:
-            artist = ax.plot(x, y, marker="o" if spec.show_line_markers else None, color=point_color, linewidth=1.3 * scale,
-                             markersize=4 * scale, label=legend_label)[0]
+        elif spec.graph_type in ("Line", "Area", "Step") and not excluded:
+            artist = draw_series_line(ax, spec.graph_type, x, y, point_color, legend_label, scale,
+                                      spec.show_line_markers, spec.log_y, ux, uy)
         else:
             artist = ax.scatter(x, y, color=point_color, s=40 * scale**2 if excluded else 28 * scale**2,
                                 marker="x" if excluded else "o", label=legend_label,

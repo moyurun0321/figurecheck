@@ -23,7 +23,8 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  const settled=async()=>{await page.waitForFunction(()=>!window.figurecheckStudio.pending() && !document.querySelector('.table-editor.dirty'));await page.waitForTimeout(180)};
  const state=()=>page.evaluate(()=>Object.fromEntries(window.figurecheckStudio.values()));
  try {
- assert.match(root, /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/);
+ assert.match(root, /^(http:\/\/(?:127\.0\.0\.1|localhost):\d+|https:\/\/dev\.figurecheck\.app)$/);
+ require('node:fs').mkdirSync('output/demo',{recursive:true});
  const pick=async (kind,style=false,touch=false)=>{
    const trigger=sel((style?'[data-page="graph"]':'.chart-type-picker')+' button[role=combobox]');
    if (touch) await trigger.tap(); else await trigger.click();
@@ -102,6 +103,9 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await btn('View summary').click();
  assert.match(await sel('[data-part=overview]').innerText(),/2 equal intervals/);
  await tap('.tab-button[data-tab=graph]');await pick('Box plot',true);
+ await pick('Violin plot',true);
+ await roundTrip();
+ assert.equal((await state()).graph_type,'Violin plot');
  console.log('Categories, error bars, inspectors, portable saves, bin counts and percentages passed');
  await block('Mass (g)\n12\n13\n14.5\n15\n17');
  assert.equal((await state()).graph_type,'Histogram');
@@ -113,8 +117,13 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  assert.equal((await state()).x_col,'Room');
  assert.equal((await state()).y_col,'Y');
  assert.equal((await state()).x_label,'Room');
+ await pick('Stacked column');
+ await pick('Stacked bar');
+ assert.equal((await state()).x_label,'Y');
+ assert.equal((await state()).y_label,'Room');
  await pick('Scatter');
  assert.equal((await state()).x_col,'X');
+ await pick('Area');await pick('Step');await pick('Scatter');
  const action={graph_type:'Bar',x_col:'Room',y_col:'Y',title:'Y by Room',x_label:'Y',y_label:'Room'};
  assert(await change(action,true));
  assert.equal((await state()).graph_type,'Scatter');
@@ -130,12 +139,32 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await change('undo');
  assert.equal((await state()).y_label,'Room');
  console.log('Single-column paste and preview/apply/undo/redo passed');
+ await open('Zone,Initial,Change\nNorth,6,5\nEast,9,-2\nWest,,7\nSouth,-3,-4');
+ await pick('Stacked column');
+ assert.equal((await state()).x_col,'Zone');
+ await sel('#y-column').selectOption('Initial',{force:true});
+ await pause(650);await settled();
+ await tap('#add-series');
+ await sel('input[name=y_cols][value=Change]').check();
+ await pause(750);await settled();
+ await page.screenshot({path:"output/demo/chart-stack.png"});
+ assert.match(await inspect(.18,.2),/North: 5[\s\S]*segment: 11/);
+ await btn('Show row').click();
+ await tap('[data-workspace-tab=figure]');
+ await pick('Stacked bar');
+ await roundTrip();
+ assert.equal((await state()).graph_type,'Stacked bar');
+ assert.equal((await state()).x_col,'Zone');
+ assert.equal((await state()).y_col,'Initial');
+ assert.equal((await state()).y_cols,'Change');
+ console.log('Signed and missing values, stack inspection and stacked bar save passed');
  await page.close();await start(true,'dark');
  await open('Mass (g)\n3.5\n4.0\n5.2\n5.6\n5.9\n6.3');
  assert.equal((await state()).graph_type,'Histogram');
- await btn('Tools').tap();await pick('Box plot',false,true);await btn('Figure').tap();
+ await btn('Tools').tap();await pick('Box plot',false,true);await pick('Violin plot',false,true);await btn('Figure').tap();
  await page.waitForFunction(()=>document.querySelector('#plot-preview').naturalWidth>300);
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await page.screenshot({path:"output/demo/chart-violin.png"});
  console.log('Mobile touch picker passed');
  assert.deepEqual(errors,[]);
  } finally {await browser.close()}

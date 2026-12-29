@@ -31,7 +31,7 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
         )
 
     if spec.graph_type in SUMMARY_CHARTS:
-        if not spec.y_label.strip() or (not spec.x_label.strip() and spec.graph_type != "Box plot"):
+        if not spec.y_label.strip() or (not spec.x_label.strip() and spec.graph_type not in ("Box plot", "Violin plot")):
             findings.append(ReviewFinding("info", "Check the axis labels", "Include the measurement name and units."))
         if spec.graph_type in BAR_CHARTS and df[spec.x_col].duplicated().any() and not spec.group_col:
             findings.append(ReviewFinding("info", "Some labels repeat", "Each row has its own bar. No average was taken."))
@@ -41,7 +41,17 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
         if spec.graph_type == "Box plot":
             findings.append(ReviewFinding("info", "Check individual measurements",
                                           "Dots beyond the whiskers are not necessarily mistakes. They are still included."))
+        if spec.graph_type == "Violin plot":
+            findings.append(ReviewFinding("info", "Check the sample size",
+                                          "With few readings, the smooth shape may suggest patterns that are not there."))
+        if spec.graph_type in ("Stacked bar", "Stacked column"):
+            findings.append(ReviewFinding("info", "Check that the parts add up",
+                                          "Stack measurements only when they share units and can be added."))
         return findings
+
+    if spec.graph_type == "Area" and spec.log_y:
+        findings.append(ReviewFinding("info", "The shaded area does not start at zero",
+                                      "On a log scale, each fill ends at its lowest positive measurement."))
 
     if not spec.x_label.strip():
         findings.append(

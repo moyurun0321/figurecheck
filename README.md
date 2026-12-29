@@ -1,4 +1,4 @@
-# FigureCheck v2.6.3
+# FigureCheck v2.7.0
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 
@@ -47,8 +47,11 @@ includes reference regressions and checks the generated Python exports.
 - Table row/range selection that can be highlighted on the graph
 - Dockable and floating Data table, Reference, and Comparison panels for multi-view work
 - Multiple X/Y series, categorical splitting, merged groups, and calculated axes
-- Scatter, line, error-bar, column, horizontal bar, histogram, and box plots
-- Select one measurement column for a histogram or a label and a measurement for a column chart. Use Setup > Chart type to switch views.
+- Drag workspace tabs to reorder them. Drop a tab near the edge of another view to split the workspace, or drag it away from the strip to open a connected window. The pop-out button does the same thing. Close the window to return.
+- Select **Setup > Chart type** to switch views:
+  - Use scatter, line or error bars to compare two measurements. Area fills under a line; Step holds each value until the next point.
+  - Use a label column and one or more measurements for columns or horizontal bars. Stacked columns and stacked bars show contributions together, with positive and negative values on opposite sides of zero.
+  - Select one measurement for a histogram, or compare several with a box plot or violin plot. Wider parts of a violin show where measurements are more concentrated.
 - Linear, polynomial, exponential, logarithmic, power, Gaussian, sine, Fourier, and cubic-spline fitting
 - Optional exact fit-point constraints, including forcing a curve through the origin
 - Optional residual panel

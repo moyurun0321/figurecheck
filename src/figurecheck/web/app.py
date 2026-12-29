@@ -2718,7 +2718,7 @@ def _render_app_page(
           <section class="control-page" data-page="graph">
             <fieldset class="control-section"><legend>Chart and labels</legend>
               <div class="field-row"><label for="style-chart-type">Chart type</label><select id="style-chart-type" data-no-auto="true">{chart_options}</select></div>
-              <label class="check-row" data-marker-setting{'' if spec.graph_type == 'Line' else ' hidden'}><input type="checkbox" name="hide_line_markers" value="1"{_checked_attr(not spec.show_line_markers)}><span>Hide points on the line</span></label>
+              <label class="check-row" data-marker-setting{'' if spec.graph_type in ('Line', 'Area', 'Step') else ' hidden'}><input type="checkbox" name="hide_line_markers" value="1"{_checked_attr(not spec.show_line_markers)}><span>Hide points on the line</span></label>
               <div class="field-row"><label>{escape(t('Title'))}</label><input type="text" name="title" value="{escape(spec.title, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>
@@ -2904,6 +2904,8 @@ def _render_app_page(
             <button class="workspace-tab pro-only" type="button" data-workspace-tab="reference">{escape(t('Reference'))}</button>
             <button class="workspace-tab pro-only" type="button" data-workspace-tab="results">{escape(t('Results'))}</button>
           </div>
+          <button type="button" class="plain-action pane-popout" data-popout-view data-phone-icon="external"
+            aria-label="Pop out active view" title="Pop out active view (Alt+Shift+Up)"></button>
           <span class="workspace-toolbar-spacer"></span>
           {figures.toolbar(original_session, query)}
           <button class="workspace-add-pane" id="workspace-add-pane" type="button" title="Add a pane to see views side by side">{'Split view' if settings.language == 'English' else escape(t('Add pane'))}</button>

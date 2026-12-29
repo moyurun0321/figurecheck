@@ -3879,10 +3879,15 @@ class MainWindow(QMainWindow):
         self.chart_hint.setText({
             "Histogram": "Count measurements in equal intervals. Choose Automatic to select the number of bins.",
             "Box plot": "Compare the middle half of each set of values. The center line marks the median.",
+            "Violin plot": "Wider sections show where more measurements cluster. The white dot marks the median.",
+            "Area": "Shade the space under a line to emphasize the size of a value.",
+            "Step": "Hold each value until the next X reading, as with a change in price.",
+            "Stacked column": "Compare totals and their parts. Add a series for each part.",
+            "Stacked bar": "Compare totals horizontally. Add a series for each part.",
             "Column": "Each row gets a vertical bar. Choose the category names under Data.",
             "Bar": "Horizontal bars leave room for longer category names.",
         }.get(kind, ""))
-        self.chart_hint.setVisible(not xy)
+        self.chart_hint.setVisible(bool(self.chart_hint.text()))
         self._set_form_row_visible(self.graph_type_form, self.histogram_bins, kind == "Histogram")
         self.histogram_percent.setVisible(kind == "Histogram")
         self.data_x_group.setVisible(not dist)
@@ -3897,7 +3902,7 @@ class MainWindow(QMainWindow):
             "Split the same X and Y points by category, with separate colors and fits." if xy else
             "Choose a category such as Treatment to compare its groups in different colors."
         )
-        self.legend_group.setVisible(kind != "Box plot")
+        self.legend_group.setVisible(kind not in ("Box plot", "Violin plot"))
         self._set_form_row_visible(self.graph_style_form, self.fit_color_series_combo, xy and pro)
         self.fit_color_button.setVisible(xy)
         self.fit_summary_label.setVisible(xy)

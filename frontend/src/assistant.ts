@@ -188,7 +188,7 @@ export function route(question: string, local: Answer, file: File | null, prior?
       (previous?.clarify || previous?.sources || previous?.generated)) return 'research';
   if (!file && research && !/\b(my|our|attached) (table|dataset|file|data)\b/.test(q)) return 'research';
   if (readOnlyQuestion(q) && (personal || file || /\b(this|these)\b|^(use |using |do not |don't |read.only)/.test(q)) && !tutorial) return 'ask';
-  if (!tutorial && !readOnlyQuestion(q) && /\b(?:histograms?|box ?plots?|(?:bar|column) (?:charts?|graphs?|plots?))\b/.test(q)) return 'plot';
+  if (!tutorial && !readOnlyQuestion(q) && /\b(?:histograms?|(?:box|violin) ?plots?|(?:bar|column|area|step) (?:charts?|graphs?|plots?))\b/.test(q)) return 'plot';
   if (file && !readOnlyQuestion(q) && !tutorial &&
       (prior?.reply.clarify || /\b(?:draw|make|plots?|graphs?|charts?|figures?|split|separate|visuali[sz]e|fit|vs|versus|against)\b/.test(q))) return 'plot';
   const curve = previous?.outcome?.startsWith('Theoretical curve:');
@@ -646,10 +646,14 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       const graph = data.graph as NonNullable<Reply['graph']>;
       const { source, title, rows, domain, x, y, ys, errors, missing } = graph;
       const batch=graph.figures?.length ? describeFigures(graph.figures,graph.workspace || new URL(graph.url,location.origin).searchParams.get('sid')!) : null;
-      const horizontal = graph.kind === 'Bar';
+      const horizontal = graph.kind === 'Bar' || graph.kind === 'Stacked bar';
+      const distribution = ['Box plot','Violin plot','Histogram'].includes(graph.kind || '');
       const changes:[string,string][] = batch ? [['Table',source+' · '+rows+' rows shared across all figures'], ...batch.changes] :
-        [['Source',source],['Graph',title],['Rows',String(rows)],[horizontal ? 'Vertical labels' : 'Horizontal (X)', x || 'x'],
-         [horizontal ? 'Horizontal values' : 'Vertical (Y)', ys?.join(', ') || y || 'y']];
+        [['Source',source],['Graph',title],['Rows',String(rows)]];
+      if (!batch) {
+        if (!distribution) changes.push([horizontal ? 'Vertical labels' : 'Horizontal (X)', x || 'x']);
+        changes.push([distribution ? 'Measurements' : horizontal ? 'Horizontal values' : 'Vertical (Y)', ys?.join(', ') || y || 'y']);
+      }
       if (graph.coverage) changes.unshift(['Coverage', graph.coverage]);
       if ((graph.branches ?? 0) > 1) changes.push(['Curve', graph.branches+' separate branches']);
       if (graph.calculation) changes.push(['Calculation', graph.calculation]);

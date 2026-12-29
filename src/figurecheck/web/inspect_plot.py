@@ -63,6 +63,8 @@ def inspect(df, spec, u, v, radius, *, locate=None):
                         "detail": "\n\n".join(r["title"] + ": " + r["detail"] for r in readings)}
             fitted = {}
             for line in ax.lines:
+                if getattr(line, "_figurecheck_reading", None) and line.get_window_extent().padded(5).contains(*target):
+                    return line._figurecheck_reading
                 meta = getattr(line, "_figurecheck_fit", None)
                 if meta:
                     name, fit = meta

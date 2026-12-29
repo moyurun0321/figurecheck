@@ -4,6 +4,7 @@ from inspect import getsource
 from pathlib import Path
 from textwrap import dedent
 
+from figurecheck.core.charts import draw_series_line
 from figurecheck.core.fitting import exponential_parameters, manual_function_python_expression
 from figurecheck.core.comparison import COLORS, compare_models, plot_bands, plot_comparison, propagate_measurements
 from figurecheck.core.regression import custom_solver, orthogonal_line, summarize
@@ -90,7 +91,7 @@ def generate_matplotlib_script(
         for key, values in additional.items() if values.get("fit_model") == "Manual function"
     )
     models = {spec.fit_model, *(o.get("fit_model") for o in additional.values())}
-    support = []
+    support = [draw_series_line] if spec.graph_type in ("Line", "Area", "Step") else []
     if "Custom regression" in models:
         support.append(custom_solver)
     if "Exponential" in models and not spec.comparison_models:
@@ -434,9 +435,9 @@ def generate_matplotlib_script(
                     excluded_label = "Excluded from fit" if "Excluded from fit" not in ax.get_legend_handles_labels()[1] else "_nolegend_"
                     ax.scatter(excluded_points["x"], excluded_points["y"], color=excluded_fit_color,
                                marker="x", s=40 * scale**2, label=excluded_label, zorder=5)
-                if graph_type == "Line":
-                    ax.plot(series_x, series_y, marker="o" if {spec.show_line_markers!r} else None, color=color,
-                            linewidth=line_width, markersize=marker_size, label=legend_label)
+                if graph_type in ("Line", "Area", "Step"):
+                    draw_series_line(ax, graph_type, series_x, series_y, color, legend_label, scale,
+                                     {spec.show_line_markers!r}, {spec.log_y!r}, series_xerr, series_yerr)
                 elif graph_type == "Error bar" and (series_yerr is not None or series_xerr is not None):
                     ax.errorbar(series_x, series_y, xerr=series_xerr, yerr=series_yerr, fmt="o", color=color, ecolor=color, capsize=cap_size, markersize=marker_size, label=legend_label)
                 else:
@@ -974,7 +975,7 @@ def _chart_script(spec, data_loader, row_labels, prepare):
 
     functions = (data.apply_axis_transform, data.compute_axis_values, data.apply_group_merge_rules,
                  charts.series_color, charts.Sample, charts.series_keys, charts.chart_samples,
-                 charts.bar_positions, charts._ticks, charts.draw_chart)
+                 charts.bar_positions, charts._ticks, charts._violin, charts.draw_chart)
     settings = {key: getattr(spec, key) for key in (
         "graph_type", "x_col", "y_col", "y_cols", "group_col", "group_label", "group_values", "group_merge_rules",
         "y_transform", "y_calc_col", "y_calc_op", "yerr_col", "yerr_upper", "series_errors", "series_upper_errors",
@@ -993,6 +994,7 @@ def _chart_script(spec, data_loader, row_labels, prepare):
         import textwrap
         import matplotlib.pyplot as plt
         from matplotlib.cbook import boxplot_stats
+        from matplotlib.patches import PathPatch
         from matplotlib.ticker import MaxNLocator, PercentFormatter
         import numpy as np
         import pandas as pd
@@ -1002,6 +1004,8 @@ def _chart_script(spec, data_loader, row_labels, prepare):
         {prepare}
 
         BAR_CHARTS = {charts.BAR_CHARTS!r}
+        STACKED_CHARTS = {charts.STACKED_CHARTS!r}
+        HORIZONTAL_BARS = {charts.HORIZONTAL_BARS!r}
         DEFAULT_SERIES_COLORS = {charts.DEFAULT_SERIES_COLORS!r}
         AXIS_OPERATIONS = {data.AXIS_OPERATIONS!r}
         AXIS_TRANSFORMS = {data.AXIS_TRANSFORMS!r}

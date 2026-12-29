@@ -151,7 +151,7 @@ def prepare(session, query, plan):
                 yerr = None
         elif kind == "Error bar" and not (xerr or yerr):
             kind = "Scatter"
-        elif not existing and (xerr or yerr) and "graph_type" not in patch:
+        elif kind not in ("Area", "Step") and not existing and (xerr or yerr) and "graph_type" not in patch:
             kind = "Error bar"
         if not same_x:
             item = replace(item, x_calc_op="None", x_calc_col=None, x_transform="None",

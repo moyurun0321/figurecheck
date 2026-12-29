@@ -543,6 +543,18 @@ def test_attachment_produces_independent_figures_even_if_model_suggests_overlay(
     assert len(restored["figures"]) == 3
 
 
+@pytest.mark.parametrize("kind", ["Area", "Step"])
+def test_separate_numeric_figures_keep_selected_type_and_uncertainties(kind):
+    frame = _frame()
+    result = graph_draft.build(_plan(mode="figures", kind=kind), frame, app._create_web_session,
+                               app.SESSIONS, {}, "luna")
+    session, _ = _session(result["graph"])
+    assert len(session["figures"]) == 2
+    for view, err in zip(session["figures"].values(), ("Error A", "Error B")):
+        spec = app._spec_from_query(frame, view["query"])
+        assert (spec.graph_type, spec.xerr_col, spec.yerr_col) == (kind, "Clock", err)
+
+
 def test_split_visible_graph_is_reviewed_atomic_and_undoable():
     from urllib.parse import urlencode
 
@@ -575,9 +587,9 @@ def test_explicit_count_mismatch_asks_instead_of_inventing_or_silently_combining
     assert result["clarify"] and not app.SESSIONS
 
 
-@pytest.mark.parametrize("kind", ["Column", "Bar", "Histogram", "Box plot"])
+@pytest.mark.parametrize("kind", ["Column", "Bar", "Stacked column", "Stacked bar", "Histogram", "Box plot", "Violin plot"])
 def test_attachment_chart_types_keep_raw_rows(monkeypatch, kind):
-    distribution = kind in ("Histogram", "Box plot")
+    distribution = kind in ("Histogram", "Box plot", "Violin plot")
     raw = b"Mass\n12\n14\n13" if distribution else b"Room,Mass,Mass err\nBlue,12,0.1\nYellow,14,0.1\nRed,13,0.2"
     draft = _plan(kind=kind, x="" if distribution else "Room", y=[{"column": "Mass", "error": ""}],
                   x_error="", group="", title="", y_label="")
@@ -591,7 +603,7 @@ def test_attachment_chart_types_keep_raw_rows(monkeypatch, kind):
         assert result["graph"]["x"] == "" and not spec.yerr_col
     else:
         assert spec.x_col == "Room" and spec.yerr_col == "Mass err"
-        assert spec.x_label == ("Mass" if kind == "Bar" else "Room")
+        assert spec.x_label == ("Mass" if kind in ("Bar", "Stacked bar") else "Room")
 
 
 def test_image_with_one_column_supports_a_histogram():

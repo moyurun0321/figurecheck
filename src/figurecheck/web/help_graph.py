@@ -19,7 +19,7 @@ from figurecheck.core.models import BAR_CHARTS, GRAPH_TYPES
 
 
 FITS = ("None", "Linear", "Polynomial", "Log-log linear", "Logarithmic", "Exponential", "Power")
-KINDS = ("Scatter", "Line", "Error bar")
+KINDS = ("Scatter", "Line", "Error bar", "Area", "Step")
 
 
 def _object(fields: dict) -> dict:
@@ -382,7 +382,7 @@ def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_se
         raise ValueError
     if fit == "Polynomial" and not 1 <= degree <= 6:
         raise ValueError
-    if bool(error) != (kind == "Error bar") or error in (x, y):
+    if (kind not in ("Area", "Step") and bool(error) != (kind == "Error bar")) or error in (x, y):
         raise ValueError
     cols = [x, y] + ([error] if error else [])
     if not set(cols).issubset(numeric_columns(frame)):

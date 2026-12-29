@@ -1074,7 +1074,8 @@ APP_JS = r"""
 
     function workspacePaneIsAvailable(name, available) {
         if (name === "chat") return !phoneLayout.matches && Boolean(form?.querySelector(".chat-workspace"));
-        return available.includes(workspacePaneKind(name));
+        return available.includes(workspacePaneKind(name)) &&
+            (name === "figure" || !name.startsWith("figure-") || /^figure-[234]$/.test(name));
     }
 
     function renderWorkspacePanes(panes, focused, persist) {
@@ -1094,6 +1095,7 @@ APP_JS = r"""
         }
         syncViewTabs();
         document.querySelectorAll(".workspace-page").forEach(function (page) {
+            page.style.order = String(unique.indexOf(page.dataset.workspacePage));
             page.classList.toggle("active", unique.includes(page.dataset.workspacePage));
             page.classList.toggle("pane-focused", page.dataset.workspacePage === focusedWorkspacePane);
         });
@@ -1111,7 +1113,7 @@ APP_JS = r"""
                 form.removeAttribute("data-editor-open");
             }
         }
-        if (active) active.value = focusedWorkspacePane === "chat" ? unique[0] : focusedWorkspacePane;
+        if (active) active.value = focusedWorkspacePane === "chat" ? unique.find(name=>name !== "chat") : focusedWorkspacePane;
         showTools(form?.hasAttribute("data-tools"));
         try { sessionStorage.setItem("figurecheck-workspace-tab", focusedWorkspacePane); } catch (_) {}
         if (persist !== false) writeStoredWorkspacePanes(unique);
@@ -1119,6 +1121,44 @@ APP_JS = r"""
     }
 
     if (form?.querySelector(".chat-workspace")) {
+        window.figurecheckViews = {
+            focused: () => focusedWorkspacePane,
+            names: () => [...openWorkspacePanes],
+            focus(name) {
+                if (openWorkspacePanes.includes(name)) renderWorkspacePanes(openWorkspacePanes, name, true);
+                else if (workspacePaneKind(name) !== "figure" || name === "figure") {
+                    form.querySelector(".workspace-tab[data-workspace-tab='" + name + "']")?.click();
+                }
+            },
+            move(name, anchor, after) {
+                if (name === anchor || !openWorkspacePanes.includes(anchor)) return;
+                const adding = !openWorkspacePanes.includes(name);
+                const next = openWorkspacePanes.filter(pane => pane !== name);
+                if (next.length >= 4) {
+                    openWorkspacePaneDialog();
+                    const status = document.getElementById("workspace-pane-dialog-status");
+                    if (status) status.textContent = "Close a pane before opening a fifth one.";
+                    return;
+                }
+                next.splice(next.indexOf(anchor) + Number(after), 0, name);
+                renderWorkspacePanes(next, name, true);
+                if (!adding) return;
+                if (workspacePaneKind(name) === "figure") syncFrozenFigure(name);
+                if (name !== "data" && next.includes("data")) window.figurecheckCommitTable?.(name, true);
+            },
+            restore(panes, name) {
+                renderWorkspacePanes(panes, name, true);
+                if (workspacePaneKind(name) === "figure") syncFrozenFigure(name);
+                if (name !== "data") window.figurecheckCommitTable?.(name, true);
+            },
+            detach(name) {
+                if (!openWorkspacePanes.includes(name)) return;
+                const rest = openWorkspacePanes.filter(page => page !== name);
+                if (!rest.some(page => page !== "chat")) rest.unshift(name === "data" ? "figure" : "data");
+                renderWorkspacePanes(rest, rest[0], true);
+                if (name === "data") window.figurecheckCommitTable?.(rest[0], true);
+            },
+        };
         window.figurecheckChatPane = {
             canDock: () => !phoneLayout.matches && (openWorkspacePanes.includes("chat") || openWorkspacePanes.length < 4),
             toggle(open) {
@@ -1238,17 +1278,23 @@ APP_JS = r"""
     let errorHints = JSON.parse(form?.dataset.errorHints || '{"columns":[],"matches":{}}');
     const chartType = form?.querySelector("#chart-type");
     const styleType = form?.querySelector("#style-chart-type");
-    const distribution = type => type === "Histogram" || type === "Box plot";
-    const barChart = type => type === "Column" || type === "Bar";
+    const distribution = type => ["Histogram","Box plot","Violin plot"].includes(type);
+    const barChart = type => ["Column","Bar","Stacked column","Stacked bar"].includes(type);
+    const lineWithErrors = type => type === "Area" || type === "Step";
     const chartLayout = type => distribution(type) ? "distribution" : barChart(type) ? "bars" : "xy";
     const chartPurpose = {
         "Scatter": "Each dot pairs two measurements from the same row.",
         "Line": "Connect measurements in order of X, for example over time.",
+        "Area": "Shade below the line to emphasize how much a value changes over time.",
+        "Step": "Keep a value until the next reading, like a price that changes on certain dates.",
         "Error bar": "Show the uncertainty around each measurement.",
         "Column": "Compare values side by side, one column per row.",
         "Bar": "Compare values horizontally. Long category names fit on the left.",
+        "Stacked column": "Show a total and its parts. Add a series for each part, using the same units.",
+        "Stacked bar": "Show parts of a total horizontally. Add a series for each part, using the same units.",
         "Histogram": "Group numbers into equal intervals. Bar height shows how often values occur.",
         "Box plot": "Compare the median and spread of one or more columns.",
+        "Violin plot": "Compare how values are distributed. Wider sections show where readings cluster.",
     };
     function assignControl(control, value) {
         if (!control || control.value === value) return;
@@ -1282,10 +1328,10 @@ APP_JS = r"""
             y = names.every(name=>unit && name.endsWith(unit)) ? "Values " + unit : "Values";
         }
         if (kind === "Histogram") return ["Distribution of " + y, y, form.elements.namedItem("histogram_percent").checked ? "Percent" : "Count"];
-        if (kind === "Box plot") return ["Distribution of " + y, "", y];
+        if (distribution(kind)) return ["Distribution of " + y, "", y];
         if (barChart(kind)) {
             if (x === y) x = "Row";
-            return [y+" by "+x, ...(kind === "Bar" ? [y,x] : [x,y])];
+            return [y+" by "+x, ...(kind === "Bar" || kind === "Stacked bar" ? [y,x] : [x,y])];
         }
         return [y+" vs "+x, x, y];
     }
@@ -1301,14 +1347,15 @@ APP_JS = r"""
         }
         form.dataset.chartKind = kind;
         const markerSetting = form.querySelector("[data-marker-setting]");
-        if (markerSetting) markerSetting.hidden = kind !== "Line";
+        if (markerSetting) markerSetting.hidden = kind !== "Line" && !lineWithErrors(kind);
         form.dataset.chartLayout = layout;
         assignControl(styleType, kind);
         const x = form.elements.namedItem("x_col"), y = form.elements.namedItem("y_col");
         const label = form.querySelector("label[for=x-column]");
         const yLabel = form.querySelector("label[for=y-column]");
         const setText = (el,text) => { if (el && el.textContent !== text) el.textContent=text; };
-        setText(label,barChart(kind) ? (x.value === y.value ? "Labels by row" : "Category labels") : "Horizontal (X)");
+        setText(label,barChart(kind) ? (x.value === y.value ? "Labels by row" :
+            (kind === "Bar" || kind === "Stacked bar" ? "Category labels" : "Category labels (X)")) : "Horizontal (X)");
         setText(yLabel,layout === "xy" ? "Vertical (Y)" : "Values");
         setText(form.querySelector("[data-chart-purpose]"),chartPurpose[kind]);
         setText(form.querySelector("[data-no-pairs]"),form.dataset.chartError || (layout === "xy" ?
@@ -1383,7 +1430,7 @@ APP_JS = r"""
         }
         priorBindings = bindings;
         const kind = form.elements.namedItem("graph_type");
-        if (added && chartLayout(kind?.value) === "xy") {
+        if (added && chartLayout(kind?.value) === "xy" && !lineWithErrors(kind?.value)) {
             write(kind, "Error bar");
             syncChartType();
             const panel = document.getElementById("error-columns");
@@ -1903,6 +1950,22 @@ APP_JS = r"""
 
         if (table && sheetVersion) window.figurecheckSheet = {
             selection:sheetSelection,
+            editFromPane(cell, before, value) {
+                if (loadingRows || !table.contains(cell) || cell.disabled || cell.readOnly ||
+                    !cell.matches("[data-sheet-cell]") || raw(cell) !== before) return false;
+                selectCell(cell, false);
+                if (/[\r\n\t]/.test(value)) {
+                    const clipboardData = new DataTransfer();
+                    clipboardData.setData("text/plain", value);
+                    cell.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+                    return true;
+                }
+                setCellValue(cell, value);
+                record([cell]);
+                updateFormulaBar(cell);
+                ensureSpace(cell);
+                return true;
+            },
             showRow(row) { return jump(row, 0, row, 0); },
             selectCell(cell) { selectCell(cell, false); },
             cancel() { if (activeCell && !phoneLayout.matches) activeCell.focus({preventScroll:true}); },
@@ -2269,7 +2332,7 @@ APP_JS = r"""
                 }
                 control.value = names[0];
                 control.dispatchEvent(new Event("input", {bubbles:true}));
-                if (chartLayout(chartType?.value) === "xy") setSelectValue("graph_type", "Error bar");
+                if (chartLayout(chartType?.value) === "xy" && !lineWithErrors(chartType?.value)) setSelectValue("graph_type", "Error bar");
             } else if (role === "group") {
                 setSelectValue("group_col", names[0]);
             }
@@ -4104,7 +4167,7 @@ APP_JS = r"""
             ["data", "[data-figures]", "Project figures", "multiple plots graphs duplicate rename archive compare new second graph"],
             ["fit", "#fit-series", "Fit one series", "switch select groups different lines separate"],
             ["data", "#add-series", "Add another Y column", "more y columns measurements plot add series"],
-            ["data", "#chart-type", "Chart type", "column bar frequency count histogram box plot distribution scatter line"],
+            ["data", "#chart-type", "Chart type", "stacked column bar frequency count histogram violin box plot distribution scatter line area step"],
             ["sheet", "chart", "Make chart", "plot graph selection range insert chart"],
             ["sheet", "function", "Spreadsheet functions", "excel formulas autocomplete average sum insert fx"],
             ["sheet", "find", "Find in table", "search values match"],
@@ -5461,6 +5524,7 @@ def page(
 <script src="/static/glass/workbench.js?v={__version__}" data-web="{__version__}" defer></script>
 <script src="/static/glass/document.js?v={__version__}" defer></script>
 <script src="/static/glass/pane-resize.js?v={__version__}" defer></script>
+<script src="/static/glass/pane-tabs.js?v={__version__}" defer></script>
 <script src="/static/glass/series-fits.js?v={__version__}" defer></script>
 <script src="/static/glass/regression.js?v={__version__}" defer></script>
 <script src="/static/glass/workflow.js?v={__version__}" defer></script>

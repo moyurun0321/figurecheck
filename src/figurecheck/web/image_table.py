@@ -22,9 +22,10 @@ one per requested Y with shared X. Include clear, unique headers and axis labels
 Set x_error to the index of a clearly stated absolute X uncertainty column or -1. For each Y,
 put the index of its absolute uncertainty column or -1 in y_errors. Never combine trial errors
 or include error sizes as Y series. For a mean leave all y_errors at -1.
-Choose kind=Scatter for observations or Line for chronological series. Use Column or Bar for categories.
+Choose kind=Scatter for observations, Line for chronological series, Area for a shaded line and Step for
+stepwise changes. Use Column or Bar for categories, Stacked column or Stacked bar for parts of a total.
 Preserve the exact names (such as city names) as text in the category X column only. All other
-values must be numbers. For Histogram and Box plot list the raw numeric columns in y, choose x=-1, no errors and
+values must be numbers. For Histogram, Box plot and Violin plot list raw numeric columns in y, choose x=-1, no errors and
 mode=series. Do not pass pre-counted frequencies as raw samples. Use fit=None unless the
 user requests a model, with degree=2 by default. Never infer a fit from a drawing.
 Use the caption: e.g. time for ten oscillations is not a period. Record any stated instrument uncertainties

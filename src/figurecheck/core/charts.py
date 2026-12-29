@@ -6,12 +6,13 @@ import textwrap
 
 from matplotlib.cbook import boxplot_stats
 from matplotlib.figure import Figure
+from matplotlib.patches import PathPatch
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 import pandas as pd
 
 from figurecheck.core.data import apply_group_merge_rules, compute_axis_values
-from figurecheck.core.models import BAR_CHARTS, FigureSpec
+from figurecheck.core.models import BAR_CHARTS, HORIZONTAL_BARS, STACKED_CHARTS, FigureSpec
 
 DEFAULT_SERIES_COLORS = (
     "#1f77b4",
@@ -116,7 +117,7 @@ def chart_samples(df, spec):
             raise ValueError("These values are too close or too far apart for bins. Try changing units.")
         for sample in samples:
             sample.counts = np.histogram(sample.values, bins=edges)[0]
-    if spec.graph_type == "Box plot":
+    if spec.graph_type in ("Box plot", "Violin plot"):
         for sample in samples:
             sample.box = boxplot_stats(sample.values, whis=1.5)[0]
     return samples, edges
@@ -159,9 +160,40 @@ def _ticks(ax, labels, horizontal=False):
         ax.set_xticks(at, names, rotation=40 if rotate else 0, ha="right" if rotate else "center")
 
 
+def draw_series_line(ax, kind, x, y, color, label, scale, markers, log_y, xerr, yerr):
+    """Draw a numeric series without changing the values used for fits and inspection."""
+    if kind == "Area":
+        # Zero is not a possible baseline on a logarithmic axis.
+        floor = np.min(y[y > 0]) if log_y and np.any(y > 0) else 0
+        ax.fill_between(x, floor, y, color=color, alpha=.24, linewidth=0, zorder=1)
+    if kind != "Line" and (xerr is not None or yerr is not None):
+        ax.errorbar(x, y, xerr=xerr, yerr=yerr, fmt="none", ecolor=color, capsize=3 * scale,
+                    elinewidth=scale, zorder=2)
+    return ax.plot(x, y, drawstyle="steps-post" if kind == "Step" else "default",
+                   marker="o" if markers or len(x) == 1 else None, color=color, linewidth=1.3 * scale,
+                   markersize=4 * scale, label=label)[0]
+
+
+def _violin(ax, j, sample, scale):
+    values = sample.values
+    box = sample.box
+    if np.min(values) == np.max(values):
+        return ax.plot([j - .22, j + .22], [box["med"]] * 2, color=sample.color,
+                       linewidth=3 * scale, solid_capstyle="round")[0]
+    # Use Matplotlib's density estimate, with the same selectable outline as the other charts.
+    body = ax.violinplot([values], positions=[j], widths=.8, showextrema=False)["bodies"][0]
+    outline = body.get_paths()[0]
+    body.remove()
+    patch = ax.add_patch(PathPatch(outline, facecolor=sample.color, edgecolor=sample.color, alpha=.72))
+    ax.vlines(j, box["q1"], box["q3"], color="#172a43", linewidth=4 * scale)
+    ax.plot(j, box["med"], marker="o", markersize=5 * scale, color="white",
+            markeredgecolor="#172a43", zorder=3)
+    return patch
+
+
 def draw_chart(ax, df, spec, samples, edges):
     """Render exactly the measurements used by the summary, inspector and exported script."""
-    horizontal = spec.graph_type == "Bar"
+    horizontal = spec.graph_type in HORIZONTAL_BARS
     size = max(6, spec.font_size * .75)
     legend = spec.show_legend and spec.show_data_legend
     ax.set_axisbelow(True)
@@ -175,12 +207,21 @@ def draw_chart(ax, df, spec, samples, edges):
         return
     if spec.graph_type in BAR_CHARTS:
         ticks, positions = bar_positions(df, spec, samples)
-        width = .8 / len(samples)
+        stacked = spec.graph_type in STACKED_CHARTS
+        width = .8 if stacked else .8 / len(samples)
+        # Each category grows in both directions from zero. Missing cells add no segment.
+        totals = np.zeros((2, len(ticks)))
         draw = ax.barh if horizontal else ax.bar
         for j, sample in enumerate(samples):
-            offset = (j - (len(samples) - 1) / 2) * width
-            coords = np.array([positions[i] for i in sample.rows]) + offset
+            slots = np.array([positions[i] for i in sample.rows])
+            coords = slots if stacked else slots + (j - (len(samples) - 1) / 2) * width
             error = {"xerr" if horizontal else "yerr": sample.errors} if sample.errors is not None else {}
+            if stacked:
+                sides = (sample.values < 0).astype(int)
+                error["left" if horizontal else "bottom"] = totals[sides, slots]
+                totals[sides, slots] += sample.values
+                if not np.isfinite(totals).all():
+                    raise ValueError("These values are too large to stack. Try changing units.")
             bars = draw(coords, sample.values, width * .94, color=sample.color, label=sample.name,
                         error_kw={"elinewidth": 1.1 * spec.scale, "capsize": 3 * spec.scale, "ecolor": "#253143"}, **error)
             for i, (patch, row) in enumerate(zip(bars, sample.rows)):
@@ -189,6 +230,8 @@ def draw_chart(ax, df, spec, samples, edges):
                 detail = f"{ticks[positions[row]]}: {sample.values[i]:.10g}"
                 if sample.errors is not None and np.isfinite(sample.errors[0, i]):
                     detail += f"  (−{sample.errors[0, i]:.6g}, +{sample.errors[1, i]:.6g})"
+                if stacked and len(samples) > 1:
+                    detail += f"\nStack to this segment: {totals[sides[i], slots[i]]:.10g}"
                 patch._figurecheck_reading = {"kind": "bar", "title": sample.name, "detail": detail, "key": key}
                 if key in spec.table_highlight_rows:
                     patch.set_edgecolor(spec.table_highlight_color)
@@ -223,21 +266,24 @@ def draw_chart(ax, df, spec, samples, edges):
     else:
         for j, sample in enumerate(samples):
             box = sample.box
-            drawing = ax.bxp([box], positions=[j], widths=.55, patch_artist=True, manage_ticks=False,
-                             boxprops={"facecolor": sample.color, "alpha": .8},
-                             flierprops={"marker": "o", "markeredgecolor": sample.color, "markersize": 4},
-                             medianprops={"color": "#172a43", "linewidth": 2 * spec.scale})
-            patch = drawing["boxes"][0]
+            if spec.graph_type == "Violin plot":
+                patch = _violin(ax, j, sample, spec.scale)
+            else:
+                drawing = ax.bxp([box], positions=[j], widths=.55, patch_artist=True, manage_ticks=False,
+                                 boxprops={"facecolor": sample.color, "alpha": .8},
+                                 flierprops={"marker": "o", "markeredgecolor": sample.color, "markersize": 4},
+                                 medianprops={"color": "#172a43", "linewidth": 2 * spec.scale})
+                patch = drawing["boxes"][0]
             patch._figurecheck_y_column = sample.column
             patch._figurecheck_reading = {
-                "kind": "box", "title": sample.name,
+                "kind": "violin" if spec.graph_type == "Violin plot" else "box", "title": sample.name,
                 "detail": f"Median: {box['med']:.8g}\nMiddle 50%: {box['q1']:.8g} to {box['q3']:.8g}\n"
                           f"{len(sample.values)} measurements",
             }
         _ticks(ax, [s.name for s in samples])
         padding = 1.2 if len(samples) == 1 else .65
         ax.set_xlim(-padding, len(samples) - 1 + padding)
-    if legend and spec.graph_type != "Box plot":
+    if legend and spec.graph_type not in ("Box plot", "Violin plot"):
         ax.legend(loc=spec.legend_location, fontsize=max(6, size - 2), framealpha=.95)
 
 

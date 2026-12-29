@@ -13,6 +13,12 @@ type Topic = Answer & { match: RegExp };
 // Specific operations come before broad topics. Only link to a chapter when it
 // demonstrates the answer; the other controls have short, stand-alone replies.
 const topics: Topic[] = [
+  { match: /\bviolin ?plots?\b/,
+    answer: 'In Setup, choose Violin plot, then a column of numbers. Add another series to compare groups. A wide section means more readings are near that value. The dot marks the median. The shape is an estimate, so check the sample size in Stats.' },
+  { match: /\bstacked (?:bar|column)/,
+    answer: 'Choose Stacked column or Stacked bar in Setup. Pick your category labels and first value column. Use Add series for each other part of the total. Choose parts that can be added, such as bus and train trips per day.' },
+  { match: /\b(?:area|step) (graph|chart|plot)s?\b/,
+    answer: 'Choose Area or Step in Setup and select two numeric columns. Area shades under a line. Step keeps each value until the next X reading, like a price that stays fixed until it changes.' },
   { match: /\b(histograms?|bins?|frequency distribution)\b/,
     answer: 'Select one numeric column in Data table and choose Make chart, or choose Histogram in Setup > Chart type. Each bar counts the values in one interval (bin). Leave the number of bins blank for automatic intervals. Use percent to compare groups of different sizes.' },
   { match: /\bbox ?plots?\b|\bbox (and )?whisker/,

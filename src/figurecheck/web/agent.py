@@ -144,10 +144,11 @@ assumption was used. Never choose arbitrary groups. The app supplies the actual 
 Use edits only for requested plot settings, as strings, true/false, #RRGGBB colors, numeric
 strings, exact column names. For categories use graph_type Column (vertical) or Bar (horizontal),
 x_col=category label column (may be text), y_col=numeric column. Each row is a separate bar.
-For Histogram or Box plot use y_col for the raw measurements, no x_col, group_col for optional groups.
+For parts of a total use Stacked column or Stacked bar, with one Y per part in the same units.
+For Histogram, Box plot or Violin plot use y_col for raw measurements, no x_col, group_col for optional groups.
 For Histogram optionally set histogram_bins to 1-100 and histogram_percent to true for relative frequency.
-On these four charts use statistics or review, not fits, XY tools, guides or gradients.
-For XY plots use graph_type Scatter, Line or Error bar and fit_model Linear,
+On category and distribution charts use statistics or review, not fits, XY tools, guides or gradients.
+For XY plots use graph_type Scatter, Line, Area, Step or Error bar and fit_model Linear,
 Polynomial (degree=2 for quadratic), Logarithmic, Log-log linear, Power, Exponential, Gaussian,
 Sine, Fourier or Cubic spline. Never fabricate a measurement or remove a point. Only propose
 numeric cells explicitly requested by the user in A1 notation, first data row=1, no header.
@@ -566,7 +567,8 @@ def _summarize_chart(data, spec, tools, choices, step):
             detail += f" · sample SD {_number(np.std(values, ddof=1))}"
         if sample.box:
             detail += f" · middle half {_number(sample.box['q1'])} to {_number(sample.box['q3'])}"
-            detail += f" · {len(sample.box['fliers'])} outside the whiskers, still included"
+            if spec.graph_type == "Box plot":
+                detail += f" · {len(sample.box['fliers'])} outside the whiskers, still included"
         if sample.counts is not None and "statistics" in tools:
             detail += " · counts from left to right: " + ", ".join(map(str, sample.counts))
         step(spec.graph_type + ": " + sample.name, detail)
@@ -659,9 +661,9 @@ def execute(plan, frame, state):
             if col not in (primary, *extras) or (err and (err not in numeric or err == col)):
                 raise ValueError("Choose a plotted Y column and an existing numeric uncertainty column.")
             patch["yerr_col" if col == primary else "yerr_for:" + col] = err
-            if err and kind not in BAR_CHARTS:
+            if err and kind not in (*BAR_CHARTS, "Area", "Step"):
                 patch["graph_type"] = "Error bar"
-    if kind not in BAR_CHARTS and (patch.get("xerr_col") or patch.get("yerr_col")):
+    if kind not in (*BAR_CHARTS, "Area", "Step") and (patch.get("xerr_col") or patch.get("yerr_col")):
         patch["graph_type"] = "Error bar"
     gradients = "gradients" in tools or patch.get("show_gradient_bounds") == "true"
     if gradients:

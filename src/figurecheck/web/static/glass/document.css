@@ -141,6 +141,27 @@ body:has(.app-shell), body:has(.upload-page) { background:var(--desk-bg); color:
   background:transparent;
 }
 .workspace-toolbar .workspace-tab:hover { background:var(--desk-tint); }
+.app-shell .workspace-toolbar .pane-popout { width:34px; padding:5px; color:var(--muted); }
+.pane-popout svg,.workspace-pane-header [data-popout-view] svg { width:16px; height:16px; }
+.workspace-pane-header button[data-popout-view]:hover { color:var(--desk-blue); background:var(--desk-hover); }
+@media (min-width:861px) {
+  .workspace-toolbar .workspace-tab, .workspace-pane-header, .chat-workspace .help-chat>header {
+    touch-action:none; cursor:grab; user-select:none;
+  }
+  .workspace-tab[data-insert=before] { box-shadow:inset 3px 0 var(--desk-blue) !important; }
+  .workspace-tab[data-insert=after] { box-shadow:inset -3px 0 var(--desk-blue) !important; }
+}
+body[data-moving-pane],body[data-moving-pane] * { cursor:grabbing !important; user-select:none!important; }
+.pane-drag-label,.pane-drop-zone,.pane-notice {
+  position:fixed; z-index:130; pointer-events:none; background:var(--panel); color:var(--text);
+  font:600 13px/1.4 "DM Sans",sans-serif; padding:8px 12px; border-radius:6px; box-shadow:var(--shadow);
+  border:1px solid var(--line-strong);
+}
+.pane-drop-zone { border:2px solid var(--desk-blue); background:color-mix(in srgb,var(--desk-blue) 12%,transparent); box-shadow:none; }
+.pane-notice { left:50%; bottom:32px; width:max-content; max-width:calc(100% - 32px); transform:translateX(-50%); }
+@media (max-width:860px), (max-width:980px) and (max-height:540px) and (pointer:coarse) {
+  .pane-notice { bottom:calc(84px + env(safe-area-inset-bottom)); }
+}
 .workspace-toolbar .workspace-tabs [data-glass-highlight] { display:none; }
 .workspace-toolbar :is(.editor-toggle[aria-expanded=true],.figure-book[aria-expanded=true]) {
   color:var(--desk-blue); background:var(--desk-hover);
@@ -357,6 +378,8 @@ body:has(.app-shell), body:has(.upload-page) { background:var(--desk-bg); color:
    mounted so returning to the original plot restores the previous analysis. */
 .app-shell:not([data-chart-kind="Histogram"]) [data-histogram-tools],
 .app-shell[data-chart-kind="Box plot"] .legend-controls,
+.app-shell[data-chart-kind="Violin plot"] .legend-controls,
+.app-shell [data-marker-setting][hidden],
 .app-shell[data-chart-layout=xy] [data-summary-only],
 .app-shell[data-chart-layout=distribution] :is(.axis-column:has(#x-column),#error-columns,
     [data-jump=data],[data-sheet-role=uncertainty],[data-sheet-role=x],[data-mark-rows]),

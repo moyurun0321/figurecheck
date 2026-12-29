@@ -110,7 +110,7 @@
   }
 
   function layoutGrid() {
-    const pages = [...grid.querySelectorAll(":scope > .workspace-page.active")];
+    const pages = [...grid.querySelectorAll(":scope > .workspace-page.active")].sort((a,b)=>a.style.order-b.style.order);
     const n = pages.length;
     const width = grid.clientWidth, height = grid.clientHeight;
     const enabled = n>1 && !phone.matches && width>0 && height>0;

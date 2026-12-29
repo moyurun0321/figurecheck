@@ -25,6 +25,7 @@ def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
         "studio.css": "text/css; charset=utf-8",
         "document.js": "text/javascript; charset=utf-8",
         "pane-resize.js": "text/javascript; charset=utf-8",
+        "pane-tabs.js": "text/javascript; charset=utf-8",
         "guide.js": "text/javascript; charset=utf-8",
         "guide.css": "text/css; charset=utf-8",
         "dm-sans.woff2": "font/woff2",
