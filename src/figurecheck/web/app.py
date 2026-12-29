@@ -1055,6 +1055,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         simulate_measurements=_checked(query, "simulate_measurements"),
         series_errors=series_errors,
         graph_type=kind,  # type: ignore[arg-type]
+        show_line_markers=not _checked(query, "hide_line_markers"),
         histogram_bins=_int_value(query, "histogram_bins", 0, 0, 100),
         histogram_percent=_checked(query, "histogram_percent"),
         other_fits=series_fits.parse(_first(query, "series_fits")) if "series_fits" in query else None,
@@ -1277,6 +1278,7 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
         ("force_fit_slope", spec.force_fit_slope),
         ("show_fit_point", spec.show_fit_point),
         ("show_data_legend", spec.show_data_legend),
+        ("hide_line_markers", not spec.show_line_markers),
         ("show_legend", spec.show_legend),
         ("show_residuals", spec.show_residuals),
         ("log_x", spec.log_x),
@@ -2716,6 +2718,7 @@ def _render_app_page(
           <section class="control-page" data-page="graph">
             <fieldset class="control-section"><legend>Chart and labels</legend>
               <div class="field-row"><label for="style-chart-type">Chart type</label><select id="style-chart-type" data-no-auto="true">{chart_options}</select></div>
+              <label class="check-row" data-marker-setting{'' if spec.graph_type == 'Line' else ' hidden'}><input type="checkbox" name="hide_line_markers" value="1"{_checked_attr(not spec.show_line_markers)}><span>Hide points on the line</span></label>
               <div class="field-row"><label>{escape(t('Title'))}</label><input type="text" name="title" value="{escape(spec.title, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('X-axis label'))}</label><input type="text" name="x_label" value="{escape(spec.x_label, quote=True)}"></div>
               <div class="field-row"><label>{escape(t('Y-axis label'))}</label><input type="text" name="y_label" value="{escape(spec.y_label, quote=True)}"></div>

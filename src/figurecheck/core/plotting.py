@@ -162,7 +162,7 @@ def _plot_data_points(ax, data: pd.DataFrame, spec: FigureSpec, color: str, labe
                 label=legend_label, zorder=5 if excluded else 2,
             ).lines[0]
         elif spec.graph_type == "Line" and not excluded:
-            artist = ax.plot(x, y, marker="o", color=point_color, linewidth=1.3 * scale,
+            artist = ax.plot(x, y, marker="o" if spec.show_line_markers else None, color=point_color, linewidth=1.3 * scale,
                              markersize=4 * scale, label=legend_label)[0]
         else:
             artist = ax.scatter(x, y, color=point_color, s=40 * scale**2 if excluded else 28 * scale**2,

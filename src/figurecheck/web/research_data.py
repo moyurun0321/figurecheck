@@ -26,6 +26,11 @@ For a graph, research the underlying question first. Give the exact comparable v
 table when possible, with one X column (numbers, dates or exact category names, e.g. cities) followed by
 the requested numeric series, with descriptive headings and units. For a category comparison use the names
 as X, not rank numbers. Omit extra rank, notes and source columns. Cite each row inline or below the table.
+The chart is drawn separately. Give one Markdown table, not ASCII art or code. For comparisons, first look
+for one dataset that covers all requested categories with the same definition, units and reference period.
+Check the requested number of categories before answering. Search again for missing members. If the user
+did not specify a period, choose one with broad, comparable coverage and state it. Keep missing categories
+and the reason for each omission in the prose, not as nonnumeric rows or substitutions in the table.
 For an additional series on an existing graph, keep the range from the public conversation. Provide
 one table of just the new measure and its matching X values, not the old series. Keep all Y cells numeric.
 Put qualifiers such as preliminary status and cutoff dates in notes identifying the relevant rows.
@@ -217,7 +222,8 @@ def markdown_table(answer, request):
     if named and kind not in BAR_CHARTS:
         return None
     y_label = ", ".join(headers[1:])
-    note = " ".join(" ".join([*qualifiers, *lines[:start - 1]]).split())[:300]
+    # The full cited answer is already above the preview. Don't copy arbitrary Markdown into "Check".
+    note = " ".join(qualifiers)[:300]
     return {"title": f"{y_label} by {headers[0]}"[:200], "kind": kind, "x_label": headers[0],
             "y_label": y_label[:200], "note": note, "headers": headers, "rows": rows}
 
@@ -283,6 +289,35 @@ def missing_periods(question, history, table):
     rows = table.get("rows") if isinstance(table, dict) else None
     found = {row[0] for row in rows if isinstance(row, list) and row and type(row[0]) in (int, float)} if isinstance(rows, list) else set()
     return sorted(expected - found)
+
+
+_COUNTS = "zero one two three four five six seven eight nine ten eleven twelve".split()
+_COUNT = re.compile(
+    r"\b(?:top|first|last|across|among|for|compare|plot|graph|show|of|in)\s+(?:the\s+)?"
+    r"(\d{1,3}|" + "|".join(_COUNTS[2:]) + r")\s+(?!(?:years?|days?|months?|weeks?|hours?|minutes?|seconds?|"
+    r"km|m|cm|mm|kg|percent|degrees?|to|through|and|or|by)\b)[^\W\d_]", re.I)
+
+
+def category_target(question, history, table):
+    """Only count distinct named categories, never years or points on a numeric curve."""
+    if not table or not table.get("rows") or not isinstance(table["rows"][0][0], str):
+        return None
+    for prompt in [question, *(t["content"] for t in reversed(history) if t["role"] == "user")]:
+        if match := _COUNT.search(prompt):
+            value = match[1].lower()
+            size = int(value) if value.isdigit() else _COUNTS.index(value)
+            return size if 2 <= size <= 250 else None
+        if _GRAPH.search(prompt):
+            break
+    return None
+
+
+def improves_categories(table, updated, target):
+    if not target or not updated or len(updated["headers"]) != len(table["headers"]):
+        return False
+    previous = {str(row[0]).casefold() for row in table["rows"]}
+    current = {str(row[0]).casefold() for row in updated["rows"]}
+    return previous < current and len(current) <= target
 
 
 def overlay(table, frame, state):
@@ -363,10 +398,18 @@ def result(reply, question, history, create_session, sessions, model):
                 "y": [{"column": col, "error": ""} for col in headers[1:]]}
         frame = pd.DataFrame(rows, columns=headers)
         check = "Transcribed or calculated by OpenAI. Verify against the cited sources. "
+        target = category_target(question, history, table)
+        coverage = ""
+        if target and len(rows) != target:
+            coverage = f"{len(rows)} of {target} requested categories" if len(rows) < target else f"{len(rows)} categories returned, {target} requested"
+            check = coverage + ". " + check
+            plan["title"] = f"{table['title'][:135]} ({coverage})"
         draft = graph_draft.build(
             plan, frame, create_session, sessions, {}, model, source="Web research",
             data_origin={"sources": sources, "note": (check + data["note"])[:600]},
         )
+        if coverage:
+            draft["graph"]["coverage"] = coverage
     except (AttachmentError, KeyError, TypeError, ValueError, OverflowError):
         reply["warning"] = "The numbers or labels could not be checked. No graph was created."
         return reply

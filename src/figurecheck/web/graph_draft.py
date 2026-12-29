@@ -63,7 +63,11 @@ FORMAT = {
 
 
 def _mean(frame, names, ylabel):
+    units = {match[0] if (match := re.search(r"\([^()]+\)$|\[[^\[\]]+\]$", name.strip())) else "" for name in names}
+    unit = units.pop() if len(units) == 1 else ""
     mean = "Mean " + (ylabel or "of trials")
+    if unit and not re.search(r"\([^()]+\)$|\[[^\[\]]+\]$", mean.strip()):
+        mean += " " + unit
     if mean.casefold() in {c.casefold() for c in frame.columns}:
         raise AttachmentError("This table already has a mean. Choose the mean column or individual trials.")
     numeric = frame[names].apply(pd.to_numeric, errors="coerce")
@@ -144,6 +148,8 @@ def build(plan, original, create_session, sessions, preferences, model, *, sourc
             raise AttachmentError("Which uncertainty applies to the mean? Trial errors cannot simply be averaged.")
         calculation = "Average of " + ", ".join(ys) + " in each row (blank cells skipped)"
         mean, formulas = _mean(frame, ys, ylabel)
+        if ylabel and mean.startswith("Mean " + ylabel + " "):
+            ylabel = mean.removeprefix("Mean ")
         ys, errors = [mean], [""]
     if error_cols and not bars:
         kind = "Error bar"

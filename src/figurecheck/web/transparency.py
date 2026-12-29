@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.6.3", "More complete AI graphs and accurate curves", "Web comparisons recheck missing categories and flag partial results. Function plots separate reciprocal and tangent branches, averages keep shared units, and previews show working time."),
     ("2.6.2", "Follow a web search", "When web access is off, FigureCheck can ask before looking up missing information. See elapsed work time and sites returned during longer searches. Preview column and bar charts with category names from cited data, images and PDFs."),
     ("2.6.1", "Chat beside your graph", "Expand a sidebar or docked chat to full screen and return to your work. Read equations, tables and diagrams in any layout. Web search stays on in this tab until you turn it off. Preview a cited series alongside your existing data, matched by X, then apply or undo it."),
     ("2.6.0", "Research first, graph second", "Read cited findings before reviewing an editable graph. Chat supports equations, diagrams, copyable tables and code. Mathematical plots can use special functions such as zeta and gamma. Public graph research can step up from Luna to Sol Extra High. Fast uses two allowance units per attempt instead of one."),

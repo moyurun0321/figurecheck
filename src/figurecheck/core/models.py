@@ -93,6 +93,7 @@ class FigureSpec:
     fit_label: str = ""
     data_label: str = "Data"
     show_data_legend: bool = True
+    show_line_markers: bool = True
     show_legend: bool = True
     show_residuals: bool = False
     title: str = ""

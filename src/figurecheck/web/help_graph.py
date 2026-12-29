@@ -14,7 +14,7 @@ import pandas as pd
 from PIL import Image, UnidentifiedImageError
 
 from figurecheck.core.data import AXIS_TRANSFORMS, numeric_columns
-from figurecheck.core.fitting import evaluate_manual_function
+from figurecheck.core.fitting import evaluate_manual_function, sample_function_branches
 from figurecheck.core.models import BAR_CHARTS, GRAPH_TYPES
 
 
@@ -41,7 +41,8 @@ _CURVE = _object({"expression": _TEXT, "lower": {"type": "number"}, "upper": {"t
 SPECIAL_FUNCTIONS = ("zeta", "gamma", "erf", "erfc", "digamma", "j0", "j1", "i0", "i1", "sinc")
 CURVE_GUIDE = """For a mathematical function, use a calculated curve, not web observations. Use x,
 pi, e, explicit multiplication, ^, sin, cos, tan, exp, sqrt, log, abs, or a single special function
-of x: """ + ", ".join(SPECIAL_FUNCTIONS) + """. sinc is normalized. Avoid poles and discontinuities.
+of x: """ + ", ".join(SPECIAL_FUNCTIONS) + """. sinc is normalized. Avoid poles of special functions.
+Use the full requested range for reciprocal and tangent graphs. The plotter separates their branches.
 For zeta, gamma, erf, erfc or digamma on a complex vertical line use abs, real or imag around
 the function, e.g. abs(gamma(0.5+i*x)). Choose a meaningful interval and projection from the
 conversation, describe that choice, or ask a short question if the choice is unclear."""
@@ -297,7 +298,7 @@ def _function_samples(expression, x):
     return values
 
 
-def theoretical_curve(curve: dict, create_session, settings: dict | None = None) -> dict:
+def theoretical_curve(curve: dict, create_session, settings: dict | None = None, *, question="") -> dict:
     """Sample a theoretical function with the same restricted parser as Manual function."""
     if not isinstance(curve, dict) or curve.keys() != _CURVE["properties"].keys():
         raise ValueError
@@ -311,24 +312,37 @@ def theoretical_curve(curve: dict, create_session, settings: dict | None = None)
     expression = re.sub(r"^y\s*=\s*", "", expression.strip(), flags=re.I)
     expression = re.sub(r"\bx2\b", "x^2", expression.replace("²", "^2").replace("³", "^3"))
     x = np.linspace(lower, upper, 401)
+    groups = np.ones(len(x), dtype=int)
     try:
-        y = _function_samples(expression, x)
+        if (re.search(r"/|\^|\*\*|\btan\s*\(", expression)
+                and re.search(r"[/÷]|\b(?:reciprocal|rational|tan|tangent|asymptotes?|discontinu\w*|gaps?)\b|(?:\^|\*\*)\s*-", question, re.I)):
+            y, groups = sample_function_branches(expression, x)
+            x, y, groups = x[groups > 0], y[groups > 0], groups[groups > 0]
+        else:
+            y = _function_samples(expression, x)
     except (SyntaxError, ArithmeticError, RecursionError, TypeError) as exc:
         raise ValueError from exc
     if np.any(np.abs(y) > 1e100) or len(np.unique(x)) != len(x):
         raise ValueError
     preferences = {k: v for k, v in (settings or {}).items() if k in {"workspace_mode", "language", "theme"}}
-    sid, _ = create_session(pd.DataFrame({"x": x, "y": y}), "Theoretical curve.csv", preferences)
+    frame = pd.DataFrame({"x": x, "y": y})
+    style = {"hide_line_markers": "1"}
+    if groups.max() > 1:
+        frame["Branch"] = ["Part " + str(group) for group in groups]
+        style.update(group_col="Branch", data_colors=json.dumps([
+            ["y", part, "Branch", "#1f77b4"] for part in frame["Branch"].unique()
+        ]))
+    sid, _ = create_session(frame, "Theoretical curve.csv", preferences)
     title = curve_title(expression)
     query = urlencode({
         "sid": sid, "workspace": "figure", "settings_present": 1,
         "graph_type": "Line", "x_col": "x", "y_col": "y", "yerr_col": "",
         "title": title, "x_label": "x", "y_label": "y", "fit_model": "None",
-        "legend_settings_present": 1, "data_label": title,
+        "legend_settings_present": 1, "data_label": title, **style,
     })
     return {"url": "/app?" + query, "title": title, "source": "Theoretical curve",
             "rows": len(x), "x": "x", "y": "y", "kind": "Line", "fit": "None",
-            "domain": [lower, upper]}
+            "domain": [lower, upper], "branches": int(groups.max())}
 
 
 def proposal(graph: dict, frame: pd.DataFrame | None, has_image: bool, create_session, *,

@@ -17,7 +17,7 @@ class SearchProgress:
         self.last_update = monotonic()
 
     def _site(self, url):
-        if not isinstance(url, str) or len(url) > 4096 or len(self.sites) >= 12:
+        if not isinstance(url, str) or len(url) > 4096 or len(self.sites) >= 24:
             return
         try:
             parts = urlsplit(url)

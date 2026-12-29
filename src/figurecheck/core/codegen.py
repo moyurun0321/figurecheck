@@ -435,7 +435,8 @@ def generate_matplotlib_script(
                     ax.scatter(excluded_points["x"], excluded_points["y"], color=excluded_fit_color,
                                marker="x", s=40 * scale**2, label=excluded_label, zorder=5)
                 if graph_type == "Line":
-                    ax.plot(series_x, series_y, marker="o", color=color, linewidth=line_width, markersize=marker_size, label=legend_label)
+                    ax.plot(series_x, series_y, marker="o" if {spec.show_line_markers!r} else None, color=color,
+                            linewidth=line_width, markersize=marker_size, label=legend_label)
                 elif graph_type == "Error bar" and (series_yerr is not None or series_xerr is not None):
                     ax.errorbar(series_x, series_y, xerr=series_xerr, yerr=series_yerr, fmt="o", color=color, ecolor=color, capsize=cap_size, markersize=marker_size, label=legend_label)
                 else:

@@ -46,6 +46,7 @@ export type Reply = Answer & {
   undoCells?:string;
   showTable?:boolean;
   graph?: { url: string; workspace?:string; title: string; rows: number; source: string; x: string; y: string; fit: string; domain?: [number, number];
+    branches?:number; coverage?:string;
     figures?:PlannedFigure[]; ys?:string[]; group?:string; kind?:string; errors?:Record<string,string>; calculation?:string; missing?:Record<string,number>; missingErrors?:Record<string,number> };
 };
 
@@ -645,8 +646,12 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       const graph = data.graph as NonNullable<Reply['graph']>;
       const { source, title, rows, domain, x, y, ys, errors, missing } = graph;
       const batch=graph.figures?.length ? describeFigures(graph.figures,graph.workspace || new URL(graph.url,location.origin).searchParams.get('sid')!) : null;
+      const horizontal = graph.kind === 'Bar';
       const changes:[string,string][] = batch ? [['Table',source+' · '+rows+' rows shared across all figures'], ...batch.changes] :
-        [['Source',source],['Graph',title],['Rows',String(rows)],['Horizontal (X)', x || 'x'], ['Vertical (Y)', ys?.join(', ') || y || 'y']];
+        [['Source',source],['Graph',title],['Rows',String(rows)],[horizontal ? 'Vertical labels' : 'Horizontal (X)', x || 'x'],
+         [horizontal ? 'Horizontal values' : 'Vertical (Y)', ys?.join(', ') || y || 'y']];
+      if (graph.coverage) changes.unshift(['Coverage', graph.coverage]);
+      if ((graph.branches ?? 0) > 1) changes.push(['Curve', graph.branches+' separate branches']);
       if (graph.calculation) changes.push(['Calculation', graph.calculation]);
       if (graph.group) changes.push(['Group by', graph.group]);
       if (!batch) {

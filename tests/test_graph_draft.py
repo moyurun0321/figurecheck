@@ -106,6 +106,77 @@ def _session(graph):
     return app.SESSIONS[query["sid"][0]], query
 
 
+@pytest.mark.parametrize("extra, count", [("C | 7\nD | 8", 4), ("C | 7", 3), ("A | 9", 2), ("", 2)])
+def test_named_comparison_rechecks_coverage_without_discarding_evidence(monkeypatch, extra, count):
+    calls = []
+
+    def ask(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 2 and not extra:
+            raise TimeoutError
+        answer = "## Comparison [1]\nLocation | Time (s)\n---|---\nA | 2\nB | 6"
+        if len(calls) == 2:
+            answer += "\n" + extra
+        return {"answer": answer, "sources": [{"url": "https://example.org/times", "title": "Times"}]}
+
+    monkeypatch.setattr(help_chat, "_ask", ask)
+    reply = _ask(intent="research", question="worldwide", history=[{
+        "question": "Compare the time across 4 of the largest locations and plot a graph",
+        "answer": "What region?", "web": True}])
+    assert len(calls) == 2 and "2 of 4" in calls[1]["missing"]
+    assert reply["graph"]["rows"] == count
+    assert reply["readings"]["rows"][:2] == [["A", 2], ["B", 6]]
+    assert "##" not in reply["readings"]["note"]
+    if count < 4:
+        assert f"{count} of 4" in reply["graph"]["coverage"]
+    else:
+        assert "coverage" not in reply["graph"]
+
+
+@pytest.mark.parametrize("prompt, count", [("plot the top 10 sites", 10), ("compare three labs", 3),
+                                           ("plot rainfall over 10 years", None), ("plot for 3 mm or more", None)])
+def test_named_sample_size_is_not_a_period_or_threshold(prompt, count):
+    assert research_data.category_target(prompt, [], {"rows": [["Lab", 5]]}) == count
+
+
+@pytest.mark.parametrize("expr, branches", [("1/x", 2), ("1/(x-0.123)", 2), ("tan(x)", 3), ("x^2", 1)])
+def test_theoretical_lines_reopen_and_export_with_visible_gaps(monkeypatch, expr, branches):
+    import matplotlib.pyplot as plt
+    from figurecheck.core.codegen import generate_matplotlib_script
+    from figurecheck.core.plotting import create_figure
+
+    monkeypatch.setattr(plt, "show", lambda: None)
+    reply = _ask(question=f"Plot y={expr} from -4 to 4")
+    session, query = _session(reply["graph"])
+    df = session["df"]
+    spec = app._spec_from_query(df, query)
+    assert not spec.show_line_markers and reply["graph"]["branches"] == branches
+    if expr == "1/x":
+        assert len(df) == 400 and not df["x"].eq(0).any()
+    restored = app._spec_from_query(df, parse_qs(app._query_from_spec("test", spec)))
+    fig, _ = create_figure(df, restored)
+    try:
+        namespace = {}
+        exec(generate_matplotlib_script(None, restored, embedded_csv=df.to_csv(index=False)), namespace)
+        for output in [fig, namespace["fig"]]:
+            lines = output.axes[0].lines
+            assert len(lines) == branches and len({line.get_color() for line in lines}) == 1
+            assert all(line.get_marker() in ("None", None) for line in lines)
+            if expr.startswith("1/"):
+                assert all(line.get_ydata().max() < 0 or line.get_ydata().min() > 0 for line in lines)
+    finally:
+        plt.close("all")
+        fig.clear()
+
+
+def test_means_keep_common_units_only():
+    df = pd.DataFrame({"Trial 1 (mm)": [1], "Trial 2 (mm)": [3], "Other": [5]})
+    name, _ = graph_draft._mean(df, list(df)[:2], "")
+    assert name == "Mean of trials (mm)" and df[name].iloc[0] == 2
+    name, _ = graph_draft._mean(df, ["Other", "Trial 1 (mm)"], "")
+    assert name == "Mean of trials"
+
+
 @pytest.mark.parametrize("kind", ["xlsx", "csv", "tsv"])
 def test_attachments_keep_names_groups_values_and_each_uncertainty(monkeypatch, kind):
     original = _frame()

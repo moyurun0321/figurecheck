@@ -270,8 +270,7 @@ def _evaluate_manual_node(node: ast.AST, x: np.ndarray) -> np.ndarray | float:
     raise ValueError("Unsupported expression")
 
 
-def evaluate_manual_function(expression: str, x_values: np.ndarray) -> np.ndarray:
-    """Evaluate a restricted numeric expression without exposing Python execution."""
+def _manual_samples(expression: str, x_values: np.ndarray) -> tuple[ast.Expression, np.ndarray]:
     cleaned = _manual_expression_text(expression)
     if not cleaned:
         raise ValueError("Enter a function of x")
@@ -283,9 +282,47 @@ def evaluate_manual_function(expression: str, x_values: np.ndarray) -> np.ndarra
         result = np.full_like(x, float(result))
     else:
         result = np.broadcast_to(result, x.shape).astype(float, copy=False)
+    return tree, result
+
+
+def evaluate_manual_function(expression: str, x_values: np.ndarray) -> np.ndarray:
+    """Fits and spreadsheet calculations must be defined at every input."""
+    _, result = _manual_samples(expression, x_values)
     if not np.all(np.isfinite(result)):
         raise ValueError("The function is undefined for part of the selected X range")
     return result
+
+
+def sample_function_branches(expression: str, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Split a theoretical line at isolated holes and poles, including poles between samples."""
+    tree, y = _manual_samples(expression, x)
+    valid = np.isfinite(y)
+    cuts = ~valid[1:] | ~valid[:-1]
+    # Also inspect divisors: joining points on opposite sides would draw a false vertical line.
+    with np.errstate(all="ignore"):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+                divisor = _evaluate_manual_node(node.right, x)
+            elif (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow)
+                  and isinstance(node.right, ast.UnaryOp) and isinstance(node.right.op, ast.USub)):
+                divisor = _evaluate_manual_node(node.left, x)
+            elif isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "tan":
+                divisor = np.cos(_evaluate_manual_node(node.args[0], x))
+                valid &= np.abs(divisor) > 1e-14
+            else:
+                continue
+            signs = np.signbit(np.broadcast_to(divisor, x.shape))
+            cuts |= signs[1:] != signs[:-1]
+    if not valid.any() or np.any(~valid[1:] & ~valid[:-1]):
+        raise ValueError("Part of the selected interval has no real values")
+    indices = np.flatnonzero(valid)
+    breaks = (np.diff(indices) > 1) | cuts[indices[:-1]]
+    parts = np.r_[1, 1 + np.cumsum(breaks)]
+    if parts[-1] > 20 or np.min(np.bincount(parts)[1:]) < 2:
+        raise ValueError("Use a smaller interval to show each branch accurately")
+    groups = np.zeros(x.shape, dtype=int)
+    groups[valid] = parts
+    return y, groups
 
 
 def manual_function_python_expression(expression: str) -> str:

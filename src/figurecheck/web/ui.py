@@ -1300,6 +1300,8 @@ APP_JS = r"""
             form.querySelector("[name=series_visibility_present]").disabled = true;
         }
         form.dataset.chartKind = kind;
+        const markerSetting = form.querySelector("[data-marker-setting]");
+        if (markerSetting) markerSetting.hidden = kind !== "Line";
         form.dataset.chartLayout = layout;
         assignControl(styleType, kind);
         const x = form.elements.namedItem("x_col"), y = form.elements.namedItem("y_col");
@@ -5059,7 +5061,7 @@ APP_JS = r"""
                 target.value = String(Math.min(100,Math.max(1,Math.round(Number(target.value)))));
             }
             // A name chosen for X is a category, not a numeric measurement.
-            if (target.name === "x_col" && chartLayout(chartType.value) === "xy" &&
+            if (target.name === "x_col" && chartType && form.dataset.numeric && chartLayout(chartType.value) === "xy" &&
                 !chartColumns().numeric.includes(target.value)) {
                 assignControl(chartType, "Column");
             }
@@ -5098,7 +5100,8 @@ APP_JS = r"""
                 resetAxisRanges();
             }
             if (["x_col", "y_col", "x_cols", "y_cols", "group_col", "group_label", "group_values"].includes(target.name)) {
-                form.querySelector("[name=series_visibility_present]").disabled = true;
+                const visibility = form.querySelector("[name=series_visibility_present]");
+                if (visibility) visibility.disabled = true;
                 if (target.name === "group_col") {
                     form.querySelector("[name=group_label]").value = "";
                     form.querySelectorAll("[name=group_values]").forEach(input => input.checked = false);
