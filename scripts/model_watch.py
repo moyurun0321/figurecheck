@@ -1,32 +1,19 @@
-"""Discover priced stable releases. Only promote validated candidates to dev."""
+"""Discover stable releases. Only promote validated candidates to dev."""
 import ast
 import base64
 import json
 import os
 from pathlib import Path
 import re
-from decimal import Decimal
 from urllib.request import Request, urlopen
 
 BACKEND = Path("src/figurecheck/web/help_chat.py")
 FAMILY = re.compile(r"gpt-(\d+(?:\.\d+)?)-(luna|terra|sol|astra)")
-TIERS = ("Standard", "Fast")
 
 
-def prices(text):
-    result = {}
-    tier = None
-    for line in text.splitlines():
-        if line.startswith("#"):
-            tier = next((t for t in TIERS if line == f"### {t} pricing data"), None)
-        if tier and line.startswith("| gpt-"):
-            name, *cells = (s.strip() for s in line.strip("|").split("|"))
-            if FAMILY.fullmatch(name) and len(cells) == 10 and all(
-                    re.fullmatch(r"\$\d+(?:\.\d+)?", s) for s in cells):
-                if tier in result.setdefault(name, {}):
-                    raise ValueError("Ambiguous price row")
-                result[name][tier] = tuple(Decimal(s[1:]) for s in cells)
-    return result
+def catalog(text):
+    return {name for name in re.findall(r"\]\(/api/docs/models/([\w.-]+)\.md\)", text)
+            if FAMILY.fullmatch(name)}
 
 
 def version(model):
@@ -34,17 +21,12 @@ def version(model):
     return int(major), int(minor or 0)
 
 
-def candidate(old, rates):
-    if set(rates.get(old, {})) != set(TIERS):
-        raise ValueError(f"Missing current pricing for {old}")
-    for name in sorted(rates, key=version, reverse=True):
-        if not name.endswith("-" + old.split("-")[-1]) or version(name) <= version(old):
-            continue
-        if all(t in rates[name] and all(a <= b for a, b in zip(rates[name][t], rates[old][t]))
-               for t in TIERS):
-            return name
-        print(f"::warning::{name} needs manual pricing review")
-    return None
+def candidate(old, models):
+    if old not in models:
+        raise ValueError(f"Missing current model in catalog: {old}")
+    family = FAMILY.fullmatch(old)[2]
+    return max((name for name in models if FAMILY.fullmatch(name)[2] == family
+                and version(name) > version(old)), key=version, default=None)
 
 
 def api(path, data=None):
@@ -99,13 +81,13 @@ def update(old, new):
 def main():
     pins = ast.literal_eval(next(line.split("=", 1)[1].strip() for line in
                                  BACKEND.read_text(encoding="utf8").splitlines() if line.startswith("MODELS = ")))
-    with urlopen("https://developers.openai.com/api/docs/pricing.md", timeout=30) as response:
-        rates = prices(response.read().decode())
+    with urlopen("https://developers.openai.com/api/docs/models/all.md", timeout=30) as response:
+        models = catalog(response.read().decode())
     pending = []
     for family, old in pins.items():
         if FAMILY.fullmatch(old)[2] != family:
             raise ValueError("Unexpected model family")
-        new = candidate(old, rates)
+        new = candidate(old, models)
         print(f"{old}: {new or 'no eligible upgrade'}")
         if new:
             pending.append(new)

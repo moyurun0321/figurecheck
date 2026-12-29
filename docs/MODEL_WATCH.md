@@ -2,7 +2,7 @@
 
 GitHub Actions runs model-watch.yml on main at 00:17 UTC. A dev push touching the
 monitor tests discovery only. Use Actions > FigureCheck model watch > Run workflow
-on main for manual checks. Public pricing discovery needs no credentials.
+on main for manual checks. Public model catalog discovery needs no credentials.
 
 Set MODEL_TEST_KEY under repository Settings > Secrets and variables > Actions.
 Use a separate test-project OpenAI key with model read and Responses access.
@@ -10,8 +10,8 @@ Never use the production key. Missing access blocks upgrades, not existing chat.
 Check Actions failures and enable GitHub email notifications. GitHub may suspend
 scheduled runs after 60 days of public repository inactivity; re-enable in Actions.
 
-A stable numeric successor needs all Standard and Fast price cells at or below
-the old rates. This does not cap billed costs. Eligible candidates can trigger
+The newest stable numeric successor in each family is eligible regardless of
+price. This does not cap billed costs. Eligible candidates can trigger
 paid synthetic probes (CSV, structured graph axes, reasoning, Fast and web citation).
 If a probe fails, disable the workflow or remove the test secret before the next
 daily run to avoid repeat charges. No probes while dev differs from main.
