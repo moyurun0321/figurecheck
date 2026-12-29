@@ -1,0 +1,113 @@
+name: FigureCheck model watch
+on:
+  schedule:
+    - cron: '17 0 * * *'
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/model-watch.yml', 'scripts/model_watch.py']
+permissions:
+  contents: read
+concurrency: figurecheck-model-watch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      candidate: ${{ steps.check.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_model_watch.py
+      - id: ready
+        if: github.ref == 'refs/heads/main'
+        run: |
+          if [ "$(git ls-remote origin refs/heads/dev | cut -f1)" = "$GITHUB_SHA" ]; then
+            echo "probe=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Dev differs from main. Discovery only; no paid calls or pushes."
+          fi
+      - id: discovery
+        run: python3 scripts/model_watch.py
+      - id: previous
+        if: steps.ready.outputs.probe && steps.discovery.outputs.available
+        uses: actions/cache/restore@v4
+        with:
+          path: .model-attempt
+          key: model-probe-${{ steps.discovery.outputs.available }}
+      - if: steps.previous.outputs.cache-hit == 'true' && github.event_name == 'schedule'
+        run: |
+          echo "::error::Candidate already attempted. Review the last run before manually retrying."
+          exit 1
+      - if: steps.ready.outputs.probe && steps.discovery.outputs.available && steps.previous.outputs.cache-hit != 'true'
+        run: touch .model-attempt
+      - if: steps.ready.outputs.probe && steps.discovery.outputs.available && steps.previous.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .model-attempt
+          key: model-probe-${{ steps.discovery.outputs.available }}
+      - id: check
+        if: steps.ready.outputs.probe && steps.discovery.outputs.available
+        env:
+          MODEL_TEST_KEY: ${{ github.ref == 'refs/heads/main' && secrets.MODEL_TEST_KEY || '' }}
+          ALLOW_PROBE: ${{ steps.ready.outputs.probe }}
+          EXPECTED_MODEL: ${{ steps.discovery.outputs.available }}
+        run: python3 scripts/model_watch.py
+      - if: steps.check.outputs.candidate
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - if: steps.check.outputs.candidate
+        run: |
+          python3 -m pip install -r requirements-web.txt pytest
+          PYTHONPATH=src python3 -m pytest -q tests/test_ai_access.py tests/test_graph_draft.py tests/test_web_wsgi.py
+          cd frontend
+          npx --yes pnpm@10 install --frozen-lockfile
+          npm run check
+          npm test
+          npm run build
+      - if: steps.check.outputs.candidate
+        run: |
+          git diff --binary -- src/figurecheck/web/help_chat.py tests/test_ai_access.py tests/test_graph_draft.py frontend/src/HelpChat.tsx src/figurecheck/web/static/glass/glass.js > model.patch
+      - if: steps.check.outputs.candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-update
+          path: model.patch
+  stage:
+    needs: check
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.candidate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: model-update
+      - name: Stage only on a synchronized dev branch
+        env:
+          MODEL: ${{ needs.check.outputs.candidate }}
+        run: |
+          git fetch origin dev main
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/dev)" = "$GITHUB_SHA"
+          git apply --index model.patch
+          git diff --cached --name-only | grep -Fx src/figurecheck/web/static/glass/glass.js
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Stage $MODEL for review (rollback: $GITHUB_SHA)"
+          git push origin HEAD:refs/heads/dev
+          echo "Review https://dev.figurecheck.app/app before promoting $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the deployed selector
+        timeout-minutes: 8
+        env:
+          MODEL: ${{ needs.check.outputs.candidate }}
+        run: |
+          label=$(echo "$MODEL" | awk -F- '{print $2 " " toupper(substr($3,1,1)) substr($3,2)}')
+          for i in {1..24}; do
+            if curl -fsS --max-time 12 "https://dev.figurecheck.app/static/glass/glass.js?check=$GITHUB_RUN_ID-$i" -o /tmp/selector.js && grep -Fq "$label" /tmp/selector.js; then
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
