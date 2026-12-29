@@ -1074,8 +1074,24 @@ APP_JS = r"""
 
     function workspacePaneIsAvailable(name, available) {
         if (name === "chat") return !phoneLayout.matches && Boolean(form?.querySelector(".chat-workspace"));
+        if (name === "editor") return !phoneLayout.matches && Boolean(form?.querySelector(".editor-workspace"));
         return available.includes(workspacePaneKind(name)) &&
             (name === "figure" || !name.startsWith("figure-") || /^figure-[234]$/.test(name));
+    }
+
+    const isContentPane = name => name !== "chat" && name !== "editor";
+
+    function placeEditor(dock) {
+        const editor = document.getElementById("chart-editor");
+        if (!editor || dock === form.hasAttribute("data-editor-pane")) return;
+        // Reuse the live form controls, including their event handlers and scroll position.
+        const top = editor.scrollTop;
+        if (dock) form.querySelector(".editor-workspace").append(editor);
+        else form.querySelector(".workspace").before(editor);
+        form.toggleAttribute("data-editor-pane", dock);
+        form.removeAttribute("data-editor-closed");
+        form.setAttribute("data-editor-open", "");
+        editor.scrollTop = top;
     }
 
     function renderWorkspacePanes(panes, focused, persist) {
@@ -1083,8 +1099,7 @@ APP_JS = r"""
         const unique = Array.from(new Set((panes || []).filter(function (name) {
             return workspacePaneIsAvailable(name, available);
         }))).slice(0, 4);
-        if (unique.length === 1 && unique[0] === "chat") unique.unshift("figure");
-        if (!unique.length) unique.push(available[0] || "figure");
+        if (!unique.some(isContentPane)) unique.unshift(available[0] || "figure");
         openWorkspacePanes = unique;
         focusedWorkspacePane = unique.includes(focused) ? focused : unique[unique.length - 1];
         const grid = document.getElementById("workspace-pane-grid");
@@ -1112,8 +1127,9 @@ APP_JS = r"""
                 form.toggleAttribute("data-sheet-only", sheetOnly);
                 form.removeAttribute("data-editor-open");
             }
+            placeEditor(unique.includes("editor"));
         }
-        if (active) active.value = focusedWorkspacePane === "chat" ? unique.find(name=>name !== "chat") : focusedWorkspacePane;
+        if (active) active.value = isContentPane(focusedWorkspacePane) ? focusedWorkspacePane : unique.find(isContentPane);
         showTools(form?.hasAttribute("data-tools"));
         try { sessionStorage.setItem("figurecheck-workspace-tab", focusedWorkspacePane); } catch (_) {}
         if (persist !== false) writeStoredWorkspacePanes(unique);
@@ -1154,7 +1170,7 @@ APP_JS = r"""
             detach(name) {
                 if (!openWorkspacePanes.includes(name)) return;
                 const rest = openWorkspacePanes.filter(page => page !== name);
-                if (!rest.some(page => page !== "chat")) rest.unshift(name === "data" ? "figure" : "data");
+                if (!rest.some(isContentPane)) rest.unshift(name === "data" ? "figure" : "data");
                 renderWorkspacePanes(rest, rest[0], true);
                 if (name === "data") window.figurecheckCommitTable?.(rest[0], true);
             },
@@ -1168,7 +1184,9 @@ APP_JS = r"""
             },
         };
         phoneLayout.addEventListener("change", () => {
-            if (phoneLayout.matches) window.figurecheckChatPane.toggle(false);
+            if (phoneLayout.matches && openWorkspacePanes.some(name => !isContentPane(name))) {
+                renderWorkspacePanes(openWorkspacePanes.filter(isContentPane), focusedWorkspacePane, true);
+            }
         });
     }
 
@@ -1910,6 +1928,7 @@ APP_JS = r"""
                     grow(grid.length, savedColumns + 1, true);
                 }
                 savedRevision = ++editRevision;
+                applyRenames(result.renames);
                 syncSavedSheet(result);
                 showRows(result);
                 syncSheetPreview();
@@ -2334,6 +2353,7 @@ APP_JS = r"""
                 control.dispatchEvent(new Event("input", {bubbles:true}));
                 if (chartLayout(chartType?.value) === "xy" && !lineWithErrors(chartType?.value)) setSelectValue("graph_type", "Error bar");
             } else if (role === "group") {
+                if (selectControl("group_col").value !== names[0]) clearGroupLabels();
                 setSelectValue("group_col", names[0]);
             }
 
@@ -2423,6 +2443,15 @@ APP_JS = r"""
             if (saveState) saveState.textContent = "Waiting for pause...";
             clearInlineError();
             scheduleTableSave();
+        }
+
+        function commitFinishedEdit() {
+            const revision = editRevision;
+            window.clearTimeout(saveTimer);
+            saveTimer = window.setTimeout(() => {
+                if (revision === editRevision && !editing) saveTableNow();
+                else if (savedRevision < editRevision) scheduleTableSave();
+            }, 100);
         }
 
         function cellsInRange(range) {
@@ -3082,7 +3111,7 @@ APP_JS = r"""
                 savePromise = null;
                 if (saveQueued || revision < editRevision) {
                     saveQueued = false;
-                    scheduleTableSave(tableSaveDelay);
+                    scheduleTableSave();
                 }
             });
             return savePromise;
@@ -3267,15 +3296,7 @@ APP_JS = r"""
                 editBlock = null;
                 historyTarget = null;
                 editing = null;
-                if (wasFormula && savedRevision < editRevision) {
-                    window.clearTimeout(saveTimer);
-                    // Commit the completed formula without interrupting the next edit.
-                    const revision = editRevision;
-                    saveTimer = window.setTimeout(() => {
-                        if (revision === editRevision && !editing) saveTableNow();
-                        else if (savedRevision < editRevision) scheduleTableSave();
-                    }, 100);
-                }
+                if (wasFormula && savedRevision < editRevision) commitFinishedEdit();
                 if (field.matches("[data-sheet-cell]") && field.dataset.cellFormula && field.dataset.result != null) {
                     field.value = field.dataset.result;
                     alignValue(field);
@@ -3402,6 +3423,11 @@ APP_JS = r"""
             const key = event.key.toLowerCase();
             if (["arrowup","arrowdown","arrowleft","arrowright","home","end","escape"].includes(key)) tabStart = null;
             if (command && key === "v") pasteValues = event.shiftKey;
+            if (key === "f9" && !editing && !event.repeat && window.figurecheckSheet) {
+                event.preventDefault();
+                window.figurecheckSheet.change("recalculate",0,1).catch(error => showInlineError(error.message));
+                return;
+            }
             if (command && key === "g" && cell && !editing && reference) {
                 event.preventDefault();
                 reference.focus();
@@ -3496,6 +3522,30 @@ APP_JS = r"""
             }
         });
 
+        function pastedHeadings(rows, startColumn) {
+            const labels = window.figurecheckHeadings?.(rows);
+            if (!labels || firstRow || savedRows > grid.length) return null;
+            const end = startColumn + labels.length;
+            const taken = new Set(headers.map((_,col) => {
+                if (col < startColumn || col >= end || !labels[col-startColumn]) return columnName(col);
+                return "";
+            }));
+            const names = [];
+            for (const [offset,label] of labels.entries()) {
+                const col = startColumn + offset;
+                const current = columnName(col);
+                const generic = !current || current === "Column " + spreadsheetColumnName(col) ||
+                    (col === 0 && current === "X") || (col === 1 && current === "Y");
+                // Do not silently replace custom names or promote data on an occupied sheet.
+                if ((!generic && current !== label) || grid.some(line => line[col] && raw(line[col]).trim())) return null;
+                let name = label;
+                for (let n = 2; name && taken.has(name); n++) name = label + " " + n;
+                if (name) taken.add(name);
+                names.push(name);
+            }
+            return names;
+        }
+
         editor.addEventListener("paste", event => {
             const cell = event.target.closest("[data-sheet-cell]");
             if (cell && cell === editing && !event.clipboardData?.getData("text/plain")?.match(/[\t\r\n]/)) return;
@@ -3525,33 +3575,32 @@ APP_JS = r"""
                 showInlineError("Paste into a continuous selection or a single cell.");
                 return;
             }
-            // Only infer headers on a fresh X/Y sheet; never consume a measurement in a populated table.
-            const first = rows[0].map(value => value.trim());
-            const fresh = !local && !firstRow && startRow === 0 && startColumn === 0 && rows.length > 1 &&
-                savedColumns === 2 && columnName(0) === "X" && columnName(1) === "Y" &&
-                !grid.some(line => line.some(item => item.value.trim()));
-            const hasHeaders = fresh && first.length === width &&
-                first.every(value => value && !value.startsWith("=") && !Number.isFinite(Number(value))) &&
-                new Set(first).size === width && rows[1].some(value => value.trim() && Number.isFinite(Number(value)));
-            const height = local ? copiedRange.values.length : rows.length - Number(hasHeaders);
+            const topPaste = !local && !firstRow && startRow === 0 && rows.length > 1;
+            const fresh = topPaste && startColumn === 0 && savedRows <= grid.length &&
+                !grid.some(line => line.some(item => raw(item).trim()));
+            const headings = topPaste && pastedHeadings(rows, startColumn);
+            const height = local ? copiedRange.values.length : rows.length - (headings ? 1 : 0);
             if (!grow(startRow + height, startColumn + (local ? copiedRange.values[0].length : width))) return;
             if (fresh) firstPasteWidth = width;
             const changedHeaders = [];
-            if (hasHeaders) {
+            if (headings) {
                 rows.shift();
-                first.forEach((value, col) => {
-                    const field = fieldAt(col);
+                headings.forEach((value, col) => {
+                    if (!value) return;
+                    const field = fieldAt(startColumn + col);
                     field.value = value;
                     changedHeaders.push(field);
                 });
+                sizeHeadings();
             }
             const finalCell = local ? applyCopiedRange(startRow, startColumn, copiedRange, range)
-                : applyExternalGrid(startRow, startColumn, rows, range);
+                : applyExternalGrid(startRow, startColumn, rows, headings ? null : range);
             if (!finalCell) return;
             editing = null;
             ensureSpace(finalCell);
             selectBlock(cellAt(startRow, startColumn), finalCell);
             record([...changedHeaders, ...cellsInRange(selectedRange())]);
+            if (height > 1 || width > 1 || headings) commitFinishedEdit();
         });
 
         editor.addEventListener("copy", copyBlock);
@@ -3914,7 +3963,8 @@ APP_JS = r"""
             const canAddAnotherFigure = choice.dataset.addWorkspacePane === "figure" &&
                 openWorkspacePanes.length < 4 &&
                 openWorkspacePanes.filter(function (pane) { return workspacePaneKind(pane) === "figure"; }).length < 4;
-            choice.disabled = atLimit || (alreadyOpen && !canAddAnotherFigure);
+            choice.hidden = choice.dataset.addWorkspacePane === "editor" && (phoneLayout.matches || form.dataset.hasData === "0");
+            choice.disabled = choice.hidden || atLimit || (alreadyOpen && !canAddAnotherFigure);
             choice.title = atLimit ? "Close a pane first." : choice.disabled ? "This pane is already open." : "Add this pane beside the current panes.";
         });
         const availableChoices = choices.filter(function (choice) {
@@ -3936,6 +3986,11 @@ APP_JS = r"""
     }
 
     async function addWorkspacePane(name) {
+        if (name === "editor" && !phoneLayout.matches) {
+            closeWorkspacePaneDialog();
+            form.querySelector("[data-dock-editor]").click();
+            return;
+        }
         if (name === "chat" && window.figurecheckChatPane?.canDock()) {
             closeWorkspacePaneDialog();
             window.figurecheckChatPane.toggle(true);
@@ -3981,6 +4036,7 @@ APP_JS = r"""
     async function closeWorkspacePane(name) {
         if (openWorkspacePanes.length <= 1) return;
         const next = openWorkspacePanes.filter(function (pane) { return pane !== name; });
+        if (!next.some(isContentPane)) next.unshift(name === "data" ? "figure" : "data");
         const focused = next.includes(focusedWorkspacePane) ? focusedWorkspacePane : next[next.length - 1];
         renderWorkspacePanes(next, focused, true);
         if (name.startsWith("figure-")) sessionStorage.removeItem(frozenFigureKey(name));
@@ -4333,6 +4389,12 @@ APP_JS = r"""
         }
     }
 
+    function clearGroupLabels() {
+        form.querySelector("[name=group_label]").value = "";
+        form.querySelector("[name=group_names]").value = "[]";
+        form.querySelectorAll("[name=group_values]").forEach(input => input.checked = false);
+    }
+
     function syncSeriesEditor() {
         const list = document.getElementById("extra-series-list");
         if (!list) return;
@@ -4601,7 +4663,7 @@ APP_JS = r"""
                             if (!["x_cols", "y_cols", "analysis_series"].includes(key)) values.delete(key);
                         }
                         if ("group_col" in action && action.group_col !== values.get("group_col")) {
-                            for (const key of ["group_label", "group_values", "facet_by_group"]) {
+                            for (const key of ["group_label", "group_values", "group_names", "facet_by_group"]) {
                                 keys.add(key); values.delete(key);
                             }
                         }
@@ -4706,13 +4768,14 @@ APP_JS = r"""
                     updateCategoryOptions(false);
                 }
                 for (const key of keys) {
-                    if (!graphFields.has(key) && !["group_label", "facet_by_group"].includes(key)) continue;
+                    if (!graphFields.has(key) && !["group_label", "group_names", "facet_by_group"].includes(key)) continue;
                     for (const control of inputs(key)) {
                         if (key === "fit_color") {
                             control.dataset.autoColor = values.get(key) ? "0" : "1";
                             control.value = values.get(key) || values.get("data_color");
                         } else if (control.type === "checkbox") control.checked = values.has(key);
                         else if (values.has(key)) control.value = values.get(key);
+                        else if (key === "group_names") control.value = "[]";
                         else if (key === "group_label" || key === "gradient_mode") control.value = "";
                         control.dispatchEvent(new Event("change"));
                     }
@@ -4787,7 +4850,17 @@ APP_JS = r"""
         queued = false;
         const revision = ++updateRevision;
         window.clearTimeout(submitTimer);
-        submitTimer = window.setTimeout(() => refreshFigure(revision, message), 420);
+        // Coalesce bursts of committed controls; typing is gated separately by editingFigure.
+        submitTimer = window.setTimeout(() => {
+            submitTimer = null;
+            refreshFigure(revision, message);
+        }, 90);
+    }
+
+    function resumePreview() {
+        if (updatePending && !submitTimer && !queued && !body.classList.contains("modal-open")) {
+            scheduleSubmit();
+        }
     }
 
     function setupAxisRanges() {
@@ -5098,12 +5171,8 @@ APP_JS = r"""
             if (!control.id) control.id = "field-" + control.name;
             label.htmlFor = control.id;
         });
-        form.addEventListener("focusout", function () {
-            if (updatePending) scheduleSubmit();
-        });
-        new MutationObserver(function () {
-            if (updatePending && !body.classList.contains("modal-open")) scheduleSubmit();
-        }).observe(body, { attributes: true, attributeFilter: ["class"] });
+        form.addEventListener("focusout", resumePreview);
+        new MutationObserver(resumePreview).observe(body, { attributes: true, attributeFilter: ["class"] });
         form.addEventListener("keydown", function (event) {
             const target = event.target;
             if (
@@ -5165,10 +5234,7 @@ APP_JS = r"""
             if (["x_col", "y_col", "x_cols", "y_cols", "group_col", "group_label", "group_values"].includes(target.name)) {
                 const visibility = form.querySelector("[name=series_visibility_present]");
                 if (visibility) visibility.disabled = true;
-                if (target.name === "group_col") {
-                    form.querySelector("[name=group_label]").value = "";
-                    form.querySelectorAll("[name=group_values]").forEach(input => input.checked = false);
-                }
+                if (target.name === "group_col") clearGroupLabels();
                 syncSeriesEditor();
             }
             if (target.name === "language") {
@@ -5208,6 +5274,7 @@ APP_JS = r"""
         });
         // Spreadsheet values are sent separately by POST, never in graph URLs.
         form.addEventListener("formdata", function (event) {
+            if (event.formData.get("group_names") === "[]") event.formData.delete("group_names");
             // Display auto bounds in the editor without locking them into future plots.
             form.querySelectorAll("[data-range-auto='true'] [data-range-bound]").forEach(function (input) {
                 event.formData.delete(input.name);
@@ -5601,7 +5668,7 @@ def _document_menus() -> str:
                  ("sheet", "Sort or edit rows and columns")),
         "Insert": (("chart", "Chart"), ("function", "Function"), ("row", "Row"), ("column", "Column")),
         "View": (("table", "Data table"), ("figure", "Figure"), ("editor", "Chart editor"),
-                 ("split", "Split view"), ("preferences", "Settings")),
+                 ("split", "Split view"), ("collapse", "Hide top bar"), ("preferences", "Settings")),
         "Help": (("search", "Find a tool"), ("watch", "Watch a quick lesson"),
                  ("tutorials", "All tutorials"), ("help", "Ask FigureCheck"), ("report", "Report a problem")),
     }
@@ -5630,7 +5697,7 @@ def brand_row(
     name = escape(project_name.strip()[:120] or "Untitled table", quote=True)
     online = help_chat.enabled()
     return f"""
-<header class="document-bar">
+<header class="document-bar" id="document-bar">
   <a class="brand-title" href="/" title="Return to FigureCheck home" aria-label="Return to FigureCheck home"><img class="brand-mark" src="/favicon.png?v={escape(__version__, quote=True)}" alt="" aria-hidden="true"><span>FigureCheck</span></a>
   <div class="document-info">
     <div class="document-title">
@@ -5655,6 +5722,8 @@ def brand_row(
       <span data-phone-icon="{'sparkles' if online else 'help'}"></span>{'Ask AI' if online else 'Get help'}</button>
     <button type="button" class="plain-action doc-export" data-doc-export title="Export chart" aria-label="Export chart">
       <span data-phone-icon="download"></span><span>Export</span></button>
+    <button type="button" class="plain-action" data-toggle-navbar title="Hide top bar" aria-label="Hide top bar"
+        aria-controls="document-bar" aria-expanded="true" data-phone-icon="contract"></button>
   </div>
 </header>"""
 

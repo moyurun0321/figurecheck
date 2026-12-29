@@ -105,6 +105,49 @@ def test_identical_values_and_grouped_histograms_do_not_lose_rows():
     assert all(s.box["med"] == 4 for s in samples)
 
 
+@pytest.mark.parametrize("kind", ["Scatter", "Histogram", "Column"])
+def test_category_names_survive_project_and_script_without_changing_the_keys(kind, monkeypatch):
+    df = pd.DataFrame({"Time":[1,2,3,4,5,6], "Score":[2,3,5,8,9,12],
+                       "Award":[None,"Gold","Silver",None,"Gold","Silver"]})
+    spec = FigureSpec("Time", "Score", graph_type=kind, group_col="Award",
+                      group_names=(("(blank)", "No award"), ("Gold", "Top group")),
+                      data_colors=(("Score","(blank)","Award","#09a47a"),),
+                      analysis_group="(blank)", hidden_series=("Gold",))
+    query = parse_qs(app._query_from_spec("test", spec), keep_blank_values=True)
+    data, _, _, _, settings, _ = projects.restore_web_project(projects.serialize_web_project({"df":df}, query))
+    actual = app._spec_from_query(data, settings)
+    assert actual.group_names == spec.group_names
+    assert data["Award"].isna().sum() == 2
+    choices = app._series_choices(data, actual)
+    assert [(item.label,item.caption) for item in choices] == [("(blank)","No award"), ("Silver","Silver")]
+    html = app._series_style_rows(choices, actual)
+    assert 'value="(blank)"' in html and 'Data color: No award' in html and "#09a47a" in html
+    fig, _ = create_figure(data, actual)
+    try:
+        monkeypatch.setattr(plt, "show", lambda: None)
+        scope = {}
+        exec(generate_matplotlib_script(None, actual, embedded_csv=data.to_csv(index=False)), scope)
+        for graph in (fig, scope["fig"]):
+            legend = graph.axes[0].get_legend_handles_labels()[1]
+            assert "No award" in legend and "Silver" in legend
+            assert not {"Gold", "Top group", "(blank)"}.intersection(legend)
+    finally:
+        fig.clear()
+        plt.close("all")
+
+
+def test_display_names_do_not_hide_or_merge_other_series():
+    df = pd.DataFrame({"Time":[0,1,2,3], "A":[1,3,4,5], "B":[6,2,1,4], "Exp":["a","a","b","b"]})
+    spec = FigureSpec("Time","A",y_cols=("B",),group_col="Exp",group_names=(("b","Control <b>"),))
+    choices = app._series_choices(df, spec)
+    assert {item.caption for item in choices} == {"A: a", "B: a", "A: Control <b>", "B: Control <b>"}
+    assert "Control &lt;b&gt;" in app._series_style_rows(choices,spec)
+    assert app._series_choices(df, replace(spec, group_names=()))[1].token == choices[1].token
+    for raw in ('"x"', '[1]', '[["a","_hidden"]]', '[["a","first\\nnext"]]'):
+        with pytest.raises(ValueError, match="category name"):
+            app._group_names(raw)
+
+
 @pytest.mark.parametrize("kind", ["Column", "Bar"])
 def test_categories_keep_sheet_order_and_per_series_error_sizes(kind):
     df = sample_table()

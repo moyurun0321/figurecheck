@@ -99,7 +99,7 @@ def chart_samples(df, spec):
             if (errors < 0).any():
                 raise ValueError(f"Use nonnegative error sizes for {col}.")
             errors[:, ~np.isfinite(errors).all(axis=0)] = np.nan
-        name = label
+        name = spec.display_series(col, group, label)
         if group is None and len(keys) == 1:
             name = spec.data_label if spec.data_label and spec.data_label != "Data" else col
         color = series_color(spec, col, group, label, index)

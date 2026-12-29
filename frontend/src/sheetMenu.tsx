@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowDown, ArrowUp, ArrowDownAZ, ArrowUpAZ, Eraser, Search, TableColumnsSplit, TableRowsSplit, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowDownAZ, ArrowUpAZ, Eraser, RefreshCw, Rows2, Search, TableColumnsSplit, TableRowsSplit, Trash2, X } from 'lucide-react';
 
 type Selection = {
   top:number; left:number; name:string; label:string; rows:number; columns:number; rowCount:number;
@@ -87,6 +87,8 @@ function Actions({sheet, dialog, origin, selection:s, initial, close}:{
     </div> : page==='menu' ? <fieldset disabled={busy}>
       <button data-first onClick={()=>go('find')}><Search/>Find in table</button>
       <button onClick={()=>{close(); sheet.clear();}}><Eraser/>Clear contents</button>
+      <button disabled={s.rowCount<2} onClick={()=>run('use-headers')}><Rows2/>Use first row as headers</button>
+      <button onClick={()=>run('recalculate')} title="Recalculate formulas and draw new random numbers (F9)"><RefreshCw/>Recalculate formulas</button>
       <hr/>
       <button disabled={s.top>s.rowCount} onClick={()=>run('insert-row')}><TableRowsSplit/>Insert {rows} above</button>
       <button disabled={!s.contiguous||s.left>s.width} onClick={()=>run('insert-column')}><TableColumnsSplit/>Insert {cols} to the left</button>

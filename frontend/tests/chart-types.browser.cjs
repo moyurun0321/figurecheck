@@ -23,7 +23,7 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  const settled=async()=>{await page.waitForFunction(()=>!window.figurecheckStudio.pending() && !document.querySelector('.table-editor.dirty'));await page.waitForTimeout(180)};
  const state=()=>page.evaluate(()=>Object.fromEntries(window.figurecheckStudio.values()));
  try {
- assert.match(root, /^(http:\/\/(?:127\.0\.0\.1|localhost):\d+|https:\/\/dev\.figurecheck\.app)$/);
+ assert.match(root, /^(http:\/\/(?:127\.0\.0\.1|localhost):\d+|https:\/\/(?:dev\.)?figurecheck\.app)$/);
  require('node:fs').mkdirSync('output/demo',{recursive:true});
  const pick=async (kind,style=false,touch=false)=>{
    const trigger=sel((style?'[data-page="graph"]':'.chart-type-picker')+' button[role=combobox]');

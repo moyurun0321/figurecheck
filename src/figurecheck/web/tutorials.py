@@ -145,7 +145,7 @@ TUTORIALS = (
         </section>
         <section class="tutorial-section">
           <h2>Copy and paste like a spreadsheet</h2>
-          <p>Paste a block into one cell. On a blank X/Y sheet, paste at A1 to use a first row of unique text labels as column names. The table expands within the editor limit. Use Undo or Redo to reverse or repeat the paste.</p>
+          <p>Paste a block into one cell. Paste at A1 on a blank sheet to turn headings like Time and Distance above numbers into column names. For a table already pasted with headings in row 1, choose <strong>Sheet actions</strong> (three dots), then <strong>Use first row as headers</strong>. Undo restores that row.</p>
           <p>Choose <strong>Make chart</strong> to plot populated numeric columns, or drag over just the cells to plot. The first column supplies X. Choose <strong>Show all rows</strong> to remove a row filter without changing your data.</p>
           <ol>
             <li>Select one cell or a range.</li>
@@ -203,6 +203,9 @@ TUTORIALS = (
           </ul>
         </section>
         <section class="tutorial-section">
+          <h2>Try a random sample</h2>
+          <p>Enter <strong>=RAND()</strong> for a decimal from 0 up to (but not including) 1. To simulate rolling a die, use <strong>=RANDBETWEEN(1,6)</strong> and fill down. Press F9 in the table or choose <strong>Sheet actions → Recalculate formulas</strong> for another draw.</p>
+          <p>Editing measurements can change random results. To keep a sample, copy the cells and paste values only with Ctrl+Shift+V. Label simulated values separately from measurements.</p>
           <h2>Formulas for lab data</h2>
           <p>With time in A and three distance measurements in B, C and D, put <strong>=AVERAGE(B1:D1)</strong> in E1. Fill down and plot E against A, with A on the horizontal axis. Blanks are skipped, but a measured zero counts.</p>
           <ul>

@@ -38,15 +38,19 @@
     const box = $('#paste-dialog'), input = $('#paste-values'), error = box.querySelector('[role=alert]');
     $('#paste-open').onclick = () => { box.showModal(); input.focus(); };
     $('#paste-plot').onclick = () => {
-      let text = input.value.trim();
-      const rows = text.split(/\r?\n/);
-      const sep = rows[0].includes('\t') ? '\t' : ',';
-      const headers = rows[0].split(sep);
-      if (rows.length < 2 || !text) {
+      let text = input.value.replace(/^\uFEFF/,'').replace(/^(?:\r?\n)+|(?:\r?\n)+$/g,'');
+      const sep = text.includes('\t') ? '\t' : ',';
+      const rows = window.figurecheckClipboard?.(text).rows || text.split(/\r?\n/).map(line=>line.split(sep));
+      if (rows.length < 2 || !text.trim()) {
         error.hidden = false; error.textContent = "Paste a list of measurements or a table with at least two rows."; return;
       }
-      const numeric = headers.filter(n => n.trim() && Number.isFinite(Number(n)));
-      if (numeric.length && numeric.length === headers.length) text = headers.map((_,i)=>i===0?"X":i===1?"Y":"Column "+(i+1)).join(sep) + '\n' + text;
+      const headers = rows[0];
+      const hasHeadings = window.figurecheckHeadings ? window.figurecheckHeadings(rows) :
+        !headers.some(n=>n.trim() && Number.isFinite(Number(n)));
+      if (!hasHeadings) {
+        const width = rows.reduce((n,row)=>Math.max(n,row.length),0);
+        text = Array.from({length:width},(_,i)=>i===0?"X":i===1?"Y":"Column "+(i+1)).join(sep) + '\n' + text;
+      }
       const data = new DataTransfer();
       data.items.add(new File([text],sep === '\t' ? 'Pasted data.tsv' : 'Pasted data.csv',{type:'text/plain'}));
       const picker = $('#file-select');

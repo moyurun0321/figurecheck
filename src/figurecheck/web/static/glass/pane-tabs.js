@@ -44,11 +44,14 @@
     }
   } catch {}
   const defaultTitle = popButton.title;
-  document.addEventListener("figurecheck-chat-pane",()=>{
-    const title = views.focused() === "chat" ? "Undock chat" : defaultTitle;
+  function popTitle() {
+    const title = views.focused() === "chat" ? "Undock chat" :
+      views.focused() === "editor" ? "Return chart editor to sidebar" : defaultTitle;
     popButton.title = title;
     popButton.setAttribute("aria-label",title);
-  });
+  }
+  document.addEventListener("figurecheck-chat-pane",popTitle);
+  popTitle();
   for (const header of grid.querySelectorAll(".workspace-pane-header")) {
     const button = popButton.cloneNode(false);
     button.setAttribute("aria-label","Pop out " + header.querySelector("strong").textContent);
@@ -182,6 +185,10 @@
   function popOut(name) {
     const page = pages.get(name);
     if (!page || phone.matches) return;
+    if (name === "editor") {
+      if (views.names().includes(name)) views.detach(name);
+      return;
+    }
     if (name === "chat") {
       page.querySelector(".help-dock-toggle")?.click();
       return;
@@ -344,11 +351,14 @@
     ignoreClick = null;
     if (drag || phone.matches || event.button !== 0 || !event.isPrimary) return;
     const tab = event.target.closest(".workspace-tab");
-    const button = tab || event.target.closest(".workspace-pane-header,.chat-workspace .help-chat>header");
+    const button = tab || event.target.closest(".workspace-pane-header,.chat-workspace .help-chat>header,.editor-heading");
     if (!button || (!tab && event.target.closest("button,a,input"))) return;
-    const name = tab ? tabName(tab) : button.closest("[data-workspace-page]").dataset.workspacePage;
+    const name = tab ? tabName(tab) : button.matches(".editor-heading") ? "editor" :
+      button.closest("[data-workspace-page]").dataset.workspacePage;
     drag = {button,tab,name,id:event.pointerId,x:event.clientX,y:event.clientY};
   });
+  document.addEventListener("dragstart",event=>{ if (drag) event.preventDefault(); });
+  window.addEventListener("blur",()=>finish(true));
   document.addEventListener("pointermove",event=>{
     if (!drag || drag.id!==event.pointerId) return;
     if (!drag.label) {
@@ -368,8 +378,9 @@
       (views.names().includes(drag.name) ? "Move here" : "Split view") :
       drag.tab?.textContent || "Move pane";
     if (drag.name==="chat" && target.pop) label.textContent = "Undock chat";
-    label.style.left = Math.min(innerWidth-190,event.clientX+10)+"px";
-    label.style.top = Math.max(4,Math.min(innerHeight-44,event.clientY+12))+"px";
+    if (drag.name==="editor" && target.pop) label.textContent = "Chart editor sidebar";
+    label.style.left = (event.clientX+220 > innerWidth ? event.clientX-220 : event.clientX+16)+"px";
+    label.style.top = (event.clientY+60 > innerHeight ? event.clientY-54 : event.clientY+16)+"px";
     if (target.anchor) target.anchor.dataset.insert = target.after ? "after" : "before";
     zone.hidden = !target.zone;
     if (target.zone) for (const [key,value] of Object.entries(target.zone)) zone.style[key] = value+"px";

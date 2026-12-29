@@ -175,7 +175,9 @@ def update(frame, formulas, request, next_id):
             approved.pop(key, None)
             changes.setdefault(col, {})[row] = _value(text)
     _set_values(result, changes)
-    recalculate(result, approved)
+    # A rename or an empty save is not a calculation. Keep the last random draw.
+    if edits or end > n or len(names) > width:
+        recalculate(result, approved)
     return result, renamed, approved
 
 def move_outliers(session, keys, *, restoring):

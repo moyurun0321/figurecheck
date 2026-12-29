@@ -164,6 +164,27 @@ def _snapshot(frame, formulas):
     return frame, formulas, size
 
 
+def _use_headers(session, query, source, formulas):
+    if len(source) < 2:
+        raise ValueError("Keep at least one row of data below the headings.")
+    if any(row == str(source.index[0]) for row, _ in formulas):
+        raise ValueError("The first row contains a formula. Use plain text for column names.")
+    values = ["" if pd.isna(value) else str(value).strip() for value in source.iloc[0]]
+    if not any(values) or pd.to_numeric(pd.Series(values), errors="coerce").notna().any():
+        raise ValueError("Use text headings in the first row, not measurements.")
+    names = [value or name for value, name in zip(values, source)]
+    if len(set(names)) < len(names):
+        raise ValueError("Two headings match. Give them different names in row 1 first.")
+    # Delete by row ID before changing the column keys, so linked data and formulas
+    # receive the same protections as a normal structural edit.
+    result = source.iloc[1:].copy().infer_objects()
+    _protect(session, query, source, result)
+    updated = _formulas(source, result, formulas, "delete-row", 0, 1)
+    rename = dict(zip(source, names))
+    result.columns = names
+    return result, {(row, rename[col]): value for (row, col), value in updated.items()}
+
+
 def request(session, query, payload):
     """Keep a bounded history for structural changes; normal cell undo stays in the editor."""
     from figurecheck.web.app import _column_info
@@ -183,7 +204,18 @@ def request(session, query, payload):
             if not entry or payload["version"] != entry[0]:
                 raise ValueError("This Undo no longer matches your table. No cells were changed.")
             result, updated, _ = entry[1]
-            _protect(session, query, source, result)
+            # Restoring a header change puts a row back and renames columns in place.
+            _protect(session, query, source, result.set_axis(source.columns, axis=1)
+                     if len(source.columns) == len(result.columns) else result)
+        elif action == "use-headers":
+            result, updated = _use_headers(session, query, source, formulas)
+        elif action == "recalculate":
+            if not formulas:
+                return b'{"unchanged":true}'
+            result, updated = source.copy(), formulas
+            sheet.recalculate(result, updated)
+            if result.equals(source):
+                return b'{"unchanged":true}'
         else:
             index, count = payload.get("index"), payload.get("count", 1)
             if action in ("sort-up", "sort-down"):
@@ -202,7 +234,9 @@ def request(session, query, payload):
         receipt = uuid4().hex
         response = sheet.window_data(result, updated, session.get("removed_outliers"),
                                      min(max(int(payload.get("start", 0)), 0), len(result) - 1))
-        response.update(**_column_info(result), rows=len(result),
+        renames = ({a: b for a, b in zip(source, result) if a != b}
+                   if len(source.columns) == len(result.columns) else {})
+        response.update(**_column_info(result), rows=len(result), renames=renames,
                         receipt=receipt, version=version, has_data=bool(result.notna().any().any()))
         body = json.dumps(response, ensure_ascii=False).encode()
         if session["df"] is not source:
@@ -212,7 +246,7 @@ def request(session, query, payload):
         history[receipt] = version, before
         while len(history) > 12 or sum(item[1][2] for item in history.values()) > 8_000_000:
             history.popitem(last=False)
-        workflow.update_columns(session, {}, result.columns)
+        workflow.update_columns(session, renames, result.columns)
         session.update(df=result, table_formulas=updated)
         session.pop("agent_columns", None)
         workflow.record(session, "Spreadsheet " + action.replace("-", " "), f"{len(result)} rows · {len(result.columns)} columns · {version[:12]}", "table")

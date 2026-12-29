@@ -270,6 +270,19 @@ def formula_values(
             elif len(refs) == 2 and all(re.fullmatch(r"\$?[1-9]\d*", ref) for ref in refs):
                 refs = ["A" + ref for ref in refs]
             return min(_cell_position(ref)[index] for ref in refs) + 1
+        if name == "CHOOSE":
+            choice = int(number(evaluate(args[0])))
+            if not 1 <= choice < len(args):
+                raise SpreadsheetFormulaError("Choose a position from 1 through the number of choices.")
+            return evaluate(args[choice])
+        if name == "SWITCH":
+            subject = evaluate(args[0])
+            for candidate, result in zip(args[1::2], args[2::2]):
+                if compare("=", subject, evaluate(candidate)):
+                    return evaluate(result)
+            if len(args) % 2 == 0:
+                return evaluate(args[-1])
+            raise SpreadsheetFormulaError("No SWITCH value matched. Add a default result at the end.")
         if name == "IFS":
             if len(args) % 2:
                 raise SpreadsheetFormulaError("Pair each test in IFS with its result.")

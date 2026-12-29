@@ -2,6 +2,25 @@ import Papa from 'papaparse';
 
 type Block = { rows: string[][]; delimiter: ',' | '\t' | '' };
 
+// A label above measurements is evidence of a header. Text alone (e.g. a list of
+// names), a date, or a first row that already contains measurements is not.
+export function tableHeadings(rows:string[][]):string[] | null {
+  if (rows.length < 2) return null;
+  const first = rows[0].map(s=>s.trim());
+  const width = rows.reduce((n,row)=>Math.max(n,row.length),0);
+  while (first.length < width) first.push('');
+  const numeric = (s:string)=>s!=='' && Number.isFinite(Number(s));
+  const data = (s:string)=>numeric(s) || /^[=']|^(?:n\/?a|nan|null|true|false|#n\/a|[-–—])$/i.test(s) ||
+    /^[+-]?(?:\d[\d.,\s]*%?|\d{1,4}[-/:]\d{1,2}(?:[-/:]\d{1,4})?(?:\s.*)?)$/.test(s);
+  if (first.some(data)) return null;
+  const sample = rows.slice(1,21);
+  if (!first.some((label,c)=>label && sample.some(row=>{
+    const value = row[c]?.trim() || '';
+    return numeric(value) || value.startsWith('=');
+  }))) return null;
+  return first;
+}
+
 export function clipboardBlock(text:string):Block {
   const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g,'\n').replace(/\n$/, '');
   const lines = source.split('\n');
@@ -21,5 +40,8 @@ export function clipboardBlock(text:string):Block {
 }
 
 declare global {
-  interface Window { figurecheckClipboard?:typeof clipboardBlock }
+  interface Window {
+    figurecheckClipboard?:typeof clipboardBlock;
+    figurecheckHeadings?:typeof tableHeadings;
+  }
 }

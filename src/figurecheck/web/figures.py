@@ -168,6 +168,9 @@ def _edited_view(session, query, edits):
     if any(k not in ("y_cols", "visible_series", "guides") and not k.startswith("yerr_for:") for k in extras):
         raise ValueError("Choose supported graph settings for the new figure.")
     source = clean_view(query)
+    if "group_col" in patch and source.get("group_col") != [patch["group_col"]]:
+        for key in ("group_names", "group_values", "group_label", "facet_by_group"):
+            source.pop(key, None)
     if any(field in patch and source.get(field) != [patch[field]] for field in ("x_col", "y_col", "group_col")):
         for k in ("x_cols", "y_cols", "analysis_series", "analysis_y_col", "analysis_group", "series_fits",
                   "visible_series", "hidden_series", "series_visibility_present", "x_range_min", "x_range_max",

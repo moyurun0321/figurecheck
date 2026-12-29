@@ -150,6 +150,7 @@
     }
   }
   new ResizeObserver(layoutGrid).observe(grid);
+  window.addEventListener("blur",()=>finish(true));
   phone.addEventListener("change",layoutGrid);
   document.addEventListener("figurecheck-chat-pane",layoutGrid);
   layoutGrid();

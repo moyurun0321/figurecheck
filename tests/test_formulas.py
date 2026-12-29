@@ -175,6 +175,18 @@ def test_formula_errors_are_clear_and_safe(formula: str, message: str) -> None:
     ('=T.TEST(A1:A4,A1:A4,2,3)', 1),
     ('=CONFIDENCE.T(.05,2,9)', 1.53733609),
     ('=COUNTIF(C1:C4,"*e*s*")', 2),
+    ('=RANDBETWEEN(-3,-3)', -3),
+    ('=CHOOSE(2,1/0,"second",D1)', "second"),
+    ('=SWITCH(C1,"Control",1,"test",2,1/0)', 2),
+    ('=SWITCH(4,1,"yes",2,"no","other")', 'other'),
+    ('=FACT(5)', 120), ('=FACT(0)', 1), ('=COMBIN(10,3)', 120), ('=PERMUT(10,3)', 720),
+    ('=GCD(64,30,14)', 2), ('=LCM(A1:A4)', 12),
+    ('=ISEVEN(-2.4)', 1), ('=ISODD(-2.4)', 0),
+    ('=TRUNC(-12.399,2)', -12.39), ('=TRUNC(123,-1)', 120), ('=QUOTIENT(-7,2)', -3),
+    ('=XOR(TRUE(),FALSE(),TRUE())', 0), ('=XOR(TRUE(),FALSE())', 1),
+    ('=MODE.SNGL(3,4,4,3)', 3), ('=MODE(A1:A4,4)', 4),
+    ('=GEOMEAN(3,12)', 6), ('=HARMEAN(2,6)', 3),
+    ('=DEVSQ(A1:A4)', 5), ('=AVEDEV(A1:A4)', 1),
 ])
 def test_sheet_function_examples(formula, expected):
     source = pd.DataFrame({"a": [1, 2, 3, 4], "b": [3, 5, None, 9],
@@ -196,12 +208,29 @@ def test_sheet_function_examples(formula, expected):
     "=COUNTIFS(B1:B2,1,B1:C1,3)", "=XLOOKUP(1,B1:B2,C1)", "=XLOOKUP(1,B1:B2,C1:C2,0,5)",
     "=SLOPE(B1:B2,C1)", "=SUMPRODUCT(B1:B2,C1)", "=SUM($A:$A)", "=A99999999999",
     "=1e300^9", "=2^2^2^2^2^2^2^2^2^2^2^2", "=IF(1,1,invalid())",
+    "=RAND(2)", "=RANDBETWEEN(2,1)", "=RANDBETWEEN(1.3,4)", "=RANDBETWEEN(1,1e100)",
+    "=CHOOSE(0,1,2)", "=SWITCH(1,2,3)", "=GEOMEAN(0,1)", "=HARMEAN(-1,1)", "=MODE(1,2,3)",
+    "=FACT(-1)", "=FACT(1e200)", "=PERMUT(12,13)", "=COMBIN(1e90,1e80)", "=GCD(-2,4)", "=LCM(1e50,3)",
 ])
 def test_incomplete_unsafe_or_misleading_formulas_fail_without_editing(formula):
     original = pd.DataFrame([[formula, 3, 4], [0, 4, 6]])
     with pytest.raises(SpreadsheetFormulaError):
         evaluate_spreadsheet_formulas(original)
     assert original.iloc[0, 0] == formula
+
+
+def test_random_draws_are_independent_and_cached_per_referenced_cell(monkeypatch):
+    draws = iter([.3, .8, .1, .7])
+    monkeypatch.setattr("figurecheck.core.sheet_functions.random.random", lambda: next(draws))
+    def upper(low, high):
+        assert (low, high) == (-2, 6)
+        return high
+    monkeypatch.setattr("figurecheck.core.sheet_functions.random.randint", upper)
+    source = pd.DataFrame([["=B1+B1", "=Rand()", "=RANDOM()", "=RAND()-RAND()"],
+                           [-2, 6, "=RANDBETWEEN(A2,B2)", "=IF(0,RAND(),C2)"]])
+    result = evaluate_spreadsheet_formulas(source)
+    assert list(result.values.iloc[0]) == pytest.approx([.6, .3, .8, -.6])
+    assert list(result.values.iloc[1]) == [-2, 6, 6, 6]
 
 
 def test_catalog_matches_every_enabled_function():

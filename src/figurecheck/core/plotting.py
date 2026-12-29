@@ -233,7 +233,8 @@ def _create_group_panel_figure(
     for (label, group_data, index), ax in zip(grouped, axes, strict=False):
         color = series_color(spec, series_col, label, label, index)
         panel = spec.for_series(series_col, label)
-        _plot_data_points(ax, group_data, panel, color, spec.data_label.strip() or "Data", series_col, label)
+        caption = dict(spec.group_names).get(label, label)
+        _plot_data_points(ax, group_data, panel, color, spec.data_label.strip() or "Data", series_col, caption)
         training = included_fit_rows(group_data, panel.excluded_fit_rows)
         x = training[COMBINED_X_COL].to_numpy(dtype=float)
         y = training[COMBINED_Y_COL].to_numpy(dtype=float)
@@ -276,7 +277,7 @@ def _create_group_panel_figure(
             _draw_gradient_bounds(ax, x, y, yerr, spec, line_width, short_labels=True, xerr=xerr)
 
         _draw_guides(ax, x, spec)
-        ax.set_title(f"{spec.group_col} = {label}", fontsize=font_size + 1)
+        ax.set_title(f"{spec.group_col} = {caption}", fontsize=font_size + 1)
         ax.set_xlabel(spec.x_label, fontsize=font_size)
         ax.set_ylabel(spec.y_label, fontsize=font_size)
         ax.tick_params(labelsize=max(font_size - 1, 6))
@@ -408,6 +409,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
             plot_index += 1
             if display_label in hidden_series or series_col in hidden_series:
                 continue
+            display_label = spec.display_series(series_col, group_key, display_label)
             series_spec = spec.for_series(series_col, group_key)
             plotted_series.append((series_col, display_label, group_data, color, group_key, series_spec))
             legend_label = display_label
@@ -528,6 +530,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
     selected_display_label = (spec.data_label.strip() or "Data") if len(y_series) == 1 else analysis_y_col
     if analysis_group is not None:
         selected_display_label = analysis_group if len(y_series) == 1 else f"{analysis_y_col}: {analysis_group}"
+        selected_display_label = spec.display_series(analysis_y_col, analysis_group, selected_display_label)
 
     for series_col, display_label, group_data, color, group_key, series_spec in plotted_series:
         if series_spec.fit_model == "None":

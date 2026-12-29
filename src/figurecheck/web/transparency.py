@@ -8,6 +8,7 @@ from figurecheck.web.ui import page
 
 
 CHANGES = (
+    ("2.8.0", "More room for your graph and smarter sheets", "Hide the top bar, drag the chart editor into a resizable pane, and rename categories without changing your data. Pasted tables recognize headings and update the figure sooner. Try RAND, RANDBETWEEN and more spreadsheet functions, with F9 to recalculate."),
     ("2.7.0", "Five new chart types and flexible views", "Compare parts of a total with stacked columns or bars, show change with area and step charts, or compare distributions with violin plots. On desktop, drag tabs to reorder them, split the view or open a connected window."),
     ("2.6.3", "More complete AI graphs and accurate curves", "Web comparisons recheck missing categories and flag partial results. Function plots separate reciprocal and tangent branches, averages keep shared units, and previews show working time."),
     ("2.6.2", "Follow a web search", "When web access is off, FigureCheck can ask before looking up missing information. See elapsed work time and sites returned during longer searches. Preview column and bar charts with category names from cited data, images and PDFs."),

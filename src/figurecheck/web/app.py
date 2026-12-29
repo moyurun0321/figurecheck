@@ -151,6 +151,7 @@ class SeriesChoice:
     label: str
     y_col: str
     group: str | None
+    caption: str
 
 
 @dataclass(frozen=True)
@@ -787,6 +788,27 @@ def _format_group_merge_rule(label: str, values: tuple[str, ...]) -> str:
     return f"{label}::{'||'.join(values)}"
 
 
+def _group_names(raw: str) -> tuple[tuple[str, str], ...]:
+    if not raw:
+        return ()
+    try:
+        entries = json.loads(raw)
+        if not isinstance(entries, list) or len(entries) > 5000:
+            raise ValueError
+        names = {}
+        for pair in entries:
+            if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(v, str) for v in pair):
+                raise ValueError
+            key, name = pair[0], pair[1].strip()
+            if len(name) > 120 or name.startswith("_") or "\n" in name or "\r" in name:
+                raise ValueError
+            if name and name != key:
+                names[key] = name
+        return tuple(names.items())
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Use a single line of up to 120 characters for a category name. Do not start with _.") from exc
+
+
 def _parse_colors(raw: str) -> tuple:
     if not raw:
         return ()
@@ -1032,6 +1054,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         group_values=group_values,
         group_label=group_label,
         group_merge_rules=group_merge_rules,
+        group_names=_group_names(_first(query, "group_names")) if group_col else (),
         facet_by_group=(
             default_spec.facet_by_group if initial_request else _checked(query, "facet_by_group")
         ),
@@ -1294,6 +1317,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
             pairs.append((key, "1"))
     if spec.data_colors:
         pairs.append(("data_colors", json.dumps(spec.data_colors, ensure_ascii=False, separators=(",", ":"))))
+    if spec.group_names:
+        pairs.append(("group_names", json.dumps(spec.group_names, ensure_ascii=False, separators=(",", ":"))))
     if spec.other_fits is not None:
         pairs.append(("series_fits", series_fits.encode(spec.other_fits)))
     if settings is not None:
@@ -1345,10 +1370,15 @@ def _group_value_checkboxes(df: pd.DataFrame, spec: FigureSpec) -> str:
     values = [str(value) if not pd.isna(value) else "(blank)" for value in pd.unique(df[spec.group_col])]
     values = sorted(dict.fromkeys(values))
     selected = set(spec.group_values)
+    names = dict(spec.group_names)
     return "".join(
-        "<label class='check-row'>"
+        "<div class='category-name'><label class='check-row'>"
         f"<input type='checkbox' name='group_values' value='{escape(value, quote=True)}'"
-        f"{_checked_attr(value in selected)}><span>{escape(value)}</span></label>"
+        f"{_checked_attr(value in selected)}><span>{escape(names.get(value, value))}"
+        + (f"<small> {escape(value)}</small>" if value in names else "")
+        + "</span></label>"
+        f"<button type='button' class='plain-action' data-rename-category data-phone-icon='pencil' "
+        f"aria-label='Rename {escape(value, quote=True)}' title='Rename on this figure'></button></div>"
         for value in values
     ) or "<p class='muted'>No values found.</p>"
 
@@ -1392,7 +1422,7 @@ def _series_choices(df: pd.DataFrame, spec: FigureSpec, *, visible_only: bool = 
         except ValueError:
             # A saved grouping may exceed the limit. The renderer reports the cause without locking out the editor.
             return ()
-        return tuple(SeriesChoice(_encode_series_choice(col, group), label, col, group)
+        return tuple(SeriesChoice(_encode_series_choice(col, group), label, col, group, spec.display_series(col, group, label))
                      for col, group, label in keys
                      if not visible_only or (col not in spec.hidden_series and label not in spec.hidden_series))
     choices: list[SeriesChoice] = []
@@ -1413,15 +1443,16 @@ def _series_choices(df: pd.DataFrame, spec: FigureSpec, *, visible_only: bool = 
             display = f"{y_col}: {label}" if group is not None and len(y_series) > 1 else label
             if visible_only and (display in hidden or y_col in hidden):
                 continue
-            choices.append(SeriesChoice(_encode_series_choice(y_col, group), display, y_col, group))
+            choices.append(SeriesChoice(_encode_series_choice(y_col, group), display, y_col, group,
+                                        spec.display_series(y_col, group, display)))
     return tuple(choices)
 
 
-def _series_style_rows(df: pd.DataFrame, spec: FigureSpec) -> str:
+def _series_style_rows(choices: tuple[SeriesChoice, ...], spec: FigureSpec) -> str:
     rows = []
-    for i, choice in enumerate(_series_choices(df, spec, visible_only=False)):
+    for i, choice in enumerate(choices):
         label = escape(choice.label, quote=True)
-        name = escape(choice.y_col, quote=True) if not choice.group else label
+        name = escape(choice.y_col if not choice.group else choice.caption, quote=True)
         visible = choice.label not in spec.hidden_series and choice.y_col not in spec.hidden_series
         color = series_color(spec, choice.y_col, choice.group, choice.label, i)
         fit = spec.for_series(choice.y_col, choice.group).fit_color
@@ -1446,7 +1477,7 @@ def _series_select_options(choices: tuple[SeriesChoice, ...], current: str) -> s
     missing = current and not any(choice.token == current for choice in choices)
     placeholder = '<option selected value="missing">Choose a visible series</option>' if missing else ""
     return placeholder + "".join(
-        f"<option value='{escape(choice.token, quote=True)}'{_selected(choice.token, current)}>{escape(choice.label)}</option>"
+        f"<option value='{escape(choice.token, quote=True)}'{_selected(choice.token, current)}>{escape(choice.caption)}</option>"
         for choice in choices
     )
 
@@ -1461,11 +1492,9 @@ def _selected_choice(choices: tuple[SeriesChoice, ...], token: str) -> SeriesCho
     return next((choice for choice in choices if choice.token == token), None)
 
 
-def _fit_check_text(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, str]:
+def _fit_check_text(clean: pd.DataFrame, spec: FigureSpec) -> tuple[str, str]:
     if spec.fit_model not in {"Polynomial", "Fourier"}:
         return "Fit check is available for Polynomial and Fourier models.", "neutral"
-    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
-    clean = included_fit_rows(clean, spec.excluded_fit_rows)
     if len(clean) < 5:
         return "Fit check needs at least five usable points.", "neutral"
     assessment = assess_fit_overfitting(
@@ -1526,13 +1555,14 @@ def _gradient_uncertainty_result(
     return result, result.message + (" Includes independent X and Y ranges." if ux is not None else " Y ranges only.")
 
 
-def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
+def _fit_summary(df: pd.DataFrame, spec: FigureSpec, *, training=None) -> tuple[str, Any]:
     if spec.graph_type in SUMMARY_CHARTS:
         return "", None
-    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
-    clean = included_fit_rows(clean, spec.excluded_fit_rows)
+    if training is None:
+        clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+        training = included_fit_rows(clean, spec.excluded_fit_rows)
     try:
-        fit = fit_series(clean, spec)
+        fit = fit_series(training, spec)
     except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
         return f'<p class="warning" role="alert">Fit unavailable: {escape(str(exc))}</p>', None
     if fit is None:
@@ -1564,7 +1594,7 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
         quality = "R² describes how closely the curve follows these points. Pearson r compares measured and fitted Y."
     html = (
         f"<p><b>Fit quality</b> · {escape(spec.analysis_y_col or spec.y_col)}"
-        f"{' / ' + escape(spec.analysis_group) if spec.analysis_group else ''} · {len(fit.y_fit)} points</p>"
+        f"{' / ' + escape(dict(spec.group_names).get(spec.analysis_group, spec.analysis_group)) if spec.analysis_group else ''} · {len(fit.y_fit)} points</p>"
         f"<p>R<sup>2</sup> = {_fmt(fit.r_squared)} &nbsp;|&nbsp; Pearson r = {_fmt(fit.pearson_r)}</p>"
         f"<p>{escape(quality)}</p>"
     )
@@ -1572,17 +1602,16 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec) -> tuple[str, Any]:
 
 
 def _statistics_html(
-    df: pd.DataFrame,
+    clean: pd.DataFrame,
+    training: pd.DataFrame,
     spec: FigureSpec,
     fit: Any,
 ) -> tuple[str, str, tuple[str, ...]]:
-    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
     x = clean[COMBINED_X_COL].to_numpy(dtype=float)
     y = clean[COMBINED_Y_COL].to_numpy(dtype=float)
     baseline = None
     if spec.outlier_baseline == "Selected fit model" and fit is not None and len(fit.y_fit) == len(y):
         baseline = np.asarray(fit.y_fit, dtype=float)
-    training = included_fit_rows(clean, spec.excluded_fit_rows)
     summary = describe_xy(
         training[COMBINED_X_COL].to_numpy(dtype=float),
         training[COMBINED_Y_COL].to_numpy(dtype=float),
@@ -1726,8 +1755,8 @@ def _comparison_values(df, spec, choices, settings):
         result = compare_series_distributions(
             clean_a[COMBINED_Y_COL].to_numpy(dtype=float),
             clean_b[COMBINED_Y_COL].to_numpy(dtype=float),
-            series_a=choice_a.label,
-            series_b=choice_b.label,
+            series_a=choice_a.caption,
+            series_b=choice_b.caption,
             x_a_values=clean_a[COMBINED_X_COL].to_numpy(dtype=float),
             x_b_values=clean_b[COMBINED_X_COL].to_numpy(dtype=float),
         )
@@ -1792,14 +1821,13 @@ def _comparison_html(df, spec, choices, settings):
     """
 
 
-def _excluded_fit_html(df: pd.DataFrame, spec: FigureSpec) -> str:
+def _excluded_fit_html(clean: pd.DataFrame | None, spec: FigureSpec) -> str:
     fields = "".join(
         f'<input type="hidden" name="excluded_fit_rows" value="{escape(row, quote=True)}">'
         for row in spec.excluded_fit_rows
     )
-    if spec.graph_type in SUMMARY_CHARTS:
+    if clean is None:
         return fields
-    clean = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
     excluded = clean.loc[clean[COMBINED_ROW_LABEL_COL].astype(str).isin(spec.excluded_fit_rows)]
     points = "".join(
         "<label class='check-row'>"
@@ -1854,7 +1882,7 @@ def _review_html(df: pd.DataFrame, spec: FigureSpec, fit=None) -> str:
     )
 
 
-def _axis_range_bounds(df: pd.DataFrame, spec: FigureSpec, axis: str) -> tuple[float, float]:
+def _axis_range_bounds(df: pd.DataFrame, spec: FigureSpec, axis: str, *, selected=None) -> tuple[float, float]:
     try:
         unrestricted = replace(
             spec,
@@ -1868,6 +1896,8 @@ def _axis_range_bounds(df: pd.DataFrame, spec: FigureSpec, axis: str) -> tuple[f
             columns = (col for col in (spec.y_col, *spec.y_cols) if col not in spec.hidden_series)
             values = np.concatenate([_clean_series(df, unrestricted, col, None)[column].to_numpy(dtype=float)
                                      for col in columns])
+        elif selected is not None and unrestricted == spec:
+            values = selected[column].to_numpy(dtype=float)
         else:
             clean = _clean_series(df, unrestricted, spec.analysis_y_col or spec.y_col, spec.analysis_group)
             values = clean[column].to_numpy(dtype=float)
@@ -2379,7 +2409,9 @@ def _render_app_page(
         '<button type="button" class="button compact" data-clear-plot>Show all rows</button></div>'
         if row_ids else ""
     )
-    choices = _series_choices(df, spec)
+    all_choices = _series_choices(df, spec, visible_only=False)
+    hidden = set(spec.hidden_series)
+    choices = tuple(c for c in all_choices if c.label not in hidden and c.y_col not in hidden)
     current_token = _current_series_token(spec)
     if choices and current_token not in {choice.token for choice in choices}:
         choice = choices[0]
@@ -2403,6 +2435,7 @@ def _render_app_page(
     cols = _editor_columns(sheet)
     all_cols = [str(column) for column in sheet.columns]
     summary_chart = spec.graph_type in SUMMARY_CHARTS
+    selected_rows = None
     chart_error = ""
     if summary_chart:
         try:
@@ -2416,9 +2449,12 @@ def _render_app_page(
         stats_overview = chart_summary.overview(prepared, spec)
         outlier_candidates, suggested_outlier_rows = "", ()
     else:
-        fit_summary, fit = _fit_summary(df, spec)
-        fit_check, fit_state = _fit_check_text(df, spec)
-        stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(df, spec, fit)
+        # Share one immutable selection within this render, never across projects or edits.
+        selected_rows = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
+        train = included_fit_rows(selected_rows, spec.excluded_fit_rows)
+        fit_summary, fit = _fit_summary(df, spec, training=train)
+        fit_check, fit_state = _fit_check_text(train, spec)
+        stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(selected_rows, train, spec, fit)
     if session is not None:
         session["suggested_outlier_rows"] = tuple(suggested_outlier_rows)
     suggested_row_set = set(suggested_outlier_rows)
@@ -2445,8 +2481,6 @@ def _render_app_page(
         comparison = model_table = regression = simulated = ""
     else:
         comparison = _comparison_html(df, spec, choices, settings)
-        selected_rows = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
-        train = included_fit_rows(selected_rows, spec.excluded_fit_rows)
         has_points = bool(choices) and (
             not selected_rows.empty or any(
                 not _clean_series(df, spec, choice.y_col, choice.group).empty
@@ -2461,8 +2495,8 @@ def _render_app_page(
         simulated = research.simulation_table(simulation)
     has_data = has_points or _has_table_data(sheet)
     findings_html = _review_html(df, spec, fit)
-    x_data_min, x_data_max = (0., 1.) if summary_chart else _axis_range_bounds(df, spec, "x")
-    y_data_min, y_data_max = (0., 1.) if summary_chart else _axis_range_bounds(df, spec, "y")
+    x_data_min, x_data_max = (0., 1.) if summary_chart else _axis_range_bounds(df, spec, "x", selected=selected_rows)
+    y_data_min, y_data_max = (0., 1.) if summary_chart else _axis_range_bounds(df, spec, "y", selected=selected_rows)
     x_limits = _axis_range_limits(
         x_data_min,
         x_data_max,
@@ -2527,7 +2561,7 @@ def _render_app_page(
     )
 
     chart_options = _options(GRAPH_TYPES, spec.graph_type, labels={"Bar": "Horizontal bar"})
-    series_visibility = _series_style_rows(df, spec)
+    series_visibility = _series_style_rows(all_choices, spec)
     group_options = "" if chart_error else _group_value_checkboxes(df, spec)
     errors = dict(spec.series_errors)
     x_columns = _checkboxes("x_cols", cols, spec.x_cols,
@@ -2572,10 +2606,10 @@ def _render_app_page(
             "parts": {
                 "regression": regression, "model-table": model_table, "simulation": simulated,
                 "chart-results": stats_overview if summary_chart else "",
-                "fit": fit_summary, "group-values": _group_value_checkboxes(df, spec),
+                "fit": fit_summary, "group-values": group_options,
                 "x-columns": x_columns, "y-columns": y_columns, "visibility": series_visibility,
                 "series-errors": error_rows,
-                "overview": stats_overview, "candidates": outlier_candidates, "excluded": _excluded_fit_html(df, spec),
+                "overview": stats_overview, "candidates": outlier_candidates, "excluded": _excluded_fit_html(selected_rows, spec),
                 "comparison": comparison, "review": findings_html, "bounds": x_range_control + y_range_control,
                 "filter": row_filter,
             },
@@ -2622,6 +2656,8 @@ def _render_app_page(
           <div class="editor-heading"><strong>Chart editor</strong>
             <button type="button" class="plain-action" data-lesson="select-chart-range" data-editor-video
                 title="Watch a short example"><span data-phone-icon="play"></span>Watch</button>
+            <button type="button" class="plain-action" data-dock-editor aria-label="Move chart editor to a pane"
+                title="Move chart editor to a pane" data-phone-icon="split" aria-pressed="false"></button>
             <button type="button" class="plain-action" data-collapse-editor aria-label="Close editor"
                 title="Close editor" data-phone-icon="close"></button>
           </div>
@@ -2688,7 +2724,10 @@ def _render_app_page(
               <p class="note pro-only" id="group-hint">Split the same X and Y points by category. For example, grouping by Treatment gives Control and Treated their own colors and fits.</p>
               <div id="merge-series" class="pro-only">
               <div class="field-row"><label>{escape(t('Merge label'))}</label><input type="text" name="group_label" value="{escape(spec.group_label, quote=True)}" placeholder="Example: Treatment A"></div>
-              <h3>{escape(t('Values for this merge group'))}</h3><div class="checks" data-part="group-values">{group_options}</div>
+              <input type="hidden" name="group_names" value="{escape(json.dumps(spec.group_names, ensure_ascii=False, separators=(',', ':')), quote=True)}">
+              <h3>Category names</h3>
+              <div class="checks" data-part="group-values">{group_options}</div>
+              <p class="note">Rename a category on this figure, or check several to merge them under one label.</p>
               </div>
               </details>
               <details class="setup-option pro-only" data-xy-only{' open' if spec.x_cols else ''}>
@@ -2835,7 +2874,7 @@ def _render_app_page(
               </fieldset>
               <fieldset class="control-section"><legend>Excluded from fit</legend>
                 <p class="note">Excluded points remain visible in their own color and do not contribute to fitting.</p>
-                <div class="checks" data-part="excluded">{_excluded_fit_html(df, spec)}</div>
+                <div class="checks" data-part="excluded">{_excluded_fit_html(selected_rows, spec)}</div>
                 <div class="button-row">
                   <button class="button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="restore_fit"{' disabled' if not spec.excluded_fit_rows else ''}>Include checked in fit</button>
                   <button class="button" type="submit" formaction="/remove" formmethod="post" formnovalidate name="outlier_action" value="restore_fit_all"{' disabled' if not spec.excluded_fit_rows else ''}>Include all in fit</button>
@@ -2911,6 +2950,8 @@ def _render_app_page(
           <button class="workspace-add-pane" id="workspace-add-pane" type="button" title="Add a pane to see views side by side">{'Split view' if settings.language == 'English' else escape(t('Add pane'))}</button>
           <button type="button" class="plain-action editor-toggle" data-toggle-editor aria-controls="chart-editor"
               aria-expanded="true" title="Chart editor"><span data-phone-icon="inspector"></span><span>Chart editor</span></button>
+          <button type="button" class="plain-action" data-restore-navbar hidden aria-controls="document-bar"
+              aria-expanded="false" title="Show top bar" aria-label="Show top bar" data-phone-icon="expand"></button>
         </nav>
         <div class="phone-plot-tools" role="toolbar" aria-label="Figure view">
           <a class="brand-title" href="/" title="FigureCheck home"><img class="brand-mark" src="/favicon.png?v={WEB_VERSION}" alt="">FigureCheck</a>
@@ -2938,6 +2979,7 @@ def _render_app_page(
               <div data-part="simulation">{simulated}</div>
               <h3>Compare two series</h3><div data-part="comparison">{comparison}</div></div></section>
           <section class="workspace-page chat-workspace" data-workspace-page="chat" aria-label="Chat pane"></section>
+          <section class="workspace-page editor-workspace" data-workspace-page="editor" aria-label="Chart editor pane"></section>
         </div>
         <div class="workspace-pane-dialog-layer" id="workspace-pane-dialog" hidden>
           <section class="workspace-pane-dialog" role="dialog" aria-modal="true" aria-labelledby="workspace-pane-dialog-title">
@@ -2945,6 +2987,7 @@ def _render_app_page(
             <div class="workspace-pane-choices">
               <button type="button" data-add-workspace-pane="figure"><strong>{escape(t('Figure'))}</strong><span>Graph preview and point selection</span></button>
               <button type="button" data-add-workspace-pane="data"><strong>{escape(t('Data table'))}</strong><span>Spreadsheet values and formulas</span></button>
+              <button type="button" data-add-workspace-pane="editor"><strong>Chart editor</strong><span>Move the graph settings into a resizable pane</span></button>
               <button type="button" data-add-workspace-pane="chat"><strong>Chat</strong><span>Keep help and reviewed AI suggestions beside your work</span></button>
               <button class="pro-only" type="button" data-add-workspace-pane="reference"><strong>{escape(t('Reference'))}</strong><span>Uploaded reference graph</span></button>
               <button class="pro-only" type="button" data-add-workspace-pane="results"><strong>{escape(t('Results'))}</strong><span>Advanced comparison results</span></button>
@@ -2980,6 +3023,15 @@ def _render_app_page(
     <form id="first-example" method="post" action="/tutorial/start" target="_blank" rel="noopener"><input type="hidden" name="slug" value="getting-started"></form>
     {figures.DIALOG}
     {workflow.dialogs(sheet, spec, _first(query, 'practice_operation'))}
+    <dialog class="studio-dialog" id="rename-category" aria-labelledby="rename-heading">
+      <form method="dialog">
+        <header><h2 id="rename-heading">Rename category</h2><button data-dismiss type="button" data-phone-icon="close" aria-label="Cancel"></button></header>
+        <label>Display name<input type="text" maxlength="120" autofocus autocomplete="off" required></label>
+        <p class="note">Only this figure changes. The original table stays the same.</p>
+        <footer><button type="button" class="plain-action" data-original>Use original name</button>
+          <button type="submit" class="button primary">Apply</button></footer>
+      </form>
+    </dialog>
     <dialog class="studio-dialog" id="reading" aria-labelledby="reading-heading">
       <header><h2 id="reading-heading">Inspect figure</h2><button data-dismiss type="button" data-phone-icon="close" aria-label="Close"></button></header>
       <div id="reading-content" aria-live="polite"></div>
@@ -3078,9 +3130,9 @@ def _stats_csv(df: pd.DataFrame, filename: str | None, spec: FigureSpec, setting
     if metrics:
         writer.writerow([])
         writer.writerow(["Two series", "Matched rows" if settings.paired_data else "Independent observations"])
-        writer.writerow(["A", _selected_choice(choices, settings.study_series_a).label])
+        writer.writerow(["A", _selected_choice(choices, settings.study_series_a).caption])
         second = _selected_choice(choices, settings.study_series_b) if settings.study_series_b else choices[1]
-        writer.writerow(["B", second.label])
+        writer.writerow(["B", second.caption])
         writer.writerows(metrics)
         writer.writerow(["Question", "Statistic", "p", "BH q", "Method"])
         writer.writerows((label, stat, p, q, note) for label, stat, p, note, q in tests)

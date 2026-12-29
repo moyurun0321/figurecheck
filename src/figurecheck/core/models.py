@@ -164,6 +164,14 @@ class FigureSpec:
     other_fits: tuple[SeriesFit, ...] | None = None
     histogram_bins: int = 0  # 0 selects the count from the data.
     histogram_percent: bool = False
+    # Display names never change the keys used for fits, colors, or visibility.
+    group_names: tuple[tuple[str, str], ...] = ()
+
+    def display_series(self, column, group, fallback):
+        name = dict(self.group_names).get(group)
+        if not name:
+            return fallback
+        return f"{column}: {name}" if self.y_cols else name
 
     def for_series(self, column: str, group: str | None) -> FigureSpec:
         if self.other_fits is None or (

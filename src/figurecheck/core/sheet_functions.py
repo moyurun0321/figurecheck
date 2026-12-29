@@ -6,6 +6,7 @@ from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, localcontext
 import fnmatch
 import math
 import operator
+import random
 import re
 import statistics
 
@@ -32,6 +33,11 @@ FUNCTIONS = {
     "MIN": ("number1, [number2, ...]", "Smallest numeric value."),
     "MAX": ("number1, [number2, ...]", "Largest numeric value."),
     "MEDIAN": ("number1, [number2, ...]", "Middle of the ordered values."),
+    "MODE.SNGL": ("number1, [number2, ...]", "Most frequent number. A tie returns the first one encountered."),
+    "GEOMEAN": ("number1, [number2, ...]", "Geometric mean of positive numbers, useful for growth factors."),
+    "HARMEAN": ("number1, [number2, ...]", "Harmonic mean of positive numbers, useful for rates over equal distances."),
+    "AVEDEV": ("number1, [number2, ...]", "Average absolute distance from the mean."),
+    "DEVSQ": ("number1, [number2, ...]", "Sum of the squared distances from the mean."),
     "STDEV.S": ("number1, [number2, ...]", "Sample standard deviation for a set of measurements."),
     "STDEV.P": ("number1, [number2, ...]", "Standard deviation of the whole population."),
     "VAR.S": ("number1, [number2, ...]", "Sample variance, using n minus one."),
@@ -84,6 +90,17 @@ FUNCTIONS = {
     "RSQ": ("known_y, known_x", "Squared correlation for paired values."),
     "FORECAST.LINEAR": ("x, known_y, known_x", "Predict Y at an X value using a straight line."),
     "ABS": ("number", "Distance from zero."),
+    "RAND": ("", "Draw a random decimal from 0 up to, but not including, 1. Recalculate with F9."),
+    "RANDBETWEEN": ("bottom, top", "Draw a random whole number, including both ends. Try RANDBETWEEN(1, 6)."),
+    "FACT": ("number", "Factorial: multiply the whole numbers from 1 through this number."),
+    "COMBIN": ("number, number_chosen", "Count ways to choose items when order does not matter."),
+    "PERMUT": ("number, number_chosen", "Count ways to choose items when order matters."),
+    "GCD": ("number1, [number2, ...]", "Largest whole number that divides all the numbers evenly."),
+    "LCM": ("number1, [number2, ...]", "Smallest common multiple of the numbers."),
+    "QUOTIENT": ("numerator, denominator", "Divide and drop the fractional part of the result."),
+    "TRUNC": ("number, [num_digits]", "Drop digits without rounding. TRUNC(3.79, 1) returns 3.7."),
+    "ISEVEN": ("number", "Check whether the whole-number part is even."),
+    "ISODD": ("number", "Check whether the whole-number part is odd."),
     "INT": ("number", "Round down to the nearest integer."),
     "SIGN": ("number", "Return -1, 0 or 1 according to the sign."),
     "MOD": ("number, divisor", "Remainder after division."),
@@ -107,6 +124,11 @@ FUNCTIONS = {
     "ATAN": ("number", "Inverse tangent in radians."),
     "ATAN2": ("x, y", "Angle in radians from the positive X axis to (x, y)."),
     "IF": ("test, value_if_true, [value_if_false]", "Choose a result based on a condition."),
+    "CHOOSE": ("index_num, value1, [value2, ...]", "Pick a value by position, starting at 1."),
+    "SWITCH": ("expression, value1, result1, [value2, result2, ..., default]", "Return the result of the first match, or the optional last value."),
+    "XOR": ("logical1, [logical2, ...]", "True if an odd number of conditions are true."),
+    "TRUE": ("", "The logical value true."),
+    "FALSE": ("", "The logical value false."),
     "IFS": ("test1, value1, [test2, value2, ...]", "Return the value for the first true test. Use TRUE for a final fallback."),
     "ISERROR": ("value", "Test for a calculation error, such as division by zero."),
     "IFERROR": ("value, fallback", "Use a fallback when a calculation fails."),
@@ -129,6 +151,7 @@ FUNCTIONS = {
     "SUBSTITUTE": ("text, old_text, new_text, [instance_num]", "Replace all matches or just the specified occurrence."),
 }
 ALIASES = {
+    "RANDOM": "RAND", "MODE": "MODE.SNGL",
     "MEAN": "AVERAGE", "STDEV": "STDEV.S", "STDEVP": "STDEV.P",
     "VAR": "VAR.S", "VARP": "VAR.P", "FORECAST": "FORECAST.LINEAR",
     "QUARTILE": "QUARTILE.INC", "PERCENTILE": "PERCENTILE.INC",
@@ -365,7 +388,7 @@ def _round(name, args):
     digits = int(number(args[1])) if len(args) == 2 else 0
     if abs(digits) > 308:
         raise SpreadsheetFormulaError("Choose a realistic number of decimal places.")
-    method = {"ROUND": ROUND_HALF_UP, "ROUNDUP": ROUND_UP, "ROUNDDOWN": ROUND_DOWN}[name]
+    method = {"ROUND": ROUND_HALF_UP, "ROUNDUP": ROUND_UP, "ROUNDDOWN": ROUND_DOWN, "TRUNC": ROUND_DOWN}[name]
     with localcontext() as context:
         context.prec = 640
         return float(value.quantize(Decimal(1).scaleb(-digits), rounding=method))
@@ -453,6 +476,17 @@ def _student(name, args):
     return float(result.pvalue) * tails / 2
 
 
+def _count_choices(name, args):
+    n = int(number(args[0]))
+    k = n if name == "FACT" else int(number(args[1]))
+    if not 0 <= k <= n or (name == "PERMUT" and not n):
+        raise SpreadsheetFormulaError("Use nonnegative counts and choose no more items than are available.")
+    # Bound the integer work before computing factorials of user-supplied numbers.
+    if (min(k, n-k) > 1024 if name == "COMBIN" else k > 170):
+        raise SpreadsheetFormulaError("The result is too large for a spreadsheet number.")
+    return float(math.comb(n, k) if name == "COMBIN" else math.perm(n, k))
+
+
 def calculate(name, args):
     """Arguments are already resolved, except for lazy tests and position functions."""
     name = ALIASES.get(name, name)
@@ -460,7 +494,22 @@ def calculate(name, args):
         return _UNARY[name](number(args[0]))
     if name == "PI":
         return math.pi
-    if name in ("ROUND", "ROUNDUP", "ROUNDDOWN"):
+    if name == "RAND":
+        return random.random()
+    if name == "RANDBETWEEN":
+        bottom, top = map(number, args)
+        if not all(n.is_integer() and abs(n) < 2**53 for n in (bottom, top)) or bottom > top:
+            raise SpreadsheetFormulaError("Use two whole numbers, with the smaller number first.")
+        return random.randint(int(bottom), int(top))
+    if name in ("FACT", "COMBIN", "PERMUT"):
+        return _count_choices(name, args)
+    if name in ("TRUE", "FALSE"):
+        return name == "TRUE"
+    if name in ("ISEVEN", "ISODD"):
+        return int(number(args[0])) % 2 == (name == "ISODD")
+    if name == "QUOTIENT":
+        return math.trunc(number(args[0]) / number(args[1]))
+    if name in ("ROUND", "ROUNDUP", "ROUNDDOWN", "TRUNC"):
         return _round(name, args)
     if name == "LOG":
         return math.log(number(args[0]), number(args[1]) if len(args) == 2 else 10)
@@ -546,10 +595,12 @@ def calculate(name, args):
         return sum(v is not None for v in values)
     if name == "COUNTBLANK":
         return sum(v is None or v == "" for v in values)
-    if name in ("AND", "OR"):
+    if name in ("AND", "OR", "XOR"):
         logical = [v for v in values if isinstance(v, (bool, int, float))]
         if not logical:
             raise SpreadsheetFormulaError("Use at least one logical test.")
+        if name == "XOR":
+            return bool(sum(map(bool, logical)) % 2)
         return (all if name == "AND" else any)(logical)
     numbers = _numeric(values)
     if name == "COUNT":
@@ -562,6 +613,31 @@ def calculate(name, args):
         return math.prod(numbers) if numbers else 0
     if name in ("MIN", "MAX"):
         return (min if name == "MIN" else max)(numbers, default=0)
+    if name in ("GEOMEAN", "HARMEAN"):
+        if not numbers or min(numbers) <= 0:
+            raise SpreadsheetFormulaError(f"{name} needs positive numbers.")
+        return (statistics.geometric_mean if name == "GEOMEAN" else statistics.harmonic_mean)(numbers)
+    if name in ("AVEDEV", "DEVSQ"):
+        if not numbers:
+            raise SpreadsheetFormulaError(f"{name} needs numeric measurements.")
+        mean = statistics.fmean(numbers)
+        if name == "AVEDEV":
+            return statistics.fmean(abs(x-mean) for x in numbers)
+        return math.fsum((x-mean)**2 for x in numbers)
+    if name == "MODE.SNGL":
+        if len(set(numbers)) == len(numbers):
+            raise SpreadsheetFormulaError("No number is repeated in this range.")
+        return statistics.mode(numbers)
+    if name in ("GCD", "LCM"):
+        if not numbers or min(numbers) < 0 or max(numbers) >= 2**53:
+            raise SpreadsheetFormulaError(f"{name} needs nonnegative numbers below 2^53.")
+        result = 0 if name == "GCD" else 1
+        combine = math.gcd if name == "GCD" else math.lcm
+        for x in numbers:
+            result = combine(result, int(x))
+            if result >= 2**53:
+                raise SpreadsheetFormulaError("The multiple is too large to represent exactly.")
+        return result
     if name in _STATISTICS:
         if len(numbers) < (2 if name.endswith(".S") else 1):
             raise SpreadsheetFormulaError(f"{name} needs more numeric measurements.")

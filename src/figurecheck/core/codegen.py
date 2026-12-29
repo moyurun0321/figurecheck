@@ -156,6 +156,7 @@ def generate_matplotlib_script(
         group_col = {spec.group_col!r}
         group_values = {list(spec.group_values)!r}
         group_label = {spec.group_label!r}
+        group_names = {dict(spec.group_names)!r}
         group_merge_rules = {[(label, list(values)) for label, values in spec.group_merge_rules]!r}
         x_calc_op = {spec.x_calc_op!r}
         x_calc_col = {spec.x_calc_col!r}
@@ -424,6 +425,8 @@ def generate_matplotlib_script(
                 plot_index += 1
                 if display_label in hidden_series or series_col in hidden_series:
                     continue
+                if group_col and label in group_names:
+                    display_label = (series_col + ": " if len(y_cols) > 1 else "") + group_names[label]
                 if current:
                     fit_color = fit_color_override or color
                 elif options.get("fit_model", "None") != "None":
@@ -977,7 +980,7 @@ def _chart_script(spec, data_loader, row_labels, prepare):
                  charts.series_color, charts.Sample, charts.series_keys, charts.chart_samples,
                  charts.bar_positions, charts._ticks, charts._violin, charts.draw_chart)
     settings = {key: getattr(spec, key) for key in (
-        "graph_type", "x_col", "y_col", "y_cols", "group_col", "group_label", "group_values", "group_merge_rules",
+        "graph_type", "x_col", "y_col", "y_cols", "group_col", "group_label", "group_values", "group_merge_rules", "group_names",
         "y_transform", "y_calc_col", "y_calc_op", "yerr_col", "yerr_upper", "series_errors", "series_upper_errors",
         "data_label", "data_color", "data_colors", "series_colors", "hidden_series", "histogram_bins",
         "histogram_percent", "x_label", "y_label", "title", "show_legend", "show_data_legend", "legend_location",
@@ -1012,7 +1015,7 @@ def _chart_script(spec, data_loader, row_labels, prepare):
 
         class FigureSpec(SimpleNamespace):
     """).lstrip()
-    methods = getsource(FigureSpec.error_columns) + "\n" + getsource(FigureSpec.error_for)
+    methods = "\n".join(map(getsource, (FigureSpec.error_columns, FigureSpec.error_for, FigureSpec.display_series)))
     run = dedent(f"""
         spec = FigureSpec(**{settings!r})
         samples, edges = chart_samples(df, spec)

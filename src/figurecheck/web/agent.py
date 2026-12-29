@@ -259,7 +259,7 @@ def _plot_context(frame, state, patch):
         for key in ("x_range_min", "x_range_max", "y_range_min", "y_range_max", "visible_series", "series_visibility_present"):
             query.pop(key, None)
     if "group_col" in changed:
-        for key in ("group_label", "group_values", "facet_by_group"):
+        for key in ("group_label", "group_values", "group_names", "facet_by_group"):
             query.pop(key, None)
     for key, value in patch.items():
         if key in ("y_cols", "visible_series"):

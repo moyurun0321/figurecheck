@@ -39,6 +39,45 @@ def apply(table, op, index=0, count=1, **extra):
     return json.loads(sheet_actions.request(table, query, {**data, **extra}))
 
 
+def test_recalculate_then_undo_and_rename_without_another_draw(monkeypatch):
+    table = {"df": pd.DataFrame({"X": [.25], "Y": [.5]}),
+             "table_formulas": {("0", "X"): "=RAND()", ("0", "Y"): "=2*A1"}}
+    draws = iter([.75])
+    monkeypatch.setattr("figurecheck.core.sheet_functions.random.random", lambda: next(draws))
+    result = apply(table, "recalculate")
+    assert result["cells"] == [["0.75", "1.5"]]
+    restored = apply(table,"restore",receipt=result["receipt"])
+    assert restored["cells"] == [["0.25", "0.5"]]
+    renamed, _, formulas = sheet.update(table["df"], table["table_formulas"],
+        dict(version=restored["version"], columns=["Draw", "Y"], start=0, height=1, cells=[]), 1)
+    assert renamed.iat[0,0] == .25 and formulas["0", "Draw"] == "=RAND()"
+
+
+def test_promote_first_row_updates_references_and_can_be_reversed():
+    table = {"df":pd.DataFrame({"X":["Rank",1,2],"Y":["Score",2,4]}),
+             "table_formulas":{("1","Y"):"=2*A2",("2","Y"):"=2*A3"},
+             "figures":{"other":{"query":{"x_col":["X"],"y_col":["Y"]}}}}
+    original = table["df"].copy()
+    result = apply(table,"use-headers")
+    assert result["columns"] == ["Rank","Score"] and result["ids"] == ["1","2"]
+    assert result["renames"] == {"X":"Rank","Y":"Score"}
+    assert result["formulas"] == [[0,1,"=2*A1"],[1,1,"=2*A2"]]
+    assert table["figures"]["other"]["query"]["x_col"] == ["Rank"]
+    restored = apply(table,"restore",receipt=result["receipt"])
+    pd.testing.assert_frame_equal(table["df"],original)
+    assert table["figures"]["other"]["query"]["x_col"] == ["X"]
+    assert apply(table,"restore",receipt=restored["receipt"])["columns"] == ["Rank","Score"]
+
+
+def test_use_headers_protects_first_measurement_and_formula(table):
+    with pytest.raises(ValueError,match="measurements"):
+        apply({"df":table["df"]},"use-headers")
+    with pytest.raises(ValueError,match="formula"):
+        apply(table,"use-headers")
+    with pytest.raises(ValueError,match="match"):
+        apply({"df":pd.DataFrame([["Name","Name"],[2,3]],columns=["X","Y"])},"use-headers")
+
+
 def test_sort_whole_rows_stable_id_and_multiple_undo(table):
     source = table["df"].copy()
     order = apply(table, "sort-up")

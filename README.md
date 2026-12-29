@@ -1,4 +1,4 @@
-# FigureCheck v2.7.0
+# FigureCheck v2.8.0
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 

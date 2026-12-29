@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, ArrowUpRight, CirclePlay, Menu, ChartScatter, CircleHelp, Columns2, Download, FilePlus2, Files,
   FolderOpen, Highlighter, Redo2, Settings, Sparkles, TableColumnsSplit, TableRowsSplit,
   ChartSpline, Search, Sigma, PanelRight, FileDown, BookOpen, TextCursorInput, MessageSquare,
-  FileSpreadsheet, ChevronDown, ChevronRight, ChevronLeft, Clock3, Plus, UploadCloud,
+  FileSpreadsheet, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, Clock3, Plus, UploadCloud, Pencil,
   ArrowDownToLine, Flag, ListFilter, CircleCheck, PanelRightClose, Check, Play, Palette, Scaling, MoveVertical,
   ClipboardPaste, SquareArrowOutUpRight, ListVideo, PanelBottomClose, BookOpenCheck,
   ChartNoAxesColumn, Ellipsis, Image, Minus, SlidersHorizontal, SquareDashedMousePointer, Table2,
@@ -18,7 +18,7 @@ import { Checkbox } from '../vendor/liquid-glass/controls/Checkbox';
 import { installHelpChat } from './HelpChat';
 import { installSheetMenu } from './sheetMenu';
 import { installFormulaEditor } from './formulaEditor';
-import { clipboardBlock } from './clipboard';
+import { clipboardBlock, tableHeadings } from './clipboard';
 
 type Layer = { host: HTMLElement; kind: 'button' | 'field' | 'thumb'; input?: HTMLInputElement };
 type Entry = { id: number; host: HTMLElement; node: React.ReactNode };
@@ -116,6 +116,7 @@ function NativeText({ input }: { input: HTMLInputElement }) {
 }
 
 const icons: Record<string, LucideIcon> = {
+  pencil: Pencil, contract: ChevronUp,
   previous: ArrowLeft, arrow: ArrowRight, open: ArrowUpRight, menu: Menu, upload: Upload, play: CirclePlay, close: X,
   'saves-button': Files, 'startup-saves-button': FolderOpen, 'settings-button': Settings,
   'settings-back': ArrowLeft, 'workspace-add-pane': Columns2, 'close-saves-button': X,
@@ -362,6 +363,7 @@ document.documentElement.dataset.glassRenderer = getGlassEngine() ? 'webgl2' : '
 discover();
 installHelpChat();
 window.figurecheckClipboard = clipboardBlock;
+window.figurecheckHeadings = tableHeadings;
 installFormulaEditor();
 installSheetMenu();
 document.addEventListener('input', event => {
