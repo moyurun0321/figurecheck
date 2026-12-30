@@ -81,8 +81,7 @@ _CHANGE_LINKS = {
 
 def _change_entry(change: Change) -> str:
     version = escape(change.version)
-    date = (f'<time datetime="{change.date}">{change.date}</time>'
-            if change.date else "Early prototype")
+    date = f'<time datetime="{change.date}">{change.date}</time>'
     links = " · ".join(f'<a href="{url}">{label}</a>'
                        for url, label in _CHANGE_LINKS.get(version, ()))
     return f"""<article id="v{version}" data-series="{version.split('.')[0]}">
@@ -111,8 +110,8 @@ def changelog_html():
           <a href="#v{latest}" id="latest-change">Latest update · v{latest} ↓</a></nav>
       </div>
       <p>How FigureCheck grew from a desktop CSV plotter into a scientific graphing workspace.</p>
-      <details class="change-notes"><summary>How v0.1 and v0.2 were reconstructed</summary>
-        <p>v0.1 and v0.2 are retrospective labels for the prototype and the first tabbed layout.
+      <details class="change-notes"><summary>About the early builds</summary>
+        <p>Both v0.1.0 and v0.2.0 date to June 30, 2026.
         Version stamps began at v0.3.0. The timeline skips undocumented builds.
         Dates refer to development builds, which may precede public release.</p>
       </details>

@@ -80,20 +80,23 @@ def test_changelog_covers_builds_in_order_with_linkable_entries():
 
     versions = [tuple(map(int, entry.version.split("."))) for entry in CHANGES]
     assert versions == sorted(set(versions))
-    assert CHANGES[0].version == "0.1" and CHANGES[-1].version == __version__
-    dates = [datetime.fromisoformat(entry.date) for entry in CHANGES if entry.date]
+    assert [entry.version for entry in CHANGES[:2]] == ["0.1.0", "0.2.0"]
+    assert CHANGES[0].date == CHANGES[1].date == "2026-06-30"
+    assert CHANGES[-1].version == __version__
+    dates = [datetime.fromisoformat(entry.date) for entry in CHANGES]
     assert dates == sorted(dates)
     assert dates[-1].strftime("%Y%m%d") <= __build_timestamp__[:8]
     status, _, body = _request("/changelog")
     assert status == "200 OK"
     page = body.decode()
-    assert 'id="known-issues"' in page and "retrospective labels" in page
+    assert 'id="known-issues"' in page
     assert f'href="#v{__version__}" id="latest-change"' in page
     entries = page.split('<article id="v')[1:]
     assert len(entries) == len(CHANGES)
     for html, entry in zip(entries, CHANGES):
         assert html.startswith(f'{entry.version}"')
         assert f'href="#v{entry.version}"' in html
+        assert f'<time datetime="{entry.date}">{entry.date}</time>' in html
         for name in ("Problem", "Approach", "Result"):
             assert f"<dt>{name}</dt><dd>" in html
             assert getattr(entry, name.lower()).strip()

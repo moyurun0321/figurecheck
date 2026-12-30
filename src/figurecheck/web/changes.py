@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 class Change(NamedTuple):
     version: str
-    date: str | None
+    date: str
     title: str
     problem: str
     approach: str
@@ -16,13 +16,13 @@ class Change(NamedTuple):
 # stamp was 0.3.0. From 0.15.6 onward dates come from __build_timestamp__.
 CHANGES = (
     Change(
-        "0.1", None, "A first plot from a CSV",
+        "0.1.0", "2026-06-30", "A first plot from a CSV",
         "Students needed a way to go from measurements to a scientific figure without writing a plotting script.",
         "The desktop prototype read a CSV, suggested X, Y and uncertainty columns, and drew a Matplotlib preview.",
         "A student could check the suggested axes, change them by hand and export the figure or its Python script.",
     ),
     Change(
-        "0.2", "2026-06-30", "A tabbed workspace",
+        "0.2.0", "2026-06-30", "A tabbed workspace",
         "Data, fit and export settings competed for space beside the graph.",
         "The controls moved into five tabs on the left. Pixel dimensions and font size fed the same figure settings used for export.",
         "The plot stayed visible on the right while the user moved from choosing columns to reviewing the figure.",

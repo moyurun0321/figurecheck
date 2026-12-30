@@ -48,10 +48,17 @@
     search.focus();
   });
   root.querySelector("#latest-change").addEventListener("click", clearFilters);
+  function linkedEntry() {
+    // Keep links from the first preview working after adding patch numbers.
+    if (location.hash === "#v0.1" || location.hash === "#v0.2") {
+      history.replaceState(history.state, "", location.hash + ".0");
+    }
+    return document.getElementById(location.hash.slice(1));
+  }
   window.addEventListener("hashchange", () => {
-    const target = document.getElementById(location.hash.slice(1));
-    if (target?.parentElement === list && target.hidden) {
-      clearFilters();
+    const target = linkedEntry();
+    if (target?.parentElement === list) {
+      if (target.hidden) clearFilters();
       target.scrollIntoView();
     }
   });
@@ -59,7 +66,7 @@
   form.hidden = false;
   // A filtered list can be thousands of pixels shorter than the full one.
   // On reload, prefer the linked version to the previous scroll offset.
-  const target = document.getElementById(location.hash.slice(1));
+  const target = linkedEntry();
   if (target?.parentElement === list) {
     if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
       history.scrollRestoration = "manual";
@@ -67,7 +74,7 @@
     window.addEventListener("pageshow", async () => {
       await document.fonts.ready;
       requestAnimationFrame(() => {
-        if (target.matches(":target")) target.scrollIntoView();
+        if (location.hash === "#" + target.id) target.scrollIntoView();
         history.scrollRestoration = "auto";
       });
     }, {once: true});
