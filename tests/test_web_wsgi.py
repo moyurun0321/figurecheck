@@ -75,6 +75,35 @@ def _request(
     return str(captured["status"]), captured["headers"], payload
 
 
+def test_changelog_covers_builds_in_order_with_linkable_entries():
+    from figurecheck.web.changes import CHANGES
+
+    versions = [tuple(map(int, entry.version.split("."))) for entry in CHANGES]
+    assert versions == sorted(set(versions))
+    assert CHANGES[0].version == "0.1" and CHANGES[-1].version == __version__
+    dates = [datetime.fromisoformat(entry.date) for entry in CHANGES if entry.date]
+    assert dates == sorted(dates)
+    assert dates[-1].strftime("%Y%m%d") <= __build_timestamp__[:8]
+    status, _, body = _request("/changelog")
+    assert status == "200 OK"
+    page = body.decode()
+    assert 'id="known-issues"' in page and "retrospective labels" in page
+    assert f'href="#v{__version__}" id="latest-change"' in page
+    entries = page.split('<article id="v')[1:]
+    assert len(entries) == len(CHANGES)
+    for html, entry in zip(entries, CHANGES):
+        assert html.startswith(f'{entry.version}"')
+        assert f'href="#v{entry.version}"' in html
+        for name in ("Problem", "Approach", "Result"):
+            assert f"<dt>{name}</dt><dd>" in html
+            assert getattr(entry, name.lower()).strip()
+    assert _request("/changelog/")[0] == "200 OK"
+    for ext in ("css", "js"):
+        url = f"/static/glass/changelog.{ext}?v={__version__}"
+        assert url in page
+        assert _request(url)[0] == "200 OK"
+
+
 def test_tutorial_media_and_chapters_match_each_guide():
     index = _request("/tutorial")[2].decode()
     sitemap = ET.fromstring(_request("/sitemap.xml")[2])

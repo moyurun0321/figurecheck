@@ -289,7 +289,7 @@ def _get(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byt
             return _response(start_response, b"Science guide not found.", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND)
         return _response(start_response, payload, "text/html; charset=utf-8", cache_control="public, max-age=300, stale-while-revalidate=86400")
 
-    if path in {"/validation", "/validation.json", "/changelog", "/stats", "/stats/"}:
+    if path in {"/validation", "/validation.json", "/changelog", "/changelog/", "/stats", "/stats/"}:
         return _response(start_response, *transparency.document(path))
 
     if path == "/about":

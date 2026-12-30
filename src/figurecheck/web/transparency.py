@@ -3,44 +3,10 @@ from html import escape
 import json
 
 from figurecheck.core.validation import published_report
+from figurecheck import __version__
+from figurecheck.web.changes import CHANGES, Change
 from figurecheck.web.science_guides import _header, _footer
 from figurecheck.web.ui import page
-
-
-CHANGES = (
-    ("2.9.1", "Clearer research previews", "See when the AI is calculating from public records. Graph previews identify Python calculations and check for missing lines when you ask for a specific number of series."),
-    ("2.9.0", "Calculate graphs from public records", "For web graphs, Sol and Astra can use Python to count and compare records in public spreadsheets. Follow-ups keep the requested years, check for missing groups and show a preview with the sources before you open the editable graph."),
-    ("2.8.0", "More room for your graph and smarter sheets", "Hide the top bar, drag the chart editor into a resizable pane, and rename categories without changing your data. Pasted tables recognize headings and update the figure sooner. Try RAND, RANDBETWEEN and more spreadsheet functions, with F9 to recalculate."),
-    ("2.7.0", "Five new chart types and flexible views", "Compare parts of a total with stacked columns or bars, show change with area and step charts, or compare distributions with violin plots. On desktop, drag tabs to reorder them, split the view or open a connected window."),
-    ("2.6.3", "More complete AI graphs and accurate curves", "Web comparisons recheck missing categories and flag partial results. Function plots separate reciprocal and tangent branches, averages keep shared units, and previews show working time."),
-    ("2.6.2", "Follow a web search", "When web access is off, FigureCheck can ask before looking up missing information. See elapsed work time and sites returned during longer searches. Preview column and bar charts with category names from cited data, images and PDFs."),
-    ("2.6.1", "Chat beside your graph", "Expand a sidebar or docked chat to full screen and return to your work. Read equations, tables and diagrams in any layout. Web search stays on in this tab until you turn it off. Preview a cited series alongside your existing data, matched by X, then apply or undo it."),
-    ("2.6.0", "Research first, graph second", "Read cited findings before reviewing an editable graph. Chat supports equations, diagrams, copyable tables and code. Mathematical plots can use special functions such as zeta and gamma. Public graph research can step up from Luna to Sol Extra High. Fast uses two allowance units per attempt instead of one."),
-    ("2.5.7", "Shorter AI limits", "AI usage rolls off after five hours instead of a day. Chat shows how long to wait when a limit is reached."),
-    ("2.5.6", "AI request handling", "Busy requests wait briefly. If an automatic Sol upgrade is unavailable, Luna can continue within its allowance. Request limits no longer show unrelated tutorials."),
-    ("2.5.5", "Music for the homepage demo", "The 84-second walkthrough now has an original instrumental soundtrack on phones and desktops. Captions and chapter links are unchanged."),
-    ("2.5.4", "Research, follow-ups and a new demo", "Queue follow-ups while AI works. Fast keeps your chosen model and effort; complex Luna requests can move to Sol. Web research uses cited evidence, never a built-in graph. Compare approved measurements in a separate step with search disabled. The homepage demo now includes a practice CSV and chapter links."),
-    ("2.5.3", "Sign-in and AI graph fixes", "Sign in from the homepage or microphone prompt. Follow progress in chat, open cited graphs in the editor, and use the smoother model slider or lightning button for Luna Fast."),
-    ("2.5.2", "AI presets and dark mode", "Choose a model and reasoning level with one slider, review voice sharing before starting a call, and use the new charcoal theme."),
-    ("2.5.1", "Full-screen graph builder", "Start an AI graph in full screen. Attach a file with + and choose a model beside the microphone."),
-    ("2.5.0", "Voice and model selection", "Choose Luna, Terra, Sol or GPT-6.3 Astra in chat. Start GPT-Live 1.2 with the microphone on the web. Spoken tasks use the chat tools and edit previews."),
-    ("2.4.1", "Public usage statistics", 'See active browser counts and server activity on the <a href="/stats">usage page</a>.'),
-    ("2.4.0", "More ways to show your data", 'Choose Column or Horizontal bar to compare named measurements, Histogram to count values in intervals, or Box plot to compare groups. Select one numeric column and choose Make chart to start a histogram. Click a bar or a box to inspect it. Stats summarizes the raw values, and the original table stays editable.'),
-    ("2.3.1", "Private workspaces and more control over your figures", 'Your project now requires the original browser session. A copied address cannot open a private table. Reopen saved copies from Saves. Ask AI for one graph per measurement in a shared project and review the set before applying. Resize split panes, adjust each series color in Style and match clearly labeled uncertainty, unc, error and err columns to the axes. See <a href="/about#ai-use">how FigureCheck uses AI</a>. The Windows and Mac launchers open the same online editor.'),
-    ("2.3.0", "Start with a spreadsheet and learn as you go", 'Try a graph on the homepage or open a blank table. Select cells, then choose Insert &gt; Chart. Double-click a figure to edit it, or keep the sheet beside it with Split view. Name a project independently from its graph and reopen recent work on this device. The <a href="/tutorial">video library</a> now includes 59 short lessons with captions and practice data. Watch a step while you work, from <a href="/tutorial/average-trials">averaging trials</a> to <a href="/tutorial/compare-curve-predictions">comparing curves</a>.'),
-    ("2.2.0", "From measurements to an editable graph", 'Start with a file, paste values or type in a blank sheet. Setup now groups each Y series with its graph settings. Style changes appearance; Export includes the final checks. Use <a href="/tutorial/spreadsheet-formulas">formula suggestions</a>, fill, sort and search across table pages. In FigureCheck AI, preview columns or extracted measurements, apply an editable graph and follow up with fits or questions. Review sourced web tables against their references.'),
-    ("2.1.0", "Try options before changing a graph", "FigureCheck AI can inspect a table, compare fits and use the results to propose a change. Ask for a specific visible series by name, or keep a separate figure. Check the proposed settings and choose Apply or Cancel. Changes to a graph can be undone."),
-    ("2.0.1", "PDFs and uncertainty bars in chat", "Ask for a publication PDF and download it in one step after reviewing it, or add error bars using an existing column. Review graph changes before applying them. Share current table starts checked, with confirmation before sending measurements for analysis."),
-    ("2.0.0", "One project, multiple figures", 'Name, duplicate, compare and archive figures. Changes to the shared measurements feed linked analyses. Download a portable <a href="/tutorial/saving-work">.figurecheck project</a> or open a copy without signing in. Version 1 web saves still open. Fit now remembers a different model for each visible series and group. One FigureCheck AI conversation can review a table, propose edits and add another figure. Online AI requires sign-in and permission to read your table.'),
-    ("1.19.0", "Linked measurements and analysis history", "Process experimental data, preview each calculation and reopen linked results. Download a dated history. AI proposals need approval; FigureCheck reports the calculated values."),
-    ("1.18.0", "Compare models and propagate errors", "Use held-out RMSE, residual overlays, mean and prediction intervals, asymmetric errors on both axes, straight-line orthogonal regression and Monte Carlo propagation."),
-    ("1.17.0", "Custom regression", "Fit your own equation with bounded and fixed parameters. Inspect coefficient intervals, covariance and convergence. Export the solver and the fitted statistics."),
-    ("1.16.0", "First plots and reproducible checks", "Edit the example, paste a table, explore science labs and inspect a plotted point. The exponential fit now tries both growth and decay on the scale of the measurements."),
-    ("1.15.1", "Product demo", "The 28-second demo supports phones, desktop and a transcript."),
-    ("1.15.0", "A new home", "The editor moved to /app. The Windows launcher and web editor share an interface."),
-    ("1.14.1", "Uncertainty by series", "Each Y series can have its own error column. The spreadsheet asks which series it belongs to."),
-    ("1.14.0", "Image tables", "Editable transcription of numeric image tables, plus undo for calculated columns."),
-)
 
 
 def validation_html():
@@ -98,12 +64,69 @@ def validation_html():
     A failed numerical check stops a production build.</p><p>Build {data['build']}<br>{env}</p></div>"""
 
 
+_CHANGE_LINKS = {
+    "1.3.0": (("/science", "Science guides"),),
+    "1.16.0": (("/validation", "Numerical checks"),),
+    "2.0.0": (("/tutorial/saving-work", "Saving a project"),),
+    "2.2.0": (("/tutorial/spreadsheet-formulas", "Spreadsheet formulas"),),
+    "2.3.0": (
+        ("/tutorial", "Video library"),
+        ("/tutorial/average-trials", "Averaging trials"),
+        ("/tutorial/compare-curve-predictions", "Comparing curves"),
+    ),
+    "2.3.1": (("/about#ai-use", "How FigureCheck uses AI"),),
+    "2.4.1": (("/stats", "Usage statistics"),),
+}
+
+
+def _change_entry(change: Change) -> str:
+    version = escape(change.version)
+    date = (f'<time datetime="{change.date}">{change.date}</time>'
+            if change.date else "Early prototype")
+    links = " · ".join(f'<a href="{url}">{label}</a>'
+                       for url, label in _CHANGE_LINKS.get(version, ()))
+    return f"""<article id="v{version}" data-series="{version.split('.')[0]}">
+      <div class="change-meta"><a href="#v{version}">v{version}</a><small>{date}</small></div>
+      <div><h2>{escape(change.title)}</h2>
+        <dl>
+          <dt>Problem</dt><dd>{escape(change.problem)}</dd>
+          <dt>Approach</dt><dd>{escape(change.approach)}</dd>
+          <dt>Result</dt><dd>{escape(change.result)}</dd>
+        </dl>{f'<p class="change-links">{links}</p>' if links else ''}
+      </div>
+    </article>"""
+
+
 def changelog_html():
-    entries = "".join(f"<section><h2>v{v} &middot; {title}</h2><p>{description}</p></section>"
-                      for v, title, description in CHANGES)
-    return f"""<section class="public-hero"><span class="eyebrow">FigureCheck releases</span><h1>What's changed</h1>
-    <p>Recent improvements to FigureCheck on the web and Windows.</p></section>
-    <div class="article-copy">{entries}<section id="known-issues"><h2>Known limitations</h2>
+    entries = "".join(map(_change_entry, CHANGES))
+    latest = escape(CHANGES[-1].version)
+    series = dict.fromkeys(change.version.split(".")[0] for change in CHANGES)
+    options = "".join(f'<option value="{major}">v{major}.x</option>' for major in series)
+    return f"""<link rel="stylesheet" href="/static/glass/changelog.css?v={__version__}">
+    <script defer src="/static/glass/changelog.js?v={__version__}"></script>
+    <div class="changelog" id="changelog">
+      <div class="change-intro">
+        <h1>Changelog</h1>
+        <nav aria-label="Changelog shortcuts"><a href="#known-issues">Known limitations</a>
+          <a href="#v{latest}" id="latest-change">Latest update · v{latest} ↓</a></nav>
+      </div>
+      <p>How FigureCheck grew from a desktop CSV plotter into a scientific graphing workspace.</p>
+      <details class="change-notes"><summary>How v0.1 and v0.2 were reconstructed</summary>
+        <p>v0.1 and v0.2 are retrospective labels for the prototype and the first tabbed layout.
+        Version stamps began at v0.3.0. The timeline skips undocumented builds.
+        Dates refer to development builds, which may precede public release.</p>
+      </details>
+      <form role="search" aria-label="Filter changelog" hidden>
+        <input type="search" aria-label="Search changes" placeholder="Search versions, features or fixes">
+        <select aria-label="Release series"><option value="">All versions</option>{options}</select>
+        <select aria-label="Sort order"><option value="oldest">Oldest first</option>
+          <option value="newest">Newest first</option></select>
+        <output aria-live="polite">{len(CHANGES)} entries</output>
+      </form>
+      <div id="change-empty" hidden>No matching changes. <button type="button">Clear filters</button></div>
+      <div id="change-entries">{entries}</div>
+      <a href="#changelog">Back to top ↑</a>
+      <div class="article-copy"><section id="known-issues"><h2>Known limitations</h2>
     <ul><li>The Windows and Mac launchers need internet access. The separate Windows offline edition runs locally, with optional online AI. Downloads are not publisher-signed. The Mac launcher is not Apple-notarized.</li>
     <li>AI can make mistakes. Review values and destinations before applying edits. Online usage limits are shared between web and Windows and persist across server restarts.</li>
     <li>Temporary server sessions end after two hours of inactivity, after 24 hours, or when the service restarts. Reopen a saved copy from Saves. Save locally before changing browser profiles. Unsaved edits cannot be recovered by a server restart.</li>
@@ -111,7 +134,7 @@ def changelog_html():
     <li>Linked tables are recalculated from the original. Periodogram peaks are candidates, not significance tests. Bootstrap intervals assume independent rows.</li>
     <li>Image transcription may misread digits or units. Compare the table with the original before fitting.</li>
     <li>High-degree polynomials and extrapolation can be unstable outside the observed range.</li></ul>
-    <a href="/validation">Check the numerical results</a></section></div>"""
+    <a href="/validation">Check the numerical results</a></section></div></div>"""
 
 
 def activity_html():

@@ -13,6 +13,8 @@ def load_glass_asset(filename: str) -> tuple[bytes, str] | None:
 
         return (PUBLIC_CSS + GLASS_CSS).encode(), "text/css; charset=utf-8"
     types = {
+        "changelog.css": "text/css; charset=utf-8",
+        "changelog.js": "text/javascript; charset=utf-8",
         "home.css": "text/css; charset=utf-8",
         "home.js": "text/javascript; charset=utf-8",
         "workbench.js": "text/javascript; charset=utf-8",

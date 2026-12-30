@@ -1,0 +1,124 @@
+.changelog {
+  --page: light-dark(#f9fbfe, #101720);
+  max-width: 1020px;
+  margin: 0 auto;
+  padding-top: clamp(28px, 5vw, 64px);
+  line-height: 1.55;
+}
+.change-intro, .change-intro nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.change-intro { justify-content: space-between; }
+.public-shell .change-intro h1 {
+  font-size: clamp(38px, 5vw, 60px);
+  line-height: 1.1;
+  letter-spacing: -.05em;
+  margin: 0;
+}
+.change-intro nav, .changelog > a { font-size: 15px; font-weight: 600; }
+.change-intro a, .change-meta a, .changelog > a { text-decoration: none; }
+.changelog a:hover { text-decoration: underline; }
+.changelog > p { font-size: 18px; margin: 14px 0 6px; color: var(--quiet); }
+.change-notes { margin: 0 0 18px; font-size: 15px; color: var(--quiet); max-width: 76ch; }
+.change-notes summary { cursor: pointer; width: fit-content; }
+.change-notes p { margin: 6px 0; }
+.changelog form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 11ch;
+  align-items: center;
+  gap: 10px;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 14px 0;
+  background: var(--page);
+  border-bottom: 1px solid var(--rule);
+}
+.changelog form :is(input,select) {
+  font: inherit;
+  border: 1px solid color-mix(in srgb, var(--quiet) 38%, var(--paper));
+  color: var(--ink);
+  box-shadow: none;
+  background: var(--paper);
+  border-radius: 9px;
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+.changelog form select { cursor: pointer; }
+.changelog form input::placeholder { color: var(--quiet); }
+.changelog output, .change-meta small {
+  color: var(--quiet);
+  font: 13px/1.5 ui-monospace, Consolas, monospace;
+  text-align: right;
+}
+#change-empty { padding: 36px 0; }
+#change-entries { margin-bottom: 24px; }
+.changelog article, .changelog #known-issues { scroll-margin-top: 88px; }
+.changelog article {
+  display: grid;
+  grid-template-columns: 20% minmax(0, 1fr);
+  padding: 30px 12px 30px 0;
+  border-bottom: 1px solid var(--rule);
+  position: relative;
+}
+.changelog article:target { background: var(--ice); }
+.change-meta { position: relative; padding-left: 30px; }
+.change-meta::before {
+  content: "";
+  position: absolute;
+  top: -30px;
+  bottom: -30px;
+  left: 8px;
+  border-left: 1px solid var(--rule);
+}
+.change-meta::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 4px;
+  width: 9px;
+  height: 9px;
+  background: var(--link);
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px var(--ice);
+}
+.change-meta a { font: 700 19px/1.4 ui-monospace, Consolas, monospace; }
+.change-meta small { display: block; text-align: left; margin-top: 6px; }
+.changelog article h2 { font-size: 23px; line-height: 1.25; margin: 0; }
+.changelog dl {
+  display: grid;
+  grid-template-columns: 5.75rem minmax(0, 1fr);
+  gap: 9px 0;
+  margin: 16px 0 0;
+}
+.changelog dt { color: var(--quiet); font-size: 14px; font-weight: 650; line-height: 1.8; }
+.changelog dd { margin: 0; overflow-wrap: anywhere; }
+.change-links { margin: 12px 0 0; font-size: 14px; }
+@media (max-width: 760px) {
+  .changelog form { grid-template-columns: 1fr 1fr auto; gap: 8px; padding: 10px 0; }
+  .changelog form input { grid-column: 1 / -1; }
+  .changelog form select { padding: 6px; font-size: 14px; }
+  .changelog output { font-size: 12px; }
+  .changelog article, .changelog #known-issues { scroll-margin-top: 132px; }
+  .changelog article { display: block; padding: 24px 0; }
+  .changelog article h2 { font-size: 21px; }
+  .change-meta { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; padding-left: 22px; }
+  .change-meta::before { display: none; }
+  .change-meta small { margin: 0; }
+  .changelog dl { grid-template-columns: 5rem minmax(0, 1fr); }
+  .change-intro nav { gap: 6px 16px; font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .changelog form { grid-template-columns: 1fr 1fr; }
+  .changelog form input { grid-column: 1 / -1; }
+  .changelog output { grid-column: 1 / -1; text-align: left; }
+  .changelog article, .changelog #known-issues { scroll-margin-top: 160px; }
+}
+@media (max-height: 480px), print {
+  .changelog form { position: static; }
+}

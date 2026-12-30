@@ -1,7 +1,8 @@
 # FigureCheck release notes
 
 See the [current changelog](https://figurecheck.app/changelog) or its
-[source](../src/figurecheck/web/transparency.py) for the release timeline.
+[source](../src/figurecheck/web/changes.py) for the release timeline.
+Append one dated entry per version with the problem, approach and observable result.
 The [package metadata](../src/figurecheck/__init__.py) identifies this checkout.
 
 ## Archived release: v1.3.1
