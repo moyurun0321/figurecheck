@@ -57,13 +57,19 @@
   });
   form.reset();
   form.hidden = false;
-  // A reload can restore the scroll offset of a filtered list. Re-anchor
-  // after the full timeline and its web font have settled.
+  // A filtered list can be thousands of pixels shorter than the full one.
+  // On reload, prefer the linked version to the previous scroll offset.
   const target = document.getElementById(location.hash.slice(1));
   if (target?.parentElement === list) {
-    window.addEventListener("load", async () => {
+    if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
+      history.scrollRestoration = "manual";
+    }
+    window.addEventListener("pageshow", async () => {
       await document.fonts.ready;
-      if (target.matches(":target")) target.scrollIntoView();
+      requestAnimationFrame(() => {
+        if (target.matches(":target")) target.scrollIntoView();
+        history.scrollRestoration = "auto";
+      });
     }, {once: true});
   }
 })();

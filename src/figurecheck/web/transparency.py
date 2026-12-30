@@ -2,8 +2,8 @@
 from html import escape
 import json
 
+from figurecheck import __build_timestamp__, __version__
 from figurecheck.core.validation import published_report
-from figurecheck import __version__
 from figurecheck.web.changes import CHANGES, Change
 from figurecheck.web.science_guides import _header, _footer
 from figurecheck.web.ui import page
@@ -103,7 +103,7 @@ def changelog_html():
     series = dict.fromkeys(change.version.split(".")[0] for change in CHANGES)
     options = "".join(f'<option value="{major}">v{major}.x</option>' for major in series)
     return f"""<link rel="stylesheet" href="/static/glass/changelog.css?v={__version__}">
-    <script defer src="/static/glass/changelog.js?v={__version__}"></script>
+    <script defer src="/static/glass/changelog.js?v={__version__}&amp;build={__build_timestamp__}"></script>
     <div class="changelog" id="changelog">
       <div class="change-intro">
         <h1>Changelog</h1>
