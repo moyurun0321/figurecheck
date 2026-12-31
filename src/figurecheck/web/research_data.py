@@ -32,7 +32,9 @@ X first (numbers, years or exact category names), then numeric series with descr
 Keep ranks, notes and sources out of the numeric columns. Cite the evidence near the table. For comparisons, first look
 for one dataset that covers all requested categories with the same definition, units and reference period.
 Check the requested number of categories before answering. Search again for missing members. If the user
-did not specify a period, choose one with broad, comparable coverage and state it. Keep missing categories
+did not specify a period, prefer the available annual trends for country comparisons and state the period.
+Use an em dash for each unreported Y in a time-series table. Keep the years and the other values in those
+rows. Do not restrict a line chart to the years where every series has a value. Keep missing categories
 and the reason for each omission in the prose, not as nonnumeric rows or substitutions in the table.
 For an additional series on an existing graph, keep the range from the public conversation. Provide
 one table of just the new measure and its matching X values, not the old series. Keep all Y cells numeric.
@@ -172,7 +174,7 @@ def _cells(line):
 
 
 def markdown_table(answer, request):
-    """Keep category labels verbatim and require a numeric value for every measurement."""
+    """Keep category labels verbatim and preserve explicit gaps in line charts."""
     lines = answer.splitlines()
     separators = [i for i, line in enumerate(lines) if i and "|" in line and
                   all(re.fullmatch(r":?-{2,}:?", cell) for cell in _cells(line))]
@@ -207,14 +209,15 @@ def markdown_table(answer, request):
             if qualifier:
                 cells[i] = qualifier[1]
                 qualifiers.append(f"{cells[0]} {headers[i]}: {qualifier[2]}.")
-        if not all(_NUMBER.fullmatch(c) and len(c) <= 40 for c in cells[1:]):
+        missing = {"", "-", "—", "–", "n/a", "na", "null", ".."}
+        if not all(c.casefold() in missing or (_NUMBER.fullmatch(c) and len(c) <= 40) for c in cells[1:]):
             return None
         x = cells[0]
         if _NUMBER.fullmatch(x) and len(x) <= 40:
             x = _numeric(x)
         elif not image_table.category_label(x) or not any(c.isalpha() for c in x):
             return None
-        rows.append([x, *(_numeric(c) for c in cells[1:])])
+        rows.append([x, *(None if c.casefold() in missing else _numeric(c) for c in cells[1:])])
         if len(rows) > 250:
             return None
     if not rows:
@@ -234,6 +237,9 @@ def markdown_table(answer, request):
             kind = label
             break
     if named and kind not in BAR_CHARTS:
+        return None
+    if any(None in row for row in rows) and (kind != "Line" or
+            any(sum(row[i] is not None for row in rows) < 2 for i in range(1, len(headers)))):
         return None
     y_label = ", ".join(headers[1:])
     # The full cited answer is already above the preview. Don't copy arbitrary Markdown into "Check".
@@ -435,7 +441,7 @@ def result(reply, question, history, create_session, sessions, model):
         reply["warning"] = "I found only one observation, not enough to show a trend. No graph was created."
         return reply
     try:
-        data = image_table.readings({**table, "source": "table"})
+        data = image_table.readings({**table, "source": "table"}, line_gaps=True)
         headers, rows = data["headers"], data["rows"]
         expected = annual_range(question, history, table)
         if expected and (len(rows) != len(expected) or {r[0] for r in rows} != expected):
@@ -453,6 +459,8 @@ def result(reply, question, history, create_session, sessions, model):
         frame = pd.DataFrame(rows, columns=headers)
         calculation = "Calculated from public records using Python." if table.get("calculated") else ""
         check = (calculation or "Transcribed or calculated by OpenAI.") + " Verify against the cited sources. "
+        if any(None in row for row in rows):
+            check += "Gaps are missing observations, not zeros. "
         target = category_target(question, history, table)
         coverage = ""
         if target and len(rows) != target:

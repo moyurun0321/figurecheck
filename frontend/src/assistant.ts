@@ -28,6 +28,7 @@ export type Reply = Answer & {
   agent?: AgentReport;
   publicAnswer?: string;
   usedModel?: Mode;
+  attemptedModel?: Mode;
   tier?: 'Fast' | 'Standard' | 'Fast requested';
 
   addedColumn?: string;
@@ -285,7 +286,7 @@ export type Proposal = {
 };
 export type Approve = (proposal: Proposal) => Promise<boolean>;
 
-export type Readings = {headers: string[]; rows: (number | string)[][]; source: string; note?: string};
+export type Readings = {headers: string[]; rows: (number | string | null)[][]; source: string; note?: string};
 
 function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
   const changes: [string,string][] = [];
@@ -508,6 +509,8 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
       const problem = await response.json().catch(() => ({}));
       return {answer: problem?.error || (response.status === 504 ? 'The web search timed out. Please try again.' :
         'The research service did not return an answer. Please try again.'),
+        ...(['luna','terra','sol','sol_xhigh','astra'].includes(problem?.attemptedModel) &&
+          {attemptedModel:problem.attemptedModel}),
         warning:'No changes made.', clarify:true};
     }
     return file ? {answer:'I couldn’t read your attachment online. Retry or open the data file directly.', warning:'No changes made.'}

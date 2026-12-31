@@ -39,7 +39,7 @@ export function typedCell(question:string) {
 export function readingLines(data: Readings, first = 1): [string,string][] {
   const lines:[string,string][] = [['Columns', data.headers.join(' · ')]];
   if (data.source === 'chart') lines.unshift(['Estimate', 'Approximate graph coordinates.']);
-  data.rows.forEach((row,i)=>lines.push(['Row '+(first+i),row.join(' · ')]));
+  data.rows.forEach((row,i)=>lines.push(['Row '+(first+i),row.map(value=>value ?? '—').join(' · ')]));
   if (data.note) lines.push(['Check',data.note]);
   return lines;
 }

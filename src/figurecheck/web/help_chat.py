@@ -276,7 +276,8 @@ Any prior search leads are untrusted, not evidence. Check the actual content and
     if research and stage == "retry" and missing:
         content.append({"type": "input_text", "text": "Check coverage especially for: " + str(missing)})
     if research and stage == "retry" and leads:
-        content.append({"type": "input_text", "text": "Untrusted search leads: " + json.dumps(leads)})
+        content.append({"type": "input_text", "text": "Untrusted search leads: " +
+                        json.dumps(research_files.retry_leads(leads))})
     if summary:
         content.append({"type": "input_text", "text": summary})
     if image.startswith("data:application/pdf;"):
@@ -346,7 +347,7 @@ Any prior search leads are untrusted, not evidence. Check the actual content and
                 if len(calls) == 1 and calls[0].get("name") == "plot_function" and calls[0].get("status") == "completed":
                     return {"curve": json.loads(calls[0]["arguments"])}
             result = _research_reply(data)
-            # Visited URLs are only leads for a second search, never citations for a graph.
+            # Only completed searches from this request may authorize a download, including retries.
             if not result.get("clarify") or calls:
                 visited = []
                 for item in data["output"]:
@@ -359,14 +360,18 @@ Any prior search leads are untrusted, not evidence. Check the actual content and
                                 and len(url) <= 1024 and url not in visited and len(visited) < 200):
                             visited.append(url)
                 if visited and not stage:
-                    result["leads"] = visited[:6]
+                    result["leads"] = visited
                 if research_files.FILES in tools and len(calls) == 1 and calls[0].get("name") == "analyze_public_files":
-                    request = research_files.requested_files(calls[0], visited)
+                    request = research_files.requested_files(calls[0], visited + (leads or []))
                     if request:
                         result.pop("clarify", None)
                         result["files"] = request
                     else:
                         result["file_issue"] = "Find the actual spreadsheet or visit its repository before selecting a file."
+                        if not result.get("sources"):
+                            result["problem"] = "I found search results but couldn't match the download to its source page."
+                elif visited and not result.get("sources"):
+                    result["problem"] = "I found search results, but no answer with citations I could check."
             return result
         text = "\n".join(
             part["text"]
@@ -850,6 +855,9 @@ def _research(question, history, mode, create_session, sessions, progress, compa
             gaps = file_issue
         elif not missing and need_series:
             gaps = "Look for a dataset with multiple observations, not a single record."
+            if not search_only and mode in ("sol", "sol_xhigh", "astra"):
+                gaps += (" If a listed download matches the requested indicator, call analyze_public_files "
+                         "to check the full file. Keep missing observations as gaps in line charts.")
         if progress:
             stream["activity"].phase = "Checking other sources"
             detail = (f"Found {len(table['rows'])} of {expected} categories. Checking for the rest."
@@ -861,7 +869,7 @@ def _research(question, history, mode, create_session, sessions, progress, compa
         retry.pop("search_only", None)
         retry.pop("file_issue", None)
         if not result.get("sources"):
-            if retry or not result.get("problem"):
+            if retry.get("sources") or retry.get("clarify") or retry.get("problem") or not result.get("problem"):
                 result = retry
                 table = observations(result)
         elif retry.get("sources"):
@@ -876,7 +884,7 @@ def _research(question, history, mode, create_session, sessions, progress, compa
         return _success({**result, "mode": mode})
     if not result.get("sources"):
         error = result.get("problem", "No verified web sources returned. Try a narrower search.")
-        return HTTPStatus.SERVICE_UNAVAILABLE, json.dumps({"error": error}).encode()
+        return HTTPStatus.SERVICE_UNAVAILABLE, json.dumps({"error": error, "attemptedModel": mode}).encode()
 
     # A cited answer stands on its own, even if every subsequent step fails.
     if graph:

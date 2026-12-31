@@ -4,9 +4,11 @@ import json
 from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlsplit
 
+import numpy as np
 import pytest
 
-from figurecheck.web import app, figures, help_chat, projects, research_data, research_files, research_stream
+from figurecheck.web import app, figures, help_chat, image_table, projects, research_data, research_files, research_stream
+from figurecheck.web.help_graph import AttachmentError
 
 
 SITE = "https://github.com/science/census"
@@ -191,3 +193,77 @@ def test_unavailable_spreadsheet_retries_other_public_records(monkeypatch):
     status, reply = run("Make a bar chart of events by country", [])
     assert status == 200 and reply["graph"]["kind"] == "Bar" and search.call_count == 3
     assert search.call_args.kwargs["stage"] == "retry" and "private detail" not in str(reply)
+
+
+def test_chart_download_requires_the_matching_indicator_and_strips_filters():
+    page = "https://ourworldindata.org/grapher/annual-test-index"
+    visited = [page + "?country=A~B"]
+    for selected in (page, page + ".csv", page + ".csv?country=X", page + ".csv?download-format=full"):
+        assert research_files.requested_files(discovery(selected), visited)["urls"] == [page + ".csv"]
+    for bad in (page + "-other.csv", page + "/data.csv", page.replace(".org/", ".org.example.com/") + ".csv",
+                page + ".xlsx", page.replace("https:", "http:") + ".csv"):
+        assert research_files.requested_files(discovery(bad), visited) is None
+    assert research_files.requested_files(discovery(page + ".csv"), [SITE]) is None
+
+
+def test_unverified_search_reports_the_failed_stage_not_a_model_answer(monkeypatch):
+    result = [{"type": "web_search_call", "status": "completed", "action": {"url": SITE}},
+              answer("Uncited observations")]
+    mock_provider(monkeypatch, result, result)
+    status, response = run()
+    assert status == 503 and "citations" in response["error"]
+    assert response["attemptedModel"] == "sol_xhigh" and "answer" not in response
+    assert not app.SESSIONS
+
+
+def test_prior_search_authorizes_exact_download_with_missing_years(monkeypatch):
+    import matplotlib.pyplot as plt
+    from figurecheck.core.codegen import generate_matplotlib_script
+    from figurecheck.core.plotting import create_figure
+
+    page = "https://ourworldindata.org/grapher/test-observations"
+    rows = [[2000, 0, 3, 8], [2001, None, 4, 7], [2002, 2, 5, 6], [2003, 3, None, 5]]
+    sources = [{"url": SOURCE["url"] + str(i)} for i in range(9)] + [{"url": page + "?tab=chart"}]
+    client = mock_provider(monkeypatch, [
+        {"type": "web_search_call", "status": "completed", "action": {"sources": sources}},
+        answer("Uncited search text"),
+    ], [discovery(page + ".csv")], [logs({**PLOT, "rows": rows[::-1]}), answer("Reported values only.")])
+    status, reply = run("Plot three lines from 2000 through 2003 by year", [])
+    assert status == 200 and reply["readings"]["rows"] == rows and client.request.call_count == 3
+    assert reply["graph"]["missing"] == {"North": 1, "Central": 1}
+    assert reply["sources"][0]["url"] == page + ".csv"
+    retry = json.loads(client.request.call_args_list[1].args[2])["input"][-1]["content"]
+    assert page + ".csv" in retry[-1]["text"] and "Uncited search text" not in str(reply)
+    query = figures.expand(app.SESSIONS, parse_qs(urlsplit(reply["graph"]["url"]).query, keep_blank_values=True))
+    session = app.SESSIONS[query["sid"][0]]
+    saved = projects.serialize_web_project(session, query)
+    frame, _, _, _, settings, _ = projects.restore_web_project(saved)
+    assert frame["North"].isna().tolist() == [False, True, False, False]
+    assert "not zeros" in saved["data_origin"]["note"]
+    spec = app._spec_from_query(frame, settings)
+    monkeypatch.setattr(plt, "show", lambda: None)
+    fig, _ = create_figure(frame, spec)
+    try:
+        scope = {}
+        exec(generate_matplotlib_script(None, spec, embedded_csv=frame.to_csv(index=False)), scope)
+        for figure in (fig, scope["fig"]):
+            north, central, south = figure.axes[0].lines
+            np.testing.assert_equal(north.get_ydata(), [0, np.nan, 2, 3])
+            np.testing.assert_equal(central.get_ydata(), [3, 4, 5])
+            np.testing.assert_equal(south.get_ydata(), [8, 7, 6, 5])
+        first = fig.axes[0].lines[0]
+        assert first._figurecheck_rows[first._figurecheck_pick_indices[2]] == frame.index[2]
+    finally:
+        plt.close("all")
+
+
+def test_explicit_missing_values_are_only_allowed_for_research_lines():
+    text = "|Year|A|B|\n|---|---|---|\n|2020|4|0|\n|2021|—|1|\n|2022|3|N/A|"
+    parsed = research_data.markdown_table(text, "Plot annual rates")
+    assert parsed["rows"] == [[2020, 4, 0], [2021, None, 1], [2022, 3, None]]
+    assert not research_data.markdown_table(text, "Draw a column chart")
+    assert not research_data.markdown_table(text.replace("—", "=1+2"), "Plot annual rates")
+    with pytest.raises(AttachmentError):
+        image_table.readings({**parsed, "source": "table"})
+    with pytest.raises(AttachmentError):
+        image_table.readings({**parsed, "source": "table", "rows": [[None, 4, 2], [2021, 3, 4]]}, line_gaps=True)

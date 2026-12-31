@@ -160,7 +160,7 @@ def _ticks(ax, labels, horizontal=False):
         ax.set_xticks(at, names, rotation=40 if rotate else 0, ha="right" if rotate else "center")
 
 
-def draw_series_line(ax, kind, x, y, color, label, scale, markers, log_y, xerr, yerr):
+def draw_series_line(ax, kind, x, y, color, label, scale, markers, log_y, xerr, yerr, segments=None):
     """Draw a numeric series without changing the values used for fits and inspection."""
     if kind == "Area":
         # Zero is not a possible baseline on a logarithmic axis.
@@ -169,6 +169,10 @@ def draw_series_line(ax, kind, x, y, color, label, scale, markers, log_y, xerr, 
     if kind != "Line" and (xerr is not None or yerr is not None):
         ax.errorbar(x, y, xerr=xerr, yerr=yerr, fmt="none", ecolor=color, capsize=3 * scale,
                     elinewidth=scale, zorder=2)
+    if kind == "Line" and segments is not None:
+        breaks = np.flatnonzero(np.diff(np.asarray(segments))) + 1
+        x = np.insert(x, breaks, np.nan)
+        y = np.insert(y, breaks, np.nan)
     return ax.plot(x, y, drawstyle="steps-post" if kind == "Step" else "default",
                    marker="o" if markers or len(x) == 1 else None, color=color, linewidth=1.3 * scale,
                    markersize=4 * scale, label=label)[0]

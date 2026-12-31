@@ -19,6 +19,7 @@ COMBINED_Y_PLUS = "__figurecheck_yerr_upper__"
 COMBINED_X_SOURCE_COL = "__figurecheck_x_source__"
 COMBINED_ROW_LABEL_COL = "__figurecheck_row_label__"
 COMBINED_GROUP_COL = "__figurecheck_group__"
+COMBINED_SEGMENT_COL = "__figurecheck_segment__"
 AXIS_OPERATIONS = ("None", "+", "-", "*", "/")
 AXIS_TRANSFORMS = ("None", "sin(x)", "cos(x)", "tan(x)", "ln(x)", "log10(x)", "e^x", "sqrt(x)", "x^2", "1/x", "abs(x)")
 
@@ -347,6 +348,13 @@ def clean_xy(
     return out.sort_values(x_col)
 
 
+def line_segments(frame, x, y, group):
+    """Count blank measurements in X order within each line, before dropping invalid pairs."""
+    ordered = frame.dropna(subset=[x]).sort_values(x, kind="stable")
+    missing = ordered[y].isna()
+    return missing.groupby(ordered[group], dropna=False).cumsum() if ordered[group].notna().any() else missing.cumsum()
+
+
 def clean_combined_xy(
     df: pd.DataFrame,
     x_col: str,
@@ -364,6 +372,7 @@ def clean_combined_xy(
     x_transform: str = "None",
     y_transform: str = "None",
     error_columns: tuple = (),
+    mark_gaps: bool = False,
 ) -> pd.DataFrame:
     """Return one y series paired with the selected x column that owns it."""
     series_x_col = series_x_column_for_y(df, x_col, y_col, x_cols)
@@ -409,7 +418,10 @@ def clean_combined_xy(
             COMBINED_ROW_LABEL_COL,
             COMBINED_GROUP_COL,
         ]
-    ].dropna(subset=[COMBINED_X_COL, COMBINED_Y_COL])
+    ]
+    if mark_gaps and combined[COMBINED_Y_COL].isna().any():
+        combined[COMBINED_SEGMENT_COL] = line_segments(combined, COMBINED_X_COL, COMBINED_Y_COL, COMBINED_GROUP_COL)
+    combined = combined.dropna(subset=[COMBINED_X_COL, COMBINED_Y_COL])
     if yerr_col:
         combined = combined[combined[COMBINED_YERR_COL].isna() | (combined[COMBINED_YERR_COL] >= 0)]
     for name, col in zip((COMBINED_XERR_COL, COMBINED_X_PLUS, COMBINED_Y_PLUS), error_columns):

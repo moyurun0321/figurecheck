@@ -7444,6 +7444,8 @@ class MainWindow(QMainWindow):
             return
         try:
             point_index = int(indices[0])
+            if hasattr(artist, "_figurecheck_pick_indices"):
+                point_index = int(artist._figurecheck_pick_indices[point_index])
             point = {
                 "row_label": rows[point_index],
                 "x_source": artist._figurecheck_x_sources[point_index],

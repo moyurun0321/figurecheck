@@ -5,6 +5,7 @@ from pathlib import Path
 from textwrap import dedent
 
 from figurecheck.core.charts import draw_series_line
+from figurecheck.core.data import line_segments
 from figurecheck.core.fitting import exponential_parameters, manual_function_python_expression
 from figurecheck.core.comparison import COLORS, compare_models, plot_bands, plot_comparison, propagate_measurements
 from figurecheck.core.regression import custom_solver, orthogonal_line, summarize
@@ -92,6 +93,8 @@ def generate_matplotlib_script(
     )
     models = {spec.fit_model, *(o.get("fit_model") for o in additional.values())}
     support = [draw_series_line] if spec.graph_type in ("Line", "Area", "Step") else []
+    if spec.graph_type == "Line":
+        support.append(line_segments)
     if "Custom regression" in models:
         support.append(custom_solver)
     if "Exponential" in models and not spec.comparison_models:
@@ -274,6 +277,8 @@ def generate_matplotlib_script(
                 combined["yerr"] = data[selected_yerr_col]
             else:
                 combined["yerr"] = np.nan
+            if {spec.graph_type == "Line"!r} and combined["y"].isna().any():
+                combined["segment"] = line_segments(combined, "x", "y", "group")
             combined = combined.dropna(subset=["x", "y"])
             if x_range_min is not None:
                 combined = combined[combined["x"] >= x_range_min]
@@ -440,7 +445,8 @@ def generate_matplotlib_script(
                                marker="x", s=40 * scale**2, label=excluded_label, zorder=5)
                 if graph_type in ("Line", "Area", "Step"):
                     draw_series_line(ax, graph_type, series_x, series_y, color, legend_label, scale,
-                                     {spec.show_line_markers!r}, {spec.log_y!r}, series_xerr, series_yerr)
+                                     {spec.show_line_markers!r}, {spec.log_y!r}, series_xerr, series_yerr,
+                                     group_data.get("segment"))
                 elif graph_type == "Error bar" and (series_yerr is not None or series_xerr is not None):
                     ax.errorbar(series_x, series_y, xerr=series_xerr, yerr=series_yerr, fmt="o", color=color, ecolor=color, capsize=cap_size, markersize=marker_size, label=legend_label)
                 else:

@@ -10,6 +10,7 @@ from figurecheck.core.comparison import COLORS, plot_bands, plot_comparison, stu
 from figurecheck.core.data import (
     error_arrays,
     COMBINED_ROW_LABEL_COL,
+    COMBINED_SEGMENT_COL,
     COMBINED_GROUP_COL,
     COMBINED_X_COL,
     COMBINED_X_SOURCE_COL,
@@ -163,7 +164,10 @@ def _plot_data_points(ax, data: pd.DataFrame, spec: FigureSpec, color: str, labe
             ).lines[0]
         elif spec.graph_type in ("Line", "Area", "Step") and not excluded:
             artist = draw_series_line(ax, spec.graph_type, x, y, point_color, legend_label, scale,
-                                      spec.show_line_markers, spec.log_y, ux, uy)
+                                      spec.show_line_markers, spec.log_y, ux, uy, points.get(COMBINED_SEGMENT_COL))
+            if len(artist.get_xdata()) != len(points):
+                # Line breaks add a NaN vertex, but inspection indexes only actual observations.
+                artist._figurecheck_pick_indices = np.cumsum(np.isfinite(artist.get_xdata())) - 1
         else:
             artist = ax.scatter(x, y, color=point_color, s=40 * scale**2 if excluded else 28 * scale**2,
                                 marker="x" if excluded else "o", label=legend_label,
@@ -189,6 +193,7 @@ def _create_group_panel_figure(
         x_cols=spec.x_cols,
         yerr_col=spec.error_for(series_col),
         error_columns=spec.error_columns(series_col),
+        mark_gaps=spec.graph_type == "Line",
         group_col=spec.group_col,
         group_values=spec.group_values,
         group_label=spec.group_label,
@@ -380,6 +385,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
             x_cols=spec.x_cols,
             yerr_col=spec.error_for(series_col),
             error_columns=spec.error_columns(series_col),
+            mark_gaps=spec.graph_type == "Line",
             group_col=spec.group_col,
             group_values=spec.group_values,
             group_label=spec.group_label,

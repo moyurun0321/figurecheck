@@ -549,6 +549,10 @@ test('streamed chat reassembles split UTF-8, handles failures and previews a pri
   assert.deepEqual(await ask(), {answer:'FigureCheck is busy.', warning:'No changes made.', clarify:true});
   result = {status:503, result:{error:'No verified sources.'}};
   assert.equal((await ask()).answer, 'No verified sources.');
+  result = {status:503, result:{error:'No cited answer.',attemptedModel:'sol_xhigh'}};
+  const failure=await ask();
+  assert.equal(failure.attemptedModel,'sol_xhigh');
+  assert.ok(!failure.generated && !failure.graph);
   result = null;
   await assert.rejects(ask(), /connection ended/);
 });

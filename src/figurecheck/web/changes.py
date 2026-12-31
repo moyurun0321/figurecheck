@@ -1035,4 +1035,10 @@ CHANGES = (
         "The timeline connects each documented change to the problem, approach and result, starting with the desktop prototype.",
         "Readers can search for a feature, compare versions and share a link to a specific change.",
     ),
+    Change(
+        "2.9.3", "2026-12-31", "Keeping gaps in public data",
+        "Research could find a chart but miss its download, or reject a whole comparison because a few years were blank.",
+        "Retries keep source links from the same search and match Our World in Data charts to their own spreadsheets.",
+        "Line charts and Python exports show gaps instead of connecting missing years. Failed searches identify the model tried.",
+    ),
 )

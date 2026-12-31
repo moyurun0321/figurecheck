@@ -58,7 +58,7 @@ def category_label(value):
             and value.casefold() not in {"?", "n/a", "null", "nan", "none", "unknown", "missing", "…", "...", "–", "—"})
 
 
-def readings(result, *, single=False):
+def readings(result, *, single=False, line_gaps=False):
     """Only a bar chart's category axis can carry labels. Never accept formulas."""
     if not isinstance(result, dict) or result.get("source") not in ("chart", "table"):
         note = result.get("note") if isinstance(result, dict) else None
@@ -71,13 +71,16 @@ def readings(result, *, single=False):
             or len(set(h.casefold() for h in headers)) != len(headers)):
         raise AttachmentError("I couldn't distinguish the headings. Include the full header row.")
     x = result.get("x", 0) if not single and result.get("kind") in BAR_CHARTS else None
+    gaps = line_gaps and not single and result.get("kind") == "Line"
     if (not isinstance(rows, list) or not (1 if single else 2) <= len(rows) <= 250 or any(
             not isinstance(row, list) or len(row) != len(headers) or any(
-                not (i == x and category_label(n)) and
+                not (gaps and i > 0 and n is None) and not (i == x and category_label(n)) and
                 (type(n) not in (int, float) or abs(n) > 1e100 or not isfinite(n))
                 for i, n in enumerate(row)
             ) for row in rows)):
         raise AttachmentError("The rows didn't line up. Try a sharper image of the full table.")
+    if gaps and any(sum(row[i] is not None for row in rows) < 2 for i in range(1, len(headers))):
+        raise AttachmentError("Each line needs at least two reported values.")
     labels = [result.get(key, "") for key in ("title", "x_label", "y_label", "note")]
     if not all(isinstance(s, str) and len(s) <= 300 and s.isprintable() for s in labels):
         raise AttachmentError("The image labels could not be read. Try a clearer crop.")

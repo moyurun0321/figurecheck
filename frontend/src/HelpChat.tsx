@@ -915,6 +915,7 @@ function Chat({dialog, active, view, restore, show}: {
             <CopyButton label="Copy response" value={() => replyText(reply)}/>
             <small className="reply-meta">{source === 'local' && turns[i].intent === 'research' && reply.sources?.length
               ? 'FigureCheck AI · Published table' + (requestedModel ? ' · Requested: '+labels[requestedModel] : '')
+              : reply.attemptedModel ? 'Tried: '+labels[reply.attemptedModel]
               : source === 'local' && requestedModel && reply.warning ? 'Requested: '+labels[requestedModel] : labels[source]}
               {reply.generated && reply.tier && ' · '+reply.tier}
               {timestamp && <> · <time dateTime={new Date(timestamp).toISOString()} title={new Date(timestamp).toLocaleString()}>
