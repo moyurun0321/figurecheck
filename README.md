@@ -1,4 +1,8 @@
-# FigureCheck v2.9.3
+# FigureCheck v27.0.0
+
+Starting in 2027, releases use YY.MAJOR.PATCH. The first release each year
+starts at YY.0.0. Major features increment the middle number and reset the
+patch to zero. Fixes and small improvements increment the last number.
 
 FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
 

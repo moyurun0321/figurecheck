@@ -1041,4 +1041,10 @@ CHANGES = (
         "Retries keep source links from the same search and match Our World in Data charts to their own spreadsheets.",
         "Line charts and Python exports show gaps instead of connecting missing years. Failed searches identify the model tried.",
     ),
+    Change(
+        "27.0.0", "2027-01-01", "Year-based release numbers",
+        "The old version numbers did not show when a release came out.",
+        "The first release each year starts at YY.0.0. Major features advance the middle number and reset the last one.",
+        "Fixes and small improvements advance the last number. Older versions keep their original numbers.",
+    ),
 )
