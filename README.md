@@ -1,10 +1,10 @@
-# FigureCheck v27.0.0
+# FigureCheck v27.1.0
 
 Starting in 2027, releases use YY.MAJOR.PATCH. The first release each year
 starts at YY.0.0. Major features increment the middle number and reset the
 patch to zero. Fixes and small improvements increment the last number.
 
-FigureCheck is a no-code scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it.
+FigureCheck is a scientific plotting workspace for students and researchers. Start with a table or an editable lab example, fit curves, check assumptions and export a Matplotlib figure or the Python that reproduces it. No code is required.
 
 Visit [FigureCheck](https://figurecheck.app/) or go straight to the [workspace](https://figurecheck.app/app).
 The [portable Windows launcher](https://figurecheck.app/windows) opens that same online
@@ -12,6 +12,18 @@ workspace in an Edge or Chrome app window, falling back to your default browser.
 On [Mac](https://figurecheck.app/mac), use the online workspace directly. On macOS 14 or later,
 open it in Safari and choose **File > Add to Dock**. The Windows launcher is unsigned.
 The browser workspace is available without installing a launcher.
+
+## Follow the graph
+
+The step counter beside the project name opens a guide specific to the chart. Select a step to go straight to its control and use Next to continue. You can skip optional steps or close the guide without changing the graph.
+
+For custom drawing, open **View > Code editor** or choose **Code editor** in the step menu. For example:
+
+```python
+ax.axhline(np.mean(y), color="red", linestyle="--", label="Mean")
+```
+
+Preview changes before applying them. Applied code belongs to one figure and recalculates when the data changes. The editor interprets a limited set of plotting commands, not general Python; see Guide for supported operations. For full Python, export the script and edit it locally. With AI enabled, you can ask it to propose graph code and review both the code and the resulting figure before applying.
 
 ## Try one analysis
 

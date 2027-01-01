@@ -108,6 +108,9 @@ export const AnswerText = React.memo(function AnswerText({reply,CopyButton}:{rep
         if (/^(?:latex|tex|math)$/.test(language ?? '') && token.text.length<=2048)
           return <Formula key={i} tools={tools} text={token.text} display/>;
         return <div className="answer-block" key={i}><pre><code>{token.text}</code></pre>
+          {window.figurecheckPlot && /^(?:python|py|figurecheck)?$/.test(language ?? '') && /^\s*ax\./m.test(token.text)
+            && !/^\s*(?:import|from)\s/m.test(token.text) && <button type="button" className="open-graph-code"
+              onClick={()=>document.dispatchEvent(new CustomEvent("figurecheck-code",{detail:{source:token.text}}))}>Open in editor</button>}
           <CopyButton label="Copy code" value={()=>token.text}/></div>;
       }
       case 'html': case 'image': return token.raw;

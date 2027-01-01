@@ -4,6 +4,7 @@
 @source "../vendor/liquid-glass";
 @import "./help.css";
 @import "./formulaEditor.css";
+@import "./graphTools.css";
 @custom-variant dark (&:where(.dark, .dark *));
 @font-face {
   font-family: "DM Sans";

@@ -8,7 +8,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, CirclePlay, Menu, ChartScatter, Ci
   ArrowDownToLine, Flag, ListFilter, CircleCheck, PanelRightClose, Check, Play, Palette, Scaling, MoveVertical,
   ClipboardPaste, SquareArrowOutUpRight, ListVideo, PanelBottomClose, BookOpenCheck,
   ChartNoAxesColumn, Ellipsis, Image, Minus, SlidersHorizontal, SquareDashedMousePointer, Table2,
-  Undo2, Upload, X, type LucideIcon } from 'lucide-react';
+  CodeXml, Undo2, Upload, X, type LucideIcon } from 'lucide-react';
 import { GlassLayer } from '../vendor/liquid-glass/glass-layer';
 import { GlassLens } from '../vendor/liquid-glass/glass-lens';
 import { getGlassEngine } from '../vendor/liquid-glass/engine';
@@ -16,6 +16,8 @@ import { GlassSelect } from '../vendor/liquid-glass/glass-select';
 import { GlassInput } from '../vendor/liquid-glass/glass-input';
 import { Checkbox } from '../vendor/liquid-glass/controls/Checkbox';
 import { installHelpChat } from './HelpChat';
+import { installCodeEditor } from './CodeEditor';
+import { installGraphProgress } from './GraphProgress';
 import { installSheetMenu } from './sheetMenu';
 import { installFormulaEditor } from './formulaEditor';
 import { clipboardBlock, tableHeadings } from './clipboard';
@@ -116,6 +118,7 @@ function NativeText({ input }: { input: HTMLInputElement }) {
 }
 
 const icons: Record<string, LucideIcon> = {
+  code: CodeXml,
   pencil: Pencil, contract: ChevronUp,
   previous: ArrowLeft, arrow: ArrowRight, open: ArrowUpRight, menu: Menu, upload: Upload, play: CirclePlay, close: X,
   'saves-button': Files, 'startup-saves-button': FolderOpen, 'settings-button': Settings,
@@ -362,6 +365,8 @@ document.documentElement.dataset.glassRuntime = 'official';
 document.documentElement.dataset.glassRenderer = getGlassEngine() ? 'webgl2' : 'fallback';
 discover();
 installHelpChat();
+installCodeEditor();
+installGraphProgress();
 window.figurecheckClipboard = clipboardBlock;
 window.figurecheckHeadings = tableHeadings;
 installFormulaEditor();

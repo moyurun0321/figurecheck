@@ -14,6 +14,12 @@ class Quiet(WSGIRequestHandler):
 
 
 def research(question, history, lesson, mode, summary, image, **options):
+    if question.startswith("Use graph code"):
+        if options.get("stage") == "explain":
+            return {"answer": "The band shows the middle half of the observations."}
+        assert options.get("stage") == "plan" and "Trips" in summary and not options.get("research")
+        return dict(answer="Review the shaded band.", next="propose", tools=[], cells=[], series=[], export="",
+                    edits=[dict(field="plot_code", value='ax.axhspan(np.percentile(y,25),np.percentile(y,75),alpha=0.2)')])
     if question.startswith("Find population") and not options.get("research"):
         return {"answer": "[WEB_REQUIRED]"}
     assert options.get("research") and not summary and not image
@@ -54,6 +60,7 @@ def main():
         try:
             env = {**os.environ, "FIGURECHECK_PREVIEW": f"http://127.0.0.1:{server.server_port}"}
             subprocess.run(["node", "frontend/tests/web-series.browser.cjs"], cwd=root, env=env, check=True, timeout=100)
+            subprocess.run(["node", "frontend/tests/graph-guide.browser.cjs"], cwd=root, env=env, check=True, timeout=100)
         finally:
             server.shutdown()
             worker.join()

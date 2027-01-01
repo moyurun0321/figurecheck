@@ -146,6 +146,7 @@ class FigureSpec:
     selected_outlier_color: str = "#ff9f1c"
     # (kind, expression or lower bound, upper bound, label, color)
     guides: tuple[tuple[str, str, str, str, str], ...] = ()
+    plot_code: str = ""
     series_errors: tuple[tuple[str, str], ...] = ()
     custom_regression: str = ""
     regression_method: str = "Ordinary"

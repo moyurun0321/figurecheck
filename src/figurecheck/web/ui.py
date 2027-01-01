@@ -4260,6 +4260,7 @@ APP_JS = r"""
             ["stats", "[data-stats-tab=overview]", "Gradient uncertainty", "min max slope"],
             ["stats", "[data-stats-tab=compare]", "Compare series", "t test paired comparison", "pro"],
             ["export", "#figure-review", "Check before exporting", "figure reviewer quality"],
+            ["document", "code", "Code editor", "python matplotlib customize graph code"],
             ["export", "#download-format", "Export figure", "download python pdf png jpeg svg"],
         ];
         const tabName = tab => ({sheet:"Data table",document:"File"})[tab] ||
@@ -4576,7 +4577,7 @@ APP_JS = r"""
             "fit_point_x", "fit_point_y", "fit_slope", "force_fit_point", "force_fit_slope",
             "highlight_outliers", "stats_trend", "outlier_method", "gradient_mode", "show_gradient_bounds",
             "confidence_band", "prediction_band", "spline_boundaries", "outlier_iqr_multiplier",
-            "x_transform", "y_transform", "x_calc_op", "y_calc_op", "guides", "custom_regression", "regression_method",
+            "x_transform", "y_transform", "x_calc_op", "y_calc_op", "guides", "plot_code", "custom_regression", "regression_method",
             "show_fit_point", "show_legend", "show_data_legend", "show_residuals", "show_sd", "show_95",
             "log_x", "log_y", "invert_y_axis", "width_px", "height_px", "font_size", "scale",
             "data_color", "fit_color", "outlier_color", "excluded_fit_color",
@@ -4586,6 +4587,8 @@ APP_JS = r"""
         const fitKeys = Object.keys(JSON.parse(inputs("series_fits")[0]?.dataset.fitDefaults || "{}"));
         const snapshot = (values, keys) => new Map(Array.from(keys, key => [key, values.getAll(key)]));
         const history = () => ({undo: !!back.length, redo: !!forward.length,
+            undoCode:back.at(-1)?.before.size === 1 && back.at(-1).before.has("plot_code"),
+            redoCode:forward.at(-1)?.before.size === 1 && forward.at(-1).before.has("plot_code"),
             undoColumn:back.at(-1)?.column?.request.name, redoColumn:forward.at(-1)?.column?.request.name});
         const stamp = () => updateRevision + ":" + (window.figurecheckCells?.revision() || 0);
         window.figurecheckPlot = {
@@ -4603,7 +4606,7 @@ APP_JS = r"""
                 const values = figureValues();
                 const settings = {};
                 for (const key of graphFields) {
-                    if (["guides","custom_regression"].includes(key) || key.endsWith("_calc_op")) continue;
+                    if (["guides","plot_code","custom_regression"].includes(key) || key.endsWith("_calc_op")) continue;
                     if (!share && (key.endsWith("_col") || key.endsWith("_label") || key === "title"
                         || key.includes("_range_") || key.startsWith("fit_point_") || key === "fit_slope"
                         || key === "spline_boundaries")) continue;
@@ -4776,7 +4779,7 @@ APP_JS = r"""
                         } else if (control.type === "checkbox") control.checked = values.has(key);
                         else if (values.has(key)) control.value = values.get(key);
                         else if (key === "group_names") control.value = "[]";
-                        else if (key === "group_label" || key === "gradient_mode") control.value = "";
+                        else if (key === "group_label" || key === "gradient_mode" || key === "plot_code") control.value = "";
                         control.dispatchEvent(new Event("change"));
                     }
                 }
@@ -5373,7 +5376,10 @@ APP_JS = r"""
             saveLink.download = filename;
             document.body.appendChild(saveLink);
             saveLink.click();
-            if (url.pathname === "/download") window.figurecheckMetric?.("figure_exported");
+            if (url.pathname === "/download") {
+                window.figurecheckMetric?.("figure_exported");
+                form.dispatchEvent(new Event("figurecheck-exported"));
+            }
             saveLink.remove();
             window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
             if (status) status.textContent = "Downloaded " + filename + ".";
@@ -5668,6 +5674,7 @@ def _document_menus() -> str:
                  ("sheet", "Sort or edit rows and columns")),
         "Insert": (("chart", "Chart"), ("function", "Function"), ("row", "Row"), ("column", "Column")),
         "View": (("table", "Data table"), ("figure", "Figure"), ("editor", "Chart editor"),
+                 ("code", "Code editor"),
                  ("split", "Split view"), ("collapse", "Hide top bar"), ("preferences", "Settings")),
         "Help": (("search", "Find a tool"), ("watch", "Watch a quick lesson"),
                  ("tutorials", "All tutorials"), ("help", "Ask FigureCheck"), ("report", "Report a problem")),
@@ -5707,6 +5714,7 @@ def brand_row(
     </div>
     <nav class="document-menus" aria-label="Project menu">{_document_menus()}</nav>
   </div>
+  <div id="graph-progress"></div>
   <div id="control-search" role="search">
     <span data-phone-icon="search"></span>
     <input type="search" placeholder="Find a tool" aria-label="Find a setting or tutorial" data-no-auto="true" autocomplete="off" aria-controls="control-hits">

@@ -1169,6 +1169,7 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         outlier_color=_first(query, "outlier_color", "#d62728"),
         hidden_series=tuple(query.get("hidden_series", [])),
         guides=help_graph.read_guides(_first(query, "guides")),
+        plot_code=_first(query, "plot_code").replace("\r\n", "\n"),
     )
     if spec.other_fits is not None:
         previous_split = _first(query, "fit_source_group", group_col) or None
@@ -1278,6 +1279,8 @@ def _query_from_spec(sid: str, spec: FigureSpec, settings: WebSettings | None = 
     ]
     if spec.guides:
         pairs.append(("guides", help_graph.guide_value(spec.guides)))
+    if spec.plot_code:
+        pairs.append(("plot_code", spec.plot_code))
     pairs.extend(("x_cols", col) for col in spec.x_cols)
     pairs.extend(("y_cols", col) for col in spec.y_cols)
     pairs.extend(("yerr_for:" + col, error) for col, error in spec.series_errors)
@@ -2644,6 +2647,7 @@ def _render_app_page(
       <input type="hidden" name="analysis_id" value="{escape(uid, quote=True)}">
       <input type="hidden" name="settings_present" value="1">
       <input type="hidden" name="guides" value="{escape(help_graph.guide_value(spec.guides), quote=True)}">
+      <input type="hidden" name="plot_code" value="{escape(spec.plot_code, quote=True)}">
       <input type="hidden" name="series_visibility_present" value="1">
       <input type="hidden" name="plot_rows" value="{escape(_pack_rows(row_ids), quote=True)}">
       <input type="hidden" name="active_tab" id="active-tab" value="{escape(settings.active_tab, quote=True)}">
@@ -2905,6 +2909,7 @@ def _render_app_page(
               <summary>Check before exporting</summary>
               <div class="review-card"><ul class="review-list" data-part="review">{findings_html}</ul></div>
             </details>
+            <button type="button" class="plain-action" data-code-editor><span data-phone-icon="code"></span>Code editor</button>
             <a class="button" href="/code?{short_query}" download="{escape(code_download_name, quote=True)}" data-download-link data-download-name="{escape(code_download_name, quote=True)}">{escape(t('Export Python code'))}</a>
             <a class="button pro-only" href="/stats.csv?{short_query}" download="{escape(stats_download_name, quote=True)}" data-download-link data-download-name="{escape(stats_download_name, quote=True)}">{escape(t('Export stat data'))}</a>
             <p class="note" id="download-status" role="status">Downloads are saved by your browser.</p>
@@ -2966,6 +2971,7 @@ def _render_app_page(
           <button type="button" class="plain-action" data-jump="data" title="Choose an uncertainty column"><span data-phone-icon="error"></span>Error bars</button>
           <button type="button" class="plain-action" data-jump="fit" title="Fit a line or curve"><span data-phone-icon="figure"></span>Fit curve</button>
           <button type="button" class="plain-action" data-jump="stats" title="Explore your measurements"><span data-phone-icon="results"></span>Analyze</button>
+          <button type="button" class="plain-action" data-code-editor title="Customize the graph with code"><span data-phone-icon="code"></span>Code</button>
         </div>
         <div class="workspace-pane-grid" id="workspace-pane-grid">
           <section class="workspace-page figure-workspace" data-workspace-page="figure"><header class="workspace-pane-header"><strong>{escape(t('Figure'))}</strong><button type="button" data-close-workspace-pane="figure" aria-label="Close Figure pane" title="Close pane">&#215;</button></header><div class="figure-surface"><div class="empty-plot"><h2 data-chart-empty>Start with measurements</h2><button type="button" class="button primary" data-open-workspace="data" data-start-entry data-icon="sheet">Enter data</button></div><img class="plot-preview" id="plot-preview" data-live-src="/plot?{short_query}" alt="Figure preview"></div></section>
@@ -3000,6 +3006,7 @@ def _render_app_page(
           <button type="button" role="menuitem" data-figure-action="revert">Revert settings to frozen figure</button>
           <button type="button" role="menuitem" data-figure-action="follow">Unfreeze and show current settings</button>
           <button type="button" role="menuitem" data-figures>Project figures</button>
+          <button type="button" role="menuitem" data-code-editor>Code editor</button>
           <button type="button" role="menuitem" data-help-chat>Help chat</button>
           <span id="figure-context-status" role="status"></span>
         </div>

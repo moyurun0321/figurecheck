@@ -108,7 +108,7 @@ export function conversation(turns: Turn[], web: boolean, share = false) {
     }));
 }
 
-export type History = { undo: boolean; redo: boolean; undoColumn?: string; redoColumn?: string };
+export type History = { undo: boolean; redo: boolean; undoCode?: boolean; redoCode?: boolean; undoColumn?: string; redoColumn?: string };
 type Plot = {
   history: () => History;
   stamp: () => string;
@@ -307,6 +307,10 @@ function previewEdits(edits: PlotEdits, column?: Calculation): Proposal {
     visible_series:'Visible series', fit_model:'Fit', graph_type:'Chart type', histogram_bins:'Number of bins', histogram_percent:'Percent per series', force_fit_point:'Require point',
     title:'Graph title', x_label:'X-axis title', y_label:'Y-axis title', fit_label:'Fit label', degree:'Degree / terms' };
   for (const [key, value] of Object.entries(edits)) {
+    if (key === 'plot_code') {
+      changes.push(['Graph code',String(value) || 'Remove custom code']);
+      continue;
+    }
     if (key === 'analysis_series') {
       const [column, group] = JSON.parse(String(value));
       changes.unshift(['Active series',group ? column+' / '+group : column]);
@@ -538,7 +542,9 @@ export async function askAssistant(mode: Exclude<Mode, 'local'>, question: strin
     const fallback=y && x ? y+' vs '+x : 'New figure';
     const title=String(edits.title || '').trim();
     const name=(title && title!==question.trim() ? title : fallback).slice(0,95);
-    if(!await approve?.({title:'Add a figure to this project?',changes:[
+    if(!await approve?.({title:'Add a figure to this project?',
+      renderPreview: edits.plot_code && plot.preview ? (_,signal)=>plot.preview!(edits,prepared.revision,signal) : undefined,
+      changes:[
       ['New figure',name],['Data','Same measurements. Keep the current graph.'],...previewEdits(edits).changes.filter(([k])=>k!=='Graph title')]}))return declined;
     if(signal.aborted || prepared?.stamp!==plot?.stamp())return stale;
     return {...await addFigure(edits,name,signal), generated:reply.generated,usedModel:reply.usedModel,tier:reply.tier};

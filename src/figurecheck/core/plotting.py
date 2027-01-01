@@ -7,6 +7,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 
 from figurecheck.core.comparison import COLORS, plot_bands, plot_comparison, study
+from figurecheck.core.plot_code import draw_plot_code
 from figurecheck.core.data import (
     error_arrays,
     COMBINED_ROW_LABEL_COL,
@@ -315,6 +316,8 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
         spec = replace(spec, yerr_col=None)
 
     if spec.facet_by_group:
+        if spec.plot_code:
+            raise ValueError("Use one graph instead of separate group panels for custom code.")
         panel_figure = _create_group_panel_figure(df, spec)
         if panel_figure is not None:
             return panel_figure
@@ -612,6 +615,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
         if x_left is not None or x_right is not None:
             residual_ax.set_xlim(left=x_left, right=x_right)
 
+    draw_plot_code(main_ax, df, x, y, spec.plot_code, analysis_y_col, spec.show_legend, spec.legend_location)
     return fig, fit
 
 

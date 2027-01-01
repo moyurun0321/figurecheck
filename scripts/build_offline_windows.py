@@ -43,7 +43,7 @@ VSVersionInfo(
               (checks, "figurecheck/web")]
     # inspect.getsource() is part of the Python-export workflow in these modules.
     assets.extend((APP / "core" / f"{name}.py", "figurecheck/core")
-                  for name in ("comparison","regression","models","statistics","fitting","processing","charts","data"))
+                  for name in ("comparison","regression","models","statistics","fitting","processing","charts","data","plot_code"))
     args = [
         "--name", title, "--onedir", "--windowed", "--noupx", "--log-level", "WARN",
         "--specpath", str(work), "--distpath", str(dest), "--workpath", str(work / "cache"),

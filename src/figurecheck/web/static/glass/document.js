@@ -162,6 +162,7 @@
     sheet:"[data-sheet-menu]", undo:"[data-icon=undo]", redo:"[data-icon=redo]", find:"[data-find-cell]",
   };
   const actions = {
+    code:()=>$("[data-code-editor]").click(),
     collapse:()=>setBarHidden(true),
     new:()=>document.getElementById("new-sheet").requestSubmit(), upload:()=>picker.click(),
     saved:()=>$("#saves-button").click(), download:()=>document.getElementById("project-file-download").click(),
@@ -199,7 +200,7 @@
       const key=item.dataset.command;
       const target=sheetCommands[key] && sheet?.querySelector(sheetCommands[key]);
       item.disabled=key in sheetCommands ? !target || target.disabled :
-        ["split","export","figure","editor"].includes(key) && form.dataset.hasData==="0";
+        ["split","export","figure","editor","code"].includes(key) && form.dataset.hasData==="0";
     }
     list.hidden=false;
     const rect=button.getBoundingClientRect();

@@ -7,6 +7,8 @@ import { AnswerText } from './AnswerText';
 import { helpAnswer, lessonLink } from './help';
 import { askAssistant, attachmentId, avoidWeb, needsMeasurements, needsPublicLookup, workspaceIntent, conversationText, isTable, pastedFile, readOnlyQuestion, replyText, route, type Activity, type Intent, type Mode, type Preset, type Proposal, type Reply, type Turn } from './assistant';
 import { doFigureTask, figureTask } from './figureRequests';
+
+const codeRequest = /\b(?:graph code|plot code|code editor|matplotlib|(?:write|use|using|generate|edit|custom|plotting|python) (?:some )?code|hexbin|(?:second|secondary|right(?:-hand)?) y[ -]?axis|shaded? band|fill_between|twinx|density plot)\b/i;
 import { useOnlineAI } from './OnlineAI';
 import {typedRows, typedCell} from './projectActions';
 
@@ -396,6 +398,7 @@ function Chat({dialog, active, view, restore, show}: {
     if ((last?.undoReceipt || last?.undoCells) && /^undo[.!?]?$/i.test(text.trim())) return 'undo';
     if (/^(?:undo|redo)(?: that| it| last change)?[.!?]?$/i.test(text.trim()) &&
         (history?.undo || history?.redo)) return /^redo/i.test(text.trim()) ? 'redo' : 'undo';
+    if (enabledForPlot() && !file && codeRequest.test(text)) return readOnlyQuestion(text) ? 'ask' : 'agent';
     if (enabledForPlot() && !file && figureTask(text,turns.at(-1))) return 'plot';
     const offline = avoidWeb.test(text.replace(/’/g,"'"));
     if (enabled && search && !file && !offline) {
@@ -439,7 +442,7 @@ function Chat({dialog, active, view, restore, show}: {
     return false;
   }
   const localDraft = !file && !!draft && (['local','undo','redo'].includes(intent) ||
-    !!typedCell(draft) || !!typedRows(draft) || (enabledForPlot() && !!figureTask(draft,turns.at(-1))));
+    !!typedCell(draft) || !!typedRows(draft) || (enabledForPlot() && !codeRequest.test(draft) && !!figureTask(draft,turns.at(-1))));
   const requestsTable = table && needsMeasurements(draft,intent,file);
   function signIn(text: string, voice = false) {
     setDraft(text);
@@ -602,7 +605,7 @@ function Chat({dialog, active, view, restore, show}: {
     let elapsed:number|undefined;
     let tableContext = false;
     const task = enabledForPlot() && !file && !undoing && action !== 'research' && action !== 'local' &&
-      (!preset || preset==='publish') ? figureTask(question,turns.at(-1)) : undefined;
+      !codeRequest.test(question) && (!preset || preset==='publish') ? figureTask(question,turns.at(-1)) : undefined;
     if ((task || enabled || undoing || typedRows(question) || typedCell(question)) && action !== 'local') {
       const request = new AbortController();
       controller.current = request;
@@ -666,7 +669,7 @@ function Chat({dialog, active, view, restore, show}: {
               shareNow = await approve({title:compare ? 'Use your table with web results?' : share ? 'Share this table for this chat?' : 'Share this table just once?',
                 applyLabel:'Share and send', changes:[['Recipient','FigureCheck and OpenAI'],
                 ...(compare ? [['Web search','Your question and prior public searches. No table or private chat.']] as [string,string][] : []),
-                ['Sent',compare ? 'Your table and graph settings go to OpenAI separately, with search tools off.' : 'All rows in this table, graph settings and this chat.'],
+                ['Sent',compare ? 'Your table and graph settings go to OpenAI separately, with search tools off.' : 'All rows in this table, graph settings including applied graph code, and this chat.'],
                 ['Access',share ? 'For requests about this table until you uncheck sharing, clear chat or reload.' : 'This request only. Sharing stays off.']]});
               if (request.signal.aborted) return;
               if (!shareNow) {cancel();return;}
@@ -933,6 +936,10 @@ function Chat({dialog, active, view, restore, show}: {
               {enabled && <button type="button" onClick={()=>ask('Explain the pattern in my graph. Do not make changes.','agent')}>Explain my graph</button>}
             </>}
             {(reply.undoReceipt || reply.undoCells) && <button type="button" onClick={()=>ask('Undo','undo')}><Undo2 size={16}/>Undo</button>}
+            {reply.applied && reply.agent?.edits?.plot_code && <button type="button" onClick={()=>{
+              show('minimized');
+              document.querySelector<HTMLButtonElement>('[data-code-editor]')?.click();
+            }}>Edit graph code</button>}
             {reply.applied && <button type="button" onClick={() => {
               window.figurecheckStudio?.selectWorkspace(reply.showTable||reply.undoReceipt?.kind==='rows'||reply.undoCells?'data':'figure');
               show('minimized');
@@ -1027,7 +1034,7 @@ function Chat({dialog, active, view, restore, show}: {
           </div>}
           {proposal.cancelLabel ? <p className="help-permission">{proposal.changes.map(([,text])=>text).join(' ')}</p> :
           <dl tabIndex={0}>{proposal.changes.map(([term,value],i)=><React.Fragment key={i}>
-             <dt>{term}</dt><dd>{value}</dd>
+             <dt>{term}</dt><dd>{term==='Graph code' ? <code className="graph-code-review">{value}</code> : value}</dd>
           </React.Fragment>)}</dl>}
           {proposal.archive && <label className="help-archive"><input type="checkbox" checked={archiveCombined}
             onChange={e=>setArchiveCombined(e.target.checked)}/>Archive the combined graph (restorable)</label>}

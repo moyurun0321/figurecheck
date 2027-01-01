@@ -79,7 +79,7 @@ _CHOICES = {
 _COLORS = {"data_color", "fit_color", "outlier_color", "excluded_fit_color"}
 _COLUMNS = {"x_col", "y_col", "yerr_col", "xerr_col", "group_col"}
 _LABELS = {"title", "x_label", "y_label", "fit_label", "data_label", "spline_boundaries"}
-FIELDS = _BOOL | _COLORS | _COLUMNS | _LABELS | _NUMERIC.keys() | _CHOICES.keys()
+FIELDS = _BOOL | _COLORS | _COLUMNS | _LABELS | _NUMERIC.keys() | _CHOICES.keys() | {"plot_code"}
 _EDIT = _object({"field": {"type": "string", "enum": sorted(FIELDS)}, "value": _TEXT})
 FORMAT = {
     "type": "json_schema", "name": "figurecheck_reply", "strict": True,
@@ -192,7 +192,8 @@ def guide_value(guides) -> str:
 def edit_catalog() -> dict:
     """Describe precisely the same fields and limits the validator accepts."""
     return {"options": _CHOICES, "true/false": sorted(_BOOL), "limits": _NUMERIC,
-            "columns": sorted(_COLUMNS), "text": sorted(_LABELS), "#RRGGBB": sorted(_COLORS)}
+            "columns": sorted(_COLUMNS), "text": sorted(_LABELS), "#RRGGBB": sorted(_COLORS),
+            "code": {"plot_code": "Full graph editor source (up to 32 statements). Empty string removes it."}}
 
 
 def validated_edits(edits: list, frame: pd.DataFrame, *, current_kind="Scatter") -> dict[str, str]:
@@ -207,6 +208,11 @@ def validated_edits(edits: list, frame: pd.DataFrame, *, current_kind="Scatter")
         key, value = edit["field"], edit["value"]
         if key not in FIELDS or key in patch or not isinstance(value, str):
             raise ValueError
+        if key == "plot_code":
+            if len(value) > 6000 or value.count("\n") > 119:
+                raise ValueError("Keep graph code within 120 lines and 6,000 characters.")
+            patch[key] = value.replace("\r\n", "\n")
+            continue
         if len(value) > 180 or not value.isprintable():
             raise ValueError
         if key in _BOOL and value not in ("true", "false"):

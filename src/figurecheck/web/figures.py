@@ -177,7 +177,7 @@ def _edited_view(session, query, edits):
                   "y_range_min", "y_range_max", "excluded_fit_rows", "fit_model", "fit_label", "force_fit_point",
                   "force_fit_slope", "regression_method", "yerr_col", "yerr_upper", "xerr_col", "xerr_upper",
                   "x_label", "y_label", "title", "fit_color", "comparison_models", "plot_rows", "marked_rows",
-                  "fit_source_group", "guides", "x_transform", "y_transform", "x_calc_op", "y_calc_op",
+                  "fit_source_group", "guides", "plot_code", "x_transform", "y_transform", "x_calc_op", "y_calc_op",
                   "show_gradient_bounds", "confidence_band", "prediction_band", "x_calc_col", "y_calc_col"):
             source.pop(k, None)
         source.update(series_fits=["[]"])

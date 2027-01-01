@@ -1047,4 +1047,10 @@ CHANGES = (
         "The first release each year starts at YY.0.0. Major features advance the middle number and reset the last one.",
         "Fixes and small improvements advance the last number. Older versions keep their original numbers.",
     ),
+    Change(
+        "27.1.0", "2027-01-01", "From data to export, with optional graph code",
+        "It was easy to lose track of the next step, and custom drawings required leaving the editor.",
+        "A guide adapts to the chart and links directly to its controls. The code editor previews a limited set of Matplotlib commands, written by you or proposed by AI.",
+        "Add a second axis, shade a range or draw a density plot. Applied code stays with the figure and its Python export.",
+    ),
 )
