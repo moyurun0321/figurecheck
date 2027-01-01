@@ -1597,6 +1597,7 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec, *, training=None) -> tuple[
         f"{' / ' + escape(dict(spec.group_names).get(spec.analysis_group, spec.analysis_group)) if spec.analysis_group else ''} · {len(fit.y_fit)} points</p>"
         f"<p>R<sup>2</sup> = {_fmt(fit.r_squared)} &nbsp;|&nbsp; Pearson r = {_fmt(fit.pearson_r)}</p>"
         f"<p>{escape(quality)}</p>"
+        f"<details><summary>Fitted equation</summary><p class='fit-equation'>{escape(fit.equation)}</p></details>"
     )
     return html, fit
 

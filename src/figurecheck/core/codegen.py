@@ -11,6 +11,7 @@ from figurecheck.core.comparison import COLORS, compare_models, plot_bands, plot
 from figurecheck.core.regression import custom_solver, orthogonal_line, summarize
 from figurecheck.core.statistics import GradientUncertainty, _linear_fit, gradient_uncertainty
 from figurecheck.core.models import SUMMARY_CHARTS, FigureSpec, RegressionReport
+from figurecheck.core.legend import fit_legend_width
 
 
 def generate_matplotlib_script(
@@ -93,6 +94,7 @@ def generate_matplotlib_script(
     )
     models = {spec.fit_model, *(o.get("fit_model") for o in additional.values())}
     support = [draw_series_line] if spec.graph_type in ("Line", "Area", "Step") else []
+    support.append(fit_legend_width)
     if spec.graph_type == "Line":
         support.append(line_segments)
     if "Custom regression" in models:
@@ -974,6 +976,7 @@ def generate_matplotlib_script(
         if y_range_min is not None or y_range_max is not None:
             ax.set_ylim(bottom=y_range_min, top=y_range_max)
         {"ax.invert_yaxis()" if spec.invert_y_axis else ""}
+        fit_legend_width(fig)
         plt.show()
         '''
     ).strip() + "\n"
@@ -984,7 +987,7 @@ def _chart_script(spec, data_loader, row_labels, prepare):
 
     functions = (data.apply_axis_transform, data.compute_axis_values, data.apply_group_merge_rules,
                  charts.series_color, charts.Sample, charts.series_keys, charts.chart_samples,
-                 charts.bar_positions, charts._ticks, charts._violin, charts.draw_chart)
+                 charts.bar_positions, charts._ticks, charts._violin, charts.draw_chart, fit_legend_width)
     settings = {key: getattr(spec, key) for key in (
         "graph_type", "x_col", "y_col", "y_cols", "group_col", "group_label", "group_values", "group_merge_rules", "group_names",
         "y_transform", "y_calc_col", "y_calc_op", "yerr_col", "yerr_upper", "series_errors", "series_upper_errors",
@@ -1028,6 +1031,7 @@ def _chart_script(spec, data_loader, row_labels, prepare):
         fig, ax = plt.subplots(figsize=({spec.width_px / spec.dpi!r}, {spec.height_px / spec.dpi!r}),
                                dpi={spec.dpi!r}, constrained_layout=True)
         draw_chart(ax, df, spec, samples, edges)
+        fit_legend_width(fig)
         plt.show()
     """)
     return header + methods + "\n\n" + "\n\n".join(map(getsource, functions)) + "\n" + run

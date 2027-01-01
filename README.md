@@ -1,4 +1,4 @@
-# FigureCheck v27.0.0
+# FigureCheck v27.0.1
 
 Starting in 2027, releases use YY.MAJOR.PATCH. The first release each year
 starts at YY.0.0. Major features increment the middle number and reset the

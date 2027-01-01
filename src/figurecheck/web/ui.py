@@ -376,6 +376,7 @@ textarea { min-height: 110px; resize: vertical; }
 .status-card strong { color: var(--text); }
 .fit-card p, .stats-card p, .review-card p { margin: 0 0 6px; }
 .fit-card p:last-child, .stats-card p:last-child, .review-card p:last-child { margin-bottom: 0; }
+.fit-card .fit-equation { overflow-wrap: anywhere; margin-top: 8px; }
 .review-list { margin: 0; padding-left: 18px; }
 .review-list li { margin-bottom: 9px; }
 .review-list li:last-child { margin-bottom: 0; }

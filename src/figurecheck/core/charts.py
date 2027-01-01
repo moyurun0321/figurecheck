@@ -13,6 +13,7 @@ import pandas as pd
 
 from figurecheck.core.data import apply_group_merge_rules, compute_axis_values
 from figurecheck.core.models import BAR_CHARTS, HORIZONTAL_BARS, STACKED_CHARTS, FigureSpec
+from figurecheck.core.legend import fit_legend_width
 
 DEFAULT_SERIES_COLORS = (
     "#1f77b4",
@@ -295,4 +296,5 @@ def create_chart(df: pd.DataFrame, spec: FigureSpec, prepared=None):
     samples, edges = prepared if prepared is not None else chart_samples(df, spec)
     fig = Figure(figsize=(spec.width_px / spec.dpi, spec.height_px / spec.dpi), dpi=spec.dpi, constrained_layout=True)
     draw_chart(fig.subplots(), df, spec, samples, edges)
+    fit_legend_width(fig)
     return fig

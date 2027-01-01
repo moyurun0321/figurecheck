@@ -1047,4 +1047,10 @@ CHANGES = (
         "The first release each year starts at YY.0.0. Major features advance the middle number and reset the last one.",
         "Fixes and small improvements advance the last number. Older versions keep their original numbers.",
     ),
+    Change(
+        "27.0.1", "2027-01-01", "Keep long equations out of the plot",
+        "An equation in the legend could shrink the graph or stretch across the data.",
+        "Long fits get a short name, and the legend measures wide labels before layout.",
+        "The plot keeps its space. Expand Fitted equation or use Copy fitted function for the full expression.",
+    ),
 )
