@@ -90,6 +90,7 @@ class FeatureExtractionResult:
     noise_ratio: float
     reasons: tuple[str, ...]
     residual_lag: float
+    endpoint_gap: float
 
 
 def sanitize_xy(
@@ -519,6 +520,7 @@ def extract_overfitting_features(
         noise_ratio=noise_ratio,
         reasons=tuple(reasons),
         residual_lag=residual_lag,
+        endpoint_gap=float(abs(np.median(y[x == x[0]]) - np.median(y[x == x[-1]])) / scale),
     )
 
 

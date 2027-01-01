@@ -171,7 +171,7 @@ def assessment_from_features(
         ml_signal=ml_signal,
         ml_underfit_signal=underfit_signal,
     )
-    other = {"overfit": result.validation.simpler, "underfit": result.validation.richer}.get(diagnostics.diagnosis)
+    other = diagnostics.alternative
 
     return OverfittingAssessment(
         model=result.model,

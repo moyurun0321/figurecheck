@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 from types import SimpleNamespace
+from dataclasses import replace
 
 from figurecheck.desktop.app import _fit_check_signal_text
 from figurecheck.core.models import FigureSpec
@@ -15,6 +16,7 @@ from figurecheck.core.overfitting import (
 )
 from figurecheck.core.reviewer import review_figure
 from figurecheck.ml.overfitting_detector import LoadedDetector, assessment_from_features, load_detector
+from figurecheck.ml.overfitting_diagnostics import score_diagnostics
 from figurecheck.ml.overfitting_features import fit_model, predict_model, validation_splits
 from figurecheck.ml.synthetic_overfitting_data import FIT_CLASS_LABELS, make_training_table
 
@@ -71,6 +73,24 @@ def test_real_high_harmonic_is_not_overfit_by_shape_alone():
     result = assess_fit_overfitting(x, y, "Fourier", 8)
     assert result.diagnosis == "good" and not result.is_concerning
     assert result.validation_rmse < 1e-10
+
+
+def test_small_improvement_on_a_simpler_curve_is_not_enough_for_an_overfit_warning():
+    x = np.linspace(-1, 1, 80)
+    f = extract_overfitting_features(x, x**2 + .08 * np.random.default_rng(519).normal(size=len(x)), "Polynomial", 4)
+    measurement = f.validation
+    simpler = replace(measurement.simpler, wins=8, error=measurement.validation_rmse_median/1.18)
+    v = replace(measurement, simpler=simpler, validation_ratio_median=1.32)
+    choice = score_diagnostics(replace(f, validation=v, baseline_rmse_ratio=1.18), .1, .02)
+    assert choice.diagnosis != "overfit" and choice.alternative is None
+
+
+def test_nonperiodic_data_can_prompt_a_family_check_without_recommending_more_terms():
+    x = np.linspace(0, 10, 100)
+    f = extract_overfitting_features(x, x, "Fourier", 5)
+    choice = score_diagnostics(f, .01, .95)
+    assert choice.diagnosis == "underfit" and choice.alternative is None
+    assert "nonperiodic" in choice.recommendation
 
 
 def test_inconclusive_does_not_silently_lower_order_or_assume_ordinary_fit():
