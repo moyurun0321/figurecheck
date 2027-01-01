@@ -63,6 +63,7 @@ async function check(browser) {
     const code=editor.getByLabel('Graph code',{exact:true});
     const applied=page.locator('#figure-form [name=plot_code]');
     await editor.getByText('Current graph',{exact:true}).waitFor();
+    assert.match(await code.inputValue(),/ax\.bar\(x, y, color=|graph_type = 'Column'/);
     await editor.getByLabel('Add example').selectOption('0');
     await editor.getByText('Preview ready',{exact:true}).waitFor();
     const good=await code.inputValue();
@@ -70,7 +71,7 @@ async function check(browser) {
     const image=await editor.locator('img').getAttribute('src');
     await screen('code');
     await code.fill(good+'\nimport os');
-    await editor.getByText(/Line 5/).waitFor();
+    await editor.getByText('Line '+(good.split('\n').length+1)+':',{exact:false}).waitFor();
     assert.equal(await editor.locator('img').getAttribute('src'),image);
     assert.ok(await editor.getByRole('button',{name:'Apply',exact:true}).isDisabled());
     assert.equal(await applied.inputValue(),'');

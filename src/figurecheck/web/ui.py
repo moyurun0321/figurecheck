@@ -376,6 +376,7 @@ textarea { min-height: 110px; resize: vertical; }
 .status-card strong { color: var(--text); }
 .fit-card p, .stats-card p, .review-card p { margin: 0 0 6px; }
 .fit-card p:last-child, .stats-card p:last-child, .review-card p:last-child { margin-bottom: 0; }
+.fit-card .fit-equation { overflow-wrap: anywhere; margin-top: 8px; }
 .review-list { margin: 0; padding-left: 18px; }
 .review-list li { margin-bottom: 9px; }
 .review-list li:last-child { margin-bottom: 0; }
@@ -4580,19 +4581,44 @@ APP_JS = r"""
             "x_transform", "y_transform", "x_calc_op", "y_calc_op", "guides", "plot_code", "custom_regression", "regression_method",
             "show_fit_point", "show_legend", "show_data_legend", "show_residuals", "show_sd", "show_95",
             "log_x", "log_y", "invert_y_axis", "width_px", "height_px", "font_size", "scale",
-            "data_color", "fit_color", "outlier_color", "excluded_fit_color",
+            "data_color", "data_colors", "fit_color", "outlier_color", "excluded_fit_color",
             "x_range_min", "x_range_max", "y_range_min", "y_range_max",
         ]);
         const inputs = key => Array.from(form.querySelectorAll("[name='" + key + "']"));
         const fitKeys = Object.keys(JSON.parse(inputs("series_fits")[0]?.dataset.fitDefaults || "{}"));
         const snapshot = (values, keys) => new Map(Array.from(keys, key => [key, values.getAll(key)]));
         const history = () => ({undo: !!back.length, redo: !!forward.length,
-            undoCode:back.at(-1)?.before.size === 1 && back.at(-1).before.has("plot_code"),
-            redoCode:forward.at(-1)?.before.size === 1 && forward.at(-1).before.has("plot_code"),
+            undoCode:!!back.at(-1)?.before.has("plot_code"),
+            redoCode:!!forward.at(-1)?.before.has("plot_code"),
             undoColumn:back.at(-1)?.column?.request.name, redoColumn:forward.at(-1)?.column?.request.name});
         const stamp = () => updateRevision + ":" + (window.figurecheckCells?.revision() || 0);
+        async function editorRequest(values, signal) {
+            const response = await fetch("/code", {method:"POST", body:values, signal});
+            const type = response.headers.get("content-type") || "";
+            if (response.ok && type.startsWith("text/x-python")) return response.text();
+            if (!type.startsWith("application/json")) throw new Error("Could not load graph code. Try again.");
+            const result = await response.json();
+            if (!response.ok || result.error) throw new Error(result.error || "Could not read graph code.");
+            return result;
+        }
         window.figurecheckPlot = {
             history, stamp,
+            async source(signal) {
+                const result = await editorRequest(figureValues(), signal);
+                return result.source;
+            },
+            async previewCode(source, revision, signal) {
+                const values = figureValues();
+                values.set("editor_source", source);
+                const {edits} = await editorRequest(values, signal);
+                try {
+                    const draft = await this.apply(edits, revision, signal, [], [], null, true);
+                    return {...draft, edits};
+                } catch (error) {
+                    if (error.message.startsWith("Line ")) throw new Error("Drawing line " + error.message.slice(5));
+                    throw error;
+                }
+            },
             async download(format) {
                 const target = format === "Statistics CSV" ? "/stats.csv" : format === "Python" ? "/code" : "/download";
                 const link = Array.from(form.querySelectorAll("[data-download-link]")).find(el => el.pathname === target);
@@ -4606,7 +4632,7 @@ APP_JS = r"""
                 const values = figureValues();
                 const settings = {};
                 for (const key of graphFields) {
-                    if (["guides","plot_code","custom_regression"].includes(key) || key.endsWith("_calc_op")) continue;
+                    if (["guides","plot_code","custom_regression","data_colors"].includes(key) || key.endsWith("_calc_op")) continue;
                     if (!share && (key.endsWith("_col") || key.endsWith("_label") || key === "title"
                         || key.includes("_range_") || key.startsWith("fit_point_") || key === "fit_slope"
                         || key === "spline_boundaries")) continue;
@@ -4712,7 +4738,7 @@ APP_JS = r"""
                         if (!graphFields.has(key) || typeof value !== "string") throw new Error("Unsupported change.");
                         const control = inputs(key)[0];
                         const addedAxis = column && key.endsWith("_col") && value === column.request.name;
-                        const category = key === "x_col" && barChart(action.graph_type) && chartColumns().all.includes(value);
+                        const category = key === "x_col" && barChart(action.graph_type || chartType.value) && chartColumns().all.includes(value);
                         if (!control || (!addedAxis && !category && control.options && !Array.from(control.options).some(o => o.value === value))) {
                             throw new Error("That option isn't available for this graph.");
                         }
@@ -4746,12 +4772,16 @@ APP_JS = r"""
                             if (target !== value) throw new Error("The fit would affect a different series.");
                             continue;
                         }
+                        if (key === "y_cols" && keys.has("plot_code") &&
+                            JSON.stringify(value) !== JSON.stringify(rendered.getAll(key))) {
+                            throw new Error("Use distinct Y columns from the current table.");
+                        }
                         if (Array.isArray(value) || key === "guides") continue;
                         const control = graphFields.has(key) ? inputs(key)[0] : null;
                         const actual = rendered.get(key) ?? "";
                         const matches = control?.type === "checkbox" ? rendered.has(key) === (value === "true")
                             : ["range", "number"].includes(control?.type) || key.includes("_range_")
-                            ? actual !== "" && Number(actual) === Number(value)
+                            ? (key === "histogram_bins" && value === "" ? !actual : actual !== "" && Number(actual) === Number(value))
                             : control?.type === "color" ? actual.toLowerCase() === value.toLowerCase()
                             : actual === value;
                         if (!matches) throw new Error("The preview did not keep the requested " +
@@ -4761,7 +4791,11 @@ APP_JS = r"""
                 if ((keys.has("fit_model") || keys.has("excluded_fit_rows")) && values.get("fit_model") !== "None" && !result.copy) {
                     throw new Error("That fit could not be calculated with these values.");
                 }
-                if (previewOnly) return {preview:image.src};
+                if (previewOnly) return {preview:image.src, python:signal => {
+                    const script = new URLSearchParams(values);
+                    script.set("editor_action", "python");
+                    return editorRequest(script, signal);
+                }};
                 if (column) {
                     const token = await window.figurecheckCells.changeColumn(column, removing);
                     column = {...column, token};
@@ -4778,6 +4812,7 @@ APP_JS = r"""
                             control.value = values.get(key) || values.get("data_color");
                         } else if (control.type === "checkbox") control.checked = values.has(key);
                         else if (values.has(key)) control.value = values.get(key);
+                        else if (key === "data_colors") control.value = "[]";
                         else if (key === "group_names") control.value = "[]";
                         else if (key === "group_label" || key === "gradient_mode" || key === "plot_code") control.value = "";
                         control.dispatchEvent(new Event("change"));
@@ -4984,7 +5019,6 @@ APP_JS = r"""
         const degree = complexity.querySelector("[name=degree]");
         degree.min = fitModel.value === "Polynomial" ? "2" : "1";
         if (fitModel.value === "Polynomial" && degree.value === "1") degree.value = "2";
-        complexity.querySelector("[data-high-degree]").hidden = Number(degree.value) <= 6;
         if (guide) {
             const slug = {
                 "Linear": "linear-fit-slope", "Fourier": "fourier-curve-fitting-periodic-data",

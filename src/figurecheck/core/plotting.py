@@ -22,6 +22,7 @@ from figurecheck.core.data import (
     y_series_columns,
 )
 from figurecheck.core.fitting import evaluate_manual_function, fit_series
+from figurecheck.core.legend import fit_legend_width
 from figurecheck.core.charts import create_chart, draw_series_line, series_color
 from figurecheck.core.models import SUMMARY_CHARTS, FigureSpec, FitResult
 from figurecheck.core.statistics import detect_xy_outliers, gradient_uncertainty, trend_band
@@ -91,6 +92,14 @@ def _px_to_points(px: int) -> float:
     return px * 72 / 96
 
 
+def _automatic_fit_label(spec: FigureSpec, fit: FitResult) -> str:
+    if spec.fit_model == "Polynomial" and (len(fit.params) > 4 or len(fit.equation) > 52):
+        return f"Polynomial degree {len(fit.params) - 1}"
+    if len(fit.equation) > 60:
+        return f"{spec.fit_model} fit"
+    return fit.equation
+
+
 def _fit_label(
     spec: FigureSpec,
     series_col: str,
@@ -106,7 +115,7 @@ def _fit_label(
     if grouped:
         return f"{display_label} fit"
     if series_col == analysis_y_col:
-        return custom_label or fit.equation
+        return custom_label or _automatic_fit_label(spec, fit)
     return f"{series_col} fit"
 
 
@@ -305,6 +314,7 @@ def _create_group_panel_figure(
         unused_ax.set_visible(False)
     if spec.title:
         fig.suptitle(spec.title, fontsize=font_size + 3)
+    fit_legend_width(fig)
     return fig, selected_fit if spec.analysis_group is not None else first_fit
 
 
@@ -554,8 +564,9 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
                                 series_fit, analysis_y_col, selected_display_label)
             line_color = (spec.fit_color if current else "") or color
         else:
+            automatic = _automatic_fit_label(series_spec, series_fit)
             legend = series_spec.fit_label.strip() or (
-                series_fit.equation if len(plotted_series) == 1 else f"{display_label}: {series_fit.equation}"
+                automatic if len(plotted_series) == 1 else f"{display_label}: {automatic}"
             )
             line_color = series_spec.fit_color or color
         curve, = main_ax.plot(series_fit.curve_x, series_fit.curve_y, color=line_color,
@@ -616,6 +627,7 @@ def create_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
             residual_ax.set_xlim(left=x_left, right=x_right)
 
     draw_plot_code(main_ax, df, x, y, spec.plot_code, analysis_y_col, spec.show_legend, spec.legend_location)
+    fit_legend_width(fig)
     return fig, fit
 
 

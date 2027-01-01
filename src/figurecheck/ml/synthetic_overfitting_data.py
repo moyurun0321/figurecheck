@@ -27,6 +27,8 @@ class SyntheticDataset:
     noise_std: float
     function_type: str
     noise_level: str
+    grid: np.ndarray
+    truth: np.ndarray
 
 
 def make_synthetic_dataset(rng: np.random.Generator) -> SyntheticDataset:
@@ -70,7 +72,8 @@ def make_synthetic_dataset(rng: np.random.Generator) -> SyntheticDataset:
             ]
         )
     )
-    y_clean = _clean_function(x, rng, function_type)
+    grid = np.linspace(x.min(), x.max(), 160, endpoint=False) + np.ptp(x) / 320
+    y_clean, truth = np.split(_clean_function(np.r_[x, grid], rng, function_type), [len(x)])
     y_range = max(float(np.ptp(y_clean)), 1.0)
 
     noise_level = str(rng.choice(["low", "medium", "high"], p=[0.35, 0.45, 0.20]))
@@ -94,7 +97,7 @@ def make_synthetic_dataset(rng: np.random.Generator) -> SyntheticDataset:
         outlier_indices = rng.choice(np.arange(len(x)), size=outlier_count, replace=False)
         y_noisy[outlier_indices] += rng.normal(0, rng.uniform(2.5, 5.0) * noise_std, size=outlier_count)
 
-    return SyntheticDataset(x, y_noisy, y_clean, noise_std, function_type, noise_level)
+    return SyntheticDataset(x, y_noisy, y_clean, noise_std, function_type, noise_level, grid, truth)
 
 
 def _clean_function(x: np.ndarray, rng: np.random.Generator, function_type: str) -> np.ndarray:
@@ -153,50 +156,21 @@ def synthetic_row(
     if result is None:
         return None
 
+    # Label using the known function at unseen locations, never the features used by
+    # the classifier. A clean-data refit separates shape mismatch from noise response.
     try:
-        fit = fit_model(model, dataset.x, dataset.y_noisy, complexity)
+        oracle = fit_model(model, dataset.x, dataset.y_clean, complexity)
+        clean_prediction = predict_model(model, oracle, dataset.grid)
+        noisy_prediction = predict_model(model, result.fit, dataset.grid)
     except (np.linalg.LinAlgError, ValueError):
         return None
 
-    x_grid = np.linspace(float(np.min(dataset.x)), float(np.max(dataset.x)), 300)
-    y_clean_grid = np.interp(x_grid, dataset.x, dataset.y_clean)
-    y_fit_grid = predict_model(model, fit, x_grid)
-    clean_curve_rmse = rmse(y_clean_grid, y_fit_grid)
-    clean_curve_max_error = float(np.max(np.abs(y_clean_grid - y_fit_grid)))
-    y_range = max(float(np.ptp(dataset.y_clean)), 1.0)
-
-    curve_wrong = (
-        clean_curve_rmse > max(2.0 * dataset.noise_std, 0.15 * y_range)
-        or clean_curve_max_error > max(4.0 * dataset.noise_std, 0.38 * y_range)
-    )
-    overfit = (
-        (
-            complexity >= 5
-            and curve_wrong
-            and (
-                result.baseline_rmse_ratio > 0.92
-                or result.wiggliness > 12
-                or result.parameters_per_point > 0.18
-            )
-        )
-        or (
-            complexity >= 5
-            and result.chosen_rmse_ratio > 0.86
-            and result.parameters_per_point > 0.12
-        )
-    )
-    underfit = (
-        curve_wrong
-        and result.validation.validation_ratio_median < 2.2
-        and (
-            result.more_complex_rmse_ratio > 1.04
-            or (
-                complexity <= minimum_complexity(model) + 1
-                and result.fit_rmse_ratio > 0.10
-            )
-        )
-        and not overfit
-    )
+    bias = rmse(clean_prediction, dataset.truth)
+    sensitivity = rmse(noisy_prediction, clean_prediction)
+    error = rmse(noisy_prediction, dataset.truth)
+    tolerance = max(0.5 * dataset.noise_std, 0.025 * np.ptp(dataset.truth))
+    overfit = error > tolerance and sensitivity > bias
+    underfit = error > tolerance and bias >= sensitivity
 
     if overfit:
         label_name = "overfit"

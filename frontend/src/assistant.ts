@@ -109,9 +109,16 @@ export function conversation(turns: Turn[], web: boolean, share = false) {
 }
 
 export type History = { undo: boolean; redo: boolean; undoCode?: boolean; redoCode?: boolean; undoColumn?: string; redoColumn?: string };
+export type CodePreview = {
+  preview: string;
+  edits: PlotEdits;
+  python: (signal: AbortSignal) => Promise<string>;
+};
 type Plot = {
   history: () => History;
   stamp: () => string;
+  source: (signal: AbortSignal) => Promise<string>;
+  previewCode: (text: string, revision: number, signal: AbortSignal) => Promise<CodePreview>;
   download: (format: string) => Promise<void>;
   prepare: (share: boolean) => Promise<{
     revision: number; stamp: string; state: string; settings: Record<string, string | boolean>;

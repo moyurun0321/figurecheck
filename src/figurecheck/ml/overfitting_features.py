@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
+from figurecheck.core.fitting import _fourier_design_matrix as fourier_design_matrix
 
 try:
     from numpy.exceptions import RankWarning
@@ -39,6 +40,9 @@ FEATURE_NAMES = [
     "duplicate_x_fraction",
     "spacing_cv",
     "noise_ratio",
+    "simpler_win_fraction",
+    "richer_win_fraction",
+    "residual_lag",
 ]
 
 
@@ -57,9 +61,12 @@ class ValidationSummary:
     validation_rmse_median: float
     validation_ratio_median: float
     validation_ratio_iqr: float
-    edge_holdout_rmse_ratio: float
+    edge_holdout_rmse_ratio: float | None
     n_train_median: float
     unstable: bool
+    folds: int
+    simpler: Alternative | None
+    richer: Alternative | None
 
 
 @dataclass(frozen=True)
@@ -82,6 +89,7 @@ class FeatureExtractionResult:
     spacing_cv: float
     noise_ratio: float
     reasons: tuple[str, ...]
+    residual_lag: float
 
 
 def sanitize_xy(
@@ -121,6 +129,12 @@ def n_parameters_for_model(model: OverfitModel, complexity: int) -> int:
     return 2 * complexity + 1
 
 
+def order_limit(model: OverfitModel, points: int) -> int:
+    # Bound the design and QR work arrays even for a 500,000-row sheet.
+    columns = 2_000_000 // max(points, 1)
+    return min(40, columns - 1) if model == "Polynomial" else min(25, (columns - 1) // 2)
+
+
 def rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     return float(np.sqrt(np.mean((y_true - y_pred) ** 2)))
 
@@ -146,7 +160,7 @@ def predict_model(model: OverfitModel, fit: ModelFit, x: np.ndarray) -> np.ndarr
         return np.polyval(fit.params, _scaled_x(np.asarray(x, dtype=float), fit))
 
     terms = int((len(fit.params) - 1) / 2)
-    return fourier_design_matrix(np.asarray(x, dtype=float), terms) @ fit.params
+    return fourier_design_matrix(x, terms, fit.x_center, fit.x_half_range) @ fit.params
 
 
 def fit_polynomial(x: np.ndarray, y: np.ndarray, degree: int) -> ModelFit:
@@ -168,144 +182,122 @@ def fit_polynomial(x: np.ndarray, y: np.ndarray, degree: int) -> ModelFit:
 def fit_fourier(x: np.ndarray, y: np.ndarray, terms: int) -> ModelFit:
     terms = clamp_complexity("Fourier", terms, len(x))
     design = fourier_design_matrix(x, terms)
-    condition_number = float(np.linalg.cond(design))
-    params, *_ = np.linalg.lstsq(design, y, rcond=None)
-    return ModelFit(params, len(params), condition_number > 1e8)
+    params, _, rank, s = np.linalg.lstsq(design, y, rcond=None)
+    unstable = rank != len(params) or s[-1] <= s[0] * 1e-8
+    return ModelFit(params, len(params), bool(unstable), float(x.min()), float(np.ptp(x)) or 1.)
 
 
-def fourier_design_matrix(x: np.ndarray, terms: int) -> np.ndarray:
-    x = np.asarray(x, dtype=float)
-    span = float(np.max(x) - np.min(x)) or 1.0
-    phase = 2 * np.pi * (x - float(np.min(x))) / span
-    columns = [np.ones_like(x)]
+def validation_splits(x: np.ndarray, random_state: int = 0):
+    """Hold out whole X groups. Test endpoints separately from ordinary prediction."""
+    _, groups = np.unique(x, return_inverse=True)
+    count = int(groups.max()) + 1
+    if count < 8:
+        return [], None
 
-    for term in range(1, terms + 1):
-        columns.append(np.sin(term * phase))
-        columns.append(np.cos(term * phase))
-
-    return np.column_stack(columns)
-
-
-def validation_splits(n_points: int, random_state: int = 0) -> list[tuple[np.ndarray, np.ndarray]]:
-    indices = np.arange(n_points)
-    splits: list[tuple[np.ndarray, np.ndarray]] = []
-
-    if n_points < 8:
-        for idx in indices:
-            train = indices[indices != idx]
-            validation = np.array([idx])
-            if len(train) >= 3:
-                splits.append((train, validation))
-        return splits
+    def split(test):
+        mask = np.isin(groups, test)
+        return np.flatnonzero(~mask), np.flatnonzero(mask)
 
     rng = np.random.default_rng(random_state)
-    repeats = 5 if n_points < 40 else 4
-    validation_size = max(2, int(round(n_points * 0.25)))
-
-    for _ in range(repeats):
-        shuffled = rng.permutation(indices)
-        validation = np.sort(shuffled[:validation_size])
-        train = np.sort(shuffled[validation_size:])
-        if len(train) >= 3 and len(validation) >= 2:
-            splits.append((train, validation))
-
-    if n_points >= 16:
-        k = 5 if n_points >= 25 else 4
-        for fold in range(k):
-            validation = indices[indices % k == fold]
-            train = indices[indices % k != fold]
-            if len(train) >= 3 and len(validation) >= 2:
-                splits.append((train, validation))
-
-    edge_count = max(1, min(4, n_points // 6))
-    edge_validation = np.r_[indices[:edge_count], indices[-edge_count:]]
-    edge_train = np.setdiff1d(indices, edge_validation, assume_unique=True)
-    if len(edge_train) >= 3 and len(edge_validation) >= 2:
-        splits.append((edge_train, edge_validation))
-
-    return splits
+    folds = [split(test) for _ in range(2) for test in np.array_split(rng.permutation(count), 5)]
+    edge = min(4, max(1, count // 8))
+    return folds, split(np.r_[:edge, count - edge:count])
 
 
-def _iqr(values: list[float]) -> float:
-    if not values:
-        return float("inf")
-    return float(np.percentile(values, 75) - np.percentile(values, 25))
+@dataclass(frozen=True)
+class Alternative:
+    complexity: int
+    error: float
+    wins: int
 
 
-def validation_summary(
-    model: OverfitModel,
-    x: np.ndarray,
-    y: np.ndarray,
-    complexity: int,
-    random_state: int = 0,
-) -> ValidationSummary:
-    train_rmses: list[float] = []
-    validation_rmses: list[float] = []
-    validation_ratios: list[float] = []
-    n_train_values: list[int] = []
-    poorly_conditioned_count = 0
-    splits = validation_splits(len(x), random_state=random_state)
+def _fold_errors(design, y, split, columns):
+    """One QR decomposition evaluates every nested model on the same held-out rows."""
+    train, test = split
+    q, r = np.linalg.qr(design[train], mode="reduced")
+    if r.shape[0] < r.shape[1]:
+        raise ValueError("Not enough training points")
+    # The leading columns of Q are the bases of the lower-order models.
+    # Skip numerically singular orders without discarding stable smaller ones.
+    pivots = np.abs(np.diag(r))
+    bad = np.flatnonzero(pivots < 1e-10 * pivots[0])
+    rank = int(bad[0]) if bad.size else len(pivots)
+    projection = q[:, :rank].T @ y[train]
+    increments = np.linalg.solve(r[:rank, :rank], np.diag(projection))
+    held = np.cumsum(design[test, :rank] @ increments, axis=1)
+    fitted = np.cumsum(q[:, :rank] * projection, axis=1)
 
-    if not splits:
-        return ValidationSummary(
-            train_rmse_median=float("inf"),
-            validation_rmse_median=float("inf"),
-            validation_ratio_median=float("inf"),
-            validation_ratio_iqr=float("inf"),
-            edge_holdout_rmse_ratio=float("inf"),
-            n_train_median=0.0,
-            unstable=True,
-        )
+    def errors(actual, predictions):
+        scores = np.full(len(columns), np.nan)
+        valid = columns <= rank
+        residuals = actual[:, None] - predictions[:, columns[valid] - 1]
+        scores[valid] = np.sqrt(np.mean(residuals ** 2, axis=0))
+        return scores
 
-    edge_holdout_rmse_ratio = float("inf")
+    return errors(y[train], fitted), errors(y[test], held)
 
-    for split_index, (train_indices, validation_indices) in enumerate(splits):
-        split_complexity = clamp_complexity(model, complexity, len(train_indices))
-        try:
-            fit = fit_model(model, x[train_indices], y[train_indices], split_complexity)
-        except (np.linalg.LinAlgError, ValueError):
-            poorly_conditioned_count += 1
-            continue
 
-        y_train_pred = predict_model(model, fit, x[train_indices])
-        y_validation_pred = predict_model(model, fit, x[validation_indices])
-        train_rmse = rmse(y[train_indices], y_train_pred)
-        validation_rmse = rmse(y[validation_indices], y_validation_pred)
-        ratio = validation_rmse / (train_rmse + 1e-9)
+def _validation_curve(model, x, y, complexity, random_state):
+    folds, edges = validation_splits(x, random_state)
+    if not folds:
+        return None
+    # A Fourier cycle shares its first and last phase. Keep the plotted period
+    # fixed, including when a test fold contains either endpoint.
+    count = len(np.unique(x))
+    available = count - (count + 4) // 5 - int(model == "Fourier")
+    max_order = (available - 1) // (1 if model == "Polynomial" else 2)
+    limit = min(max_order, max(6, complexity + 4), order_limit(model, len(x)))
+    if complexity > limit:
+        return None
+    orders = np.arange(1, limit + 1)
+    if model == "Polynomial":
+        scaled = 2 * (x - x.min()) / np.ptp(x) - 1
+        design = np.polynomial.chebyshev.chebvander(scaled, limit)
+        columns = orders + 1
+    else:
+        design = fourier_design_matrix(x, limit)
+        columns = 2 * orders + 1
 
-        train_rmses.append(train_rmse)
-        validation_rmses.append(validation_rmse)
-        validation_ratios.append(ratio)
-        n_train_values.append(len(train_indices))
-        poorly_conditioned_count += int(fit.poorly_conditioned)
+    # Normalize for unit-invariant comparisons, then return errors in Y units.
+    scale = float(np.ptp(y))
+    target = (y - y.mean()) / scale
+    i = complexity - 1
+    scores = np.asarray([_fold_errors(design, target, fold, columns) for fold in folds])
+    train, test = scores[:, 0, i], scores[:, 1, :]
+    chosen = test[:, i]
+    if not np.isfinite(chosen).all():
+        return None
+    floor = 1e-10
+    ratios = chosen / np.maximum(floor, train)
+    median_ratio = float(np.median(ratios))
+    spread = float(np.ptp(np.percentile(ratios, [25, 75])))
+    edge_ratio = None
+    if len(edges[0]) >= columns[i]:
+        a, b = _fold_errors(design[:, :columns[i]], target, edges, columns[:i+1])
+        if np.isfinite(b[i]):
+            edge_ratio = float(b[i] / max(floor, a[i]))
 
-        if split_index == len(splits) - 1:
-            edge_holdout_rmse_ratio = ratio
+    def best(mask):
+        eligible = np.flatnonzero(mask & np.isfinite(test).all(axis=0))
+        if not eligible.size:
+            return None
+        medians = np.median(test[:, eligible], axis=0)
+        # Prefer the least complex candidate within 5% of the minimum.
+        j = eligible[np.flatnonzero(medians <= 1.05 * medians.min() + floor)[0]]
+        wins = np.count_nonzero(test[:, j] + floor < chosen)
+        return Alternative(int(orders[j]), float(np.median(test[:, j]) * scale), int(wins))
 
-    if not validation_ratios:
-        return ValidationSummary(
-            train_rmse_median=float("inf"),
-            validation_rmse_median=float("inf"),
-            validation_ratio_median=float("inf"),
-            validation_ratio_iqr=float("inf"),
-            edge_holdout_rmse_ratio=float("inf"),
-            n_train_median=0.0,
-            unstable=True,
-        )
-
-    ratio_iqr = _iqr(validation_ratios)
-    unstable = (
-        ratio_iqr > max(2.5, float(np.median(validation_ratios)) * 1.25)
-        or poorly_conditioned_count > len(splits) / 2
-    )
     return ValidationSummary(
-        train_rmse_median=float(np.median(train_rmses)),
-        validation_rmse_median=float(np.median(validation_rmses)),
-        validation_ratio_median=float(np.median(validation_ratios)),
-        validation_ratio_iqr=ratio_iqr,
-        edge_holdout_rmse_ratio=edge_holdout_rmse_ratio,
-        n_train_median=float(np.median(n_train_values)),
-        unstable=unstable,
+        train_rmse_median=float(np.median(train) * scale),
+        validation_rmse_median=float(np.median(chosen) * scale),
+        validation_ratio_median=median_ratio,
+        validation_ratio_iqr=spread,
+        edge_holdout_rmse_ratio=edge_ratio,
+        n_train_median=float(np.median([len(a) for a, _ in folds])),
+        unstable=spread > max(2.5, median_ratio * 1.25),
+        folds=len(folds),
+        simpler=best(orders < complexity),
+        richer=best(orders > complexity),
     )
 
 
@@ -339,75 +331,6 @@ def curve_shape_features(
     return wiggliness, turning_points, max_slope_change
 
 
-def best_simpler_validation_rmse(
-    model: OverfitModel,
-    x: np.ndarray,
-    y: np.ndarray,
-    complexity: int,
-    random_state: int = 0,
-) -> float:
-    if complexity - 1 < minimum_complexity(model):
-        return float("inf")
-
-    best_rmse = float("inf")
-    if model == "Polynomial":
-        candidates = range(minimum_complexity(model), min(3, complexity - 1) + 1)
-    else:
-        candidate_values = {
-            1,
-            2,
-            3,
-            4,
-            max(1, complexity // 2),
-            max(1, complexity - 2),
-            max(1, complexity - 1),
-        }
-        candidates = sorted(
-            candidate
-            for candidate in candidate_values
-            if minimum_complexity(model) <= candidate < complexity
-        )
-
-    for baseline_complexity in candidates:
-        baseline_complexity = clamp_complexity(model, baseline_complexity, len(x))
-        summary = validation_summary(model, x, y, baseline_complexity, random_state=random_state)
-        best_rmse = min(best_rmse, summary.validation_rmse_median)
-
-    return best_rmse
-
-
-def best_more_complex_validation_rmse(
-    model: OverfitModel,
-    x: np.ndarray,
-    y: np.ndarray,
-    complexity: int,
-    random_state: int = 0,
-) -> float:
-    max_complexity = clamp_complexity(model, complexity + 4, len(x))
-    if complexity + 1 > max_complexity:
-        return float("inf")
-
-    if model == "Polynomial":
-        candidates = range(complexity + 1, max_complexity + 1)
-    else:
-        candidate_values = {
-            complexity + 1,
-            complexity + 2,
-            min(max_complexity, max(complexity + 1, complexity * 2)),
-        }
-        candidates = sorted(
-            candidate
-            for candidate in candidate_values
-            if complexity < candidate <= max_complexity
-        )
-
-    best_rmse = float("inf")
-    for candidate_complexity in candidates:
-        candidate_complexity = clamp_complexity(model, candidate_complexity, len(x))
-        summary = validation_summary(model, x, y, candidate_complexity, random_state=random_state)
-        best_rmse = min(best_rmse, summary.validation_rmse_median)
-
-    return best_rmse
 
 
 def _spacing_cv(x: np.ndarray) -> float:
@@ -450,6 +373,9 @@ def feature_vector(
     duplicate_x_fraction: float,
     spacing_cv: float,
     noise_ratio: float,
+    simpler_win_fraction: float,
+    richer_win_fraction: float,
+    residual_lag: float,
 ) -> np.ndarray:
     return np.array(
         [
@@ -475,6 +401,9 @@ def feature_vector(
             duplicate_x_fraction,
             spacing_cv,
             noise_ratio,
+            simpler_win_fraction,
+            richer_win_fraction,
+            residual_lag,
         ],
         dtype=float,
     )
@@ -493,44 +422,37 @@ def extract_overfitting_features(
     overfit_model: OverfitModel = "Fourier" if model == "Fourier" else "Polynomial"
     x, y = sanitize_xy(x_values, y_values)
 
-    if len(x) < 3:
+    if len(x) < 8 or len(np.unique(x)) < 8 or np.ptp(y) == 0:
         return None
 
-    requested_complexity = clamp_complexity(overfit_model, complexity, len(x))
+    requested_complexity = max(minimum_complexity(overfit_model), int(complexity))
     reasons: list[str] = []
 
     try:
+        validation = _validation_curve(overfit_model, x, y, requested_complexity, random_state)
+        if validation is None:
+            return None
         full_fit = fit_model(overfit_model, x, y, requested_complexity)
     except (np.linalg.LinAlgError, ValueError):
         return None
 
-    validation = validation_summary(
-        overfit_model,
-        x,
-        y,
-        requested_complexity,
-        random_state=random_state,
-    )
     y_fit = predict_model(overfit_model, full_fit, x)
+    residuals = y - y_fit
     chosen_rmse = rmse(y, y_fit)
-    baseline_rmse = best_simpler_validation_rmse(
-        overfit_model,
-        x,
-        y,
-        requested_complexity,
-        random_state=random_state,
-    )
-    more_complex_rmse = best_more_complex_validation_rmse(
-        overfit_model,
-        x,
-        y,
-        requested_complexity,
-        random_state=random_state,
-    )
-    baseline_rmse_ratio = validation.validation_rmse_median / (baseline_rmse + 1e-9)
-    more_complex_rmse_ratio = validation.validation_rmse_median / (more_complex_rmse + 1e-9)
-    chosen_rmse_ratio = chosen_rmse / (baseline_rmse + 1e-9)
-    fit_rmse_ratio = chosen_rmse / max(float(np.ptp(y)), 1e-9)
+    scale = float(np.ptp(y))
+    floor = scale * 1e-10
+    residual_lag = 0.0
+    if chosen_rmse > floor:
+        _, groups = np.unique(x, return_inverse=True)
+        errors = np.bincount(groups, weights=residuals / scale) / np.bincount(groups)
+        residual_lag = float(errors[:-1] @ errors[1:] / max(errors @ errors, 1.e-20))
+    simpler, richer = validation.simpler, validation.richer
+    baseline_rmse = max(simpler.error, floor) if simpler else float("inf")
+    more_complex_rmse = max(richer.error, floor) if richer else float("inf")
+    baseline_rmse_ratio = validation.validation_rmse_median / baseline_rmse
+    more_complex_rmse_ratio = validation.validation_rmse_median / more_complex_rmse
+    chosen_rmse_ratio = chosen_rmse / baseline_rmse
+    fit_rmse_ratio = chosen_rmse / scale
     n_train = max(validation.n_train_median, 1.0)
     parameters_per_point = full_fit.n_parameters / n_train
     wiggliness, turning_points, max_slope_change = curve_shape_features(overfit_model, x, full_fit)
@@ -540,10 +462,8 @@ def extract_overfitting_features(
     noise_ratio = _noise_ratio(y)
     poorly_conditioned = full_fit.poorly_conditioned or validation.unstable
 
-    if len(x) < 8:
-        reasons.append("dataset is very small, so validation evidence is weak")
     if duplicate_x_fraction > 0.1:
-        reasons.append("repeated x-values reduce validation reliability")
+        reasons.append("repeated X values were held out together")
     if validation.unstable:
         reasons.append("validation splits disagree strongly")
     if full_fit.poorly_conditioned:
@@ -556,11 +476,11 @@ def extract_overfitting_features(
         complexity=requested_complexity,
         n_parameters=full_fit.n_parameters,
         parameters_per_point=parameters_per_point,
-        train_rmse_median=validation.train_rmse_median,
-        validation_rmse_median=validation.validation_rmse_median,
+        train_rmse_median=validation.train_rmse_median / scale,
+        validation_rmse_median=validation.validation_rmse_median / scale,
         validation_ratio_median=validation.validation_ratio_median,
         validation_ratio_iqr=validation.validation_ratio_iqr,
-        edge_holdout_rmse_ratio=validation.edge_holdout_rmse_ratio,
+        edge_holdout_rmse_ratio=validation.edge_holdout_rmse_ratio or 0.0,
         baseline_rmse_ratio=baseline_rmse_ratio,
         more_complex_rmse_ratio=more_complex_rmse_ratio,
         chosen_rmse_ratio=chosen_rmse_ratio,
@@ -572,7 +492,12 @@ def extract_overfitting_features(
         duplicate_x_fraction=duplicate_x_fraction,
         spacing_cv=spacing_cv,
         noise_ratio=noise_ratio,
+        simpler_win_fraction=simpler.wins / validation.folds if simpler else 0.,
+        richer_win_fraction=richer.wins / validation.folds if richer else 0.,
+        residual_lag=residual_lag,
     )
+    if not np.isfinite(vector).all():
+        return None
 
     return FeatureExtractionResult(
         model=overfit_model,
@@ -593,6 +518,7 @@ def extract_overfitting_features(
         spacing_cv=spacing_cv,
         noise_ratio=noise_ratio,
         reasons=tuple(reasons),
+        residual_lag=residual_lag,
     )
 
 

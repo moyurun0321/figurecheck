@@ -14,7 +14,8 @@ from figurecheck.core.overfitting import (
     normalize_x_for_polynomial,
 )
 from figurecheck.core.reviewer import review_figure
-from figurecheck.ml.overfitting_detector import LoadedDetector, assessment_from_features
+from figurecheck.ml.overfitting_detector import LoadedDetector, assessment_from_features, load_detector
+from figurecheck.ml.overfitting_features import fit_model, predict_model, validation_splits
 from figurecheck.ml.synthetic_overfitting_data import FIT_CLASS_LABELS, make_training_table
 
 
@@ -22,6 +23,73 @@ def test_risky_model_restriction_is_explicit():
     assert RISKY_OVERFIT_MODELS == frozenset({"Polynomial", "Fourier"})
     assessment = assess_fit_overfitting([1, 2, 3, 4], [1, 2, 3, 4], "Linear", complexity=1)
     assert assessment is None
+
+
+def test_grouped_cross_validation_covers_every_x_twice_without_leaks():
+    x = np.repeat(np.linspace(2, 19, 31), [2, 1, 1] * 10 + [4])
+    folds, edge = validation_splits(x)
+    assert len(folds) == 10
+    assert np.all(np.bincount(np.concatenate([held for _, held in folds])) == 2)
+    for train, held in [*folds, edge]:
+        assert not set(x[train]).intersection(x[held])
+    assert {x.min(), x.max()} <= set(x[edge[1]])
+
+
+def test_fourier_predictions_use_the_fitted_period_even_for_one_held_out_point():
+    x = np.linspace(30, 45, 50)
+    y = np.sin(2 * np.pi * (x - 30) / 15)
+    fit = fit_model("Fourier", x, y, 1)
+    assert np.allclose(predict_model("Fourier", fit, np.array([33.75])), [1.])
+
+
+def test_validation_errors_follow_y_units_and_orders_follow_true_curvature():
+    x = np.linspace(-1, 1, 55)
+    y = x ** 3 + .12 * x
+    current = assess_polynomial_overfitting(x, y, degree=2)
+    scaled = assess_polynomial_overfitting(x[::-1], 1000 * y[::-1], degree=2)
+    assert current.diagnosis == scaled.diagnosis == "underfit"
+    assert current.alternative == scaled.alternative == 3
+    assert current.alternative_wins == current.folds == 10
+    assert np.isclose(current.validation_rmse * 1000, scaled.validation_rmse)
+    assert "Try degree 3" in current.summary()
+    assert assess_polynomial_overfitting(x, y, degree=3).diagnosis == "good"
+
+
+def test_screenshot_degree_fifteen_checks_prediction_and_suggests_simpler_fit():
+    x = np.arange(30) / 2
+    y = 4 + 2.5*x + np.sin(4*x)
+    result = assess_polynomial_overfitting(x, y, 15)
+    assert result.diagnosis == "overfit"
+    assert result.alternative < 15 and result.alternative_rmse < result.validation_rmse
+    assert "of 10 checks" in result.summary() and "ends" in result.summary()
+    assert result.complexity == 15 and result.alternative_wins >= 7
+
+
+def test_real_high_harmonic_is_not_overfit_by_shape_alone():
+    x = np.linspace(0, 1, 90)
+    y = np.sin(16*np.pi*x)
+    result = assess_fit_overfitting(x, y, "Fourier", 8)
+    assert result.diagnosis == "good" and not result.is_concerning
+    assert result.validation_rmse < 1e-10
+
+
+def test_inconclusive_does_not_silently_lower_order_or_assume_ordinary_fit():
+    for x, degree, flags in [(np.arange(10), 8, {}), (np.repeat(np.arange(6), 8), 2, {}),
+                             (np.arange(18), 3, {"constrained": True}), (np.arange(18), 3, {"weighted": True})]:
+        result = assess_fit_overfitting(x, x*x, "Polynomial", degree, **flags)
+        assert result.diagnosis == "inconclusive" and result.folds == 0
+        assert result.validation_rmse is None and result.ml_signal is None
+        assert "inconclusive" in result.summary().lower()
+
+
+def test_packaged_classifier_matches_the_new_features():
+    model = load_detector()
+    assert model.metadata["feature_names"] == FEATURE_NAMES
+    assert model.model is not None
+    x = np.linspace(-2, 2, 40)
+    result = assess_polynomial_overfitting(x, x**2 + np.cos(x), 3)
+    assert not result.diagnostics_only
+    assert 0 <= result.ml_signal <= 1 and 0 <= result.underfit_signal <= 1
 
 
 def test_overfitting_detector_flags_parameter_heavy_wiggly_fit():

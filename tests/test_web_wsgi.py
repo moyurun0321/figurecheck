@@ -1421,6 +1421,30 @@ def test_offline_archive_is_optional_verified_and_separate(monkeypatch):
     assert "offline_windows" not in json.loads(_request("/release.json")[2])
 
 
+def test_live_editor_source_and_draft_python_match_selected_figure(monkeypatch):
+    sheet = pd.DataFrame({"Time": range(4), "A": [1, 3, 5, 8], "B": [2, 4, 6, 10]})
+    session = {"df": sheet, "filename": "source.csv", "analysis_history": []}
+    monkeypatch.setitem(SESSIONS, "live-code", session)
+    params = {"sid": "live-code", "x_col": "Time", "y_col": "B", "fit_model": "Linear", "title": "B vs time"}
+
+    def request(**extra):
+        return _request("/code", method="POST", body=urlencode({**params, **extra}).encode())
+
+    status, _, body = request()
+    source = json.loads(body)["source"]
+    assert status.startswith("200") and "y_col = 'B'" in source and "fit_model = 'Linear'" in source
+    assert "data:image" not in source
+    draft = source.replace("B vs time", "Revised") + "ax.axhline(np.mean(y))"
+    edits = json.loads(request(editor_source=draft)[2])["edits"]
+    assert edits == {"title": "Revised", "plot_code": "ax.axhline(np.mean(y))"}
+    status, headers, script = request(editor_action="python", **edits)
+    assert status.startswith("200") and "text/x-python" in headers["Content-Type"]
+    assert b"ax.set_title('Revised'" in script and b"ax.axhline(np.mean(y))" in script
+    compile(script, "preview.py", "exec")
+    assert not session["analysis_history"] and json.loads(request()[2])["source"] == source
+    assert request(sid="missing")[0].startswith("400")
+
+
 def test_proposed_graph_returns_real_image_without_recording_an_applied_change(monkeypatch):
     from base64 import b64decode
 

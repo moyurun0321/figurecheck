@@ -14,6 +14,9 @@ from figurecheck.ml.overfitting_features import (
     FeatureExtractionResult,
     OverfitModel,
     extract_overfitting_features,
+    n_parameters_for_model,
+    order_limit,
+    sanitize_xy,
 )
 
 MODEL_DIR = Path(__file__).with_name("models")
@@ -26,15 +29,15 @@ class OverfittingAssessment:
     model: OverfitModel
     risk: str
     score: float
-    train_rmse: float
-    validation_rmse: float
-    validation_ratio: float
-    baseline_rmse_ratio: float
+    train_rmse: float | None
+    validation_rmse: float | None
+    validation_ratio: float | None
+    baseline_rmse_ratio: float | None
     ml_signal: float | None
     ml_probability: float | None
-    parameters_per_point: float
-    wiggliness: float
-    turning_points: int
+    parameters_per_point: float | None
+    wiggliness: float | None
+    turning_points: int | None
     poorly_conditioned: bool
     reasons: tuple[str, ...]
     recommendation: str = ""
@@ -43,6 +46,25 @@ class OverfittingAssessment:
     edge_holdout_rmse_ratio: float = 0.0
     underfit_signal: float | None = None
     diagnosis: str = "good"
+    folds: int = 0
+    complexity: int = 0
+    alternative: int | None = None
+    alternative_rmse: float | None = None
+    alternative_wins: int = 0
+
+    def summary(self) -> str:
+        heading = {"underfit": "Possible underfitting: the curve may miss a real pattern.",
+                   "overfit": "Possible overfitting: the curve may be following noise.",
+                   "inconclusive": "Fit check inconclusive.",
+                   "good": "No clear sign of overfitting or underfitting."}[self.diagnosis]
+        if self.diagnosis == "inconclusive":
+            reason = self.reasons[0]
+            return f"{heading} {reason[0].upper() + reason[1:]}. {self.recommendation}"
+        if self.diagnosis == "good":
+            return (f"{heading} Median prediction error on held-out points: {self.validation_rmse:.3g} "
+                    f"(RMSE, {self.folds} checks). {self.recommendation}")
+        edge = " Check the ends of the curve." if any("ends of" in reason for reason in self.reasons) else ""
+        return f"{heading} {self.recommendation}{edge}"
 
     @property
     def is_concerning(self) -> bool:
@@ -134,14 +156,6 @@ def predict_ml_signals(
     return {"underfit": None, "overfit": None}
 
 
-def _thresholds_from_metadata(detector: LoadedDetector) -> dict[str, float]:
-    thresholds = detector.metadata.get("thresholds", {})
-    if isinstance(thresholds, dict):
-        return {
-            "moderate_risk": float(thresholds.get("moderate_risk", 0.42)),
-            "high_risk": float(thresholds.get("high_risk", 0.74)),
-        }
-    return {"moderate_risk": 0.42, "high_risk": 0.74}
 
 
 def assessment_from_features(
@@ -156,8 +170,8 @@ def assessment_from_features(
         result,
         ml_signal=ml_signal,
         ml_underfit_signal=underfit_signal,
-        thresholds=_thresholds_from_metadata(detector),
     )
+    other = {"overfit": result.validation.simpler, "underfit": result.validation.richer}.get(diagnostics.diagnosis)
 
     return OverfittingAssessment(
         model=result.model,
@@ -179,7 +193,12 @@ def assessment_from_features(
         recommendation=diagnostics.recommendation,
         diagnostics_only=ml_signal is None,
         validation_ratio_iqr=result.validation.validation_ratio_iqr,
-        edge_holdout_rmse_ratio=result.validation.edge_holdout_rmse_ratio,
+        edge_holdout_rmse_ratio=result.validation.edge_holdout_rmse_ratio or 0.,
+        folds=result.validation.folds,
+        complexity=result.complexity,
+        alternative=other.complexity if other else None,
+        alternative_rmse=other.error if other else None,
+        alternative_wins=other.wins if other else 0,
     )
 
 
@@ -188,14 +207,41 @@ def assess_fit_overfitting(
     y_values: np.ndarray | list[float],
     model: str,
     complexity: int,
+    *,
+    constrained: bool = False,
+    weighted: bool = False,
 ) -> OverfittingAssessment | None:
     if model not in RISKY_OVERFIT_MODELS:
         return None
 
-    result = extract_overfitting_features(x_values, y_values, model, complexity)
-    if result is None:
-        return None
+    def unavailable(reason, suggestion, score=0.):
+        return OverfittingAssessment(
+            model=model, risk="inconclusive", diagnosis="inconclusive", score=score, reasons=(reason,),
+            recommendation=suggestion, complexity=complexity, diagnostics_only=True,
+            train_rmse=None, validation_rmse=None, validation_ratio=None, baseline_rmse_ratio=None,
+            parameters_per_point=None, wiggliness=None, turning_points=None, poorly_conditioned=False,
+            ml_signal=None, ml_probability=None,
+        )
 
+    if constrained or weighted:
+        return unavailable("this check assumes an ordinary fit with no fixed points",
+                           "Inspect the residuals for your selected fit.")
+    x, y = sanitize_xy(x_values, y_values)
+    count = len(np.unique(x))
+    if count < 8 or not np.ptp(y):
+        return unavailable("at least eight distinct X values and variation in Y are needed",
+                           "Add more independent measurements.")
+    size = n_parameters_for_model(model, max(2 if model == "Polynomial" else 1, complexity))
+    available = count - (count + 4) // 5 - int(model == "Fourier")
+    if size > available:
+        return unavailable(f"{size} coefficients leave too few distinct X values for held-out checks",
+                           "Try a simpler fit or collect more distinct X values.", .65)
+    if complexity > order_limit(model, len(x)):
+        return unavailable("this combination of table size and complexity is outside the diagnostic range",
+                           "Inspect the residuals or compare a simpler fit.")
+    result = extract_overfitting_features(x, y, model, complexity)
+    if result is None:
+        return unavailable("the selected fit was numerically unstable", "Check the X spacing and try a lower order.")
     return assessment_from_features(result)
 
 

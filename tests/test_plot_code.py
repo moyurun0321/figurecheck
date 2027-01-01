@@ -8,7 +8,8 @@ import pytest
 
 from figurecheck.core.codegen import generate_matplotlib_script
 from figurecheck.core.plotting import create_figure
-from figurecheck.web import agent, app, projects
+from figurecheck.web import agent, app, live_code, projects
+from figurecheck.core.models import GRAPH_TYPES
 
 
 FRAME = pd.DataFrame({"Time": [0, 1, 2, 3], "Altitude": [4, 9, 5, 8], "Speed": [2, 6, 1, 3]})
@@ -20,6 +21,40 @@ SECOND = 'right = ax.twinx()\nright.plot(df["Time"], df["Speed"], color="orange"
 def spec_for(source, **options):
     values = {**SETTINGS, "plot_code": source, **options}
     return app._spec_from_query(FRAME, {k: [v] for k, v in values.items()})
+
+
+@pytest.mark.parametrize("kind", GRAPH_TYPES)
+def test_live_source_round_trips_all_chart_types(kind):
+    spec = spec_for(SECOND, graph_type=kind, title="It's a \"test\"")
+    text = live_code.source(spec)
+    assert f"graph_type = {kind!r}" in text or "(x, y, color=" in text
+    assert "y_col = 'Altitude'" in text
+    assert "ax.set_title(" in text and text.endswith(SECOND)
+    assert live_code.edits(spec, text) == {"plot_code": SECOND}
+
+
+def test_live_edits_keep_drawing_separate_from_generated_settings():
+    spec = spec_for(MEAN, title="Old", fit_model="Linear", data_color="#123456")
+    source = live_code.source(spec)
+    assert "ax.scatter(x, y, color='#123456')" in source
+    assert live_code.edits(spec, source.replace("ax.scatter(", "ax.plot(")) == dict(graph_type="Line", plot_code=MEAN)
+    draft = (source.replace("Old", "New").replace("Linear", "Polynomial")
+             .replace("#123456", "#e71832").replace("show_legend = True", "show_legend = False"))
+    assert live_code.edits(spec, draft) == dict(title="New", fit_model="Polynomial", data_color="#e71832",
+                                               show_legend="false", plot_code=MEAN)
+    assert live_code.edits(spec, SECOND) == {"plot_code": SECOND}
+    assert spec_for("data:image/png;base64," + "A" * 12000).plot_code == ""
+
+
+@pytest.mark.parametrize("bad", [
+    "x_col = f()", "x_col = 42", "not_a_field = 'Time'", "x_col = 'Time'\nimport sys",
+    "x_col = 'Time'\nax.set_title('duplicate')", "x_col = 'Time'\nax.clear()",
+    "x_col = 'Time'\nax.plot(x, y, color='red')", "x_col = 'Time'\nax.scatter(f(), y, color='#123456')",
+])
+def test_live_settings_only_allow_expected_literal_edits(bad):
+    spec = spec_for("")
+    with pytest.raises(ValueError):
+        live_code.edits(spec, live_code.source(spec).replace("x_col = 'Time'", bad))
 
 
 def test_code_tracks_exclusions_and_project():

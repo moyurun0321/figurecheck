@@ -1,6 +1,10 @@
 {
-  "trained_at": "2026-07-01T01:33:37.164524+00:00",
+  "trained_at": "2027-01-01T14:26:08.537736+00:00",
   "model_type": "RandomForestClassifier",
+  "trees": 180,
+  "seed": 2027,
+  "labels": "Prediction error on an independent synthetic grid: clean-fit bias versus sensitivity to noise.",
+  "validation": "Two repeated five-fold splits grouped by X, plus a separate endpoint check.",
   "risky_models": [
     "Fourier",
     "Polynomial"
@@ -32,102 +36,105 @@
     "poorly_conditioned",
     "duplicate_x_fraction",
     "spacing_cv",
-    "noise_ratio"
+    "noise_ratio",
+    "simpler_win_fraction",
+    "richer_win_fraction",
+    "residual_lag"
   ],
   "sample_counts": {
-    "train": 50000,
-    "validation": 10000,
-    "test": 10000
+    "train": 18000,
+    "validation": 3000,
+    "test": 3000
   },
   "thresholds": {
     "moderate_risk": 0.25,
     "high_risk": 0.55
   },
   "validation_metrics": {
-    "accuracy": 0.9317,
-    "precision_macro": 0.8943552414532822,
-    "recall_macro": 0.9382741330477796,
-    "f1_macro": 0.9137906111767298,
+    "accuracy": 0.8576666666666667,
+    "precision_macro": 0.8536869963577584,
+    "recall_macro": 0.8581869717478767,
+    "f1_macro": 0.8554539227331808,
     "confusion_matrix": [
       [
-        4932,
-        211,
-        256
+        685,
+        22,
+        80
       ],
       [
-        45,
-        802,
-        0
+        44,
+        1011,
+        96
       ],
       [
-        171,
-        0,
-        3583
+        115,
+        70,
+        877
       ]
     ]
   },
   "test_metrics": {
-    "accuracy": 0.9367,
-    "precision_macro": 0.8961836912228224,
-    "recall_macro": 0.9471289112522879,
-    "f1_macro": 0.9181823415286097,
+    "accuracy": 0.8423333333333334,
+    "precision_macro": 0.8380959444174412,
+    "recall_macro": 0.8432672725610294,
+    "f1_macro": 0.839901857517824,
     "confusion_matrix": [
       [
-        4988,
-        238,
-        219
+        683,
+        29,
+        82
       ],
       [
-        31,
-        849,
-        0
+        62,
+        990,
+        99
       ],
       [
-        145,
-        0,
-        3530
+        125,
+        76,
+        854
       ]
     ]
   },
   "class_counts": {
     "train": [
-      26924,
-      4505,
-      18571
+      4804,
+      7106,
+      6090
     ],
     "validation": [
-      5399,
-      847,
-      3754
+      787,
+      1151,
+      1062
     ],
     "test": [
-      5445,
-      880,
-      3675
+      794,
+      1151,
+      1055
     ]
   },
   "metadata_preview": {
     "train_first": [
       {
         "model": "Polynomial",
-        "n_points": 111,
-        "complexity": 20,
-        "noise_level": "low",
-        "function_type": "linear",
-        "label": "good"
-      },
-      {
-        "model": "Polynomial",
-        "n_points": 22,
+        "n_points": 9,
         "complexity": 4,
-        "noise_level": "low",
+        "noise_level": "medium",
         "function_type": "logistic",
-        "label": "good"
+        "label": "overfit"
       },
       {
         "model": "Polynomial",
-        "n_points": 23,
-        "complexity": 17,
+        "n_points": 51,
+        "complexity": 2,
+        "noise_level": "low",
+        "function_type": "edge_curve",
+        "label": "underfit"
+      },
+      {
+        "model": "Polynomial",
+        "n_points": 62,
+        "complexity": 25,
         "noise_level": "low",
         "function_type": "non_periodic_trend",
         "label": "overfit"
@@ -135,53 +142,53 @@
     ],
     "validation_first": [
       {
-        "model": "Polynomial",
-        "n_points": 34,
-        "complexity": 3,
-        "noise_level": "low",
+        "model": "Fourier",
+        "n_points": 30,
+        "complexity": 4,
+        "noise_level": "medium",
         "function_type": "linear",
-        "label": "good"
+        "label": "overfit"
+      },
+      {
+        "model": "Polynomial",
+        "n_points": 43,
+        "complexity": 17,
+        "noise_level": "high",
+        "function_type": "linear",
+        "label": "overfit"
       },
       {
         "model": "Fourier",
-        "n_points": 53,
-        "complexity": 19,
+        "n_points": 96,
+        "complexity": 17,
         "noise_level": "low",
         "function_type": "quadratic",
-        "label": "good"
-      },
-      {
-        "model": "Fourier",
-        "n_points": 22,
-        "complexity": 1,
-        "noise_level": "low",
-        "function_type": "non_periodic_trend",
-        "label": "good"
+        "label": "underfit"
       }
     ],
     "test_first": [
       {
         "model": "Fourier",
-        "n_points": 16,
-        "complexity": 7,
+        "n_points": 82,
+        "complexity": 9,
         "noise_level": "medium",
-        "function_type": "cubic",
+        "function_type": "linear",
         "label": "overfit"
       },
       {
-        "model": "Fourier",
-        "n_points": 15,
-        "complexity": 1,
-        "noise_level": "high",
-        "function_type": "two_sine",
+        "model": "Polynomial",
+        "n_points": 37,
+        "complexity": 9,
+        "noise_level": "medium",
+        "function_type": "cubic",
         "label": "good"
       },
       {
         "model": "Polynomial",
-        "n_points": 120,
-        "complexity": 4,
-        "noise_level": "medium",
-        "function_type": "localized_peak",
+        "n_points": 16,
+        "complexity": 2,
+        "noise_level": "low",
+        "function_type": "cubic",
         "label": "good"
       }
     ]

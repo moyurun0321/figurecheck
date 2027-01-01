@@ -1048,9 +1048,21 @@ CHANGES = (
         "Fixes and small improvements advance the last number. Older versions keep their original numbers.",
     ),
     Change(
+        "27.0.1", "2027-01-01", "Keep long equations out of the plot",
+        "An equation in the legend could shrink the graph or stretch across the data.",
+        "Long fits get a short name, and the legend measures wide labels before layout.",
+        "The plot keeps its space. Expand Fitted equation or use Copy fitted function for the full expression.",
+    ),
+    Change(
         "27.1.0", "2027-01-01", "From data to export, with optional graph code",
         "It was easy to lose track of the next step, and custom drawings required leaving the editor.",
         "A guide adapts to the chart and links directly to its controls. The code editor previews a limited set of Matplotlib commands, written by you or proposed by AI.",
         "Add a second axis, shade a range or draw a density plot. Applied code stays with the figure and its Python export.",
+    ),
+    Change(
+        "27.2.0", "2027-01-01", "Live graph code and prediction checks",
+        "The editor did not show the current graph code, and fit warnings did not say which alternative worked better.",
+        "Live code mirrors the chart. Fit checks compare simpler and more flexible curves on the same held-out X values, with a separate check at the ends.",
+        "Preview edits or inspect the full Python script. Compare prediction errors before changing the selected degree or Fourier terms.",
     ),
 )

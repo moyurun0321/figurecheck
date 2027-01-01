@@ -84,11 +84,17 @@ def main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     model_path = args.output_dir / "overfitting_detector.joblib"
     metadata_path = args.output_dir / "overfitting_detector_metadata.json"
-    joblib.dump(model, model_path)
+    # Prediction is one row per request; never fan out across all host CPUs.
+    model.n_jobs = 1
+    joblib.dump(model, model_path, compress=3)
 
     metadata = {
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "model_type": "RandomForestClassifier",
+        "trees": args.trees,
+        "seed": args.random_state,
+        "labels": "Prediction error on an independent synthetic grid: clean-fit bias versus sensitivity to noise.",
+        "validation": "Two repeated five-fold splits grouped by X, plus a separate endpoint check.",
         "risky_models": sorted(RISKY_OVERFIT_MODELS),
         "class_names": {str(key): value for key, value in FIT_CLASS_NAMES.items()},
         "feature_names": FEATURE_NAMES,

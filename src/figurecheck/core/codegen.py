@@ -7,6 +7,7 @@ from textwrap import dedent
 from figurecheck.core.charts import draw_series_line
 from figurecheck.core.data import line_segments
 from figurecheck.core.plot_code import draw_plot_code
+from figurecheck.core.legend import fit_legend_width
 from figurecheck.core.fitting import exponential_parameters, manual_function_python_expression
 from figurecheck.core.comparison import COLORS, compare_models, plot_bands, plot_comparison, propagate_measurements
 from figurecheck.core.regression import custom_solver, orthogonal_line, summarize
@@ -94,6 +95,7 @@ def generate_matplotlib_script(
     )
     models = {spec.fit_model, *(o.get("fit_model") for o in additional.values())}
     support = [draw_series_line] if spec.graph_type in ("Line", "Area", "Step") else []
+    support.append(fit_legend_width)
     if spec.plot_code:
         support.append(draw_plot_code)
     if spec.graph_type == "Line":
@@ -979,6 +981,7 @@ def generate_matplotlib_script(
             ax.set_ylim(bottom=y_range_min, top=y_range_max)
         {"ax.invert_yaxis()" if spec.invert_y_axis else ""}
         {f"draw_plot_code(ax, df, combined_data['x'].to_numpy(dtype=float), combined_data['y'].to_numpy(dtype=float), {spec.plot_code!r}, analysis_y_col, show_legend, {spec.legend_location!r})" if spec.plot_code else ""}
+        fit_legend_width(fig)
         plt.show()
         '''
     ).strip() + "\n"
@@ -989,7 +992,7 @@ def _chart_script(spec, data_loader, row_labels, prepare):
 
     functions = (data.apply_axis_transform, data.compute_axis_values, data.apply_group_merge_rules,
                  charts.series_color, charts.Sample, charts.series_keys, charts.chart_samples,
-                 charts.bar_positions, charts._ticks, charts._violin, charts.draw_chart)
+                 charts.bar_positions, charts._ticks, charts._violin, charts.draw_chart, fit_legend_width)
     if spec.plot_code:
         functions += (draw_plot_code,)
     settings = {key: getattr(spec, key) for key in (
@@ -1037,6 +1040,7 @@ def _chart_script(spec, data_loader, row_labels, prepare):
                                dpi={spec.dpi!r}, constrained_layout=True)
         draw_chart(ax, df, spec, samples, edges)
         {f"if samples: draw_plot_code(ax, df, np.arange(len(samples[0].values)), samples[0].values, {spec.plot_code!r}, samples[0].column, spec.show_legend, spec.legend_location)" if spec.plot_code else ""}
+        fit_legend_width(fig)
         plt.show()
     """)
     return header + methods + "\n\n" + "\n\n".join(map(getsource, functions)) + "\n" + run

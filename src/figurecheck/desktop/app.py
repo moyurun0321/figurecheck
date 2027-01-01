@@ -994,6 +994,8 @@ APP_DEFAULT_SERIES_COLORS = (
 
 
 def _fit_check_signal_text(assessment) -> tuple[str, str, str]:
+    if hasattr(assessment, "summary"):
+        return assessment.summary(), assessment.risk, assessment.diagnosis
     reason_text = "; ".join(assessment.reasons[:2]) or "fit complexity looks reasonable"
     reasons_joined = " ".join(assessment.reasons)
     overfit_reason_tokens = (
@@ -1701,7 +1703,6 @@ class FigureAnalysisWorker(QObject):
             else:
                 statistics = _series_statistics(self.df, self.spec, self.analysis_y_col, self.analysis_group, self.fit)
             self.statistics_ready.emit(self.request_id, statistics)
-            findings = review_figure(self.df, self.spec)
             assessment = None
             if self.spec.graph_type not in SUMMARY_CHARTS and self.spec.fit_model in {"Polynomial", "Fourier"}:
                 selected_xy = _clean_series_xy(self.df, self.spec, self.analysis_y_col, self.analysis_group, for_fit=True)
@@ -1711,7 +1712,10 @@ class FigureAnalysisWorker(QObject):
                         selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),
                         self.spec.fit_model,
                         self.spec.polynomial_degree,
+                        constrained=self.spec.force_fit_point,
+                        weighted=self.spec.fit_model == "Polynomial" and self.spec.regression_method != "Ordinary",
                     )
+            findings = review_figure(self.df, self.spec, fit_assessment=assessment)
             self.finished.emit(self.request_id, findings, assessment)
         except Exception as exc:
             self.failed.emit(self.request_id, exc)
@@ -2507,7 +2511,7 @@ class MainWindow(QMainWindow):
         )
         self.overfitting_help_label.setWordWrap(True)
 
-        self.fit_complexity_note_label = QLabel("Above 6 is available, but not recommended unless your data strongly justifies it.")
+        self.fit_complexity_note_label = QLabel("Check predictions near both ends of the curve before using a flexible fit.")
         self.fit_complexity_note_label.setObjectName("MutedLabel")
         self.fit_complexity_note_label.setWordWrap(True)
         self.fit_complexity_note_label.setVisible(False)
@@ -6818,6 +6822,8 @@ class MainWindow(QMainWindow):
             selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),
             spec.fit_model,
             spec.polynomial_degree,
+            constrained=spec.force_fit_point,
+            weighted=spec.fit_model == "Polynomial" and spec.regression_method != "Ordinary",
         )
         self._apply_overfitting_assessment(spec, assessment)
 

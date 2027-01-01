@@ -47,7 +47,7 @@ from figurecheck.web.app import (
 )
 from figurecheck.web import ai_access, home, releases, transparency, feedback, workflow, figures, sheet, private_workspaces
 from figurecheck.web.persistence_ui import supabase_browser_config
-from figurecheck.web import resource_limits
+from figurecheck.web import live_code, resource_limits
 from figurecheck.web.lessons import MEDIA_PATH, media_response
 from figurecheck.web.labs import LABS, PRACTICE, calculate_lab, lab_csv
 from figurecheck.web.science_guides import (
@@ -486,6 +486,16 @@ def _post(environ: dict[str, Any], start_response: StartResponse) -> Iterable[by
     if path == "/example/preview":
         return _response(start_response, home.preview(body), "application/json; charset=utf-8")
 
+    if path == "/code":
+        query = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=5000)
+        session, spec, _ = _session_spec(query)
+        if _first(query, "editor_action") == "python":
+            return _response(start_response, workflow.code(session, spec), "text/x-python; charset=utf-8")
+        if "editor_source" in query:
+            result = {"edits": live_code.edits(spec, _first(query, "editor_source"))}
+        else:
+            result = {"source": live_code.source(spec)}
+        return _response(start_response, json.dumps(result).encode(), "application/json; charset=utf-8")
     if path == "/refresh":
         return _response(start_response, _refresh_figure(body), "application/json; charset=utf-8")
 
@@ -623,7 +633,7 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
                 "text/plain; charset=utf-8",
                 status=HTTPStatus.BAD_REQUEST,
             )
-        if method == "POST" and path in {"/project/restore", "/project/import", "/project/snapshot", "/table/window", "/table/autosave", "/inspect", "/feedback", "/analysis"}:
+        if method == "POST" and path in {"/project/restore", "/project/import", "/project/snapshot", "/table/window", "/table/autosave", "/inspect", "/feedback", "/analysis", "/code"}:
             payload = json.dumps({"error": _friendly_error(exc)}).encode("utf-8")
             return _response(
                 start_response,

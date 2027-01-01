@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 from figurecheck.ml.overfitting_features import FeatureExtractionResult
@@ -15,175 +14,88 @@ class DiagnosticAssessment:
     diagnosis: str = "good"
 
 
-def recommendation_for(result: FeatureExtractionResult) -> str:
-    if result.more_complex_rmse_ratio > 1.12 and result.fit_rmse_ratio > 0.10:
-        if result.model == "Fourier":
-            return "Try a few more Fourier terms, then stop when validation error no longer improves."
-        return "Try a slightly higher polynomial degree, then check residuals and validation error."
-
-    if result.model == "Polynomial":
-        if result.baseline_rmse_ratio > 0.85:
-            return "Try a lower polynomial degree; simpler degrees validate about as well."
-        if result.validation.edge_holdout_rmse_ratio > 2.5:
-            return "Check endpoint behavior or reduce the polynomial degree."
-        return "Use the lowest polynomial degree supported by residuals and scientific context."
-
-    if result.baseline_rmse_ratio > 0.85:
-        return "Try fewer Fourier terms; simpler term counts validate about as well."
-    if result.turning_points > max(3, result.complexity * 2):
-        return "Use fewer Fourier terms or confirm that the data are genuinely periodic."
-    return "Use Fourier terms only when periodic behavior is scientifically justified."
+def _name(model, order):
+    if model == "Polynomial":
+        return "a straight line" if order == 1 else f"degree {order}"
+    return f"{order} Fourier term{'s' if order != 1 else ''}"
 
 
 def score_diagnostics(
     result: FeatureExtractionResult,
     ml_signal: float | None,
     ml_underfit_signal: float | None = None,
-    thresholds: dict[str, float] | None = None,
 ) -> DiagnosticAssessment:
-    thresholds = thresholds or {}
-    high_threshold = float(thresholds.get("high_risk", 0.74))
-    moderate_threshold = float(thresholds.get("moderate_risk", 0.42))
+    """Require paired prediction evidence; a classifier vote alone cannot trigger a verdict."""
+    v = result.validation
+    simpler, richer = v.simpler, v.richer
+    smaller_gain, larger_gain = result.baseline_rmse_ratio, result.more_complex_rmse_ratio
+    gap = v.validation_ratio_median
+    edge = v.edge_holdout_rmse_ratio
+    high_edge = edge is not None and edge > max(3., 1.5 * gap)
+    patterned = result.residual_lag > .35
     reasons = list(result.reasons)
-    overfit_evidence = 0.0
-    underfit_evidence = 0.0
-    overfit_lines = 0
-    underfit_lines = 0
 
-    if ml_signal is not None:
-        overfit_evidence += 0.35 * ml_signal
-        if ml_signal >= 0.70:
-            reasons.append("ML-assisted overfitting signal is high")
-            overfit_lines += 1
-        elif ml_signal >= 0.50:
-            reasons.append("ML-assisted overfitting signal is elevated")
-
-    if ml_underfit_signal is not None:
-        underfit_evidence += 0.35 * ml_underfit_signal
-        if ml_underfit_signal >= 0.70:
-            reasons.append("ML-assisted underfitting signal is high")
-            underfit_lines += 1
-        elif ml_underfit_signal >= 0.50:
-            reasons.append("ML-assisted underfitting signal is elevated")
-
-    validation_ratio = result.validation.validation_ratio_median
-    if validation_ratio > 3.0:
-        overfit_evidence += 0.28
+    if result.fit_rmse_ratio < 1e-9 and gap < .1 and not result.fit.poorly_conditioned:
+        return DiagnosticAssessment("low", 0., ("held-out points match the curve",),
+                                    "Use the simplest model consistent with your measurements.")
+    if high_edge:
+        reasons.append("predictions are less stable at the ends of the range")
+    if gap > 2:
         reasons.append("validation error is much larger than training error")
-        overfit_lines += 1
-    elif validation_ratio > 2.0:
-        overfit_evidence += 0.18
-        reasons.append("validation error is larger than training error")
-        overfit_lines += 1
+    if patterned:
+        reasons.append("neighboring points have a pattern in their residuals")
 
-    if result.validation.edge_holdout_rmse_ratio > max(2.5, validation_ratio * 1.35):
-        overfit_evidence += 0.18
-        reasons.append("edge holdout error is unusually high")
-        overfit_lines += 1
+    # Wins measure consistency, not a probability: repeated folds overlap.
+    def consistent(other):
+        return other is not None and other.wins >= .7 * v.folds
 
-    if result.parameters_per_point > 0.45:
-        overfit_evidence += 0.22
-        reasons.append("the fit has many parameters relative to the data")
-        overfit_lines += 1
-    elif result.parameters_per_point > 0.30:
-        overfit_evidence += 0.13
-        reasons.append("the fit is parameter-heavy for this dataset")
+    simpler_wins = consistent(simpler) and smaller_gain >= 1.12
+    richer_wins = consistent(richer) and larger_gain >= 1.15
+    conflict = False
+    if simpler_wins and richer_wins:
+        # Do not pick a direction if both alternatives are similarly good.
+        simpler_wins = smaller_gain > 1.15 * larger_gain
+        richer_wins = larger_gain > 1.15 * smaller_gain
+        if not (simpler_wins or richer_wins):
+            conflict = True
+            reasons.append("both simpler and more flexible curves do better")
 
-    if result.baseline_rmse_ratio > 1.12 and result.complexity >= 5:
-        overfit_evidence += 0.26
-        reasons.append("a simpler fit validates better than the selected complexity")
-        overfit_lines += 1
-    elif result.baseline_rmse_ratio > 0.90 and result.complexity >= 5:
-        overfit_evidence += 0.20
+    underfit = richer_wins and (patterned or larger_gain >= 1.35 or (ml_underfit_signal or 0) >= .55)
+    overfit = simpler_wins and (
+        gap >= 1.25 or smaller_gain >= 1.3 or high_edge or (ml_signal or 0) >= .55
+    )
+    if result.fit.poorly_conditioned or (v.unstable and max(smaller_gain, larger_gain) < 1.5):
+        return DiagnosticAssessment("inconclusive", .35, tuple(reasons),
+                                    "Try a simpler fit and check for gaps in X.", "inconclusive")
+
+    if underfit or overfit:
+        other = richer if underfit else simpler
+        name = _name(result.model, other.complexity)
+        evidence = ("a more complex fit validates better" if underfit else
+                    "fewer Fourier terms validate better" if result.model == "Fourier" else
+                    "a simpler fit validates better than the selected complexity")
+        reasons.insert(0, evidence)
+        vote = ml_underfit_signal if underfit else ml_signal
+        gain = larger_gain if underfit else smaller_gain
+        score = min(1., .35 + .2 * other.wins / v.folds + .25 * min(1., gain - 1.) +
+                    .15 * (vote or 0.) + .05 * (patterned if underfit else high_edge))
+        risk = "underfit" if underfit else ("high" if score >= .74 else "moderate")
+        suggestion = (f"Try {name}. Its median prediction error was {other.error:.3g} "
+                      f"versus {v.validation_rmse_median:.3g} (RMSE), lower in {other.wins} of {v.folds} checks.")
+        return DiagnosticAssessment(risk, score, tuple(reasons), suggestion, "underfit" if underfit else "overfit")
+
+    if (gap > 2 or result.noise_ratio > .45 or result.fit_rmse_ratio > .18 or patterned
+            or simpler_wins or richer_wins or conflict):
+        if not reasons:
+            reasons.append("the data do not clearly favor a different complexity")
+        return DiagnosticAssessment("inconclusive", .3, tuple(reasons),
+                                    "Inspect the residuals and check whether this model fits the experiment.",
+                                    "inconclusive")
+
+    suggestion = "Check that the shape makes sense for your experiment."
+    if simpler and smaller_gain >= .95 and simpler.wins >= v.folds / 2:
         reasons.append("a simpler fit validates about as well")
-        overfit_lines += 1
-    elif result.chosen_rmse_ratio > 0.85 and result.complexity >= 5:
-        overfit_evidence += 0.10
-        reasons.append("the added fit complexity gives limited benefit")
-
-    if result.wiggliness > 18 or result.max_slope_change > 80:
-        overfit_evidence += 0.18
-        reasons.append("the fitted curve is highly wiggly")
-        overfit_lines += 1
-    elif result.wiggliness > 10 or result.max_slope_change > 45:
-        overfit_evidence += 0.10
-        reasons.append("the fitted curve has noticeable extra curvature")
-
-    expected_turns = max(1, math.ceil(result.complexity / (2 if result.model == "Fourier" else 3)))
-    if result.turning_points > expected_turns:
-        overfit_evidence += 0.10
-        reasons.append("the curve changes direction more often than expected")
-
-    if result.model == "Fourier" and result.baseline_rmse_ratio > 1.05 and result.complexity >= 5:
-        overfit_evidence += 0.10
-        reasons.append("fewer Fourier terms validate better")
-        overfit_lines += 1
-
-    if result.model == "Fourier" and result.validation.edge_holdout_rmse_ratio > 2.0:
-        overfit_evidence += 0.10
-        reasons.append("Fourier terms may be fitting non-periodic edge behavior")
-
-    if result.fit_rmse_ratio > 0.18 and validation_ratio < 1.8:
-        underfit_evidence += 0.28
-        reasons.append("training and validation errors are both high")
-        underfit_lines += 1
-    elif result.fit_rmse_ratio > 0.12 and validation_ratio < 1.8:
-        underfit_evidence += 0.18
-        reasons.append("the fitted curve misses substantial structure in the data")
-        underfit_lines += 1
-
-    if result.more_complex_rmse_ratio > 1.20:
-        underfit_evidence += 0.26
-        reasons.append("a more complex fit validates better")
-        underfit_lines += 1
-    elif result.more_complex_rmse_ratio > 1.08:
-        underfit_evidence += 0.16
-        reasons.append("a more complex fit may improve validation error")
-        underfit_lines += 1
-
-    if result.parameters_per_point < 0.18 and result.complexity <= (1 if result.model == "Fourier" else 2):
-        underfit_evidence += 0.12
-        reasons.append("the selected fit is very simple for this dataset")
-
-    if result.poorly_conditioned:
-        overfit_evidence += 0.10
-        reasons.append("the assessment is affected by numerical conditioning")
-
-    overfit_score = min(overfit_evidence, 1.0)
-    underfit_score = min(underfit_evidence, 1.0)
-    score = max(overfit_score, underfit_score)
-    noisy_or_unstable = (
-        result.noise_ratio > 0.45
-        or result.validation.validation_ratio_iqr > max(4.0, validation_ratio * 1.5)
-    )
-    conflict = ml_signal is not None and (
-        (ml_signal >= 0.75 and overfit_score < moderate_threshold)
-        or (ml_signal <= 0.25 and overfit_score >= moderate_threshold)
-    )
-
-    if result.validation.n_train_median < 6 or noisy_or_unstable or conflict:
-        risk = "inconclusive"
-        diagnosis = "inconclusive"
-    elif underfit_score >= max(moderate_threshold, overfit_score + 0.08) and underfit_lines >= 1:
-        risk = "underfit"
-        diagnosis = "underfit"
-    elif overfit_score >= high_threshold and overfit_lines >= 2:
-        risk = "high"
-        diagnosis = "overfit"
-    elif overfit_score >= moderate_threshold or round(overfit_score, 2) >= moderate_threshold:
-        risk = "moderate"
-        diagnosis = "overfit"
-    else:
-        risk = "low"
-        diagnosis = "good"
-
+        suggestion = f"Consider {_name(result.model, simpler.complexity)} for a similar prediction error."
     if not reasons:
-        reasons.append("diagnostic evidence does not show clear underfitting or overfitting")
-
-    return DiagnosticAssessment(
-        risk=risk,
-        score=score,
-        reasons=tuple(dict.fromkeys(reasons)),
-        recommendation=recommendation_for(result),
-        diagnosis=diagnosis,
-    )
+        reasons.append("no consistent advantage for the alternatives tested")
+    return DiagnosticAssessment("low", min(.24, .1 * gap + .08 * (ml_signal or 0)), tuple(reasons), suggestion)

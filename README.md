@@ -1,4 +1,4 @@
-# FigureCheck v27.1.0
+# FigureCheck v27.2.0
 
 Starting in 2027, releases use YY.MAJOR.PATCH. The first release each year
 starts at YY.0.0. Major features increment the middle number and reset the
@@ -17,13 +17,21 @@ The browser workspace is available without installing a launcher.
 
 The step counter beside the project name opens a guide specific to the chart. Select a step to go straight to its control and use Next to continue. You can skip optional steps or close the guide without changing the graph.
 
-For custom drawing, open **View > Code editor** or choose **Code editor** in the step menu. For example:
+**View > Code editor** opens **Live code** for the current figure. Change the columns, plot call, fit, labels or style to update the preview. For example, change `ax.scatter(x, y, color='#1f77b4')` to `ax.plot(x, y, color='#1f77b4')` to connect points. **Full Python** shows the standalone Python script for the preview, including the data, for copying or local editing.
+
+To add a drawing without replacing the fit, append a command below `# Custom drawing`:
 
 ```python
 ax.axhline(np.mean(y), color="red", linestyle="--", label="Mean")
 ```
 
 Preview changes before applying them. Applied code belongs to one figure and recalculates when the data changes. The editor interprets a limited set of plotting commands, not general Python; see Guide for supported operations. For full Python, export the script and edit it locally. With AI enabled, you can ask it to propose graph code and review both the code and the resulting figure before applying.
+
+## Check the fit
+
+For ordinary polynomial and Fourier fits, the Fit panel compares prediction errors across two rounds of five folds, keeping repeated X values together. It checks endpoints separately. A suggestion names the alternative and how often it predicted better. The original fit stays selected. The result is advisory, not a probability, a test of causation or a forecast.
+
+The classifier uses simulated functions, with separate training, validation and test seeds. Labels compare predictions with the known curve at unseen points, distinguishing error already present on a clean fit from sensitivity to noise. To reproduce the bundled model, run `python scripts/train_overfitting_detector.py --train-samples 18000 --validation-samples 3000 --test-samples 3000 --trees 180 --random-state 2027` in the project environment.
 
 ## Try one analysis
 

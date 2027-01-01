@@ -6,6 +6,24 @@ from figurecheck.core.models import FigureSpec
 from figurecheck.core.plotting import create_figure
 
 
+@pytest.mark.parametrize("width, other_fits", [(1600, None), (650, ()), (1000, ())])
+def test_high_degree_legend_does_not_displace_the_plot(width, other_fits):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    x = np.arange(30) / 2
+    df = pd.DataFrame({"x": x, "y": 4 + x * 2.5 + np.sin(4 * x)})
+    spec = FigureSpec(x_col="x", y_col="y", fit_model="Polynomial", polynomial_degree=15,
+                      width_px=width, dpi=100, other_fits=other_fits, data_label="W" * 180)
+    fig, fit = create_figure(df, spec)
+    FigureCanvasAgg(fig).draw()
+    ax = fig.axes[0]
+    legend = ax.get_legend()
+    assert "Polynomial degree 15" in [t.get_text() for t in legend.get_texts()]
+    assert len(fit.equation) > 100 and len(fit.copy_text) > 100
+    assert ax.bbox.width > .8 * fig.bbox.width
+    assert legend.get_window_extent().width < ax.bbox.width * .75
+    assert ax.bbox.contains(*legend.get_window_extent().get_points()[0])
+
+
 def test_custom_fit_label_is_used_in_legend():
     df = pd.DataFrame({"x": [0, 1, 2, 3], "y": [1, 3, 5, 7]})
     spec = FigureSpec(

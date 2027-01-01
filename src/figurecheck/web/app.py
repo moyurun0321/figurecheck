@@ -1169,7 +1169,9 @@ def _spec_from_query(df: pd.DataFrame, query: dict[str, list[str]], filename: st
         outlier_color=_first(query, "outlier_color", "#d62728"),
         hidden_series=tuple(query.get("hidden_series", [])),
         guides=help_graph.read_guides(_first(query, "guides")),
-        plot_code=_first(query, "plot_code").replace("\r\n", "\n"),
+        # A dropped preview URL from an older editor is an image, not a drawing.
+        plot_code="" if _first(query, "plot_code").lstrip().lower().startswith("data:image/")
+        else _first(query, "plot_code").replace("\r\n", "\n"),
     )
     if spec.other_fits is not None:
         previous_split = _first(query, "fit_source_group", group_col) or None
@@ -1495,33 +1497,14 @@ def _selected_choice(choices: tuple[SeriesChoice, ...], token: str) -> SeriesCho
     return next((choice for choice in choices if choice.token == token), None)
 
 
-def _fit_check_text(clean: pd.DataFrame, spec: FigureSpec) -> tuple[str, str]:
-    if spec.fit_model not in {"Polynomial", "Fourier"}:
+def _fit_check_text(assessment) -> tuple[str, str]:
+    if assessment is None:
         return "Fit check is available for Polynomial and Fourier models.", "neutral"
-    if len(clean) < 5:
-        return "Fit check needs at least five usable points.", "neutral"
-    assessment = assess_fit_overfitting(
-        clean[COMBINED_X_COL].to_numpy(dtype=float),
-        clean[COMBINED_Y_COL].to_numpy(dtype=float),
-        spec.fit_model,
-        spec.polynomial_degree,
-    )
-    reasons = "; ".join(assessment.reasons[:2]) or "the selected complexity looks reasonable"
-    if assessment.diagnosis == "overfit":
-        state = "danger" if assessment.score >= 0.55 else "warning"
-        signal = "overfitting evidence"
-    elif assessment.diagnosis == "underfit":
-        state = "warning"
-        signal = "underfitting evidence"
-    else:
-        state = "good" if assessment.score < 0.25 else "warning"
-        signal = "fit evidence"
-    ml_note = ""
-    if assessment.diagnosis == "underfit" and assessment.underfit_signal is not None:
-        ml_note = f" ML underfitting signal: {assessment.underfit_signal:.0%}."
-    elif assessment.ml_signal is not None:
-        ml_note = f" ML overfitting signal: {assessment.ml_signal:.0%}."
-    return f"Validation {signal}: {assessment.score:.0%}.{ml_note} Evidence: {reasons}.", state
+    if assessment.diagnosis == "good":
+        return assessment.summary(), "good"
+    if assessment.diagnosis == "inconclusive" and not assessment.is_concerning:
+        return assessment.summary(), "neutral"
+    return assessment.summary(), "danger" if assessment.risk == "high" else "warning"
 
 
 def _fmt(value: float | None, digits: int = 4) -> str:
@@ -1600,6 +1583,7 @@ def _fit_summary(df: pd.DataFrame, spec: FigureSpec, *, training=None) -> tuple[
         f"{' / ' + escape(dict(spec.group_names).get(spec.analysis_group, spec.analysis_group)) if spec.analysis_group else ''} · {len(fit.y_fit)} points</p>"
         f"<p>R<sup>2</sup> = {_fmt(fit.r_squared)} &nbsp;|&nbsp; Pearson r = {_fmt(fit.pearson_r)}</p>"
         f"<p>{escape(quality)}</p>"
+        f"<details><summary>Fitted equation</summary><p class='fit-equation'>{escape(fit.equation)}</p></details>"
     )
     return html, fit
 
@@ -1873,8 +1857,8 @@ def _removed_outliers_html(session: dict[str, Any] | None) -> str:
     )
 
 
-def _review_html(df: pd.DataFrame, spec: FigureSpec, fit=None) -> str:
-    findings = review_figure(df, spec, selected_fit=fit)
+def _review_html(df: pd.DataFrame, spec: FigureSpec, fit=None, assessment=None) -> str:
+    findings = review_figure(df, spec, selected_fit=fit, fit_assessment=assessment)
     if not findings:
         return "<li><b>No major issues found.</b><br><span>The current figure passes the available checks.</span></li>"
     return "".join(
@@ -2440,6 +2424,7 @@ def _render_app_page(
     summary_chart = spec.graph_type in SUMMARY_CHARTS
     selected_rows = None
     chart_error = ""
+    assessment = None
     if summary_chart:
         try:
             prepared = charts.chart_samples(df, spec)
@@ -2456,7 +2441,15 @@ def _render_app_page(
         selected_rows = _clean_series(df, spec, spec.analysis_y_col or spec.y_col, spec.analysis_group)
         train = included_fit_rows(selected_rows, spec.excluded_fit_rows)
         fit_summary, fit = _fit_summary(df, spec, training=train)
-        fit_check, fit_state = _fit_check_text(train, spec)
+        if fit and spec.fit_model in {"Polynomial", "Fourier"}:
+            assessment = assess_fit_overfitting(
+                train[COMBINED_X_COL].to_numpy(dtype=float), train[COMBINED_Y_COL].to_numpy(dtype=float),
+                spec.fit_model, spec.polynomial_degree, constrained=spec.force_fit_point,
+                weighted=spec.fit_model == "Polynomial" and spec.regression_method != "Ordinary",
+            )
+        fit_check, fit_state = _fit_check_text(assessment)
+        if not fit and spec.fit_model in {"Polynomial", "Fourier"}:
+            fit_check = "There is no fitted curve to check. Check the selected points and fit settings."
         stats_overview, outlier_candidates, suggested_outlier_rows = _statistics_html(selected_rows, train, spec, fit)
     if session is not None:
         session["suggested_outlier_rows"] = tuple(suggested_outlier_rows)
@@ -2497,7 +2490,7 @@ def _render_app_page(
         regression = research.results(fit) + research.influence_table(fit, train)
         simulated = research.simulation_table(simulation)
     has_data = has_points or _has_table_data(sheet)
-    findings_html = _review_html(df, spec, fit)
+    findings_html = _review_html(df, spec, fit, assessment)
     x_data_min, x_data_max = (0., 1.) if summary_chart else _axis_range_bounds(df, spec, "x", selected=selected_rows)
     y_data_min, y_data_max = (0., 1.) if summary_chart else _axis_range_bounds(df, spec, "y", selected=selected_rows)
     x_limits = _axis_range_limits(
@@ -2804,7 +2797,14 @@ def _render_app_page(
             <p class="note" id="fit-purpose"></p>
             <a id="fit-guide" target="_blank" rel="noopener noreferrer" href="/tutorial/choosing-a-curve-fit#watch">Watch: Choose a fit</a>
             <div class="fit-complexity" data-fit-complexity data-polynomial-label="{escape(t('Polynomial degree'), quote=True)}" data-fourier-label="{escape(t('Terms'), quote=True)}"{' hidden' if spec.fit_model not in {'Polynomial', 'Fourier'} else ''}><div class="field-row"><label data-fit-complexity-label>{escape(t('Terms') if spec.fit_model == 'Fourier' else t('Polynomial degree'))}</label><input type="number" name="degree" value="{spec.polynomial_degree}" min="1" max="999"></div>
-            <p class="note" data-high-degree{' hidden' if spec.polynomial_degree <= 6 else ''}>Above 6 is not recommended unless your data supports the extra bends. Compare prediction errors first.</p></div>
+            </div>
+            <div class="fit-diagnostics">
+              <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>
+              <details class="note"><summary>How the fit check works</summary>
+                <p>We leave out a fifth of the distinct X values at a time and predict their Y values. Repeats stay together. Lower prediction error (RMSE) is better.</p>
+                <p>We repeat this twice, compare simpler and more flexible curves, and check the ends separately. A model trained on simulated data helps interpret the results. These checks test the observed range, not future trends.</p>
+              </details>
+            </div>
             <div class="fit-model-options" data-spline-options{' hidden' if spec.fit_model != 'Cubic spline' else ''}>
               <div class="field-row"><label>Spline region boundaries</label><input type="text" name="spline_boundaries" value="{escape(spec.spline_boundaries, quote=True)}" placeholder="Example: 0, 5, 10, 20"></div>
               <p class="note">Enter ordered X values to balance short and long regions. The first and last values set the fitted span. Leave blank for automatic regions.</p>
@@ -2831,10 +2831,6 @@ def _render_app_page(
             </div>
             {research.model_tools(spec, model_table)}
             <div data-part="regression">{regression}</div>
-            <div class="fit-diagnostics">
-              <p class="note">The fit check estimates whether this curve misses the trend or follows noise. It is a warning, not a verdict.</p>
-              <div class="fit-card" data-state="{fit_state}">{escape(fit_check)}</div>
-            </div>
           </section>
 
           <section class="control-page" data-page="stats">

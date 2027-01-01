@@ -16,7 +16,8 @@ from figurecheck.core.models import BAR_CHARTS, SUMMARY_CHARTS, FigureSpec, FitR
 from figurecheck.core.overfitting import assess_fit_overfitting
 
 
-def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult | None = None) -> list[ReviewFinding]:
+def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult | None = None,
+                  fit_assessment=None) -> list[ReviewFinding]:
     """Return transparent figure-quality checks, supplemented by fit diagnostics."""
     findings: list[ReviewFinding] = []
 
@@ -151,7 +152,8 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
             findings.append(ReviewFinding("warning", "Coefficient uncertainty", fit.report.warning,
                                           "Check starting values and whether the data distinguish each term."))
 
-        if fit is not None and fit.pearson_r is not None and abs(fit.pearson_r) < 0.75:
+        if (fit is not None and spec.fit_model not in {"Polynomial", "Fourier"}
+                and fit.pearson_r is not None and abs(fit.pearson_r) < 0.75):
             findings.append(
                 ReviewFinding(
                     "warning",
@@ -161,60 +163,20 @@ def review_figure(df: pd.DataFrame, spec: FigureSpec, *, selected_fit: FitResult
                 )
             )
 
-    if spec.fit_model == "Polynomial" and spec.polynomial_degree >= 4:
-        findings.append(
-            ReviewFinding(
-                "warning",
-                "High-degree polynomial risk",
-                "High-degree polynomial fits can overfit and look convincing even when the model is weak.",
-                "Use the lowest degree that is theoretically justified, or inspect residuals carefully.",
-            )
-        )
-
-    if spec.fit_model in {"Polynomial", "Fourier"} and spec.polynomial_degree > 6:
-        findings.append(
-            ReviewFinding(
-                "warning",
-                "Fit complexity above recommended range",
-                f"{spec.fit_model} complexity is set to {spec.polynomial_degree}, which is above the recommended range.",
-                "Use values above 6 only when residuals and scientific context support the extra complexity.",
-            )
-        )
-
-    if spec.fit_model in {"Polynomial", "Fourier"}:
-        assessment = assess_fit_overfitting(
+    if spec.fit_model in {"Polynomial", "Fourier"} and fit is not None:
+        assessment = fit_assessment or assess_fit_overfitting(
             selected_xy[COMBINED_X_COL].to_numpy(dtype=float),
             selected_xy[COMBINED_Y_COL].to_numpy(dtype=float),
             spec.fit_model,
             spec.polynomial_degree,
+            constrained=spec.force_fit_point,
+            weighted=spec.fit_model == "Polynomial" and spec.regression_method != "Ordinary",
         )
-
-        if assessment is not None and assessment.is_concerning:
-            reason_text = "; ".join(assessment.reasons[:3]) or "the fitted curve looks unstable"
-            if assessment.diagnosis == "underfit" or assessment.risk == "underfit":
-                findings.append(
-                    ReviewFinding(
-                        "warning",
-                        "Possible underfitting",
-                        (
-                            f"The {spec.fit_model.lower()} fit may be too simple "
-                            f"(score {assessment.score:.0%}): {reason_text}."
-                        ),
-                        assessment.recommendation or "Try a better-matched model or inspect residuals.",
-                    )
-                )
-            else:
-                findings.append(
-                    ReviewFinding(
-                        "warning",
-                        "Possible overfitting",
-                        (
-                            f"The {spec.fit_model.lower()} fit has {assessment.risk} overfitting risk "
-                            f"(score {assessment.score:.0%}): {reason_text}."
-                        ),
-                        "Try a simpler model, lower the polynomial degree, or inspect residuals.",
-                    )
-                )
+        if assessment is not None and (assessment.is_concerning or assessment.diagnosis == "inconclusive"):
+            title = {"underfit": "Possible underfitting", "overfit": "Possible overfitting"}.get(
+                assessment.diagnosis, "Possible overfitting" if assessment.is_concerning else "Fit check inconclusive"
+            )
+            findings.append(ReviewFinding("warning", title, assessment.summary(), ""))
 
     if spec.width_px < 1200 or spec.height_px < 800:
         findings.append(
